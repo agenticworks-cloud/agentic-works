@@ -103,7 +103,8 @@ function install() {
       createWebviewPanel,
       tabGroups,
       createOutputChannel: () => ({ appendLine: (l) => ui.out.push(l), dispose() {} }),
-      showErrorMessage: (m) => { ui.out.push('error: ' + m); },
+      // ui.answerError(message, buttons): the button pressed, or a promise of it (undefined: closed, or left there)
+      showErrorMessage: async (m, ...items) => { ui.out.push('error: ' + m); return ui.answerError ? ui.answerError(m, items) : undefined; },
       // ui.answerWarning(message, rest): the button picked (undefined: Cancel or Escape)
       showWarningMessage: (m, ...rest) => { ui.out.push('warning: ' + m); return ui.answerWarning ? ui.answerWarning(m, rest) : undefined; },
       // each quick pick's items and options are kept in ui.picks; ui.answerPick(items): the one picked (undefined: Escape)

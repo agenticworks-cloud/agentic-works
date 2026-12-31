@@ -336,6 +336,26 @@ test('kestrel.openPullChat knows his PRs by every login gh has, and says when on
   }
 });
 
+test('a click on a row asks for the chat that made the PR, as this machine has it, a key in its title hidden', async () => {
+  const was = lists['tok-octo-dev'], url = 'https://github.com/acme/widgets/pull/1', asked = [];
+  lists['tok-octo-dev'] = [{ ...pr(1, 'acme/widgets'), title: `Rotate ${['AKIA', 'IOSFODNN7', 'EXAMPLE'].join('')}` }];
+  ui.extraCommands = ['perch.openItemChat', 'perch.findPrSession'];
+  ui.extraHandlers['perch.findPrSession'] = (u) => (u === url ? { session: 'sess-1', cwd: '/w', transcript: '/t.jsonl', host: 'devbox' } : null);
+  ui.extraHandlers['perch.openItemChat'] = (spec) => { asked.push([spec.tooltip, spec.pr]); return { result: 'opened' }; };
+  try {
+    await boot();
+    const view = ui.resolveView();
+    view.webview._receive({ type: 'ready' }); await settle(); await settle();
+    assert.match(view.webview.posted.at(-1).rows.find((r) => r.url === url).origin[0], /^Found on this machine \(devbox\)/);
+    view.webview._receive({ type: 'pull', url }); await settle(); await settle();
+    assert.deepStrictEqual(asked, [['acme/widgets#1 Rotate [secret ' + 'hidden: AWS access key]', { url, session: 'sess-1', cwd: '/w', transcript: '/t.jsonl' }]]);
+  } finally {
+    lists['tok-octo-dev'] = was;
+    ui.extraCommands = []; for (const c of ['perch.openItemChat', 'perch.findPrSession']) delete ui.extraHandlers[c];
+    ext.deactivate();
+  }
+});
+
 test('kestrel.pullAct on a tracked PR that can merge asks the merge dialog first', async () => {
   const { w } = await boot();
   const asked = [], mergedIds = [];
@@ -616,4 +636,65 @@ test('a hide in the PRs panel takes the row out of Needs you at once, and tells 
   assert.strictEqual(toldRepos(), told + 1);
   assert.deepStrictEqual((await ui.commands['kestrel.waiting']()).needsYou.map((r) => r.number), [1]);
   ext.deactivate();
+});
+
+/** The PRs view with acme/api#2 of octo-work, which waits for a review; the client's answers to an ask are `answers`. */
+async function bootAsking(answers) {
+  const waits = { ...pr(2, 'acme/api'), mergeState: 'BLOCKED', reviewDecision: 'REVIEW_REQUIRED', canAsk: true, asked: [] };
+  const was = lists['tok-octo-work'];
+  lists['tok-octo-work'] = [waits];
+  const { w } = await boot();
+  const calls = [];
+  for (const [name, answer] of Object.entries(answers)) w.client[name] = async (token, spec) => { calls.push([name, token, spec]); return answer(spec); };
+  const view = ui.resolveView(), send = async (m) => { view.webview._receive({ url: waits.url, ...m }); await settle(); await settle(); };
+  await send({ type: 'ready' });
+  const row = () => view.webview.posted.filter((m) => m.type === 'render').at(-1).rows.find((r) => r.url === waits.url);
+  const refresh = async () => { await ui.commands['kestrel.refresh'](); await settle(); await settle(); };
+  return { w, calls, view, send, row, refresh, end: () => { lists['tok-octo-work'] = was; ext.deactivate(); } };
+}
+
+test('asking for a review, end to end: with the PR\'s own account, on its row at once, and no round undoes it', async () => {
+  const mina = { kind: 'user', id: 'mina-dev', name: 'Mina Park' };
+  const { w, calls, view, send, row, refresh, end } = await bootAsking({ askedBefore: () => [mina], requestReview: () => [{ ...mina, name: null }], takeBackRequest: () => [] });
+  try {
+    assert.deepStrictEqual([row().text, row().actionKind, row().canAsk], ['needs human review', 'ask', true]);
+    await send({ type: 'askOffer' });
+    assert.deepStrictEqual(view.webview.posted.at(-1).list.map((r) => r.label), ['Mina Park']);
+    // a repo's tab is told of it (note 520); the Repos part may be off, and then the command is refused
+    const told = () => ui.executed.filter((c) => c[0] === 'gannet.pullChanged').map((c) => c[1]);
+    ui.extraHandlers['gannet.pullChanged'] = () => { throw new Error('command not found'); };
+    await send({ type: 'ask', key: 'user:mina-dev' });
+    assert.deepStrictEqual(told(), [{ repo: 'acme/api', number: 2 }]);
+    assert.deepStrictEqual(calls, [['askedBefore', 'tok-octo-work', { repo: 'acme/api' }], ['requestReview', 'tok-octo-work', { repo: 'acme/api', number: 2, reviewer: mina }]]);
+    assert.deepStrictEqual([row().text, row().askText], ['waiting for Mina Park', null]);
+    await refresh();
+    assert.strictEqual(row().text, 'waiting for Mina Park', 'GitHub\'s list, read a moment later, may not have it yet');
+    w.now += 5000;
+    await refresh();
+    assert.strictEqual(row().text, 'needs human review', 'later on, what GitHub says');
+    await send({ type: 'ask', key: 'user:mina-dev' });
+    await send({ type: 'takeBack', key: 'user:mina-dev' });
+    assert.deepStrictEqual([row().text, calls.at(-1)], ['needs human review', ['takeBackRequest', 'tok-octo-work', { repo: 'acme/api', number: 2, reviewer: mina }]]);
+    assert.strictEqual(told().length, 3);
+  } finally { delete ui.extraHandlers['gannet.pullChanged']; end(); }
+});
+
+test('an ask under way shows on its row; with no answer GitHub is read again at once', async () => {
+  let fail;
+  const { w, view, send, row, end } = await bootAsking({
+    findPeople: () => ({ people: [{ kind: 'user', id: 'lee', name: null }], total: 1 }), findTeams: () => [],
+    requestReview: () => new Promise((_, no) => { fail = () => no(new GitHubError('offline', 'socket hang up')); }),
+  });
+  try {
+    await send({ type: 'askFind', text: 'lee', n: 1 });
+    assert.deepStrictEqual(view.webview.posted.at(-1), { type: 'askFound', url: row().url, n: 1, list: [{ key: 'user:lee', label: 'lee', title: 'lee' }], more: 0, error: null });
+    await send({ type: 'ask', key: 'user:lee' });
+    assert.strictEqual(row().askText, 'asking lee…');
+    const listed = w.listed.length, posted = view.webview.posted.length;
+    fail(); await settle(); await settle();
+    const errors = view.webview.posted.slice(posted).filter((m) => m.type === 'render').map((m) => m.rows.find((r) => r.url === row().url).error);
+    assert.ok(errors.includes('Asking lee not confirmed: socket hang up'), JSON.stringify(errors));
+    assert.ok(w.listed.length > listed, 'a round of its own');
+    assert.strictEqual(row().askText, null);
+  } finally { end(); }
 });

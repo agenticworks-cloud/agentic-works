@@ -1197,7 +1197,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       save or Connect); a check on opening the panel says "Not installed yet: Connect downloads it." Order: no asset
       for `process.platform-process.arch` ("No download of <name> for this computer (<platform>)."), then
       `gh auth status` (failing: "Sign in to GitHub first.", the row's `action: 'githubSignIn'`, whose **Sign In to
-      GitHub** button runs `agenticWorks.githubSignIn`), then `gh release download [<tag>] --repo --pattern <asset> --output
+      GitHub** button runs `agenticWorks.githubSignIn`; since 2026-12-29 only for the account gh uses, as a newer gh
+      fails for any it has), then `gh release download [<tag>] --repo --pattern <asset> --output
       <tmp>` through the injected runner (argv, no shell, 5 min). `gh release download` with no tag downloads from
       the latest release (its `--help`; `--pattern` is then required, and given), so no `gh release view` step. The
       file is copied beside `to`, chmod 0755, renamed over it; the temp directory is removed. A failure is "The
@@ -1970,9 +1971,30 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   - *The drawing:* over a faint copy of the knot (at 22%), one triangle is drawn a side at a time, each side's two lines
     together, the outer one curling round a petal at the triangle's corner: the left side, the upper right, the lower
     right; then the other triangle's upper left, right and lower left. Then it fades and starts again, every 4 seconds,
-    on the company's drawing's clock: drawn by 78% of the round, gone by 90%. The ink is clipped to the knot's own
-    outline, so it never shows outside it, and drawn as one group, so where lines cross it never shows darker. Its
-    working line draws it too, in place of the spinner (below).
+    on the company's drawing's clock: drawn by 78% of the round, gone by 90%. It is drawn as one group, so where lines
+    cross it never shows darker. Its working line draws it too, in place of the spinner (below).
+  - *The first triangle is drawn whole — Built on the branch `codex-icon-whole`, merged locally into main in `0af55c19`*
+    *(Sean, 2026-12-29: "the first one, it draws as discontin[uous] lines for the second [triangle], can we do that in
+    continuous lines and gets fixed when the second one overlaps?", then "yes" to a mock-up beside the icon as it
+    was)*. In the knot a triangle's lines end or turn off where the other triangle's pass. Until then both triangles
+    were clipped to the knot from the start, so the first one stood in six pieces until the second closed the gaps. Now
+    its two lines run on across those gaps, unbroken, each closed by 39% of the round, as the second triangle starts:
+    - The second is drawn as the knot has it, clipped to the knot's outline. Behind the pens of each of its sides goes a
+      wipe, between the side's two lines, which takes off what of the first triangle isn't in the knot there. So each
+      crossing turns into the knot's just as the second triangle passes it.
+    - Drawn, at 78%, the lines give way to the knot itself, which then fades: it ends on exactly the knot, however
+      close the lines came *(my call)*.
+    - Both lines of a side of the first triangle take all of the side's time, so that neither stops at a corner to wait
+      for the other. The second's go at one pace, as both triangles' did *(my call)*.
+    - Its pen is a band wide and a hair, as nothing trims its lines; the second's is wider than a band, as before.
+    - A knot whose petals' ends are too small for the first triangle's outer line to reach its next side makes no
+      drawing: such a tab spins.
+    - *Checked:* the Agents tests; and the knots of the installed Codex extension (26.1212.42035) in headless Chromium,
+      stopped at moments of the round, as a drawing, as an image and as a CSS background, large and at a tab's 16 px. At
+      78% it is the knot, but for the faint copy under it, which shows at its edges (14 of 255 at most, the black one).
+      Four of them running take about a tenth more of the processor than before. And on tabs of a VS Code (1.148.0) off
+      screen, put there by a small extension beside the icon as it was: in a dark theme, and in a light one at twice
+      the resolution, the first triangle stands whole before the second starts. Not yet seen on a working Codex tab.
   - *Made from the installed Codex extension's knots* as a tab starts working, the white one of its activity bar and
     that one's black twin, so Agentic Works ships nothing of OpenAI's (`parts/agents/src/knotIcon.js`; written as
     Claude's splash is, one file for each knot, named after what is in it and kept, `src/iconFiles.js`). A light
@@ -2627,7 +2649,9 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   gh's last line, never the code; the code's 15 minutes run out with "try again". One sign-in at a time, shared by the
   page and **Agentic Works: Sign In to GitHub** (which shows the code in a notification). Not VS Code's own GitHub sign-in:
   its token belongs to VS Code's app, which can revoke it on sign-out and which a company's GitHub organization would
-  have to approve on its own.
+  have to approve on its own. *Since 2026-12-29 a sign-in leaves gh on the account it used, on this step too, which says
+  which one that is when there are several. The Connections page adds more, makes one the default and removes one:
+  [note 110](110-connections.md#github-accounts).*
 - **GitHub's sign-in reads gh's newer line, and says when it can't read one — Built (1.1.14).** *(Sean, 2026-11-28,
   at Get started on a Mac: "starting github signin .... it hangs with the message")* The step stayed on "Starting
   GitHub's sign-in…" for as long as the code lived, with nothing to press.
@@ -2979,7 +3003,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   - *A click* writes the finished record (*Get started, finished once, finished for good*, above), opens the
     Connections page and closes Get started. No start opens it by itself again, in any app or profile on the machine.
     **Agentic Works: Get Started** still opens it, with the steps left unticked *(my call: they weren't done)*, and so
-    does an installer's request file, once, as for any finished walkthrough.
+    does an installer's request file, once, as for any finished walkthrough. *Since 2026-12-29 a chat opens beside the
+    Connections page when the window has none: A chat at the end, below.*
   - *Recorded whatever the steps are:* also with a company file that is there but not valid, which holds the finish back
     otherwise, and after a write that failed earlier in the window. A write that fails now is logged and the pages still
     change; the next start then opens Get started again. With no Connections page to show, Get started stays open.
@@ -2987,6 +3012,49 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     connections, so they have no row there ([note 110](110-connections.md)); Get started and the settings have them.
   - *Not changed:* VS Code's own walkthrough, on its Welcome page, has no such link, and never opens by itself.
   Built on done-for-now, merged locally into main in `d6e700ff` and included in 1.1.59.
+- **A chat at the end — Built** *(Sean, 2026-12-29, after Get started in VS Code in a browser: "weren't we supposed to
+  show one chat tab once done is clicked or i'll do the rest later?", then "let's frame it this way, when one of those
+  2 links are clicked, if there's no chat tab at all, open one")*.
+  - *When:* each click on **Done**, in Choose your parts, and on **I'm done for now. I'll do the rest later.**, with
+    steps left or not, in the app and in a browser, with a company file or without. **All settings**, Not Now, a part's
+    switch and VS Code's own walkthrough open none.
+  - *A chat is there already:* any tab of the Agents part in this window, Claude or Codex, in an editor or the side
+    bar, one that VS Code brings back after a reload too *(my call)*. Then nothing is opened or shown, and the keyboard
+    stays where it is. One in another window doesn't count *(my call)*.
+  - *Which one opens:* an empty one, always in an editor, as the first run's *(my call)*, beside the page: Get started
+    after Done, the Connections page after the link. The message box has the keyboard *(my call)*; with no profile yet,
+    the list of profiles that opens in its place has it. It is a Claude tab on the profile a new one starts on; a Codex
+    tab when that profile can't run now and Codex's can, the rule he gave for a first start's tab on 2026-11-24; and
+    Claude when neither can, so that it works once he signs in *(my call)*. Where only one of New Claude Tab and New
+    Codex Tab shows ([note 822](822-company.publishing-the-file.md)), it is of that kind *(my call)*.
+  - *Its width* is VS Code's to give, half the window *(my call)*. The first run's tab gets 30 %, from 2026-11-24, when
+    the walkthrough beside it was VS Code's own and needed the rest. In a window 1440 wide that is 325 px, and the
+    chat's Send button and microphone are out of sight: a review found it in this one, built that way at first.
+  - *A step done while he is in the chat,* or in any other tab, is ticked and no more *(my call)*: the side bar stays
+    as it is, and Get started doesn't come to the front. Each step done used to bring it there. With a chat beside
+    steps still left, a login started from the chat's footer then took the keyboard as it landed, and the rest of a
+    sentence was lost. A click on the page itself, such as Not Now or Done, shows what it did before.
+  - *Why he had none:* the tab a company installer's first run opens by itself (*No talk step*, below) belongs to the
+    window that took the installer's request, and he had reloaded that window before he signed in. Nothing opened one
+    at the end. That tab stays as it is: where it has come, Done finds it.
+  - *How:* `openChatIfNone` (`src/getStarted.js`) asks the Agents part's `perch.openTabIfNone`. It first waits for the
+    view that Done shows, or the page would take the keyboard back from the chat, and for a part switch under way: with
+    the Agents part just switched on, the chat comes once it runs. With that part off, none does. The part answers once
+    it has run for 4 s, when the tabs VS Code brings back after a reload are there to be counted: after a Done sooner
+    than that, the chat comes a moment later. One that can't open is logged, and the pages change all the same. With no
+    Connections page to show, Get started stays and none opens.
+  - *A click from another editor group* brings the page to the front before anything opens. VS Code looks only every
+    quarter of a second which page has the keyboard: until it has, the chat opened beside the group the click came
+    from, in a third column, and the link's Connections page over the file there.
+  - *The keyboard:* in a real window VS Code gives it to a new tab's page, not to the box on it, so what is typed goes
+    nowhere until a click in the box. This tab's page is told to take it, as an Ask's is ([note
+    224](224-tab.open-chat.md)). A tab from the **+** still isn't.
+  - *Checked:* the Agents part's host and groups tests and the root's Get started tests, each seen to fail first; and in
+    VS Code itself, the app and a browser, the server beside it and 40 and 90 ms away: Done with the last step left and
+    with more, again, and after the chat was closed; the link; both with the keyboard in a file of a second group; a
+    login landing in the middle of a sentence; a chat open already; the Agents part off, then switched on. Reviewed by
+    a fresh agent: its five findings are in this (the width, the login, and three on the words).
+  Built on chat-tab-at-the-end, merged locally into main in `f88febd9`.
 - **Secrets in the copies: hidden when written, used by handle — Built (1.1.42)** *(Sean, 2026-12-13, that a hidden
   value must still be usable: "there's no point of doing all these, if we cannot use claude to do the work";
   [note 721](721-secrets.copies.md), approved the same day, works4, from local main at `df640d08`; merged locally
@@ -3482,7 +3550,9 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   Not Now; nothing for steps done before the page first showed its state, so opening the page or restarting VS Code
   never moves the side bar; nothing for a part that is off.)* *(Since then the skill pack step, 1.1.38, and the
   company's sign-in step, 1.1.50, show Perch too; Talk is gone, 1.1.47; and a tool's step that stands for Teams' or
-  Jira's shows that part's view, built on tool-steps, merged locally into main in `1accb89a` and included in 1.1.58.)*
+  Jira's shows that part's view, built on tool-steps, merged locally into main in `1accb89a` and included in 1.1.58.
+  Since 2026-12-29 a step done while another tab is in front, a chat beside the page say, is only ticked: A chat at the
+  end, above.)*
 - **A refused gateway key is said — Built (1.1.2)** *(Sean, 2026-11-27: "Hello" in the first Claude tab only showed
   Working…; the gateway had answered every request 401 "Key is blocked", and Claude Code retried for three minutes)*.
   The relay reads the body of a 401 or 403 as it passes (the response still reaches Claude Code unchanged) and gives the

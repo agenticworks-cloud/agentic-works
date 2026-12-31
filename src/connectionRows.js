@@ -50,11 +50,12 @@ const DOES = {
 };
 // a GitHub account's own Sign In, by the way in
 const ACCOUNT_DOES = { gh: DOES.github, vscode: "Opens VS Code's GitHub sign-in." };
+const GH_TOO_OLD = 'gh here is too old for Repos and the PRs tab, which need 2.40 or later. Update it.';
 const TOOL_STATES = { connected: 'connected', notConnected: 'signedOut', connecting: 'waiting', checking: 'checking', unknown: 'unchecked' };
 const PROFILE = 'profile:';   // a profile's row (note 230): `profile:<id>`
 // what a profile row's button does, by its way: a sign-in's Sign In, ChatGPT's Log In (DOES.codex), and the others'
 // Change… (under its own label, R65); the row with Connect Claude's control says what that does (DOES.claude)
-const SIGN_IN_DOES = "Runs Claude Code's sign-in for this profile, in a terminal.";
+const signInDoes = (where) => `Runs Claude Code's sign-in for this profile, in ${where}.`;
 const NAME_ICON_DOES = "Opens this profile's name and icon, to change them.";
 const LABELLED_DOES = "Opens this profile's name, icon and label, to change them.";   // a Claude sign-in's (note 232)
 const CHANGE_DOES = "Opens this profile's form, to change it and check it.";
@@ -156,7 +157,20 @@ function joinAccounts(lists) {
     const had = byKey.get(key);
     if (!had || worse(had.state, a.state) !== had.state) byKey.set(key, a);
   }
-  return [...byKey.values()].slice(0, MAX_ACCOUNTS);
+  return [...byKey.values()];
+}
+
+// The accounts to draw, from what the parts say of them (`told`) and those gh lists (`held`, by login; note 110, "GitHub
+// accounts"): gh's in its own order, one no part has named yet as gh's check of it went, then the others. Where gh holds
+// several, `role` tells the one it uses, its default, from those added to it
+function accountLines(told, held) {
+  const tells = held.size > 1 && [...held.values()].some((a) => a.active);
+  const own = [...held.values()].map((a) => ({
+    // gh says the same of a token GitHub refused and of a network that is down, so one it couldn't check isn't called signed out
+    ...(told.find((t) => t.via === 'gh' && t.login === a.login) || { login: a.login, via: 'gh', state: a.signedIn ? 'connected' : 'unchecked' }),
+    ...(tells && { role: a.active ? 'default' : 'added' }),
+  }));
+  return [...own, ...told.filter((t) => t.via !== 'gh' || !held.has(t.login))].slice(0, MAX_ACCOUNTS);
 }
 
 // What a row shows, from the answers it is fed by. Each of the three builders returns
@@ -168,28 +182,35 @@ function viewOf(id, answer, name) {
   return answer.rows.find((r) => r.id === id) || { state: 'unchecked' };
 }
 
-function githubView(answers, titles) {
+function githubView(answers, titles, ghAccounts) {
   const parts = ['pullRequests', 'repos'].filter((p) => answers[p] !== undefined);
   const nameOf = (p) => titles[p] || PART_NAMES[p];
   const answered = parts.map((p) => answers[p].rows).filter(Boolean);
   const stopped = (parts.length ? parts : ['pullRequests', 'repos']).map((p) => STOPPED[p]).join(' ');
+  // the one account of a gh from before 2.40 is none to draw: the parts can't read it, nor have its token by name
+  const old = (ghAccounts || []).some((a) => a.old), held = new Map(old ? [] : (ghAccounts || []).map((a) => [a.login, a]));
   if (!answered.length) {
     // the worse of the two errors (not running before a timeout), named by the first part that has it
     const bad = parts.find((p) => answers[p].error !== 'timeout') || parts[0] || 'repos';
     const name = nameOf(bad);
     if (!parts.length || answers[bad].error !== 'timeout') return { state: 'notRunning', name, stopped };
-    return { state: 'unchecked', reason: `${name} didn't answer in time.`, stopped };
+    return { state: 'unchecked', reason: `${name} didn't answer in time.`, stopped, accounts: accountLines([], held) };
   }
   const rows = answered.flatMap((list) => list.filter((r) => r.id === 'github'));
-  const accounts = joinAccounts(rows.map((r) => r.accounts || []));
-  const sources = [...rows, ...accounts];
-  const w = worst(sources);
+  // While gh lists any account, one it doesn't list is gone, whatever a part that read gh before still says of it; and with
+  // it the part's own state, where that was this account's (Repos' is its worst account's). gh not read, or with none: the
+  // parts' word stands
+  const gone = (a) => a.via === 'gh' && held.size > 0 && !held.has(a.login);
+  const told = joinAccounts(rows.map((r) => r.accounts || [])).filter((a) => !gone(a));
+  const accounts = accountLines(told, held);
+  const w = worst([...rows.filter((r) => !(r.accounts || []).some((a) => gone(a) && a.state === r.state)), ...told]);
+  const unseen = old && rows.some((r) => r.state === 'signedOut' && !(r.accounts || []).length);   // by a part, though gh has one
   const own = dedupe(rows.map((r) => r.stopped).filter(Boolean)).join(' ');
   const times = rows.map((r) => r.asOf).filter(finite);
   return {
     state: w ? w.state : 'unchecked',
-    who: dedupe(accounts.map((a) => a.login)).join(', ') || (rows.find((r) => r.who) || {}).who || '',
-    reason: w ? w.reason || '' : '',
+    who: dedupe(accounts.filter((a) => a.state === 'connected').map((a) => a.login)).join(', ') || (rows.find((r) => r.who) || {}).who || '',
+    reason: unseen ? GH_TOO_OLD : w ? w.reason || '' : '',
     since: (rows.find((r) => w && r.state === w.state && finite(r.since)) || {}).since,
     asOf: times.length ? Math.min(...times) : undefined,
     stopped: own || stopped,
@@ -275,11 +296,14 @@ function pageGroups(rows, answer) {
  * The page's rows, in Get started's order, for the rows `shown`. `answers` maps a part id to its answer as the host got
  * it: { rows }, { error: 'notRunning' } or { error: 'timeout' }, or { rows: [], pending: true } while it hasn't answered
  * yet (rows are cleaned here). `tools` are the Tools rows, `tokenFiles` the parts' signIn.tokenFile, and `keptFiles`
- * the tools' files whose sign-in is in VS Code's storage: the row of a part that reads one says so (note 140). Claude's
- * place holds Agents' profile rows when it answers them, and Codex's place then goes (note 230). The one row with
- * Connect Claude's control is marked here (connectClaude), for the page and the host's gate alike.
+ * the tools' files whose sign-in is in VS Code's storage: the row of a part that reads one says so (note 140).
+ * `ghAccounts` are gh's (src/ghAccounts.js), with `old` on that of a gh from before 2.40, null while they aren't known:
+ * the GitHub row's accounts go by them. Claude's place holds Agents' profile rows when it answers them, and Codex's
+ * place then goes (note 230). The one row with Connect Claude's control is marked here (connectClaude), for the page and
+ * the host's gate alike. `takesCode`: a Claude sign-in runs in the browser VS Code is in, not in a terminal
+ * (signInActions.js, note 230).
  */
-function pageRows({ company, shown, titles = {}, answers = {}, tools = [], tokenFiles = {}, keptFiles = [], companyFile = null, now }) {
+function pageRows({ company, shown, titles = {}, answers = {}, tools = [], tokenFiles = {}, keptFiles = [], companyFile = null, takesCode = false, ghAccounts = null, now }) {
   const clean = {};
   for (const [part, a] of Object.entries(answers || {})) {
     clean[part] = isObject(a) && Array.isArray(a.rows) ? { ...cleanAnswer(a, now), pending: a.pending === true } : { error: isObject(a) && a.error === 'timeout' ? 'timeout' : 'notRunning' };
@@ -322,7 +346,7 @@ function pageRows({ company, shown, titles = {}, answers = {}, tools = [], token
     if (id === 'companyFile') {
       v = companyFileView(companyFile && companyFile.source, companyFile && companyFile.sync);
     } else if (id === 'github') {
-      v = githubView(clean, { pullRequests: title('pullRequests'), repos: title('repos') });
+      v = githubView(clean, { pullRequests: title('pullRequests'), repos: title('repos') }, ghAccounts);
     } else if (id === 'tools') {
       v = { ...toolsView(tools), stopped: STOPPED.tools };
     } else {
@@ -351,7 +375,7 @@ function pageRows({ company, shown, titles = {}, answers = {}, tools = [], token
     const v = { ...r, stopped: r.stopped || (vendor && STOPPED[vendor]) || '' };
     const named = r.way === 'signIn' ? LABELLED_DOES : NAME_ICON_DOES;
     const what = r.id === holder ? { does: DOES.claude, ...(r.company === true ? {} : { change: named }) }
-      : r.way === 'signIn' ? { does: SIGN_IN_DOES, ...(r.company === true ? {} : { change: named }) }
+      : r.way === 'signIn' ? { does: signInDoes(takesCode ? 'your browser' : 'a terminal'), ...(r.company === true ? {} : { change: named }) }
         : r.way === 'chatgpt' ? { does: DOES.codex, change: NAME_ICON_DOES } : { change: CHANGE_DOES };
     return { ...pageRow(r.id, r.name || r.id, v, what), vendor: r.vendor || '', way: r.way || '', company: r.company === true, walkthrough: r.walkthrough === true, removable: r.removable === true, use: r.use || null, due: r.due || null };
   };

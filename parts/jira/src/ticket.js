@@ -14,6 +14,7 @@ const openChat = require('./openChat');
 const { createFrontSignal, createWhy } = require('./front');
 const { unwrapSafeLinks } = require('./jiraLinks');
 const { follow } = require('./chatIcon');
+const { createPictures, ticketFiles } = require('./pictures');
 
 const VIEW_TYPE = 'jay.ticket';
 const TAB_LABEL = 'Jira';   // one ticket tab at a time, so its label names the kind; the page's header shows the key
@@ -21,10 +22,10 @@ const TAB_LABEL = 'Jira';   // one ticket tab at a time, so its label names the 
 const KEY_RE = /^[A-Z][A-Z0-9_]+-\d+$/;
 // What a tab's links may open in jay when its owner has no jay.linkRules answer (note 411)
 const NO_LINKS = { site: null, pages: false, projects: [] };
-// jiraLinks.js, which a tab's page runs: it classifies links and keys and takes their clicks (note 411). Read once.
-const LINKS_SOURCE = fs.readFileSync(path.join(__dirname, 'jiraLinks.js'), 'utf8');
-// chatIcon.js, which draws the icon on the button that opens its chat (note 224)
-const ICON_SOURCE = fs.readFileSync(path.join(__dirname, 'chatIcon.js'), 'utf8');
+// What a tab's page runs before its own scripts, read once: jiraLinks.js, which classifies links and keys and takes their
+// clicks (note 411); chatIcon.js, which draws the icon on the button that opens its chat (note 224); and mediaLabel.js,
+// which says what a picture is called (note 410, "Pictures")
+const PAGE_SOURCES = ['jiraLinks.js', 'chatIcon.js', 'mediaLabel.js'].map((f) => fs.readFileSync(path.join(__dirname, f), 'utf8'));
 const TEXT_FIELDS = new Set(['summary', 'description']);
 const SET_FIELDS = new Set(['assignee', 'priority', 'duedate', 'labels']);
 const MAX_PARENTS = 10;
@@ -51,6 +52,7 @@ class TicketTab {
   constructor(owner, key, panel, title) {
     this.owner = owner; this.id = key; this.key = key; this.panel = panel; this.title = title;
     this.issue = null; this.comments = []; this.total = 0; this.loaded = false;
+    this.pictures = null;   // of its texts (pictures.js)
     // dirty: he typed something in the page. editing: he did, or has an editor open there: the page isn't drawn anew as the
     // ticket changes. Each keeps the tab as he opens another (itemTabs.js)
     this.dirty = false; this.editing = false; this.reread = false; this.transitionList = []; this.waiting = false;
@@ -102,7 +104,8 @@ class TicketTab {
     const { issue, chain } = got;
     this.issue = issue; this.comments = got.comments; this.total = got.total;
     this.loaded = true; this.reread = false;
-    this.post({ type: 'render', issue, comments: this.comments, total: this.total, pages: got.pages, children: got.children || [], path: chain.path.map(crumb), me: this.owner.me, priorities, browseUrl: api.browseUrl(this.key), chat, linkRules: this.owner.linkRules() });
+    this.pictures = createPictures(ticketFiles(api, this.key), { log: this.owner.log, rest: this.owner.rest });
+    this.post({ type: 'render', issue, comments: this.comments, total: this.total, pages: got.pages, children: got.children || [], path: chain.path.map(crumb), me: this.owner.me, priorities, browseUrl: api.browseUrl(this.key), chat, pictures: true, linkRules: this.owner.linkRules() });
     this.watchChat();
     const file = this.owner.mirrorTicket(got);
     // opening counts as seen; new content later only while Sean can see it: the tab visible in the focused window
@@ -167,6 +170,7 @@ class TicketTab {
       case 'unsent': this.owner.unsent(this, !!m.on); return;
       case 'typed': this.owner.typed(m.typed); return;
       case 'openChat': if (this.issue) await this.openChat(openChat.ticketSpec(this.issue, { hide: this.owner.hide })); return;
+      case 'picture': if (this.pictures) this.post({ type: 'picture', key: m.key, ...await this.pictures.get(m) }); return;
       case 'open': if (KEY_RE.test(String(m.key))) this.owner.open(String(m.key)); return;
       case 'openExternal': {
         // the ticket in Jira, and nothing else: a link in its text is VS Code's to open (media/ticket.js, 2026-12-05)
@@ -261,6 +265,7 @@ function createTickets(o) {
     unsent: (tab, on) => items.unsent(tab, on), typed: (titles) => items.typed(titles),
     tellIcon(tab) { const icon = chatIcon.icon(); if (icon) tab.post({ type: 'chatIcon', icon }); },   // with none, the page has its words
     markSeen(key) { o.events.seen(key); o.events.save(); },
+    rest: { until: 0 },   // the pictures' (pictures.js): over once there is another sign-in (resumeWaiting)
     priorities() {
       if (!prioritiesP) prioritiesP = o.api.priorities().catch((e) => { owner.log(e); prioritiesP = null; return []; });
       return prioritiesP;
@@ -372,7 +377,7 @@ function createTickets(o) {
     const nonce = crypto.randomBytes(16).toString('base64');
     const src = (f) => webview.asWebviewUri(vscode.Uri.joinPath(media(), f));
     const csp = webview.cspSource;
-    const scripts = [LINKS_SOURCE, ICON_SOURCE].map((s) => `<script nonce="${nonce}">${s}</script>`).join('') + ['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'keptPage.js', 'ticket.js'].map((f) => `<script nonce="${nonce}" src="${src(f)}"></script>`).join('');
+    const scripts = PAGE_SOURCES.map((s) => `<script nonce="${nonce}">${s}</script>`).join('') + ['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'pictures.js', 'keptPage.js', 'ticket.js'].map((f) => `<script nonce="${nonce}" src="${src(f)}"></script>`).join('');
     return `<!doctype html><html><head><meta charset="utf-8"><title>${String(key).replace(/[^A-Za-z0-9_-]/g, '')}</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; img-src ${csp} data:; font-src ${csp}; script-src 'nonce-${nonce}';">
 <link rel="stylesheet" href="${src('ticket.css')}"></head><body ${items.attributes(title)} data-key="${attr(key)}">${scripts}</body></html>`;
@@ -447,8 +452,8 @@ function createTickets(o) {
     },
     /** Null for the agent, logged once per reason while a ticket tab is open (jay.activeIssueFile with agent files off). */
     noFile,
-    /** Loads the tabs that were waiting for a sign-in. */
-    resumeWaiting() { for (const tab of [...tabs.values()]) if (tab.waiting && !tab.disposed) tab.show(); },
+    /** There is a sign-in: loads the tabs that were waiting for one; and the pictures the last one was refused may be asked for. */
+    resumeWaiting() { owner.rest.until = 0; for (const tab of [...tabs.values()]) if (tab.waiting && !tab.disposed) tab.show(); },
     /** Sign Out: every tab closes and is forgotten, one VS Code brought back and hasn't shown too. */
     disposeAll() { items.dropAll(); },
     /** At activate: the tabs from before that VS Code does not bring back. */
@@ -461,4 +466,4 @@ function createTickets(o) {
   };
 }
 
-module.exports = { createTickets, VIEW_TYPE, KEY_RE, NO_LINKS, LINKS_SOURCE, ICON_SOURCE };
+module.exports = { createTickets, VIEW_TYPE, KEY_RE, NO_LINKS, PAGE_SOURCES };

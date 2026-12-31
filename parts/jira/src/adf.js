@@ -1,6 +1,8 @@
 'use strict';
 // Atlassian Document Format helpers: a canonical form for comparing documents, the people a document mentions, and a plain-text
 // rendering for agents. toText and fromText are lossy by design; normalize and sameAdf are the lossless comparison.
+const { filesIn, captionIn, label } = require('./mediaLabel');
+
 const emptyDoc = () => ({ type: 'doc', version: 1, content: [] });
 
 // What the site adds to a text it stores is left out: localIds, what it knows of an account mentioned (its name by then
@@ -57,6 +59,8 @@ const kids = (n) => n.content || [];
 const indent = (s, pad) => s.split('\n').map((l) => (l ? pad + l : l)).join('\n');
 
 const macro = (a) => `[macro: ${a.extensionKey || ''}]`;
+/** Pictures and other files by their names, a line each, and the words under a picture. */
+const mediaText = (n) => [...filesIn(n).map(({ name, chip }) => label(name, chip)), inlines(captionIn(n) || {})].filter(Boolean).join('\n');
 function inline(n) {
   const a = n.attrs || {};
   switch (n.type) {
@@ -73,6 +77,7 @@ function inline(n) {
     }
     case 'status': return a.text || '';
     case 'inlineExtension': return macro(a);
+    case 'mediaInline': return mediaText(n);
     default: return `[${n.type}]`;
   }
 }
@@ -126,11 +131,21 @@ function block(n) {
     case 'table': return tableText(n);
     case 'panel': return `[panel: ${kids(n).map(block).join('\n').split('\n')[0]}]`;
     case 'expand': return `[expand: ${a.title || ''}]`;
-    case 'mediaSingle': case 'mediaGroup': case 'media': return '[image]';
+    case 'mediaSingle': case 'mediaGroup': case 'media': return mediaText(n);
     default: return `[${n.type}]`;
   }
 }
 function toText(adf) { return adf ? kids(adf).map(block).join('\n\n') : ''; }
+
+const nameless = (n) => (n.type === 'media' || n.type === 'mediaInline') && !!(n.attrs || {}).id && !filesIn(n)[0].name;
+/** Whether a text has a picture, or another file, by its id alone. */
+const hasNamelessFile = (adf) => !!adf && (nameless(adf) || kids(adf).some(hasNamelessFile));
+/** The text with a name for each such file that `names` has one of, by its id. */
+function withFileNames(adf, names) {
+  if (!adf || !names) return adf;
+  const alt = nameless(adf) && names.get(adf.attrs.id);
+  return { ...adf, ...(alt && { attrs: { ...adf.attrs, alt } }), ...(adf.content && { content: adf.content.map((n) => withFileNames(n, names)) }) };
+}
 
 function fromText(text) {
   const paras = String(text || '').split(/\n\s*\n/).map((p) => p.replace(/^\n+|\n+$/g, '')).filter((p) => p.trim());
@@ -143,4 +158,4 @@ function fromText(text) {
   };
 }
 
-module.exports = { normalize, sameAdf, mentionsOf, toText, fromText };
+module.exports = { normalize, sameAdf, mentionsOf, toText, hasNamelessFile, withFileNames, fromText };

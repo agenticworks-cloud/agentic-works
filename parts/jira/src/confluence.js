@@ -110,6 +110,15 @@ function createConfluence(http, auth) {
       return pageOf(await http.send('PUT', `/api/v2/pages/${encodeURIComponent(id)}`, { id, status: 'current', title, body: bodyOf(adf), version: { number: version, message: '' } }));
     },
 
+    /** A page's files: { id, fileId, name, type, size } of each. `fileId` is the id a text has a file by. */
+    async attachments(pageId) {
+      return (await allPages(`/api/v2/pages/${encodeURIComponent(pageId)}/attachments`))
+        .map((a) => ({ id: a.id, fileId: a.fileId, name: a.title, type: a.mediaType, size: a.fileSize }));
+    },
+    // The list's own downloadLink is refused to an OAuth sign-in and to an API token with scopes: Atlassian took it away
+    // from tools (CHANGE-2735). This address is the one left to them.
+    attachment: (pageId, id, max) => http.file(`/rest/api/content/${encodeURIComponent(pageId)}/child/attachment/${encodeURIComponent(id)}/download`, { max }),
+
     pageComments,
     footerComments: (pageId) => comments(pageId, 'footer'),
     inlineComments: (pageId) => comments(pageId, 'inline'),

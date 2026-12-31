@@ -54,6 +54,11 @@ DOMAIN = r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}"
 TEAMS_APP = re.compile(r"^(%s):(%s|%s)$" % (GUID, GUID, DOMAIN))
 PINNED_KEY = "workbench.activity.pinnedViewlets2"
 LAYOUT_RECORD_KEY = "agenticWorks.installer.layoutWritten"  # in state.vscdb: the layout was written once; never again
+# in state.vscdb too, what Agentic Works keeps for itself there, and in that the id its notes on this install go by
+# (src/companyChoices.js: own-choices/<id>.json and .lock; note 822)
+STATE_KEY = "agenticworks.agentic-works"
+INSTALL_ID_KEY = "agenticWorks.installId"
+INSTALL_ID = re.compile(r"[0-9a-f]{16}")
 SHOWN_VIEWLETS = [
     "workbench.view.explorer",
     "workbench.view.search",
@@ -81,6 +86,7 @@ ACTIVITY_BAR = [
     ("jira", "workbench.view.extension.jay"),
     ("repos", "workbench.view.extension.gannet"),
 ]
+VSCODES_ICONS = ["explorer", "search", "scm", "debug", "extensions"]  # as VS Code starts a new place; the parts' follow
 BAD_ACTIVITY_BAR = ("the company file's activityBar isn't a list of %s; the default icons were written"
                     % ", ".join(name for name, _ in ACTIVITY_BAR))
 
@@ -540,6 +546,12 @@ def cmd_vscode_settings(args: argparse.Namespace) -> int:
     return EXIT_DONE
 
 
+def _id(entry: object) -> Optional[str]:
+    """The id of an entry in VS Code's list of icons; None when it has none, or is no entry."""
+    found = entry.get("id") if isinstance(entry, dict) else None
+    return found if isinstance(found, str) else None
+
+
 def layout_entry(existing: List[Dict], hidden_extra: List[str], shown: Optional[List[str]] = None) -> List[Dict]:
     """The activity bar: shown pinned in its order, and hidden the rest of ACTIVITY_BAR and the vendors' icons; without
     shown, the default's (Repos left to VS Code). hidden_extra (Codex's) hidden too; the rest of existing kept."""
@@ -551,8 +563,28 @@ def layout_entry(existing: List[Dict], hidden_extra: List[str], shown: Optional[
     hidden = hidden + [vid for vid in hidden_extra if vid not in hidden]
     entry += [{"id": vid, "pinned": False, "visible": False} for vid in hidden]
     managed = set(shown) | set(hidden)
-    entry += [e for e in existing if e.get("id") not in managed]
+    entry += [e for e in existing if _id(e) not in managed]
     return entry
+
+
+def shown_icons(entries: Iterable) -> List[str]:
+    """The names of the icons that a list of the activity bar's shows, in its order, read as Agentic Works reads them
+    (shown in src/activity-bar.py)."""
+    names = {vid: name for name, vid in ACTIVITY_BAR}
+    out = []  # type: List[str]
+    for e in entries:
+        name = names.get(_id(e))
+        if name is not None and e.get("pinned") is True and name not in out:
+            out.append(name)
+    return out
+
+
+def as_vscode_starts(entries: Iterable) -> bool:
+    """Whether a list of the activity bar's is as VS Code makes it in a new place: its own icons first, in its order,
+    and none of ACTIVITY_BAR hidden."""
+    known = {vid for _, vid in ACTIVITY_BAR}
+    return (shown_icons(entries)[:len(VSCODES_ICONS)] == VSCODES_ICONS
+            and all(e.get("pinned") is True for e in entries if _id(e) in known))
 
 
 def codex_container_ids() -> List[str]:
@@ -711,6 +743,21 @@ def _has_key(db: Path, key: str) -> bool:
         return False
 
 
+def _saved(db: Path, key: str) -> object:
+    """The JSON value under key in a state.vscdb; None when there is none, or it can't be read."""
+    if not db.exists():
+        return None
+    try:
+        con = sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)
+        try:
+            row = con.execute("SELECT value FROM ItemTable WHERE key = ?", (key,)).fetchone()
+        finally:
+            con.close()
+        return json.loads(row[0]) if row else None
+    except (sqlite3.Error, TypeError, ValueError):
+        return None
+
+
 def layout_recorded(db: Path) -> bool:
     """True once this installer has written the layout into this state.vscdb (it is written only once)."""
     return _has_key(db, LAYOUT_RECORD_KEY)
@@ -719,6 +766,61 @@ def layout_recorded(db: Path) -> bool:
 def layout_needed(db: Path) -> bool:
     """True when VS Code never started here: state.vscdb is absent or holds no activity-bar layout."""
     return not _has_key(db, PINNED_KEY)
+
+
+def own_place() -> bool:
+    """Whether the icons go where nobody had any before Agentic Works: into the profile that a setup names (--profile),
+    or on Linux into its own VS Code (note 811), the only one whose terminal is given a `code` of its own."""
+    return PROFILE is not None or bool(os.environ.get("AGENTIC_WORKS_TERMINAL_BIN"))
+
+
+def own_record(db: Path) -> Tuple[Optional[Path], dict, dict]:
+    """Agentic Works' record of the install that this state.vscdb belongs to (installOf in src/companyChoices.js): its
+    file, its helper's lock beside it, and what it has there as the person's choices and as written by itself. No file
+    where it never started."""
+    state = _saved(db, STATE_KEY)
+    install = state.get(INSTALL_ID_KEY) if isinstance(state, dict) else None
+    if not isinstance(install, str) or not INSTALL_ID.fullmatch(install):
+        return None, {}, {}
+    record = Path.home() / ".config" / "agentic-works" / "own-choices" / f"{install}.json"
+    return record, _kept(record, "chosen", dict), _kept(record, "written", dict)
+
+
+def changed_by_the_person(db: Path, entries: list, company: List[str]) -> bool:
+    """Whether the icons in this state.vscdb are the person's doing, told as Agentic Works tells it at a start, by what
+    it noted (activityBarAtStart in src/companyChoices.js; test/installerIcons.test.js holds the two together). Where it
+    noted nothing of them, somebody may have arranged them before it came: they are VS Code's own there only when they
+    are as it starts a new place."""
+    shown = shown_icons(entries)
+    if shown == company:
+        return False  # whoever put them so
+    record, chosen, written = own_record(db)
+    if "activityBar" in chosen:
+        return True
+    if "activityBar" not in written:
+        return not as_vscode_starts(entries)
+    if shown == written["activityBar"]:
+        return False
+    # Icons noted as written wait for VS Code to quit, or their helper gave up: its lock has the ones it expects to find
+    # here. One marked skipped found others, the person's.
+    lock = record.with_suffix(".lock")
+    return _kept(lock, "skipped", bool) or shown != _kept(lock, "expect", object)
+
+
+def note_written(db: Path, names: List[str]) -> None:
+    """The company's icons, now in this state.vscdb, noted in Agentic Works' record as it notes its own writes
+    (noteChange in src/companyChoices.js). Else its next start, when that goes by a newer company file than this run,
+    would take them for the person's. Where it noted none yet, that start takes those it finds for nobody's choice."""
+    record, chosen, written = own_record(db)
+    if "activityBar" not in written:
+        return
+    chosen.pop("activityBar", None)
+    written["activityBar"] = names
+    data = {"userDir": _kept(record, "userDir", str), "chosen": chosen, "written": written}
+    try:
+        _write_atomic(record, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    except OSError as exc:  # the icons are in: only a line in the installer's log
+        print(f"agentic-works-install-helper: {record}: {exc}", file=sys.stderr)
 
 
 # VS Code's first window, maximized: a fresh install opens one about 60% of the screen, too narrow for the Get
@@ -768,24 +870,32 @@ def maximize_last_window(state: object) -> bool:
 
 def cmd_vscode_layout(_args: argparse.Namespace) -> int:
     """Write the activity-bar layout, the hidden title-bar buttons and the panel's hidden tab once, recorded in the
-    same transaction; later runs, and a VS Code that already has a layout, are left alone."""
+    same transaction; later runs, and a VS Code that already has a layout, are left alone.
+
+    One layout gives way to a company's icons: VS Code's own, in a place of Agentic Works' own that was opened before
+    this step ran there (VS Code was open during the run, or a run stopped half way), when the person didn't change it.
+    Agentic Works does the same for VS Code's next start (note 822), all but Claude Code's and Codex's icons and the
+    title bar."""
     db = target_dir() / "globalStorage" / "state.vscdb"
     if layout_recorded(db):
         print("already set")
         return EXIT_DONE
-    if not layout_needed(db):
+    names, bad = company_activity_bar()
+    first = layout_needed(db)
+    entries = [] if first else _saved(db, PINNED_KEY)
+    if not first and not (names and own_place() and isinstance(entries, list)
+                          and not changed_by_the_person(db, entries, names)):
         print("VS Code already has an icon layout; leaving it as it is.")
         return EXIT_SKIPPED
     if vscode_running():
         print("VS Code is running: quit VS Code and rerun.")
         return EXIT_SKIPPED
-    names, bad = company_activity_bar()
     db.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(str(db))  # a Path only from 3.7
     try:
         con.execute("CREATE TABLE IF NOT EXISTS ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)")
         known = dict(ACTIVITY_BAR)
-        entry = layout_entry([], codex_container_ids(), [known[name] for name in names] if names else None)
+        entry = layout_entry(entries, codex_container_ids(), [known[name] for name in names] if names else None)
         written = datetime.now(timezone.utc).isoformat(timespec="seconds")
         con.execute("INSERT INTO ItemTable (key, value) VALUES (?, ?)", (PINNED_KEY, json.dumps(entry)))
         row = con.execute("SELECT value FROM ItemTable WHERE key = ?", (HIDDEN_COMMANDS_KEY,)).fetchone()
@@ -800,8 +910,10 @@ def cmd_vscode_layout(_args: argparse.Namespace) -> int:
         con.commit()
     finally:
         con.close()
-    maximize_first_window(_storage())  # the app's windows: storage.json is the user's own, whatever the profile
+    if first:  # a place opened before has had its first window
+        maximize_first_window(_storage())  # the app's windows: storage.json is the user's own, whatever the profile
     if names:
+        note_written(db, names)
         print("the company file's activity bar: " + ", ".join(names))
     elif bad:
         print(BAD_ACTIVITY_BAR)
@@ -843,9 +955,14 @@ BAD_AI_ICON = "the company file's icons.ai isn't an .svg file beside it, or { li
 
 
 def company_file() -> Path:
-    """The company file, where Agentic Works looks for it (src/company.js)."""
+    """The company file, where Agentic Works looks for it (src/company.js): the copy of a published one that it took
+    from its address (note 822), when there is one, before the installer's."""
     override = os.environ.get("AGENTIC_WORKS_COMPANY_FILE")
-    return Path(override) if override else Path.home() / ".config" / "agentic-works" / "company.json"
+    if override:
+        return Path(override)
+    kept = Path.home() / ".config" / "agentic-works"
+    copy = kept / "company" / "company.json"
+    return copy if copy.exists() else kept / "company.json"
 
 
 def company_data() -> Optional[Dict]:
@@ -860,9 +977,8 @@ def company_data() -> Optional[Dict]:
 
 
 def company_activity_bar() -> Tuple[Optional[List[str]], bool]:
-    """The names in the company file's activityBar, each once, in its order (the installer's alone: Agentic Works
-    doesn't read it). (None, False) when there's no company file Agentic Works reads or no activityBar in it; (None,
-    True) when it isn't a list of names in ACTIVITY_BAR."""
+    """The names in the company file's activityBar, each once, in its order. (None, False) when there's no company file
+    Agentic Works reads or no activityBar in it; (None, True) when it isn't a list of names in ACTIVITY_BAR."""
     data = company_data()
     if data is None or "activityBar" not in data:
         return None, False

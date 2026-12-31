@@ -11,23 +11,28 @@
 //
 // Host to page: state {state}, state = { title, steps: [{ id, name, done, waiting, details, tool? }] (tool: on a
 //   company tool's step, that tool's id, whose row it holds), email: { domain, value } or null,
-//   claude: { companyGateway, keyCommand, keyRunning }, github: { logins }, teams: { rowId,
+//   claude: { companyGateway, keyCommand, keyRunning, takesCode? }, github: { logins }, teams: { rowId,
 //   note, code }, jira: { rowId, site, email, form }, parts: [{ id, title, on }], companySignIn: { waiting, where,
 //   text, privateOffered } or null }
 //   (teams.code: { userCode, verificationUri } while the page's Teams sign-in waits on its code, else null; the
 //   address is shown as text, never a link)
 //   (companySignIn: the company's sign-in step's (note 821): its Sign In out, where its page opened, the last answer's
-//   line, and whether Sign In in a Private Window is offered)
+//   line, and whether Sign In in a Private Window is offered; while the code its page ends with is asked for, as only
+//   with VS Code in a browser, `code` too, 'wanted' or 'checking', and the `email` to sign in as)
 //   (details: HTML the host rendered from media/getstarted/, src/stepDetails.js, every word escaped there; the page
 //   shows it as it is); rows {rows} (the tools rows, src/toolsRows.js); agents {replies, of}
 //   (perch.connectClaude.request's replies; of: the request's type) or agents {error}; jira {error} (null once signed in);
 //   email {error} (null once saved); skillPacks {packs: [{id, label, line, installed}], current, error?} or {busy: id}
 //   (an install running) or {error} (no list); email {git} (after a save, once git is done: what it does with the address, ''
-//   for nothing); openStep {step} (that step opened, and its details shown, as a click on its name does).
+//   for nothing); companySignIn {of, text} (a companySignInRequest's answer, by its type: why the code isn't taken or the
+//   link isn't copied, '' when it is); openStep {step} (that step opened, and its details shown, as a click on its name
+//   does).
 // Page to host: ready; agents {request} (a Connect Claude or renamed gateway form message: getKey runs the company's
 //   key helper when there is one; cancelKey stops it; keyPage opens its key page); github; teamsCopyCode; teamsCancel;
 //   notNow {step}; skillPacks (the packs, asked as the step first opens); skillPackPick {id}; codebaseOn; teamsSignIn; jiraSignIn; jiraForm {site, email, token}; emailSave {email}; part {id, on}; partsDone;
 //   companySignIn {privateWindow?} (the sign-in step's Sign In; privateWindow: Sign In in a Private Window);
+//   companySignInRequest {request} (while its code is asked for: {type: 'code', code}, {type: 'copyLink'} or {type:
+//   'cancel'}); focusPage (then too: the keyboard, which the browser keeps from this page);
 //   doneForNow (the link under the steps, there while one is left);
 //   openSettings; tool {message} (a tools row's message, {type, id, ...}). No VS Code dependency. A link in the details
 //   (https only: src/stepDetails.js) VS Code opens itself, as it does any link clicked in a webview, and in a trusted
@@ -83,19 +88,82 @@ function GetStarted(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE) {
     },
 
     // the company's sign-in step (note 821): the host has the Agents part sign its profile in; Sign In in a Private
-    // Window only when the last answer offers it; that answer's line, read out; nothing to press while one waits
+    // Window only when the last answer offers it; that answer's line, read out; nothing to press while one waits. While
+    // the state asks for the code its page ends with (only with VS Code in a browser, note 230), a box for it in the
+    // buttons' place: a code typed goes with Continue or Enter, one pasted or dropped by itself, and the host says
+    // whether it is whole
     companySignIn(v) {
       v.signInButton = button('Sign In', '', () => post({ type: 'companySignIn' }));
       v.privateButton = button('Sign In in a Private Window', 'secondary', () => post({ type: 'companySignIn', privateWindow: true }));
       v.signInNotNow = button('Not Now', 'secondary', () => post({ type: 'notNow', step: 'companySignIn' }));
       v.line = el('p', 'error'); v.line.hidden = true; v.line.setAttribute('role', 'alert');
-      v.body.append(row(v.signInButton, v.privateButton, v.signInNotNow), v.line);
+      v.buttons = row(v.signInButton, v.privateButton, v.signInNotNow);
+      const ask = (request) => post({ type: 'companySignInRequest', request });
+      v.code = el('div'); v.code.hidden = true;
+      v.account = el('p');
+      const how = el('div'); how.id = 'signInCodeHow';   // read out with the box
+      how.append(v.account, el('p', '', 'It ends with a code: copy it and paste it here.'));
+      v.box = input('text', 'signInCode');
+      v.box.setAttribute('aria-label', 'Code'); v.box.setAttribute('aria-describedby', how.id);
+      v.goOn = button('Continue', '', () => ask({ type: 'code', code: v.box.value }));
+      onEnter(v.box, v.goOn);
+      v.codeError = el('p', 'error'); v.codeError.hidden = true; v.codeError.setAttribute('role', 'alert');
+      v.codeNote = el('p', 'muted codeNote'); v.codeNote.setAttribute('role', 'status');   // always there, as the email step's git line
+      const say = (note, error) => { v.codeNote.textContent = note; v.codeError.textContent = error; v.codeError.hidden = !error; };
+      v.box.addEventListener('input', (e) => {
+        say('', '');
+        if (e.inputType === 'insertFromPaste' || e.inputType === 'insertFromDrop') v.goOn.click();
+      });
+      const links = el('p');
+      links.append(button('Copy the link', 'link', () => ask({ type: 'copyLink' })), ' · ', button('Cancel', 'link', () => ask({ type: 'cancel' })));
+      v.code.append(how, row(v.box, v.goOn), v.codeError, v.codeNote, links);
+      v.focus = () => { if (!v.code.hidden) v.box.focus(); };
+      // VS Code asks before it opens the page, and the keyboard it gives back is then on nothing here (Chrome drops what
+      // had it as another frame takes it): on the box again, so that the code can be pasted straight away. No scrolling:
+      // a click in the page is what may have brought the keyboard back
+      window.addEventListener('focus', () => { if (!v.code.hidden && document.activeElement === document.body) v.box.focus({ preventScroll: true }); });
+      // The page opens in another tab. When that comes in front just as VS Code gives the keyboard back, this page never
+      // gets it (14 of 45 tries, the server 25 to 90 ms away): on the box as the person comes back, the first time only,
+      // as later it is where they left it. From 158 on, Chrome lets no page in a web view take the keyboard by itself:
+      // VS Code is asked for it, and gives it as above
+      const free = () => document.activeElement === document.body || v.root.contains(document.activeElement);
+      let comesBack = false;
+      document.addEventListener('visibilitychange', () => {
+        if (!comesBack || document.visibilityState !== 'visible') return;
+        comesBack = false;
+        if (!free()) return;
+        v.focus();
+        if (document.activeElement !== v.box) post({ type: 'focusPage' });
+      });
+      v.body.append(v.buttons, v.line, v.code);
+      // the code's part goes, after Cancel or a refusal, with the keyboard in it, which is then on nothing: on Sign In,
+      // once that can be pressed
+      let goesBack = false;
+      // the host's answer to what was asked: why a code isn't taken, its text chosen so that the next paste takes its
+      // place (one taken changes nothing here: the states say how the sign-in goes on); or the link copied, the cursor
+      // in the box for the code that comes next, or why not
+      v.answered = (of, error) => {
+        if (of === 'code' && !error) return;
+        const copied = of === 'copyLink' && !error;
+        say(copied ? 'The link is copied. Open it in a private window to sign in with another account.' : '', error);
+        if (copied && free()) v.focus();
+        if (of === 'code') { v.box.focus(); v.box.select(); }
+      };
       v.update = (s) => {
         const c = s.companySignIn || {};
         const text = typeof c.text === 'string' ? c.text : '';
         v.line.textContent = text; v.line.hidden = !text;
         v.privateButton.hidden = !c.privateOffered;
         for (const b of [v.signInButton, v.privateButton, v.signInNotNow]) b.disabled = !!c.waiting;
+        const checking = c.code === 'checking', asks = checking || c.code === 'wanted', begins = asks && v.code.hidden;
+        goesBack = !asks && (goesBack || v.code.contains(document.activeElement));
+        v.buttons.hidden = asks; v.code.hidden = !asks;
+        v.account.textContent = 'Sign in on the page that opened' + (c.email ? ', as ' + c.email : '') + '.';
+        if (checking !== v.box.readOnly) { say(checking ? 'Checking the code…' : '', ''); v.box.readOnly = checking; v.goOn.disabled = checking; }
+        if (!asks) { v.box.value = ''; say('', ''); }   // used, or given up: none kept for the next sign-in
+        if (begins) comesBack = true;
+        if (begins && free()) v.focus();   // the cursor goes into the box as it comes, but not out of another step
+        if (goesBack && !c.waiting) { goesBack = false; if (free() && document.hasFocus()) v.signInButton.focus(); }
       };
     },
 
@@ -323,6 +391,9 @@ function GetStarted(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE) {
     } else if (m.type === 'skillPacks') {
       const v = views.get('skillPack');
       if (v) v.skillPacks(m);
+    } else if (m.type === 'companySignIn') {
+      const v = views.get('companySignIn');
+      if (v) v.answered(m.of, m.text);
     } else if (m.type === 'openStep' && typeof m.step === 'string') openStep(m.step);
   });
   document.querySelector('#later button').addEventListener('click', () => post({ type: 'doneForNow' }));
@@ -336,7 +407,7 @@ function getStartedHtml({ nonce, cspSource }) {
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Get started</title>
 <style nonce="${nonce}">${TOOLS_ROWS_CSS}
-${STEP_PAGE_CSS}  .gitLine:empty { margin: 0; }
+${STEP_PAGE_CSS}  .gitLine:empty, .codeNote:empty { margin: 0; }
   label.pack { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: baseline; margin: 8px 0; cursor: pointer; }
   label.pack .packLine { grid-column: 2; }
 </style></head>

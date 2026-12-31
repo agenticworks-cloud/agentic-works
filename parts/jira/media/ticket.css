@@ -69,6 +69,36 @@ h2 { font-size: 1.1em; margin: 18px 0 6px; }
 .jay-table th { font-weight: 600; background: color-mix(in srgb, var(--vscode-foreground) 6%, transparent); }
 .jay-table th > *, .jay-table td > * { margin: 0; }
 .jay-table th > * + *, .jay-table td > * + * { margin-top: 4px; }
+/* A picture in the place of its label (2026-12-29, pictures.js): without the label's box and button, in the size the text
+   gives it, which is on the img, and never wider than the text; in a list, under its step, as Confluence has it. Until it
+   is there, an empty one keeps its place. White is behind it, as most are drawn on white. A click has it in its own size,
+   over the tab's whole width. */
+.jay-atom-media { white-space: normal; opacity: 1; }
+.jay-file:not(.pic), .jay-atom-media > .open-jira { opacity: 0.85; }
+.jay-atom-media.drawn { border: none; padding: 0; }
+.jay-atom-media.drawn > .open-jira { display: none; }
+.jay-doc .jay-atom-media.drawn { user-select: text; }
+.jay-file.pic { display: block; }
+.jay-file img { display: block; margin: 0 auto; max-width: 100%; height: auto; background: #fff; border-radius: 3px; cursor: zoom-in; }
+.jay-file.waiting img { background: color-mix(in srgb, var(--vscode-foreground) 8%, transparent); }
+.jay-file.waiting img, .ProseMirror .jay-file img { cursor: default; }
+[data-layout="align-start"] > .jay-file img, [data-layout="wrap-left"] > .jay-file img { margin-left: 0; }
+[data-layout="align-end"] > .jay-file img, [data-layout="wrap-right"] > .jay-file img { margin-right: 0; }
+li .jay-atom-media > .jay-file img { margin: 0; }
+[data-type="mediaGroup"] > .jay-file.pic, .jay-atom-inline > .jay-file.pic { display: inline-block; vertical-align: middle; }
+[data-type="mediaGroup"] > .jay-file img { width: auto; height: 160px; object-fit: contain; }
+.jay-atom-inline > .jay-file img { width: auto; height: 1.4em; }
+/* At most as wide as the text it stands in, wherever that begins: in a list, a quote or a reply it is further in. A tab wider
+   than its text (1000 px with the body's padding) is used too, up to 36 px from its edge. The box of one in a line is held
+   to the text's width, or 100% would be the picture's own. */
+.jay-atom-inline.drawn { max-width: 100%; }
+.jay-atom > .jay-file.full { display: block; width: max-content; min-width: 100%; max-width: calc(100% + max(0px, 100vw - 1036px)); overflow-x: auto; }
+.jay-atom > .jay-file.full img { width: auto !important; height: auto; max-width: none !important; cursor: zoom-out; }
+.jay-caption { margin-top: 4px; font-size: 0.9em; opacity: 0.8; text-align: center; }
+.jay-caption > p { margin: 0; }
+[data-layout="align-start"] > .jay-caption, [data-layout="wrap-left"] > .jay-caption { text-align: left; }
+[data-layout="align-end"] > .jay-caption, [data-layout="wrap-right"] > .jay-caption { text-align: right; }
+.jay-atom-media:not(.drawn) > .jay-caption, li .jay-atom-media > .jay-caption { text-align: left; }
 
 .jay-editor { position: relative; border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); background: var(--vscode-input-background); padding: 4px 8px; min-height: 3em; }
 .jay-editor:focus-within { border-color: var(--vscode-focusBorder); }

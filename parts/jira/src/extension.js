@@ -204,6 +204,12 @@ function activate(context, deps = {}) {
     return rootCommands.has(id);
   };
   const showConnectionsLink = async () => { rootCommands = null; hasConnectionsPage = await rootHas('agenticWorks.connections'); render(); };
+  /** Signs in to Jira again while signed in, for a permission this sign-in lacks: by the root, with the tool that writes the
+   *  token file, and without it as Jira: Sign In does. Ends once that has. */
+  const signInAgain = async () => {
+    const [id, ...how] = await rootHas('agenticWorks.jiraSignIn') ? ['agenticWorks.jiraSignIn', { force: true }] : ['jay.signIn'];
+    await vscode.commands.executeCommand(id, ...how);
+  };
   const me = { accountId: null, displayName: null };   // the tabs hold this object; it is filled in at each sign-in
 
   // The tabs, loader and mirror live as long as the extension; they reach the current sign-in through these.
@@ -275,7 +281,7 @@ function activate(context, deps = {}) {
   // Confluence (design 420): the page tabs, tree, Mentions and My pages, with pollers of their own
   const conf = createConfluenceSide({ services: context.services, vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, handOverMs: deps.handOverMs, s, me, store, cfg, sidebar, fetch: fetchFn, copiesDir, currentConfluence, now, clock, isFocused, frontChanged,
     timers: deps.timers, log, hide: hideShort, holder, copiesOpen, render: () => render(), needSignIn: (r) => needSignIn(r), signedOut: userOut, signedOutElsewhere: () => signedOutElsewhere(),
-    ensureSession: () => ensureSession(), replaced, searchUsers: (q) => apiRef.users(q), linkRules: () => linkRules(),
+    ensureSession: () => ensureSession(), replaced, searchUsers: (q) => apiRef.users(q), signInAgain, linkRules: () => linkRules(),
     // a comment from a page tab answers the page's Needs you row; the probe's answer lets the Needs you poll read Confluence
     onWrote: (pageId) => needs.answered('conf', pageId, { comment: true }), onReady: () => needsPoller.kickAfter(),
     mentionOver: (hit, found) => mentionOver(needs.record('conf:' + hit.pageId), hit, found) });

@@ -23,6 +23,7 @@ function install() {
   const ui = { providers: {}, panels: [], commands: {}, executed: [], opened: [], focused: true, config: {}, out: [], watchers: [], infos: [], picks: [], copied: [], sessions: [], inputs: [], inputBoxes: [], updates: [], extraCommands: [] };
   ui.treeViews = {};   // by id, the last made: the tests read a view's badge
   ui.serializers = {};
+  ui.allPanels = [];   // every panel made, also one a test has since taken out of ui.panels: for an afterEach to close
   const configChange = new Emitter();
   // the editor's Microsoft provider: ui.session(scopes, options) answers getSession; calls are recorded
   ui.session = () => undefined;
@@ -49,7 +50,7 @@ function install() {
       onDidDispose: disposed.event, onDidChangeViewState: viewState.event,
       _setView(visible, active) { this.visible = visible; this.active = active; viewState.fire({ webviewPanel: this }); },
     };
-    ui.panels.push(panel);
+    ui.panels.push(panel); ui.allPanels.push(panel);
     if (ui.panelTabs) ui.panelTabs.made(panel, column);
     return panel;
   }

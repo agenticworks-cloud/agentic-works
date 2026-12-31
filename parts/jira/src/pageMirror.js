@@ -2,7 +2,7 @@
 // Each open Confluence page as a plain-text file under ~/.cache/agentic-works/copies/jira, and current.confluence as a copy
 // of the one in front, at the top of ~/.cache/agentic-works, so the agent beside jay can read it (the page version of mirror.js).
 const fs = require('fs'); const path = require('path');
-const { toText } = require('./adf');
+const { toText, withFileNames } = require('./adf');
 const { atomic, stamp, oneLine } = require('./mirror');
 const { timeLine, timeLineOf, withTime } = require('./frontTime');
 const { hideCopy, hideText, holderFor } = require('./secretHide');
@@ -16,7 +16,8 @@ function formatPage(view, hide = (t) => t) {
   const h = (x) => oneLine(hide(String(x == null ? '' : x)));
   const names = view.names || new Map();
   const nameOf = (id) => oneLine(names.get(id) || 'Unknown');
-  const body = hide(toText(page.adf));
+  const textOf = (adf) => toText(withFileNames(adf, view.fileNames));
+  const body = hide(textOf(page.adf));
   const v = page.version || {};
   const head = [
     `# Confluence page ${page.id}: ${h(page.title)}`,
@@ -26,16 +27,17 @@ function formatPage(view, hide = (t) => t) {
   const facts = `Space: ${view.spaceKey} (${h(view.spaceName)}) · Version: ${v.number} · Author: ${oneLine(view.authorName || 'unknown')} · Updated: ${stamp(v.createdAt)} by ${oneLine(view.editorName || 'unknown')}`;
 
   const whereOf = (c) => ({ from: nameOf(c.authorId), time: stamp(c.createdAt) });
-  const block = (c, lead, pad) => [`${lead}[${stamp(c.createdAt)}] ${nameOf(c.authorId)}:`, ...indent(hide(toText(c.adf), whereOf(c)), pad)].join('\n');
+  const block = (c, lead, pad) => [`${lead}[${stamp(c.createdAt)}] ${nameOf(c.authorId)}:`, ...indent(hide(textOf(c.adf), whereOf(c)), pad)].join('\n');
   const footer = view.footer || [];
   const total = view.footerTotal == null ? footer.length : view.footerTotal;
   const heading = footer.length < total ? `newest ${footer.length} of ${total}` : `${footer.length} of ${total}`;
   const footerBlocks = footer.map((c) => [block(c, '', '  '), ...(c.replies || []).map((r) => block(r, '  ↳ ', '      '))].join('\n'));
 
-  const one = (c, lead) => `${lead}[${stamp(c.createdAt)}] ${nameOf(c.authorId)}: ${oneLine(hide(toText(c.adf), whereOf(c)))}`;
+  const one = (c, lead) => `${lead}[${stamp(c.createdAt)}] ${nameOf(c.authorId)}: ${oneLine(hide(textOf(c.adf), whereOf(c)))}`;
   const inlineBlocks = (view.inline || []).map((c) => [`> ${h(c.quote)}`, one(c, ''), ...(c.replies || []).map((r) => one(r, '  ↳ '))].join('\n'));
 
-  const keys = [...new Set(body.match(/\b[A-Z][A-Z0-9_]+-\d+\b/g) || [])];
+  // a file's name can look like a key: a screenshot's SCR-20261218-klmn.png
+  const keys = [...new Set(body.replace(/\[(?:image|file): .*?\]/g, '').match(/\b[A-Z][A-Z0-9_]+-\d+\b/g) || [])];
   const children = view.children || [];
   const out = [
     head.join('\n'), '',

@@ -23,6 +23,7 @@
     post({ type: 'searchUsers', requestId, query });
   }
   const openConfluence = () => post({ type: 'openExternal' });
+  const pictures = self.createPictures(post);   // of the texts, read or edited (note 420, "Pictures")
   const reload = () => post({ type: 'reload' });
   const meId = () => (data && data.me ? data.me.accountId : null);
   const nameOf = (id) => (data && data.names && Object.prototype.hasOwnProperty.call(data.names, id) ? data.names[id] : 'Unknown');
@@ -42,7 +43,7 @@
   const openKey = (key) => post({ type: 'open', key });
   /** Read-only text: cards are links, and the keys of known projects in it are links. An editor's DOM is never given this. */
   const drawAdf = (adf) => self.jiraLinks.linkTicketKeys(
-    E.renderAdf(adf, { meId: meId(), onOpenJira: openConfluence, openLabel: OPEN, linkRules: data && data.linkRules }), rules().projects, document, openKey);
+    E.renderAdf(adf, { meId: meId(), onOpenJira: openConfluence, openLabel: OPEN, pictures, linkRules: data && data.linkRules }), rules().projects, document, openKey);
   const bodyOf = (adf) => (adf ? drawAdf(adf) : el('p', 'none', "This page's body can't be shown in jay"));
 
   /** Shows text (and an optional action button) in a .status-msg element. */
@@ -113,7 +114,20 @@
   const cancel = button('cancel', 'Cancel', () => { if (!h.busy) end(); });
   const controls = el('div', 'controls'); controls.append(save, cancel); controls.hidden = true;
   const msg = el('div', 'status-msg'); msg.hidden = true;
-  bodySec.append(edit, body, theirs, editorHost, controls, msg);
+  // for a sign-in made before a page's files were among what it asks for, or without them (note 420, "Pictures")
+  const signIn = el('div', 'sign-in'); signIn.hidden = true;
+  const noPictures = el('span', 'text');
+  noPictures.title = "Reading a page's files takes the permission read:attachment:confluence";
+  signIn.append(noPictures, button('sign-in-again', 'Sign in again', () => post({ type: 'signIn' })));
+  /** Shows it where there is a picture this sign-in can't read. `on`: the host's word on the pictures, which is 'still not'
+   *  once he has signed in again for them and it changed nothing: the tool he does it with has to change first. */
+  const showSignIn = (on) => {
+    noPictures.textContent = on === 'still not'
+      ? "This sign-in still can't read Confluence's pictures. The tool that signs you in to Jira has to ask for one more permission first: read:attachment:confluence."
+      : "This sign-in can't read Confluence's pictures yet. Sign in to Jira again to see them.";
+    signIn.hidden = !pictures.missing();
+  };
+  bodySec.append(edit, signIn, body, theirs, editorHost, controls, msg);
 
   // the one write handler on this page so far: op 'page'
   // savedVersion: the version an ok save made, the base for an edit started before the render that shows it
@@ -199,7 +213,7 @@
   function openDraft({ title, adf, base }) {
     h.from = h.base = base; titleInput.value = title;
     h.editor = E.createEditor(editorHost, adf, {
-      onSubmit: sendSave, onCancel: () => { if (!h.busy) end(); }, onChange: () => { h.typed = true; changed(); }, searchUsers, onOpenJira: openConfluence, openLabel: OPEN,
+      onSubmit: sendSave, onCancel: () => { if (!h.busy) end(); }, onChange: () => { h.typed = true; changed(); }, searchUsers, onOpenJira: openConfluence, openLabel: OPEN, pictures,
     });
     titleText.hidden = true; titleEdit.hidden = false; body.hidden = true; edit.hidden = true; controls.hidden = false;
     setDisabled(h.busy);
@@ -312,7 +326,7 @@
     hh.after = () => { submit.disabled = hh.editor.isEmpty(); };
     hh.theirs = el('details', 'confluence-now'); hh.theirs.hidden = true;
     hh.editor = E.createEditor(box, initial, {
-      onSubmit: () => submit.click(), onCancel: () => { if (!hh.busy) onEnd(); }, searchUsers, onOpenJira: openConfluence, openLabel: OPEN,
+      onSubmit: () => submit.click(), onCancel: () => { if (!hh.busy) onEnd(); }, searchUsers, onOpenJira: openConfluence, openLabel: OPEN, pictures,
       onChange: () => { hh.typed = true; hh.sent = undefined; submit.disabled = hh.busy || hh.editor.isEmpty(); changed(); },
     });
     const ctl = el('div', 'controls'); ctl.append(submit, cancel);
@@ -422,7 +436,7 @@
   /** `written`: the comment of the page before this one, { adf, sent }. */
   function makeNewEditor({ adf = null, sent } = {}) {
     newH.editor = E.createEditor(newHost, adf, {
-      onSubmit: () => sendComment(), searchUsers, onOpenJira: openConfluence, openLabel: OPEN,
+      onSubmit: () => sendComment(), searchUsers, onOpenJira: openConfluence, openLabel: OPEN, pictures,
       onChange: () => { newH.sent = undefined; commentBtn.disabled = newH.busy || newH.editor.isEmpty(); changed(); },
     });
     newH.sent = sent;
@@ -453,6 +467,7 @@
   function render(m) {
     data = m;
     const page = m.page, first = !loadedOnce;
+    pictures.renew(m.pictures === true);
     banner.hidden = true;
     drawPath(m);
     showChat(m.chat === true); sayChat('');
@@ -486,6 +501,7 @@
     lookForSent(newH, data.footer);
     for (const [id, hh] of replies) lookForSent(hh, (commentById(id) || {}).replies);
     changed();
+    showSignIn(m.pictures);
     if (first) showReopened();
   }
 
@@ -519,6 +535,8 @@
         break;
       case 'scrollTo': scrollTo(m.commentId); break;
       case 'users': { const cb = waiting.get(m.requestId); if (cb) { waiting.delete(m.requestId); cb(m.users || []); } break; }
+      case 'picture': pictures.answer(m); break;
+      case 'pictures': pictures.allow(m.on === true); showSignIn(m.on); break;
       case 'typed': post({ type: 'typed', typed: kept.typed() }); break;
     }
   });

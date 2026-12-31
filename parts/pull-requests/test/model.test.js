@@ -165,6 +165,34 @@ test('needs human review waits on someone else: not in the badge, reasons in the
   assert.deepStrictEqual(rowState(pr()).detail, []);
 });
 
+test('a PR that only waits for a review says for whom, once somebody is asked, and its link asks', () => {
+  const mina = { kind: 'user', id: 'mina-dev', name: 'Mina Park' }, lee = { kind: 'user', id: 'lee', name: null };
+  const platform = { kind: 'team', id: 'platform', name: 'Platform' };
+  const bot = { reviews: [summary(1, 0)] }, required = { mergeState: 'BLOCKED', reviewDecision: 'REVIEW_REQUIRED' };
+  for (const [rule, why] of [[4, bot], [8, required]]) {
+    const says = (asked) => rowState(pr({ ...why, canAsk: true, asked }));
+    assert.deepStrictEqual([[], [mina], [lee], [platform], [mina, lee], [mina, lee, platform]].map((asked) => says(asked).text), [
+      'needs human review', 'waiting for Mina Park', 'waiting for lee', 'waiting for Platform', 'waiting for Mina Park and lee', 'waiting for Mina Park and 2 more',
+    ], `rule ${rule}`);
+    assert.deepStrictEqual([[], [mina]].map((asked) => says(asked).waits), [false, true]);
+    for (const asked of [[], [mina]]) assert.deepStrictEqual(says(asked).action, { kind: 'ask' }, 'with somebody asked too: another can be');
+    assert.deepStrictEqual(rowState(pr({ ...why, canAsk: false, asked: [mina] })).action, { kind: 'open' }, 'he may not ask there: GitHub, as before');
+    // asking is no event: the row keeps its place, and its reasons
+    const was = says([]), is = says([mina]);
+    assert.deepStrictEqual([is.rule, is.key, is.dot, is.actionable, is.detail], [was.rule, was.key, was.dot, was.actionable, was.detail]);
+    assert.deepStrictEqual([is.rule, is.key], [rule, String(rule)]);
+  }
+  assert.strictEqual(rowState(pr({ ...required, canAsk: true, unresolvedThreads: 2 })).extra.text, '2 unresolved comments', 'the second link stays');
+});
+
+test('who is asked changes nothing in any other state', () => {
+  const asked = [{ kind: 'user', id: 'mina-dev', name: 'Mina Park' }];
+  for (const o of [{ isDraft: true }, { mergeable: 'CONFLICTING' }, { checks: [{ name: 'test', state: 'failure' }] }, { reviewDecision: 'CHANGES_REQUESTED' },
+    { mergeState: 'BEHIND' }, { mergeState: 'UNKNOWN' }, { mergeState: 'BLOCKED' }, {}]) {
+    assert.deepStrictEqual(rowState(pr({ ...o, canAsk: true, asked })), rowState(pr(o)), JSON.stringify(o));
+  }
+});
+
 test('a commit status left pending once the review bot may not approve waits on a person, not on checks', () => {
   // The bot posts its summary, then holds a commit status pending until someone approves: no spinner forever.
   const held = { name: 'sign-off', state: 'pending', commitStatus: true };

@@ -115,6 +115,12 @@ assert.strictEqual($('subscriptionBtn').textContent, 'Use the Subscription');
 host({ type: 'state', state: state({ loggedIn: false }) });
 assert.strictEqual($('subscriptionBtn').textContent, 'Log In');
 assert.strictEqual(shown($('apiKeySet')), false);
+// where its sign-in runs: a terminal, or with VS Code in a browser that browser (note 230)
+const subscriptionAbout = () => d.querySelector('#normal [data-way="subscription"] p').textContent;
+for (const [o, where] of [[{}, 'a terminal'], [{ takesCode: true }, 'your browser'], [{}, 'a terminal']]) {
+  host({ type: 'state', state: state(o) });
+  assert.strictEqual(subscriptionAbout(), `Your Claude plan, with Claude Code's own sign-in in ${where}.`);
+}
 // a refused Log In, where a private window can be opened (note 230, "Where a sign-in opens"): Log In in a Private
 // Window beside the refusal, which logs in again with its page in one
 const LANDED = 'The sign-in landed on dev@acme.example, which Work already uses, so claude (personal) stays signed out.';
@@ -224,12 +230,20 @@ field('addName', 'Mine'); field('addAccount', 'ops@acme.example');
 $('addUseLogin').click();
 assert.deepStrictEqual(out.pop(), { type: 'addProfile', name: 'Mine', vendor: 'claude', way: 'signIn', useLogin: true });
 assert.strictEqual($('addChatgptBtn').textContent, 'Use This Login');
+// a Claude sign-in's words on where it runs, as Connect Claude's: into ~/.claude while that is free, else a folder of its own
+for (const [more, where] of [[{}, 'a terminal'], [{ takesCode: true }, 'your browser']]) {
+  for (const [free, folder] of [[true, '~/.claude'], [false, "a folder of the profile's own, which shares ~/.claude's settings, skills and conversations"]]) {
+    host({ type: 'state', state: ADD({ claudeDirFree: free }, more) });
+    assert.strictEqual($('addSignInAbout').textContent, `Your Claude plan, or your company's: Claude Code's own sign-in, in ${where}, into ${folder}.`);
+  }
+}
 // ChatGPT's sign-in is offered while no profile has it
 host({ type: 'state', state: ADD({ chatgpt: false }) });
 assert.deepStrictEqual(ways(), ['signIn', 'gateway', 'apiKey', 'bedrock', 'openaiKey', 'codexBedrock']);
 // on Windows, with ~/.claude another profile's: no second sign-in, said
 host({ type: 'state', state: ADD({ ownFolders: false }) });
-assert.deepStrictEqual([shown($('addSignIn')), shown($('addUseLogin'))], [false, false]);
+assert.deepStrictEqual([shown($('addSignIn')), shown($('addUseLogin')), $('addSignInAbout').textContent],
+  [false, false, "~/.claude is another profile's, and a sign-in in a folder of its own isn't offered on Windows."]);
 
 // a taken name is said and nothing is posted
 host({ type: 'state', state: ADD({ names: ['claude (personal)', 'Work'] }) });

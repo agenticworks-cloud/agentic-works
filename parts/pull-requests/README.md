@@ -12,7 +12,8 @@ agent's message box. It never sends it: you press Enter.
   GitHub account `gh` is signed in to. The tab's badge counts the rows you
   can act on right now.
 - **Rows:** a status dot, `owner/repo #number`, the title, an action link,
-  and `↗` to open the PR on github.com. Clicking anywhere else on the line
+  a person with a plus to [ask for a review](#asking-for-a-review), and `↗`
+  to open the PR on github.com. Clicking anywhere else on the line
   opens the PR's page in its repo's tab in the main window, which the Repos
   part draws ([note 520](../../docs/notes/520-repo-tab.panel.md)); the icon at
   its foot opens the PR's Claude chat, the one that made it or else a new one
@@ -23,7 +24,8 @@ agent's message box. It never sends it: you press Enter.
 - **Changes stand out:** when a PR's state changes, its row moves to the top
   and is highlighted for a few seconds.
 - **Keyboard:** ↑/↓ move between rows, Enter runs the row's action, `o`
-  opens the PR in the browser, `h` hides it.
+  opens the PR in the browser, `r` opens the line to ask for a review on,
+  `h` hides the PR.
 - **Merge** from the panel, after a confirm.
 - **Hiding:** the **eye** at the start of a row (on hover or on the
   selected row; always there on a touch screen) hides that PR (it isn't
@@ -48,11 +50,11 @@ The first line that matches decides the row.
 | --- | --- | --- |
 | draft | The PR is a draft | prompt: check whether it is ready for review |
 | conflicts | It has merge conflicts | prompt: resolve them |
-| CI failed: name | A check on the latest commit failed, timed out, was cancelled or needs action | prompt: check that check |
+| CI failed: name | A check on the latest commit failed, timed out, was cancelled or needs action. Of a check that ran more than once on that commit, the newest run counts | prompt: check that check |
 | changes requested | A reviewer requested changes. If that review is on an older commit and checks are still running on the new one, the row shows the checks instead, until the new review lands | prompt: check only the blocking comments and fix those |
 | checks done/total | Checks are still running, or GitHub is still working out mergeability | nothing |
 | update branch | The branch is behind its base, and that blocks the merge (or may). Shown even while checks run, since updating restarts them | updates the branch in place: merges the base in, like GitHub's **Update branch** button |
-| needs human review | The review bot reviewed it but may not approve it (its reasons are in the tooltip), or a person's review is required | opens the PR on GitHub |
+| needs human review, or waiting for: names | The review bot reviewed it but may not approve it (its reasons are in the tooltip), or a person's review is required. The names are those asked for it | opens the line to [ask for a review](#asking-for-a-review) on; the PR on GitHub where you may not ask |
 | blocked | Blocked for another reason; the tooltip says what is known of it | opens the PR |
 | **merge** | GitHub would accept the merge. Also when GitHub says "blocked" only because some commits' messages break a rule that a squash merge's message meets: it then merges with squash, and the tooltip says so | merges, after a confirm |
 
@@ -75,6 +77,27 @@ link becomes **update branch: ask agent**, which hands the agent a prompt to
 update the branch locally. Your local checkout is now behind the PR
 branch, so pull before you push again.
 
+## Asking for a review
+
+The person with a plus opens a line under the row. It names people you asked
+before in that repo, and its box finds anybody else who can be asked, by a
+part of a name or a login, and teams. **One click on a name asks**, with no
+confirm, and GitHub tells them at once. A name with "(team)" is a team:
+everyone in it may be told.
+
+The row then says who is asked: "asked Mina Park ✕", or "waiting for Mina
+Park ✕" when a review is all the PR waits for. The ✕ takes the request back.
+Two names show; "+2" for two more opens the line and shows them all.
+
+On the PR's page in its repo's tab, **needs human review** brings this panel
+to the front with the line open, and the page then says whom the PR waits
+for too.
+
+If GitHub refuses, its reason shows in red under the row. If it gave no
+answer, the row says that the ask is not confirmed: kestrel looks again, and
+never sends it twice. In a repo where your role is only Read, GitHub doesn't
+let you ask, so the row has no icon for it.
+
 ## Where a PR was made
 
 Hovering a row shows where the PR was made: the machine, the Claude Code
@@ -90,7 +113,9 @@ kestrel looks in two places, in this order:
 1. **A record on the PR itself.** The `hooks/pr-origin.js` Claude Code hook
    adds a hidden `<!-- pr-origin: … -->` comment to a PR's description right
    after Claude runs `gh pr create`. Because it's on GitHub, every window on
-   every machine sees it. Install it on each machine you open PRs from:
+   every machine sees it. In a public repository, where anybody can read it,
+   it holds the chat's id and the time alone. Install the hook on each
+   machine you open PRs from:
 
    ```json
    "hooks": { "PostToolUse": [ { "matcher": "Bash", "hooks": [
@@ -99,8 +124,12 @@ kestrel looks in two places, in this order:
    ```
 
    in `~/.claude/settings.json`, with the file copied to
-   `~/.claude/hooks/pr-origin.js`. `KESTREL_MACHINE` names the machine; the
-   hostname is used without it. The hook never blocks Claude, and logs to
+   `~/.claude/hooks/pr-origin.js`. Nothing updates that copy: copy the file
+   again when a release changes it, as the one after 1.1.62 does (before it,
+   no PR got its record with Ubuntu's `gh`). `KESTREL_MACHINE` names the
+   machine; the hostname is used without it. The hook writes through `gh`, as
+   the account that opened the PR: the one `gh` is on, or another one signed
+   in to it. It never blocks Claude, and logs to
    `~/.cache/agentic-works/pr-origin.log` (where it is and why:
    [note 131](../../docs/notes/131-folders-under-one-name.md)).
 2. **This machine's transcripts.** For a PR with no record, perch searches
@@ -196,11 +225,14 @@ Commands: **Pull Requests: Refresh** (also in the panel's title bar).
 ## Signing in
 
 kestrel reuses the [GitHub CLI](https://cli.github.com/)'s logins and never
-asks for a token. Sign in with `gh auth login`; run it again for a second
-account. A newly added login appears on the next Refresh. If an account's
-login expires, its rows are dropped and a note says
-"`login`: gh login expired, run `gh auth login`". The other accounts keep
-working. Only github.com is supported, not GitHub Enterprise Server.
+asks for a token. Sign in with `gh auth login`. For a second account, use
+**＋ Add Account…** in the Repos sidebar, or **＋ Add a GitHub account…** on the
+Connections page: its PRs show at once, and `gh` keeps using the first one.
+`gh auth login`, run again, adds one too, but makes it the one `gh` uses, and
+its PRs show on the next Refresh. If an account's login expires, its rows are
+dropped and a note says "`login`: gh login expired, run `gh auth login`". The
+other accounts keep working. One signed out of `gh` goes without a note. Only
+github.com is supported, not GitHub Enterprise Server.
 
 Tokens are read from `gh` and held in memory only.
 

@@ -142,10 +142,16 @@ Connections page opens in its place, and the walkthrough counts as finished: no 
 sign-ins left are on the Connections page; the other steps (such as the skill pack, code search and the parts) are where
 they were, on **Agentic Works: Get Started**.
 
-While the page is open, a step you complete shows its part in the side bar: Sign in to GitHub shows Repos, the
+While the page is in front, a step you complete shows its part in the side bar: Sign in to GitHub shows Repos, the
 company's sign-in, Connect Claude and the skill pack show Perch, Teams and Jira their own, and so does a tool's step
 that stands for one of those two. Not Now doesn't, nor does a step done before the page opened. When the last step is
-done the side bar shows Repos. The page keeps the keyboard.
+done the side bar shows Repos. The page keeps the keyboard. While you are in another tab, such as a chat, a step done
+only gets its tick.
+
+**Done**, in Choose your parts, also opens an empty chat beside the page when the window has no chat tab, Claude or
+Codex. **I'm done for now** does too, beside the Connections page. It is a Claude tab, or a Codex tab when only Codex is
+ready to use, and the keyboard is in its message box. With no profile yet, its list of profiles is open instead, to add
+one.
 
 **Agentic Works: Connections**, also in the Command Palette, is the page to come back to when a connection has dropped.
 It shows a row for each connection of the parts that are on (Claude, GitHub, your tools, Teams, Jira and Confluence,
@@ -153,8 +159,10 @@ Codex), in Get started's order. A row says how that connection is now, why when 
 when it is lost, and what its Sign In does, and has its sign-in controls in place. **Check all** asks every service
 now, and the top line says when the page last checked. The Teams, Jira and Confluence, Pull Requests and Repos views
 link to it with **All connections…** while their connection is lost; the AI Sessions view's title bar always has a
-**Connections** button (the plug) that opens it at the Claude row. Its design:
-[note 110](docs/notes/110-connections.md).
+**Connections** button (the plug) that opens it at the Claude row. More GitHub accounts, a personal one say, are added
+there too: **＋ Add a GitHub account…**, or **＋ Add Account…** on the GITHUB line in Repos. Repos and the PRs tab then
+have both, `gh` and git keep using the first, and **Remove** takes an added one away again. The page's design: [note
+110](docs/notes/110-connections.md).
 
 ## For a company's installer
 
@@ -215,9 +223,11 @@ files. Required keys are marked **required**.
   The others of those are hidden, and so are Claude Code's and Codex's; other extensions' icons are left to VS Code.
   Without it the installer shows Explorer, Search, Extensions, AI, Teams, Email and Jira, and leaves Repos to VS
   Code. The installer writes it only on a VS Code that has never started, as the rest of its icons, so write the
-  company file before running the installer. A bad value gets those default icons, and the installer's Icons step
-  says why. Agentic Works reads it too: a bar the person hasn't changed takes it from VS Code's next start (macOS and
-  Linux, with `python3`).
+  company file before running the installer. Where Agentic Works has a place of its own (a profile given with
+  `--profile`, or its own VS Code on Linux), a later run with VS Code closed still writes a company's icons there, as
+  long as the person hasn't changed the ones it has. A bad value gets those default icons, and the installer's Icons
+  step says why. Agentic Works reads it too: a bar the person hasn't changed takes it from VS Code's next start (macOS
+  and Linux, with `python3`).
 - `parts` (optional): which parts are on, such as `{ "repos": false }`; keys `agents`, `email`, `jira`,
   `pullRequests`, `repos`, `teams`, each true or false. `statusBar` (optional): true shows VS Code's status bar,
   false hides it. `newTabs` (optional): `{ "claude": false }` hides the New Claude Tab buttons and menu entries, and
@@ -282,7 +292,8 @@ files. Required keys are marked **required**.
   machine). It opens the page, catches its browser's request to the callback, prints that address on a line of its own
   and exits 0, and Agentic Works requests it, which ends the sign-in; exit 2 means its window was closed, or no callback
   came in time, and ends the sign-in; anything else, or no program, and the page opens in the browser as any Claude
-  sign-in's does. It is stopped once the sign-in is over, and after 15 minutes at most. The profile may share its
+  sign-in's does. It is stopped once the sign-in is over, and after 15 minutes at most. With VS Code in a browser it
+  isn't run: the page opens in a new tab and ends with a code, which Get started asks for. The profile may share its
   account with one of the person's own, whose Remove then signs nothing out. A bad `signIn` is dropped with a note, as
   `jira`'s is, and a bad `browserCommand` alone, the page then opening in the browser. Its design:
   [note 821](docs/notes/821-company.two-claude-profiles.md).

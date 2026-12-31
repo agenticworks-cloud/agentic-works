@@ -161,6 +161,28 @@ test('remove and setError; error clears on the next apply', () => {
   assert.deepStrictEqual(urls(tr), [1]);
 });
 
+test('setAsked puts who is asked on the row at once: its words change, and nothing else about it', () => {
+  const { tr, clock } = make();
+  const mina = { kind: 'user', id: 'mina-dev', name: 'Mina Park' };
+  const waits = { mergeState: 'BLOCKED', reviewDecision: 'REVIEW_REQUIRED', canAsk: true, asked: [] };
+  tr.apply('octo-dev', [pr(1), pr(2)]);
+  clock.t += 1000;
+  tr.apply('octo-dev', [pr(1, waits), pr(2, conflict)]);
+  tr.setError(U(1), 'GitHub said no');
+  const was = row(tr, 1), order = urls(tr);
+  let n = 0;
+  tr.onChange(() => { n++; });
+  clock.t += 1000;
+  tr.setAsked(U(1), [mina]);
+  assert.deepStrictEqual([row(tr, 1).pr.asked, row(tr, 1).state.text], [[mina], 'waiting for Mina Park']);
+  assert.deepStrictEqual([row(tr, 1).changedAt, row(tr, 1).highlight, row(tr, 1).error, urls(tr)], [was.changedAt, was.highlight, 'GitHub said no', order], 'no event');
+  tr.setAsked(U(2), [mina]);
+  assert.deepStrictEqual([row(tr, 2).pr.asked, row(tr, 2).state.text, row(tr, 2).highlight], [[mina], 'conflicts', true]);
+  assert.strictEqual(n, 2);
+  tr.setAsked(U(2), [mina]); tr.setAsked(U(9), [mina]);
+  assert.deepStrictEqual([n, urls(tr)], [2, order], 'the same again, or a PR that has left: nothing');
+});
+
 test('onChange fires once per mutation that changed something', () => {
   const { tr, clock } = make();
   let n = 0;

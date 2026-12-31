@@ -152,6 +152,7 @@ const blockedNode = (id = 'PR_7', o = {}) => ({
 function client(nodes, why) {
   const calls = [];
   const request = async (token, body) => {
+    if (token !== 'tok') return { status: 401, headers: {}, json: null };   // every request needs the sign-in
     calls.push(body);
     const json = /viewerMergeHeadlineText/.test(body.query) ? why(body.variables.ids)
       : { data: { nodes, resource: nodes[0], repository: { pullRequests: { totalCount: nodes.length, nodes }, pullRequest: nodes[0] }, rateLimit: RL } };
@@ -183,7 +184,7 @@ test('only a PR that would say "blocked" is asked about, wherever it is read', a
   assert.deepStrictEqual([running.calls.length, rowState(ran.prs[0]).rule], [1, 6], 'blocked while its checks run: not asked');
 });
 
-test('more blocked PRs than one question holds: each is asked about', async () => {
+test('many blocked PRs: each is asked about, with those it was read with', async () => {
   const ids = Array.from({ length: 21 }, (_, i) => `PR_${i + 1}`), byId = new Map(ids.map((id) => [id, blockedNode(id)]));
   const calls = [];
   const request = async (token, body) => {
@@ -193,7 +194,20 @@ test('more blocked PRs than one question holds: each is asked about', async () =
   };
   const r = await createClient({ request }).detailPrs('tok', ids);
   assert.deepStrictEqual(r.prs.map((p) => rowState(p).text), ids.map(() => 'merge'));
-  assert.deepStrictEqual(calls.filter((b) => /viewerMergeHeadlineText/.test(b.query)).map((b) => b.variables.ids.length), [20, 1]);
+  assert.deepStrictEqual(calls.filter((b) => /viewerMergeHeadlineText/.test(b.query)).map((b) => b.variables.ids), [ids.slice(0, 6), ids.slice(6, 12), ids.slice(12, 18), ids.slice(18)]);
+  assert.strictEqual(r.rateLimit.cost, 8);
+});
+
+test('each blocked PR gets its own answer, in whatever order GitHub gives them', async () => {
+  const turned = (ids) => {
+    const a = answer(ids);
+    a.data.nodes[0].viewerMergeHeadlineText = 'no key';
+    a.data.nodes.reverse();
+    return a;
+  };
+  const ids = ['PR_1', 'PR_2', 'PR_3'];
+  const r = await client(ids.map((id) => blockedNode(id)), turned).c.detailPrs('tok', ids);
+  assert.deepStrictEqual(r.prs.map((p) => rowState(p).text), ['blocked', 'merge', 'merge']);
 });
 
 test('a PR whose rules GitHub won\'t show stays blocked, and costs no other PR its answer', async () => {
@@ -201,8 +215,11 @@ test('a PR whose rules GitHub won\'t show stays blocked, and costs no other PR i
   const denied = (path) => (ids) => ({ ...answer(ids), errors: [{ message: 'Resource not accessible', path }] });
   const a = await client(two, denied(['nodes', 0, 'baseRef', 'rules'])).c.detailPrs('tok', ['PR_1', 'PR_2']);
   assert.deepStrictEqual(a.prs.map((p) => rowState(p).text), ['blocked', 'merge']);
-  const b = await client(two, denied(undefined)).c.detailPrs('tok', ['PR_1', 'PR_2']);
-  assert.deepStrictEqual(b.prs.map((p) => rowState(p).text), ['blocked', 'blocked'], 'an error that names no PR: none is believed');
+  for (const path of [undefined, ['nodes'], ['search', 0]]) {
+    const b = await client(two, denied(path)).c.detailPrs('tok', ['PR_1', 'PR_2']);
+    assert.deepStrictEqual(b.prs.map((p) => rowState(p).text), ['blocked', 'blocked'], `an error that names no PR: none is believed (${path})`);
+    assert.strictEqual(b.rateLimit.cost, 1, 'what reading the PRs cost still counts');
+  }
   const mixed = (ids) => ({ ...answer(ids), errors: [{ message: 'Resource not accessible', path: ['nodes', 0, 'baseRef', 'rules'] }, { message: 'Something went wrong' }] });
   const m = await client(two, mixed).c.detailPrs('tok', ['PR_1', 'PR_2']);
   assert.deepStrictEqual(m.prs.map((p) => rowState(p).text), ['blocked', 'blocked'], 'nor when another error names one');

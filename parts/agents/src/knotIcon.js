@@ -6,10 +6,14 @@
 // it, turns to run outside the next side, and curls round the end of the petal there. So each side of the hexagon has
 // two lines, its own band along it and the band before's outside it, and every other side makes a triangle: one
 // triangle is drawn a side at a time, each side's two lines together, the outer one curling round its petal; then the
-// other triangle; then it fades and starts again, every 4 s, on the company drawing's clock. Under it, the knot itself,
-// faint. It is made from the knot of the Codex extension that is installed, so Agentic Works ships nothing of OpenAI's:
-// the knot's one outline is read for its hexagon, its petals' straight sides (how wide the bands are, and where they
-// run) and their ends (circles), and the new icon draws a pen along the middle of each band, trimmed to the knot's own
+// other triangle; then it fades and starts again, every 4 s, on the company drawing's clock. The first triangle is drawn
+// whole, its lines running on, unbroken, where the knot's go under the other triangle's; the second is drawn as the knot
+// has it, and what of the first runs on across a side of it is wiped off just behind its pens, so that each crossing
+// turns into the knot's as the second triangle comes to it (Sean, 2026-12-29: "can we do that in continuous lines and gets
+// fixed when the second one overlaps?"). Drawn, it is the knot itself. Under it, the knot, faint. It is made from the
+// knot of the Codex extension that is installed, so Agentic Works ships nothing of OpenAI's: the knot's one outline is
+// read for its hexagon, its petals' straight sides (how wide the bands are, and where they run) and their ends
+// (circles), and the new icon draws a pen along the middle of each band, the second triangle's trimmed to the knot's own
 // outline. An icon that isn't such a knot makes nothing, and the tab spins as before. The file is named after what is in
 // it (src/iconFiles.js); the Agents part gives the window's drawing tabs a copy of it each time one starts, as it does
 // the company's drawing (src/workingIcon.js), so that they draw in step.
@@ -20,9 +24,11 @@ const SECONDS = 4, DRAWN = 78, FADED = 90;   // the company's drawing's clock: e
 // right (one triangle); then the upper left, the right, the lower left (the other)
 const ORDER = [5, 1, 3, 0, 2, 4];
 const GHOST = 0.22;      // the knot under the drawing, this faint
-const PEN = 1.42;        // the pen, this many bands wide: a band is wider round a petal's end; the knot's outline trims the rest
+const WHOLE = 1.04;      // the first triangle's pen, this many bands wide: nothing trims its lines, so a band and a hair
+const PEN = 1.42;        // the second's: a band is wider round a petal's end; the knot's outline trims the rest
 const BEND = 0.65;       // a band turns its corner on a bend this many bands across
-const OVERLAP = 0.05;    // a band's two lines overlap this many bands where they meet, so no seam shows; and the end goes as far past
+const OVERLAP = 0.6;     // a line runs on this many bands past where it meets another, so that no seam shows
+const BEHIND = 0.8;      // a wipe keeps this many bands behind the pens
 const ALONG = Math.sin(3 * Math.PI / 180);   // a petal's straight side is along a side of the hexagon within 3°
 const CORNER = 3;        // the hexagon's corners turn 60° within 3°,
 const SAME = 0.1;        // its sides are as long as each other, and the bands as wide as each other and as far out, within 10%
@@ -123,10 +129,10 @@ function circleOf(pts) {
 
 /** The line `off` out from side `s`, { n, o }: the points p with n·p = o. */
 const line = (s, off) => ({ n: s.n, o: s.o + off });
-/** Where two lines meet; null if they don't. */
+/** Where two lines that aren't along each other meet. */
 function meet(a, b) {
   const det = a.n[0] * b.n[1] - a.n[1] * b.n[0];
-  return Math.abs(det) < 1e-9 ? null : [(a.o * b.n[1] - b.o * a.n[1]) / det, (a.n[0] * b.o - b.n[0] * a.o) / det];
+  return [(a.o * b.n[1] - b.o * a.n[1]) / det, (a.n[0] * b.o - b.n[0] * a.o) / det];
 }
 
 /**
@@ -187,36 +193,59 @@ function knotOf(all) {
 }
 
 /**
- * Each band's two strokes: `inner`, along the middle of the band on side k, from the hexagon's corner where it comes out
- * from under the band before, on past the next corner to its bend; `outer`, from there round the bend and along the
- * middle of the band outside side k + 1, then round the end of that side's petal until it meets the band outside side
- * k + 2, a little past. Each { d, length }; null if the knot's measures don't make such a band.
+ * A line, as { d, length }: from `from` on to each of `to` in turn, straight to a point, or to { p, r, turn } round to p,
+ * clockwise.
  */
-function bandsOf({ w, sides }) {
-  const side = (k) => sides[(k + 6) % 6];
+function lineOf(from, ...to) {
+  let d = `M${P(from)}`, length = 0, at = from;
+  for (const g of to) {
+    if (g.r) { d += ` A${f(g.r)} ${f(g.r)} 0 ${g.turn > Math.PI ? 1 : 0} 1 ${P(g.p)}`; length += g.r * g.turn; at = g.p; }
+    else { d += ` L${P(g)}`; length += dist(at, g); at = g; }
+  }
+  return { d, length };
+}
+
+/**
+ * What is drawn for each side k of the hexagon, its two lines each time as [outer, inner], each { d, length }:
+ * - woven, as the knot has them, for the triangle drawn second. The outer one: the band before's, round its bend and
+ *   along the middle of the line outside the side, then round the end of the side's petal until it is in the band outside
+ *   side k + 1. The inner one: the side's own band, along its middle, from the hexagon's corner, where it comes out from
+ *   under the band before, on past the next corner and round its bend, onto the line outside side k + 1.
+ * - whole, for the triangle drawn first: the same two running on, unbroken, each to where it meets the one of that
+ *   triangle's next side, k + 2, and a little along that.
+ * And the side's wipe, { d, length, width }: between the middles of its two lines, as far as the first triangle's runs
+ * on across them, round the petal before. Null if the petals' ends don't come where such lines can be drawn.
+ */
+function linesOf({ w, sides }) {
+  const at = (all, k) => all[(k + 6) % 6], over = OVERLAP * w;
+  // each side's own band: its middle, where it starts, at the hexagon's corner, and its bend, from `a` round to b.p
+  const bands = sides.map((s, k) => {
+    const next = at(sides, k + 1), middle = line(s, s.w / 2), corner = meet(line(at(sides, k - 1), 0), line(s, 0));
+    const turn = Math.acos(dot(s.dir, next.dir)), r = BEND * w, t = r * Math.tan(turn / 2), B = meet(middle, line(next, next.out));
+    return { dir: s.dir, middle, start: add(corner, s.n, s.w / 2), a: add(B, s.dir, -t), b: { p: add(B, next.dir, t), r, turn } };
+  });
+  // round each petal's end: the circle through the middle of the band there, met by the straight part at its foot, and
+  // where each kind of line leaves it
+  const curls = sides.map((s, k) => {
+    const next = at(sides, k + 1), then = at(sides, k + 2), r = s.end.r + w / 2;
+    const foot = add(s.end.c, s.n, s.o + s.out - dot(s.n, s.end.c)), c = add(foot, s.n, -r), a0 = Math.atan2(s.n[1], s.n[0]);
+    /** How far round, clockwise from the foot, it comes back in over the line `off` out from side `t`; NaN if it never does. */
+    const back = (t, off) => (Math.atan2(t.n[1], t.n[0]) - a0 + 2 * Math.PI) % (2 * Math.PI) + Math.acos((t.o + off - dot(t.n, c)) / r);
+    const upTo = (turn) => ({ p: add(c, [Math.cos(a0 + turn), Math.sin(a0 + turn)], r), r, turn });
+    const woven = back(next, next.edge) + over / r, whole = back(then, then.out);
+    if (dot(next.n, foot) <= next.o + next.edge || Number.isNaN(woven + whole)) return null;
+    return { c, r, foot, woven: upTo(woven), whole: upTo(whole) };
+  });
+  if (curls.some((c) => !c)) return null;
   return sides.map((s, k) => {
-    const next = side(k + 1), then = side(k + 2), prev = side(k - 1);
-    const centre = line(s, s.w / 2), V = meet(line(prev, 0), line(s, 0)), at = meet(centre, line(prev, 0));
-    const B = meet(centre, line(next, next.out));
-    if (!V || !at || !B) return null;
-    const start = add(at, s.dir, -(dot(sub(at, V), s.dir) + 0.01 * w));   // from the corner, across the band's whole width
-    const turn = Math.acos(Math.max(-1, Math.min(1, dot(s.dir, next.dir)))), R = BEND * w, t = R * Math.tan(turn / 2);
-    const f1 = add(B, s.dir, -t), f2 = add(B, next.dir, t), end1 = add(f1, s.dir, OVERLAP * w);
-    // round the petal's end: along the circle through the middle of the band there, met by the straight part at its foot
-    const { c: pc0, r: rh } = next.end, r = rh + w / 2;
-    const foot = add(pc0, next.n, next.o + next.out - dot(next.n, pc0)), c = add(foot, next.n, -r);
-    if (dot(sub(foot, f2), next.dir) <= 0) return null;
-    const goal = then.o + then.edge, phi = Math.atan2(then.n[1], then.n[0]), K = (goal - dot(then.n, c)) / r;
-    if (Math.abs(K) >= 1 || dot(then.n, foot) <= goal) return null;
-    const a0 = Math.atan2(foot[1] - c[1], foot[0] - c[0]), cw = (a) => ((a - a0) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
-    const sweep = Math.min(cw(phi + Math.acos(K)), cw(phi - Math.acos(K)));   // clockwise to where it first meets that band
-    if (sweep < Math.PI / 6 || sweep > Math.PI) return null;
-    const e = a0 + sweep, slant = Math.abs(dot([-Math.sin(e), Math.cos(e)], then.n));   // and on across the band's width
-    const all = sweep + (w / 2 * Math.sqrt(1 - slant * slant) / slant + OVERLAP * w) / r;
-    const end = add(c, [Math.cos(a0 + all), Math.sin(a0 + all)], r);
+    const own = bands[k], before = at(bands, k - 1), next = at(bands, k + 1), then = at(bands, k + 2), curl = curls[k];
+    const width = s.out - s.w / 2, midway = (x) => add(add(own.start, s.n, width / 2), s.dir, x);   // between the two lines, x along the side
+    const petal = at(curls, k - 1), reach = dot(sub(petal.c, own.start), s.dir) + petal.r + w;
     return {
-      inner: { d: `M${P(start)} L${P(end1)}`, length: dist(start, end1) },
-      outer: { d: `M${P(f1)} A${f(R)} ${f(R)} 0 0 1 ${P(f2)} L${P(foot)} A${f(r)} ${f(r)} 0 ${all > Math.PI ? 1 : 0} 1 ${P(end)}`, length: R * turn + dist(f2, foot) + r * all },
+      woven: [lineOf(before.a, before.b, curl.foot, curl.woven), lineOf(own.start, own.a, own.b, add(own.b.p, next.dir, over))],
+      whole: [lineOf(before.b.p, curl.foot, curl.whole, add(next.b.p, then.dir, over)),
+        lineOf(own.start, meet(own.middle, then.middle), add(then.start, then.dir, over))],
+      wipe: { ...lineOf(midway(-BEHIND * w), midway(reach)), width },
     };
   });
 }
@@ -228,26 +257,42 @@ function drawing(svg) {
   const { d, fill, rule, box, size, rootFill } = icon;
   const paint = fill !== undefined ? fill : rootFill !== undefined ? rootFill : 'black';
   if (/^(none|transparent)$/i.test(paint)) return null;   // nothing to draw it with
-  const knot = knotOf(outlines(d)), bands = knot && bandsOf(knot);
-  if (!bands || bands.some((b) => !b)) return null;
-  // side k's two lines: its band's along it, and the band before's outside it; a sixth of the drawing each, both at once,
-  // at one pace
-  const slot = DRAWN / 6, strokes = [];
+  const knot = knotOf(outlines(d)), lines = knot && linesOf(knot);
+  if (!lines) return null;
+  // a sixth of the drawing for each side: the first triangle's two lines both take all of it, so that neither waits for
+  // the other; the second's go at one pace, their wipe with them
+  const slot = DRAWN / 6, times = [], first = [], second = [], wipes = [];
+  const drawn = (l, from, time, more = '') => {
+    times.push([from, from + time]);
+    return `<path class="s${times.length - 1}"${more} pathLength="1" d="${l.d}"/>`;
+  };
   ORDER.forEach((k, i) => {
-    const outer = bands[(k + 5) % 6].outer, inner = bands[k].inner, from = i * slot;
-    strokes.push([outer.d, from, from + slot], [inner.d, from, from + slot * Math.min(1, inner.length / outer.length)]);
+    const { woven, whole, wipe } = lines[k], from = i * slot, pace = slot / woven[0].length;
+    if (i < 3) first.push(...whole.map((l) => drawn(l, from, slot)));
+    else {
+      second.push(...woven.map((l) => drawn(l, from, pace * l.length)));
+      wipes.push(drawn(wipe, from, pace * wipe.length, ` stroke-width="${f(wipe.width)}"`));
+    }
   });
   const css = [
     `.g { fill: ${paint}; opacity: ${GHOST}; }`,
     `.i { animation: f ${SECONDS}s linear infinite; }`,
-    `.i path { fill: none; stroke: ${paint}; stroke-width: ${f(PEN * knot.w)}; stroke-linecap: butt; stroke-linejoin: round; stroke-dasharray: 1 2; stroke-dashoffset: 1; }`,
+    `.l, .w { fill: none; stroke-linejoin: round; stroke-dasharray: 1 2; stroke-dashoffset: 1; }`,
+    `.l { stroke: ${paint}; animation: l ${SECONDS}s step-end infinite; }`,
+    `.w { stroke: black; }`,
+    `.k { fill: ${paint}; animation: k ${SECONDS}s step-end infinite; }`,
     `@keyframes f { 0%, ${DRAWN}% { opacity: 1; } ${FADED}%, 100% { opacity: 0; } }`,
-    ...strokes.map(([, a, b], j) => `@keyframes s${j} { ${pc(a) > 0 ? `0%, ${pc(a)}%` : '0%'} { stroke-dashoffset: 1; } ${pc(b)}%, 100% { stroke-dashoffset: 0; } }\n.s${j} { animation: s${j} ${SECONDS}s linear infinite; }`),
+    `@keyframes l { 0% { opacity: 1; } ${DRAWN}%, 100% { opacity: 0; } }`,   // drawn, the lines give way to the knot itself
+    `@keyframes k { 0% { opacity: 0; } ${DRAWN}%, 100% { opacity: 1; } }`,
+    ...times.map(([a, b], j) => `@keyframes s${j} { ${pc(a) > 0 ? `0%, ${pc(a)}%` : '0%'} { stroke-dashoffset: 1; } ${pc(b)}%, 100% { stroke-dashoffset: 0; } }\n.s${j} { animation: s${j} ${SECONDS}s linear infinite; }`),
   ];
-  const paths = strokes.map(([p], j) => `<path class="s${j}" pathLength="1" d="${p}"/>`).join('');
+  const [x, y, wide, high] = box.split(/[\s,]+/), region = `x="${x}" y="${y}" width="${wide}" height="${high}"`;
+  // the mask lets all of the first triangle's lines show but where a wipe has passed, and what is in the knot there too
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box}"${size}><style>\n${css.join('\n')}\n</style>`
-    + `<defs><clipPath id="k"><path d="${d}"${rule === 'evenodd' ? ' clip-rule="evenodd"' : ''}/></clipPath></defs>`
-    + `<path class="g" d="${d}"${rule !== undefined ? ` fill-rule="${rule}"` : ''}/><g class="i" clip-path="url(#k)">${paths}</g></svg>`;
+    + `<defs><path id="k" d="${d}"${rule === 'evenodd' ? ' fill-rule="evenodd" clip-rule="evenodd"' : ''}/><clipPath id="c"><use href="#k"/></clipPath>`
+    + `<mask id="m" maskUnits="userSpaceOnUse" ${region}><rect ${region} fill="white"/><g class="w">${wipes.join('')}</g><use href="#k" fill="white"/></mask></defs>`
+    + `<use class="g" href="#k"/><g class="i"><g class="l"><g stroke-width="${f(WHOLE * knot.w)}" mask="url(#m)">${first.join('')}</g>`
+    + `<g stroke-width="${f(PEN * knot.w)}" clip-path="url(#c)">${second.join('')}</g></g><use class="k" href="#k"/></g></svg>`;
 }
 
 /**

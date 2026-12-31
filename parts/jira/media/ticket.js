@@ -19,12 +19,13 @@
     return requestId;
   }
   const openJira = () => post({ type: 'openExternal' });
+  const pictures = self.createPictures(post);   // of the texts, read or edited (note 410, "Pictures")
   // What a link to the Jira site, or a ticket's key, does in the text drawn here (note 411): the host's rules ride on the render
   const rules = () => (data && data.linkRules) || self.jiraLinks.NO_RULES;
   const openKey = (key) => post({ type: 'open', key });
   /** Read-only text: cards are links, and the keys of known projects in it are links. An editor's DOM is never given this. */
   const drawAdf = (adf) => self.jiraLinks.linkTicketKeys(
-    E.renderAdf(adf, { meId: meId(), onOpenJira: openJira, linkRules: data && data.linkRules }), rules().projects, document, openKey);
+    E.renderAdf(adf, { meId: meId(), onOpenJira: openJira, pictures, linkRules: data && data.linkRules }), rules().projects, document, openKey);
   self.jiraLinks.takeJiraClicks(document, rules, (m) => post(m.type === 'openTicket' ? { type: 'open', key: m.key } : { type: 'openPage', url: m.url }));
   const reload = () => post({ type: 'reload' });
   /** A "Jira now has:" block, shown open beside a kept draft after a conflict Reload (Sean can fold it). */
@@ -397,7 +398,7 @@
   descSec.append(descEdit, descBody, descTheirs.el, descEditHost, descControls, descMsg);
   function openDesc({ adf, base }) {
     descH.from = descH.base = base;
-    desc.editor = E.createEditor(descEditHost, adf, { onSubmit: saveDesc, onCancel: () => { if (!descH.busy) endDesc(); }, onChange: () => { descH.typed = true; changed(); }, searchUsers: (q, cb) => searchUsers(q, false, cb), onOpenJira: openJira });
+    desc.editor = E.createEditor(descEditHost, adf, { onSubmit: saveDesc, onCancel: () => { if (!descH.busy) endDesc(); }, onChange: () => { descH.typed = true; changed(); }, searchUsers: (q, cb) => searchUsers(q, false, cb), onOpenJira: openJira, pictures });
     descBody.hidden = true; descEdit.hidden = true; descControls.hidden = false;
   }
   function startDesc() {
@@ -441,7 +442,7 @@
     };
     const end = () => { if (!commentEdits.has(id)) return; h.editor.destroy(); commentEdits.delete(id); drawComments(); changed(); };
     h.editor = E.createEditor(box, adf, {
-      onSubmit: () => save.click(), onCancel: () => { if (!h.busy) end(); }, onOpenJira: openJira, searchUsers: (q, cb) => searchUsers(q, false, cb),
+      onSubmit: () => save.click(), onCancel: () => { if (!h.busy) end(); }, onOpenJira: openJira, pictures, searchUsers: (q, cb) => searchUsers(q, false, cb),
       onChange: () => { h.typed = true; save.disabled = h.busy || h.editor.isEmpty(); changed(); },
     });
     const controls = el('div', 'controls'); controls.append(save, cancel);
@@ -495,7 +496,7 @@
   /** `written`: the comment of the page before this one, { adf, sent }. */
   function makeNewEditor({ adf = null, sent } = {}) {
     newComment.editor = E.createEditor(newHost, adf, {
-      onSubmit: () => sendComment(), onOpenJira: openJira, searchUsers: (q, cb) => searchUsers(q, false, cb),
+      onSubmit: () => sendComment(), onOpenJira: openJira, pictures, searchUsers: (q, cb) => searchUsers(q, false, cb),
       onChange: () => { newH.sent = undefined; commentReady(); changed(); },
     });
     newH.sent = sent;
@@ -562,6 +563,7 @@
   function render(m) {
     data = m;
     const issue = m.issue, first = !loadedOnce;
+    pictures.renew(m.pictures === true);
     banner.hidden = true;
     drawPath(m.path);
     showChat(m.chat === true); sayChat('');
@@ -628,6 +630,7 @@
         break;
       case 'transitions': transitions = Array.isArray(m.list) ? m.list : []; drawStatus(); break;
       case 'users': { const cb = waiting.get(m.requestId); if (cb) { waiting.delete(m.requestId); cb(m.users || []); } break; }
+      case 'picture': pictures.answer(m); break;
       case 'typed': post({ type: 'typed', typed: kept.typed() }); break;
     }
   });

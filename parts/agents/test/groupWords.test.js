@@ -18,6 +18,7 @@ assert.strictEqual(moved('limit', F({ is: 'out', mark: mark('seven_day', FRI) })
 assert.strictEqual(moved('limit', F(fable)).text, 'first@example.com hit its Fable limit and is out until Friday 8:00 AM.' + ON);
 assert.strictEqual(moved('out', F(five)).text, 'first@example.com is out until 4:00 PM.' + ON);
 assert.strictEqual(moved('room', F(room)).text, 'second@example.com has room again, so this tab is back on it.');
+assert.strictEqual(moved('before', F(room)).text, 'second@example.com has room and comes before first@example.com in the group, so this tab is on it now.');
 assert.strictEqual(moved('week', F(room)).text, "second@example.com's week resets sooner, so this tab is on it now.");
 assert.deepStrictEqual(moved('signedOut', F({ is: 'signedOut' })), { text: 'first@example.com is signed out.' + ON, actions: SIGN });
 assert.strictEqual(moved('noModel', F({ is: 'noModel' }), { model: 'Fable' }).text, "first@example.com doesn't have Fable." + ON);

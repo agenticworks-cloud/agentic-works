@@ -1,6 +1,6 @@
 'use strict';
 const test = require('node:test'); const assert = require('node:assert');
-const { normalize, sameAdf, mentionsOf, toText, fromText } = require('../src/adf');
+const { normalize, sameAdf, mentionsOf, toText, hasNamelessFile, withFileNames, fromText } = require('../src/adf');
 const rich = require('./fixtures/adf-rich.json');
 
 const para = (text, attrs) => ({ type: 'paragraph', ...(attrs ? { attrs } : {}), content: [{ type: 'text', text }] });
@@ -88,6 +88,53 @@ test('toText writes a table as a Markdown table', () => {
   assert.strictEqual(toText(doc(table())), '[table]');
   assert.strictEqual(toText(doc(table(row(), row()))), '[table]');
   assert.strictEqual(toText(doc({ type: 'table' })), '[table]');
+});
+
+// The tab shows a text's pictures (Sean, 2026-12-29: "confluence pages in the main window atm does not show pictures");
+// the copy has their names
+test('toText has a picture by its name, and says of another file that it is one', () => {
+  const file = (type, attrs) => ({ type, attrs: { type: 'file', id: 'f1', collection: 'contentId-1', width: 1600, height: 900, ...attrs } });
+  const single = (alt, ...more) => ({ type: 'mediaSingle', attrs: { layout: 'center' }, content: [file('media', { alt }), ...more] });
+  const inLine = (...content) => doc({ type: 'paragraph', content: [{ type: 'text', text: 'See ' }, ...content, { type: 'text', text: '.' }] });
+  const said = (alt) => toText(doc(single(alt)));
+  assert.strictEqual(said('flow.png'), '[image: flow.png]');
+  assert.strictEqual(said('  Two\n lines '), '[image: Two lines]');
+  for (const alt of [undefined, '', ' ', 7]) assert.strictEqual(said(alt), '[image]', `with the name ${JSON.stringify(alt)}`);
+  // words its author gave it end in anything; only a name known for another kind of file is one
+  for (const words of ['How a request gets to acme.com', 'The parts of Node.js', 'logo.SVG']) assert.strictEqual(said(words), `[image: ${words}]`);
+  for (const name of ['Plan.PDF', 'budget.xlsx', 'study.ipynb', 'call.mp3', 'demo.mp4', 'logs.tar.gz', 'notes.md', 'server.key']) assert.strictEqual(said(name), `[file: ${name}]`);
+
+  // a caption under it, with what the text has in one
+  const caption = { type: 'caption', content: [{ type: 'text', text: 'As of ' }, { type: 'date', attrs: { timestamp: '1795131000000' } }] };
+  assert.strictEqual(toText(doc(single('flow.png', caption), para('After'))), '[image: flow.png]\nAs of 2026-11-19\n\nAfter');
+  assert.strictEqual(toText(doc(single('flow.png', { type: 'caption' }))), '[image: flow.png]');
+
+  // several in one row, each on its line
+  const group = (...names) => ({ type: 'mediaGroup', content: names.map((alt) => file('media', { alt })) });
+  assert.strictEqual(toText(doc(group('a.png', undefined, 'c.docx'))), '[image: a.png]\n[image]\n[file: c.docx]');
+  assert.strictEqual(toText(doc({ type: 'mediaGroup', content: [] }, { type: 'mediaSingle' }, file('media', { alt: 'b.png' }))), '[image]\n\n[image]\n\n[image: b.png]');
+
+  // in a line of text: a picture, or a link to a file, which may be one of a picture
+  assert.strictEqual(toText(inLine(file('mediaInline', { type: 'image', alt: 'tick' }))), 'See [image: tick].');
+  assert.strictEqual(toText(inLine(file('mediaInline', { type: 'image' }), file('mediaInline', {}))), 'See [image][file].');
+  assert.strictEqual(toText(inLine(file('mediaInline', { alt: 'Minutes' }), file('mediaInline', { alt: 'flow.png' }))), 'See [file: Minutes][image: flow.png].');
+});
+
+test('a file that a text has by its id alone is found, and given its name', () => {
+  const file = (attrs, type = 'media') => ({ type, attrs: { type: 'file', collection: 'c', ...attrs } });
+  const single = (node) => ({ type: 'mediaSingle', content: [node] }), line = (node) => ({ type: 'paragraph', content: [node] });
+  for (const node of [single(file({ id: 'f1' })), line(file({ id: 'f1' }, 'mediaInline'))]) assert.strictEqual(hasNamelessFile(doc(para('Hi'), node)), true, node.type);
+  for (const node of [single(file({ id: 'f1', alt: 'a.png' })), single(file({})), single({ type: 'media' }), line({ type: 'mention', attrs: { id: 'acc-1' } })]) {
+    assert.strictEqual(hasNamelessFile(doc(node)), false, JSON.stringify(node));
+  }
+  assert.strictEqual(hasNamelessFile(null), false);
+
+  const names = new Map([['f1', 'flow.png'], ['acc-1', 'no file']]);
+  const text = (...first) => doc(para('Hi'), single(file(...first)), single(file({ id: 'f2' })), single(file({ id: 'f1', alt: 'Ours' })), line({ type: 'mention', attrs: { id: 'acc-1' } }));
+  const adf = text({ id: 'f1' });
+  assert.deepStrictEqual(withFileNames(adf, names), text({ id: 'f1', alt: 'flow.png' }));
+  assert.deepStrictEqual(adf, text({ id: 'f1' }), 'the text itself stays as it was');
+  assert.deepStrictEqual([withFileNames(adf), withFileNames(null, names)], [adf, null]);
 });
 
 test('fromText splits paragraphs on blank lines', () => {

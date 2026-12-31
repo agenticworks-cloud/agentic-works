@@ -174,7 +174,9 @@ value by name, and they hear when it comes and goes: `src/services.js`, [note 32
   made the PR, else the PR on GitHub.
 - A reason link posts `action`. A prompt goes into the chat's message box and is never sent. `update branch`
   updates. `merge` asks first in a dialog, checks that the PR is still as the line said, and takes the PR out of the
-  panel once it has merged (`src/merge.js`). `needs human review` and `blocked` open the PR on GitHub.
+  panel once it has merged (`src/merge.js`). `needs human review` and `blocked` open the PR on GitHub. *(Since
+  2026-12-29 `needs human review`, or `waiting for …` once somebody is asked, opens a line under the PR's row to ask
+  for a review on: [note 530](530-prs.design.md), Asking for a review.)*
 - Finding and opening the chat that made a PR goes through Perch (`perch.findPrSession`, `perch.openPrSession`).
   *(Since 1.1.31 a PR's chat is opened with `perch.openItemChat`, a new one when none is found:
   [note 224](224-tab.open-chat.md).)*
@@ -347,6 +349,9 @@ A click on the panel's button opens the repo's panel as a tab in the main window
   opens it *(builder's call)*.
 - **At most 30 lines.** When the repo has more, a last line says how many and opens the repo's list on GitHub
   *(builder's call)*.
+- **How it is read:** first which PRs they are, then six PRs to a request, five requests at once. So a busy repo's list
+  takes about 3 seconds, not 8, and a very busy one's no longer ends in an error *(Sean, 2026-12-29, "yes" to a faster
+  list; note [530](530-prs.design.md), "Six PRs to a request, five requests at once")*.
 - **When it is read:** when the tab opens, when **← PRs** comes back to it and the last reading is over a minute
   old, and on the refresh button. What the tab shows, the list or a PR's page (or Commits or a commit's page, note
   [521](521-repo-tab.branch-and-commits.md), "Commits"), is also read again once the last reading is over a minute
@@ -1085,7 +1090,8 @@ change what a section says, and they are marked there.
     [note 224](224-tab.open-chat.md).)*
 35. **An open PR page is not told** when its line in the PRs panel changes. It is read again once an action from
     its reason link is over, and on the refresh button, and since 2026-11-29 by the minute ([The PR list](#list)),
-    sooner while it says `updating…` (call 65).
+    sooner while it says `updating…` (call 65). Of one change it is told since 2026-12-29: who is asked for a review
+    (call 67).
 36. **What the cleaning keeps:** the tags `p br hr h1 h2 h3 h4 h5 h6 strong b em i del s code pre blockquote`,
     `ul ol li table thead tbody tr th td` and `details summary sup sub kbd span div a img`; a link's `https:`
     address; a picture's `https:` address on `github.com` or a host under `githubusercontent.com`, and its `alt`; a
@@ -1177,6 +1183,14 @@ Calls 61 to 66 were made on 2026-12-28 for the lists after a merge, in [The PR l
     itself more often. What was unfolded in a PR's text, a bot's release notes say, is found again by its words and,
     of those with the same words, by its place among them.
 
+Call 67 was made on 2026-12-29 for asking for a review from the PRs panel ([note 530](530-prs.design.md), Asking for a
+review).
+
+67. **Somebody asked for a review in the PRs panel, or a request taken back there:** the PR's page, or the PR list, is
+    read again at once where the repo's tab shows one of them, and once the tab is shown when it is hidden. So the page
+    says "waiting for …" too, where it kept "needs human review" for up to a minute. GitHub's list may have it a moment
+    late, as after a merge, so the half minute of call 64 holds here too. The panel tells the tab of no other change.
+
 <a id="builder"></a>
 
 ## Left to the builder
@@ -1188,7 +1202,8 @@ list, still one for every Claude tab, and [note 241](241-search.across-repos.md)
 
 - The names of the commands stages 2 to 4 add, and what each takes and gives back.
 - What a reading of the list costs against GitHub's limit, measured once it is built. A list of 30 PRs with
-  everything the rules need is a heavier query than the panel's.
+  everything the rules need is a heavier query than the panel's. *(Measured on 2026-12-29: 17 to 19 of the 5,000
+  points an hour, and 6 to 14 as it is read since, [note 530](530-prs.design.md).)*
 - Where the choices and the per-window memory are kept, and under which keys.
 - How a chat's folder is matched to its checkout: by git's own answer for the folder, or by the paths.
 - Restarting a chat's process on a switch, as tested with a model, or switching the running process, as tested on

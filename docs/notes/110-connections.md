@@ -17,6 +17,8 @@ gap 3 is fixed since, but for a tab following a VPN; gap 11 waits for stage 2). 
 by other work. There was no PR: works3 was merged into main on 2026-12-01 (de4b7b8f). How it reads for a user:
 [README](../../README.md#first-start), "First start".
 
+Since 2026-12-29 more GitHub accounts can be added on the page, and removed again: [GitHub accounts](#github-accounts).
+
 | | |
 | --- | --- |
 | [Asked](#asked) | Sean's words, in order |
@@ -31,6 +33,7 @@ by other work. There was no PR: works3 was merged into main on 2026-12-01 (de4b7
 | [Gaps](#gaps) | Forty, by area, each fixed one marked |
 | [Notes that disagree with the code](#notes) | |
 | [A page for every connection](#design) | The design: what it is for, the ways in, the page, the parts, a Claude tab |
+| [GitHub accounts](#github-accounts) | Another account, added from the page or from Repos; the one gh uses; Remove |
 | [One Microsoft sign-in](#design-shared) | The Teams view and the Teams tool Claude calls, signed in once |
 | [Stages](#design-stages) | The page and the parts first (built), then the tabs |
 | [The flows](#design-flows) | Three diagrams |
@@ -86,7 +89,7 @@ Each section says which folder its paths start from. The root's own files are wr
 | [Jira](#jira) | Tries again from 5 s, doubling to 5 min, under "Offline, retrying"; recovers by itself | Signs out: every Jira and Confluence poll stops, and the view asks for a sign-in. A token file that changes brings it back by itself | ⟳ **Jira: Refresh** signs in again with what is stored, nothing to type; **Sign In** asks for the email and token again |
 | [Confluence](#confluence) | As Jira | Shares Jira's sign-in. "Isn't available with this sign-in" stays until a refresh | ⟳ Jira: Refresh (focusing the window doesn't check again) |
 | [Teams](#teams) | As Jira, under "Offline, retrying"; recovers by itself | The lists become a "Sign in to Microsoft" button; it tries the stored sign-in every 5 s and comes back by itself once any window signs in | ⟳ **Teams: Refresh**, or **Sign In** |
-| [Repos](#repos) | Nothing tries again: rows go stale, and the next read shows "Could not reach GitHub" | A "Signed out" row; for a gh account only the words "run gh auth login" | ⟳ **Refresh** only; a new gh login isn't noticed by itself, but for one made through Agentic Works (since 1.1.23) |
+| [Repos](#repos) | Nothing tries again: rows go stale, and the next read shows "Could not reach GitHub" | Reads the token once more (since 2026-12-29), then a "Signed out" row; for a gh account only the words "run gh auth login" | ⟳ **Refresh** only; a new gh login isn't noticed by itself, but for one made through Agentic Works (since 1.1.23) |
 | [Pull Requests](#pull-requests) | As Jira, under "Offline, retrying"; recovers by itself | Reads gh's token once more, then "gh login expired"; a new gh login is picked up within a poll | ⟳ **Pull Requests: Refresh**, ignored during a backoff (up to 5 min) |
 | [Claude tabs](#claude) | Claude Code retries silently (Working…); then the error comes as an answer marked done (failed, since 1.1.34); the session survives | Subscription: a note with Sign In, and the message back in the box. Gateway key: Get a Key or Leave the Gateway | Send again (Up-arrow recalls the message); there is no Retry button |
 | [Codex tabs](#codex) | "Reconnecting… n/5", then failed; the thread is kept | A note with Log In or Device Code; messages wait until the login lands | Send again |
@@ -350,7 +353,9 @@ Paths start at `parts/repos/`.
 
 ### A token refused (401), or gh has none
 
-- The account's row says "Signed out", and the token is forgotten (tree.js:234-237).
+- The account's row says "Signed out", and the token is forgotten (tree.js:234-237). *Since 2026-12-29 the token is read
+  once more first, and GitHub asked again if there is another by then: gh's can
+  [run out](510-repos.design.md#a-token-that-runs-out-2026-12-29).*
 - A gh account's row says "run gh auth login", with nothing to click.
 - A VS Code account's row runs `gannet.signIn` when clicked (tree.js:353-356).
 - Tests: test/tree.test.js, "errors: Review Focus 4" and "a refused token is dropped"; test/accounts.test.js.
@@ -371,13 +376,14 @@ Paths start at `parts/repos/`.
 - Repos never runs fetch, pull or push itself. *Since 1.1.33 it runs `git fetch origin` when asked to: **Fetch, then
   search again**, in the list a checkout's branch opens. Since 2026-12-24 also on a click on the ↓ of a copy that is
   behind GitHub, which then moves its branch forward. Both are signed in as the account the repo is listed under, over
-  HTTPS. A fetch that fails says why where it was clicked, and the next one reads the token afresh (note 510, as
-  above).*
+  HTTPS. A fetch that fails says why where it was clicked (note 510, as above). Since 2026-12-29 each of them, and a
+  check out too, is given a token [read right before](510-repos.design.md#a-token-that-runs-out-2026-12-29).*
 
 ### Reconnecting by hand
 
 - ⟳ **Refresh** (`gannet.refresh`) forgets every token and reads everything again (extension.js:256-260).
-- **+** **Add GitHub Account** (`gannet.addAccount`) adds a VS Code account only.
+- **+** **Add GitHub Account** (`gannet.addAccount`) adds a VS Code account only. *Since 2026-12-29 it is **＋ Add
+  Account…**, on the GITHUB line, and adds one to gh ([GitHub accounts](#github-accounts)).*
 - A change in VS Code's accounts redraws the tree by itself (accounts.js:29-31; extension.js:370).
 - No path needs a window reload.
 
@@ -395,7 +401,7 @@ Paths start at `parts/pull-requests/`.
 - **A token refused (401):** it reads the token from gh once more. If that fails too, the account's rows are cleared,
   with "<login>: gh login expired, run gh auth login" (src/sync.js:63-83; src/tracker.js:76-83). Accounts are listed
   again every round, so a new gh login is picked up within one poll. Tests: test/sync.test.js "401 then fresh token
-  succeeds" and "401 twice drops account".
+  succeeds" and "401 twice drops account". *Since 2026-12-29 one gh no longer lists goes without that note.*
 - **Rate limits:**
   - fewer than 200 points left, or a primary limit: it waits for the reset, under "GitHub rate limit, resuming at
     HH:MM";
@@ -420,6 +426,8 @@ Paths start at `parts/pull-requests/`.
   Repos too ([gap 31](#gaps-github)).*
 - `gannet.signIn` ("Sign In", hidden from the palette) is VS Code's own account sign-in, `getSession` with
   `createIfNone` (parts/repos/src/accounts.js:77).
+- *Since 2026-12-29 a sign-in leaves gh on the account it used, and more accounts are added on the Connections page
+  ([GitHub accounts](#github-accounts)).*
 
 <a id="agents"></a>
 
@@ -822,20 +830,24 @@ Paths start at `parts/teams/`.
     gh's accounts matches (parts/repos/src/accounts.js:38; parts/pull-requests/src/accounts.js:8; root
     `src/extension.js`:549). The effect on a stalled network is inferred, and untested: the account vanishes from
     Repos with no row; Pull Requests either says "Sign in…" (healed within 30 s), or drops that account as expired
-    and doesn't list it again until Refresh (parts/pull-requests/src/sync.js:94-99).
+    and doesn't list it again until Refresh (parts/pull-requests/src/sync.js:94-99). **Fixed on 2026-12-29:** all three
+    match it, and read past the color escapes `CLICOLOR_FORCE` puts round the name ([GitHub
+    accounts](#github-accounts)).
 34. `orgsOf` turns any error into an empty list of organizations for the session (parts/repos/src/tree.js:92-93).
     *Since 1.1.33 `fetchAccount` does, and keeps the empty list on disk too, over the one before, so the next start
     draws it.* **Fixed on 2026-12-23:** only GitHub's refusal, to a token without `read:org`, counts as none; after any
     other error [the ones known stand](510-repos.design.md#organizations-github-cant-be-asked-for-stay-2026-12-23).
 35. A clone that fails on a revoked token Repos has cached doesn't forget the token (parts/repos/src/extension.js:194),
-    so tries keep failing until ⟳. A stalled clone holds up the one-at-a-time queue until Cancel
-    (parts/repos/src/checkout.js:110-116) *(inferred)*.
+    so tries keep failing until ⟳. **Fixed on 2026-12-29:** a clone is given a token
+    [read right before](510-repos.design.md#a-token-that-runs-out-2026-12-29). A stalled clone holds up the
+    one-at-a-time queue until Cancel (parts/repos/src/checkout.js:110-116) *(inferred)*.
 36. Pull Requests' backoff can reach 5 min, and Refresh can't shorten it.
 37. The gh calls have no timeout (parts/repos/src/accounts.js:11-21; parts/pull-requests/src/accounts.js:25-33).
 38. A VS Code account revoked on GitHub: `gannet.signIn` doesn't pass `forceNewSession`, so it likely gets the same
     token back *(inferred)*.
 39. With no gh and no VS Code account, the Repos tree is blank, with no hint (parts/repos/media/page.js:211-212).
-    *Since 1.1.23 the **All connections…** line stands there.*
+    *Since 1.1.23 the **All connections…** line stands there, and since 2026-12-29 **＋ Add Account…** on the line
+    above.*
 
 ### Elsewhere
 
@@ -979,6 +991,7 @@ Each opens the one page (one at a time, like Get started), brought to the front 
      [Sign In to Teams]                                   | Why: Signed out: expired
      the code · Copy code & open · Cancel                 | What it stopped: The Teams view's chats
  ✓ Sign in to GitHub  Signed in as lee  as of 14:05       |     and channels.
+ [＋ Add a GitHub account…]                               |
  ✓ Connect <gateway>  Connected with <gateway>            | What Sign In does: Opens Microsoft's
  ✓ Connect Jira and Confluence  Signed in as              |     sign-in in your browser. The row
                                 lee@acme.example on       |     ticks once Teams is back.
@@ -1024,7 +1037,8 @@ Each opens the one page (one at a time, like Get started), brought to the front 
   Jira is unchanged.
 - **The GitHub row** shows while Pull Requests or Repos is on. It covers gh's logins and the VS Code accounts Repos
   uses, each with its own Sign In; a sign-in from the page refreshes both Pull Requests and Repos *(my call)*. An
-  account both parts report shows once ([call 38](#design-calls)).
+  account both parts report shows once ([call 38](#design-calls)). Since 2026-12-29 gh's own list says which accounts of
+  gh's there are, and more can be added, made its default and removed: [GitHub accounts](#github-accounts).
 - **Each row says how it is now** *(my guess, agreed)*, in one of: connected, with who (an account, a site); signed
   out; offline, retrying; refused (a key or a login); can't reach (the gateway: off the VPN, or answering only an
   error); not checked yet; checking; waiting for a sign-in. With the part's reason when it gives one *(the words: my
@@ -1047,6 +1061,166 @@ Each opens the one page (one at a time, like Get started), brought to the front 
   from outside, a view's link, counts as opened ([call 36](#design-calls)).
 - **A row a Claude tab needed** is picked out and open *(my guess, agreed)*.
 - **Get started is left as it is:** its ticks, and when it opens *(my call)*.
+
+<a id="github-accounts"></a>
+
+### GitHub accounts
+
+Another GitHub account, added after the walkthrough, and removed again. Built on works8, from local main at
+`ee2dc4e3`; merged locally into main in `817b6a4e`.
+
+Sean, 2026-12-29: "atm, we set up github connection for coompany during walkthrough. however, we do not provide a way
+to add personal github connections later, like what we do with LLM profiles." Shown a place for it on this page: "but
+can we have a link from the repos sidebar, maybe on the GITHUB line". Then "yes" to all of it, but for what is marked
+as my call:
+
+```
+ REPOS                        [⟳] [shield]       ✓ Sign in to GitHub   Signed in as lee-acme, lee
+  …                                                  lee-acme · gh · Connected  default  [Sign In]
+ GITHUB                    ＋ Add Account…            lee · gh · Connected  [Sign In] [Make Default] [Remove]
+  ▾ (org) acme              via lee-acme         [＋ Add a GitHub account…]
+  ▾ (person) lee                                 Added lee. gh and git keep using lee-acme.
+
+                                                 and while a sign-in runs, in the button's place:
+
+                                                 First sign in to github.com as the account to add.
+                                                 WDJB-MJHT
+                                                 Enter it at https://github.com/login/device
+                                                 [Copy code & open] [Cancel]
+```
+
+- **One way to add** *(Sean)*. **＋ Add a GitHub account…** stands under GitHub's row, as **＋ Add a profile…** does
+  under the profiles', in sight with the row closed too. **＋ Add Account…**, at the right end of the GITHUB line in
+  the Repos sidebar, opens the page there with the code already showing; it took the place of the **+** at the top of
+  that sidebar. So does **Add Another Account** in the notice of **Agentic Works: Sign In to GitHub** *(my call)*.
+  Each signs the account in to gh, so Repos and the PRs tab both have it. The **+** had VS Code sign it in, and the
+  PRs tab never saw it; accounts added so stay in Repos, each with its **Sign In**, until they are signed out in VS
+  Code's Accounts menu.
+- **gh's default stays** *(Sean: "yes", to "The company account stays the default")*. gh acts as one of its accounts:
+  every `gh` command does that names none, and git does where gh is its helper. A sign-in makes the new account that
+  one, and gh has no switch against it. So gh's accounts are read first; once GitHub has the code gh is asked, from its
+  own file, which one it uses now, and set back with `gh auth switch`, all in about a tenth of a second. Every sign-in
+  here does so: this page's, Get started's and the command's. So does one that is cancelled, or whose code runs out,
+  just as gh gets the account: it has gone through, and a window that closes waits for it.
+- **git is set up for gh's default alone.** The protocol a sign-in can set is one for all of a host's accounts, so
+  another account's leaves it as it is. A repo checked out from Repos as lee pushes as lee ([note
+  510](510-repos.design.md)), but a `gh` command there, a chat's too, runs as the default account.
+- **When gh can't be set back** that is said, and what to press: "Added lee, but gh and git couldn't be set back to
+  lee-acme: press Make Default beside lee-acme on the Connections page."
+- **Get started's Add Another Account keeps the default too** *(my call)*. Before, gh went over to the account signed in
+  last, without a word. Nothing on the step changes the default, so its words say where that is: "Added lee. gh and git
+  keep using lee-acme. To have them use lee, press Make Default beside it on the Connections page." Somebody who had an
+  account of their own in gh before the company's presses that once. With several accounts the step says which one is
+  used: "Signed in as lee-acme, lee. gh and git use lee-acme."
+- **The account is the browser's.** gh can't say which account GitHub is to sign in: it is the one the browser has on
+  github.com, or the one picked there when it has several. So "First sign in to github.com as the account to add."
+  stands over the code *(my call)*. When an account comes back that gh had, the page says "GitHub signed in lee-acme
+  again, which is here already. Switch accounts on github.com first, then try again."; after an account's own **Sign
+  In**, "GitHub signed in lee-acme, not lee. …".
+- **Remove** *(Sean)* and **Make Default** *(my call)* are on the accounts beside gh's default, which has neither: gh
+  would pick its next default by itself. Remove asks first, in VS Code's dialog, as a profile's does, and signs the
+  account out of gh on this computer (`gh auth logout`). Nothing is deleted on GitHub, but a gh from 2.106 on has
+  GitHub revoke the token too. Where it can't, it would keep the account: with no network, or for a token GitHub has
+  dropped already, so just for a sign-in that is dead. The account is then signed out here alone (`--no-revoke`).
+  Make Default is `gh auth switch`. gh lists its default first, so the lines then change places. With one account
+  nothing is marked and neither button shows.
+- **What Remove leaves.** An account that VS Code is signed in to as well stays in Repos, by VS Code's sign-in; the
+  question says so, and where that is ended. One that has become gh's default since the page last looked, by a `gh auth
+  switch` in a terminal, isn't removed, and the page says why.
+- **One at a time.** gh writes back all it read as it started, so a switch beside a sign-in could undo it, or be
+  undone. While a sign-in or a change runs, the accounts' other buttons are off, and the host refuses them too; a
+  button pressed twice counts once. A sign-in asked for during a change waits for it, and a change lasts until the page
+  has the new list. **＋ Add a GitHub account…** stays on while another sign-in waits for its code to be entered: that
+  code is for another account, so the new sign-in takes its place *(my call)*.
+- **gh's own list says which accounts there are.** The page reads it (`gh auth status`) as it opens, comes to the
+  front or checks all, after each sign-in and change, and when a part names an account of gh's that isn't on it, as one
+  added in a terminal. While gh lists any, one it doesn't list is gone, even if a part still reports it, and one no part
+  has reported yet shows at once. With none listed, or no answer within 10 s, the parts' word stands. An account gh
+  failed to log in to reads "Not checked yet" until a part has asked GitHub: gh says the same of a token GitHub refused
+  and of a network that is down.
+- **What the page says of a sign-in or a change** goes with the next one, once gh uses another account than it was then,
+  and when the page is closed.
+- **The PRs tab lets an account go without a note** *(my call)*. It said "lee: gh login expired, run gh auth login" of
+  any that was gone from gh's list. But gh lists an expired one too, so one that is missing was signed out on purpose.
+- **A company tool's download** asks only that the account gh uses is signed in *(my call)*. A newer gh (2.108.0) fails
+  its check for any account it has, so one added account that had run out would have stopped the download at "Sign in to
+  GitHub first." And gh asks as that account alone, so of a release only another may see it says "release not found".
+  With another signed in, the tool's row then adds "gh asked as lee. If another account has it, press Make Default
+  beside that one on the Connections page."
+- **Without gh** Repos' link has VS Code sign the account in, as the **+** did, and Repos alone has it *(my call)*. So
+  it does with a gh before 2.40, and without Agentic Works, whose page this is.
+- **A gh before 2.40** holds one account a host, and another sign-in would take its place. So none is begun: "This gh
+  holds one account only, and has lee-acme. Update gh to 2.40 or later, then try again." Repos and the PRs tab can't use
+  that account, so the row doesn't list it, and says: "gh here is too old for Repos and the PRs tab, which need 2.40 or
+  later. Update it." *(my calls)*
+
+The link, a sign-in that goes well, and the two ways it doesn't:
+
+```
+ You                  Repos                Connections (root)                        gh                      GitHub
+  |                     |                           |                                 |                         |
+  |-- Add Account… ---->|                           |                                 |                         |
+  |                     |-- is it here? --------------------------------------------->|                         |
+  |                     |<-- yes -----------------------------------------------------|                         |
+  |                     |-- open, with a code ----->|                                 |                         |
+  |                     |                           |-- which accounts? ------------->|                         |
+  |                     |                           |<-- lee-acme, its default -------|                         |
+  |                     |                           |-- auth login ------------------>|                         |
+  |                     |                           |                                 |-- a code? ------------->|
+  |                     |                           |                                 |<-- a code --------------|
+  |                     |                           |<-- the code --------------------|                         |
+  |<-- the code, Copy code & open ------------------|                                 |                         |
+  |-- signs in as lee, in the browser, and enters the code ---------------------------------------------------->|
+  |                     |                           |                                 |<-- lee's token ---------|
+  |                     |                           |<-- done ------------------------|                         |
+  |                     |                           |-- which one do you use now? --->|                         |
+  |                     |                           |<-- lee -------------------------|                         |
+  |                     |                           |-- auth switch to lee-acme ----->|                         |
+  |                     |<-- read them again -------|                                 |                         |
+  |<-- Added lee. gh and git keep using lee-acme. --|                                 |                         |
+  |                     |                           | [GitHub signed in lee-acme again]                         |
+  |<-- … here already. Switch accounts first -------|                                 |                         |
+  |                     |                           | [cancelled, or the code ran out]|                         |
+  |                     |                           |-- stop ------------------------>|                         |
+  |<-- the button again, and why, if not cancelled -|                                 |                         |
+```
+
+**What gh does,** tried with 2.45.0 (Ubuntu's) and 2.108.0 (the newest, so a Mac's) on a made-up host, with no keyring
+(2026-12-29), so that nobody has to try it on an account in use. gh's keyring entries go by the host's name, whatever
+`GH_CONFIG_DIR` says: never try it on github.com.
+
+- `gh auth status` lists the default first. Under each account, also one it failed to log in to, stands `- Active
+  account: true` or `false`. When a login failed 2.45.0 still exits with 0; 2.108.0 exits with 1, and prints all of it
+  to stderr. gh before 2.40 says "Logged in to github.com **as** lee" and has no such line. With `CLICOLOR_FORCE=1` the
+  name and the flag sit among color escapes.
+- `gh config get user --host github.com` prints the account gh uses, from its own file: no network, 30 to 60 ms. With
+  none it exits with 1.
+- `gh auth switch` and `gh auth logout` ask nothing with `--hostname` and `--user`. For an account gh doesn't have,
+  both exit with 1 and "not logged in to … account …". A switch is as local and as quick, and one to the default is no
+  error. Logging the default out makes gh pick another.
+- `gh auth login` with `--git-protocol` sets the protocol for all of the host's accounts. Without it, and with no
+  terminal, it leaves that alone. With a `GH_TOKEN` in its environment it refuses before it shows a code.
+- `gh auth logout` takes the token off this computer, and with 2.45.0 no more: the token stays valid on GitHub. Since
+  2.106.0 it has GitHub revoke the token first, in up to 15 s. When that fails it keeps the account, exits with 1 and
+  names `--no-revoke`, which an older gh doesn't know. It also has git drop the passwords saved for github.com, which
+  does nothing where gh is git's helper.
+- Since 2.108.0 the token of a new sign-in expires, and gh renews it as it runs, in `gh auth status` and `gh auth token`
+  too ([what that did to Repos](510-repos.design.md#a-token-that-runs-out-2026-12-29)). A gh that is stopped in the
+  middle of that would lose the sign-in. 2.108.0 ignores SIGTERM meanwhile, which is how one is stopped here, after
+  10 s: never with SIGKILL. When GitHub won't renew a token, `gh auth status` says so once, "Refresh token for
+  github.com account lee was rejected"; from then on it failed to log in to it.
+
+Where it is: `src/ghAccounts.js` (gh's list, the one it uses, and the two changes), `src/githubSignIn.js` (a sign-in
+that sets gh back, and its words), `src/signInActions.js` and `src/signInControls.js` (the place under the row),
+`src/connectionRows.js` (the accounts' lines), `startGithubSignIn` and `changeGithubAccount` in `src/extension.js`, and
+`gannet.addAccount` in `parts/repos/src/extension.js`.
+
+Not done:
+
+- With `pullRequests.accounts` set, an added account's pull requests show only once it is named there too.
+- A VS Code that is killed in the tenth of a second between GitHub's yes and the switch back leaves gh on the new
+  account. The page shows it as the default, and **Make Default** beside the other puts it back.
+- Repos keeps a removed account's lists of repo names on disk, as it did for one signed out in a terminal.
 
 <a id="design-shared"></a>
 
@@ -1328,7 +1502,8 @@ part of the design.
 
 ### The builder's calls
 
-Every decision in the design that is not Sean's, for him to check:
+Every decision in the design that is not Sean's, for him to check ([GitHub accounts](#github-accounts), of 2026-12-29,
+marks its own there):
 
 1. **A page of its own,** an editor tab titled Connections, one at a time; not a mode of Get started. Why: Get started
    is the first start's walkthrough and keeps its ticks; this page is about now. If wrong: a second page to keep in

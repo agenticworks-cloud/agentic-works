@@ -87,10 +87,11 @@ company's tools and gh's sign-in. The tables say when each happens.
 | `graph.microsoft.com` | Teams and Email, with your Microsoft sign-in: your chats, channels, mentions, calendar, mail and people's photos are read, and what you write is sent. The Calendar tab's New meeting reads your company's rooms and when they and the people you add are free, and sends the meeting. Its Time off, where your company has one, adds an "Out of office" entry to your own calendar when you leave that box ticked, and deletes it when you cancel. | Once you've signed in: Teams every 5 seconds to 30 minutes, the conversation in front most often; Email every 2 minutes. | Switch Teams or Email off, or sign out. |
 | `login.microsoftonline.com` | Microsoft's sign-in, for Agentic Works' Teams app, and its token's refresh. | When you sign in, and when the token runs out. | The same. |
 | SharePoint and OneDrive, at the addresses Microsoft gives | Requests for attachments' previews, without your token. | When a conversation shows an attachment. | Switch Teams off. |
-| Your Jira site and its Confluence | With your email and API token: searches, tickets, comments, pages and mentions are read, and your comments, edits and transitions sent. | Once you've signed in: every 30 seconds to 15 minutes. | Switch Jira & Confluence off, or sign out. |
+| Your Jira site and its Confluence | With your email and API token: searches, tickets, comments, pages, the pictures in them and mentions are read, and your comments, edits and transitions sent. | Once you've signed in: every 30 seconds to 15 minutes. | Switch Jira & Confluence off, or sign out. |
 | `api.atlassian.com` | The same, when your token file holds an OAuth token. | The same. | The same. |
+| The host Jira and Confluence keep their files on, at the addresses Atlassian gives | Requests for the pictures in a ticket's or a page's texts, without your sign-in. | When one comes into view. | Switch Jira & Confluence off, or sign out. |
 | The hosts of Jira's pictures of people | Requests for those pictures, without credentials. | When the Jira sidebar shows people. | Switch Jira & Confluence off. |
-| `api.github.com` | With gh's sign-in or VS Code's: Pull Requests reads your pull requests, their checks and descriptions, and merges the ones you merge; Repos reads your repositories, files, branches and commits. | Pull Requests: every 10 to 60 seconds whenever gh is signed in to github.com, with no sign-in in Agentic Works. Repos: when its view or a repo's tab shows; while it does, what the tab shows is read again each minute, and how far the copies it lists are behind GitHub every 10. | Switch Pull Requests or Repos off. |
+| `api.github.com` | With gh's sign-in or VS Code's: Pull Requests reads your pull requests, their checks, descriptions and reviewers, and merges the ones you merge. It finds people and teams by what you type when you look for a reviewer, asks the ones you click, and takes a request back when you do. Repos reads your repositories, files, branches and commits. | Pull Requests: every 10 to 60 seconds whenever gh is signed in to github.com, with no sign-in in Agentic Works, and as you look for a reviewer. Repos: when its view or a repo's tab shows; while it does, what the tab shows is read again each minute, and how far the copies it lists are behind GitHub every 10. | Switch Pull Requests or Repos off. |
 | `github.com`, `*.githubusercontent.com` | Requests for the pictures in a pull request's description. | When you open a pull request in a repo tab. | Switch Repos off. |
 | `api.anthropic.com` | The usage meter asks for your Claude plan's usage, with Claude Code's sign-in. A key you enter for Claude is checked. | The meter: at start, then every 5 minutes (`agents.meter.pollMinutes`). A key: when you enter it. | Nothing is asked without a Claude plan's sign-in. `agents.meter.mode: cost` stops the window's own meter; a tab signed in to a Claude plan still reads its usage. |
 | `api.openai.com` | A key you enter for Codex is checked. | When you enter it. | |
@@ -125,7 +126,9 @@ These make their own connections, and their own documentation says what they sen
   searching, the shell, your MCP servers) reach whatever hosts the model picks and your permissions allow: Agentic Works
   adds none, and limits none.
 - **gh** signs you in to GitHub and checks its sign-in (`gh auth status`, when Get started, Connections or the GitHub
-  parts look), and downloads a company tool's program from its GitHub release when you connect it.
+  parts look), and downloads a company tool's program from its GitHub release when you connect it. **Make Default** and
+  **Remove**, on the Connections page, change only which accounts it holds on this machine, and which it uses; a gh from
+  2.106 on has GitHub revoke a removed account's token, too.
 - **git** clones, fetches and pulls for Repos, from `github.com` or a copy's own remote, and gets Git LFS's files from
   where the repository keeps them.
 - **Python and pip**, when you turn on codebase search or voice: packages from PyPI, or your pip's own index, and the
@@ -141,8 +144,10 @@ These make their own connections, and their own documentation says what they sen
   is started to ask its version: once, and again after its program has changed, or 10 minutes after a start that failed.
 - **Skill packs** for Claude Code and Codex, installed when you ask, from three repositories on `github.com`.
 - **The pull request hook** (`parts/pull-requests/hooks`), only if you install it by hand: it writes your machine's
-  name, the Claude session's id, its folder and its transcript's path into each pull request Claude opens, hidden in
-  the description.
+  name, the Claude session's id, its folder, its transcript's path and the time into each pull request Claude opens,
+  hidden in the description. In a public repository, where anybody can read it, it writes the session's id and the time
+  alone. It writes through gh, as the account that opened the pull request: the one gh is on, or another one signed in
+  to it.
 
 ### The installer
 

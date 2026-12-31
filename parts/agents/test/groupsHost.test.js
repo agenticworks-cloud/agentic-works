@@ -445,7 +445,7 @@ async function signIn(g, who, { time = g.now(), meanwhile = () => {} } = {}) {
     two.m.perch.updateProfiles((l) => P.moveProfile(l, 'b', 'a'), 'a test'); await until(() => n.looks); assert.deepStrictEqual([told(), one.host.groups()[0].ids], [ONCE, ['b', 'a', 'c']]);
     one.host.marksOf('a'); two.host.refused('a', five); await until(() => n.looks); assert.deepStrictEqual([told(), marks(one, 'a')], [ONCE, ['refused five_hour']]);
     one.host.refused('a', week); assert.deepStrictEqual(told(), ONCE);
-    one.at(15, 55); assert.deepStrictEqual(told(), [0, false, false], 'nothing ended'); one.at(16, 1); assert.deepStrictEqual(told(), ONCE);
+    n.saves = 0; one.at(15, 55); assert.deepStrictEqual(told(), [0, false, false], 'nothing ended'); one.at(16, 1); assert.deepStrictEqual([told(), n.saves], [ONCE, 0], 'no group changed: nothing to save');
     one.host.setLabel('c', ''); assert.deepStrictEqual([told(), t.alone], [ONCE, true], 'its account is in a group still');
     // "This account only" goes with the group, and that is saved. While the list can't be read there is no group either
     const { list } = perch.profiles;
@@ -587,6 +587,14 @@ async function signIn(g, who, { time = g.now(), meanwhile = () => {} } = {}) {
     g.read('a', { weekly_all: 40 }, { weekly_all: at(25, 9, 0) }); g.read('b', { weekly_all: 60 }, { weekly_all: MONDAY }); g.read('c', { weekly_all: 60 }, { weekly_all: at(26, 9, 0) });
     g.mark('a', 'five_hour', FOUR); await g.say(t, 'two'); assert.deepStrictEqual([t.profile, g.lines(t).length], ['c', 1]);
     g.at(16, 2); await g.say(t, 'three'); assert.deepStrictEqual([t.profile, g.lines(t).pop()], ['a', `${FIRST} has room again, so this tab is back on it.`]);
+  }
+  // … and only of an account the tab left as it was out: put in the group on another, or the order changed, it is told
+  // which comes first
+  {
+    const g = await open({ labels: BOTH }), t = g.tab(), before = (x, y) => `${x} has room and comes before ${y} in the group, so this tab is on it now.`;
+    g.v.fire({ type: 'setProfile', sid: t.id, id: 'b' }); await g.say(t, 'one'); g.v.fire({ type: 'setProfile', sid: t.id, group: 'personal' });
+    await g.say(t, 'two'); assert.deepStrictEqual([g.runs(t), g.lines(t)], [[['b', ['one']], ['a', ['two']]], [before(FIRST, SECOND)]]);
+    g.host.moveWithin('b', 'a'); await g.say(t, 'three'); assert.deepStrictEqual([t.profile, g.lines(t).slice(1)], ['b', [before(SECOND, FIRST)]]);
   }
   // the line says why the tab's own account is passed over, whichever way it is out
   for (const [passOver, words, actions = []] of [
@@ -1119,6 +1127,9 @@ async function signIn(g, who, { time = g.now(), meanwhile = () => {} } = {}) {
     assert.deepStrictEqual([perch.newTabReady(), await perch.firstTab()], [ready, first]);
     let got; perch.openFirstTab().then((x) => { got = x; }); await until(() => got);   // its timer doesn't keep node running
     assert.deepStrictEqual([got, perch.sessions.slice(1).map((s) => s.profile)], [opened, opened === 'opened' ? ['b'] : []]);
+    // and the one Get started's Done opens where no tab is (perch.openTabIfNone)
+    for (const s of [...perch.sessions]) perch.closeSession(s.id);
+    assert.deepStrictEqual([await perch.openTabIfNone(), perch.sessions.map((s) => ({ kind: s.kind, profile: s.profile }))], ['opened', [first]]);
   }
 
   // ---- a run beside no tab, on Haiku: on the account a message would go to, and never on usage credits
@@ -1320,6 +1331,96 @@ async function signIn(g, who, { time = g.now(), meanwhile = () => {} } = {}) {
     for (const due of ['ab', undefined]) { assert.strictEqual(make({ name: 'more', ids: ['b', 'a'], due }), ''); assert.deepStrictEqual(last(), [['more', ['b', 'a'], []]]); }
     // labels that can't be read: why it can't be made
     fs.writeFileSync(g.labelsFile, '{'); assert.match(make({ name: 'other', ids: ['a', 'b'] }), /^The group could not be saved: .*can't be read, or isn't this version's; it is left as it is\.$/);
+  }
+
+  // ---- a tab follows a group by a pick in that tab and by nothing else: the group's other accounts may lack an access
+  // that its work needs (Sean, 2026-12-28)
+  const goTo = (g, x, id) => g.v.fire({ type: 'setProfile', sid: x.id, id });
+  /** Each tab's account, and `alone` where it is set to that one of a group. */
+  const are = (...tabs) => tabs.map((x) => x.profile + (x.alone ? ' alone' : '')).join(', ');
+  // New group… is one in the tab it is made in. Every other stays where it is, in another window too, message after
+  // message and at its limit
+  {
+    const g = await open(), two = await open({ beside: g }), [t, u, v, w] = [g.tab(), g.tab(), g.tab(), g.tab()], far = two.tab();
+    for (const [x, id] of [[t, 'b'], [u, 'b'], [v, 'a'], [w, 'c']]) { goTo(g, x, id); await g.say(x, 'one'); }
+    goTo(two, far, 'b'); await two.say(far, 'one');
+    const all = ask(g, { type: 'newGroup', sid: t.id, name: ' My  own ', ids: ['a', 'b'] }, 'groupMade'), shown = all.filter((m) => m.type === 'tabs').pop();
+    assert.deepStrictEqual([are(t, u, v, w), all.pop()], ['b, b alone, a alone, c', { type: 'groupMade', error: '' }]);
+    assert.deepStrictEqual(shown.tabs.map((x) => x.group && x.group.alone), [false, true, true, null], 'the page has it by the time it is answered');
+    await until(() => two.host.groups().length); assert.deepStrictEqual([are(far), two.v.lastTabs().tabs.map((x) => x.group.alone)], ['b alone', [true]], "the other window's page has it too");
+    for (const x of [t, u, v, w]) await g.say(x, 'two');
+    await two.say(far, 'two'); assert.strictEqual(are(t, u, v, w, far), 'a, b alone, a alone, c, b alone');
+    g.mark('b', 'five_hour', FOUR); await g.say(u, 'three'); assert.deepStrictEqual([g.runs(u), g.lines(u)], [[['b', ['one', 'two', 'three']]], []]);
+    assert.deepStrictEqual(g.m.memento._dump()['perch.sessions.v1'].sessions.map((s) => !!s.alone), [false, true, true, false], 'and that is saved');
+    // picked there, it follows as well
+    g.v.fire({ type: 'setProfile', sid: u.id, group: 'my own' }); await g.say(u, 'four'); assert.strictEqual(are(u, v), 'a, a alone');
+  }
+  // … one that is in a turn just then, too. One that waited in the group its account was in waits no more, also where
+  // the new one is made in it: its message is back in the box, and goes to no account of the new group
+  {
+    const g = await open(), [t, u] = [g.tab(), g.tab()]; await g.say(u, 'hold on');
+    ask(g, { type: 'newGroup', sid: t.id, name: 'mine', ids: ['a', 'b'] }, 'groupMade'); assert.deepStrictEqual([u.busy, are(t, u)], [true, 'a, a alone']);
+  }
+  for (const [madeIn, is] of [[1, 'a alone, c'], [0, 'a, c alone']]) {
+    const g = await open({ labels: BOTH }), tabs = [g.tab(), g.tab()], [t, u] = tabs; goTo(g, u, 'c');
+    g.mark('a', 'five_hour', FOUR); g.mark('b', 'seven_day', MONDAY); await g.say(t, 'one'); assert.strictEqual(t.onward.state, 'waiting');
+    ask(g, { type: 'newGroup', sid: tabs[madeIn].id, name: 'mine', ids: ['a', 'c'] }, 'groupMade'); await until(() => !t.onward.view());
+    assert.deepStrictEqual([are(t, u), g.runs(t), g.box(t)], [is, [], 'one'], is);
+  }
+  // made in a tab that is on none of its accounts, or on Codex, or by a page with no tab: none follows. Nor does the
+  // tab when it can't be saved
+  {
+    const g = await open(), [t, u, x] = [g.tab(), g.tab(), g.m.perch.addSession('codex', { profile: 'p-chatgpt' })], make = (sid) => ask(g, { type: 'newGroup', sid, name: 'mine', ids: ['a', 'b'] }, 'groupMade');
+    goTo(g, u, 'c'); assert.strictEqual(refusedWrite(g, { type: 'newGroup', sid: t.id, name: 'mine', ids: ['a', 'b'] }, 'groupMade'), 'The group could not be saved: no space left on device.'); assert.strictEqual(are(t, u), 'a, c');
+    for (const sid of [u.id, x.id, 'gone', undefined]) { make(sid); assert.deepStrictEqual([are(t, u, x), g.host.groups().length], ['a alone, c, p-chatgpt', 1], String(sid)); g.host.remove('mine'); }
+    // the same group made once more, in a tab set to one of its accounts
+    make(u.id); assert.strictEqual(are(t), 'a alone'); make(t.id); assert.strictEqual(are(t), 'a');
+  }
+  // an account added from a tab's footer with a group's label, which makes the group here: that tab goes to it, and
+  // follows; the one on the other account doesn't
+  {
+    const g = await open({ labels: { a: 'personal' } }), [t, u] = [g.tab(), g.tab()]; g.m.perch.profileSignIn = async () => true;
+    goTo(g, u, 'c'); for (const x of [t, u]) await g.say(x, 'one');
+    await g.panel.add({ name: 'fourth@example.com', way: 'signIn', label: 'personal', from: u.id }); await until(() => u.profile !== 'c');
+    assert.deepStrictEqual([are(t), u.profile, u.alone], ['a alone', g.newest(), false]);
+  }
+  // however an account comes into a group, its tabs are set to it: here, in a window that was closed meanwhile, and for
+  // a tab that was on Codex. A group with another name but the same accounts is the same group, and one that an account
+  // joins is, too
+  const label = (id, text) => (g) => g.panel.edit(id, { name: NAMES[id], label: text });
+  for (const [labels, change, is] of [
+    [{}, (g) => g.host.make({ name: 'personal', ids: ['a', 'b'] }), 'a alone, b alone, c'],
+    [{ a: 'personal' }, label('b', 'personal'), 'a alone, b alone, c'],
+    [BOTH, label('c', 'personal'), 'a, b, c alone'],
+    [BOTH, (g) => g.host.rename('personal', 'Mine'), 'a, b, c'],
+    [BOTH, (g) => g.host.make({ name: 'Mine', ids: ['b', 'a'] }), 'a, b, c'],
+    [BOTH, (g) => g.host.make({ name: 'Mine', ids: ['a', 'c'] }), 'a alone, b, c alone'],
+    [BOTH, (g) => g.host.make({ name: 'Mine', ids: ['a', 'b', 'c'] }), 'a alone, b alone, c alone'],
+    [BOTH, (g) => g.host.make({ name: 'Personal', ids: ['c', 'b', 'a'] }), 'a, b, c alone'],
+    [{ ...BOTH, c: 'work' }, label('b', 'work'), 'a, b alone, c alone'],
+    [BOTH, (g) => g.host.move('personal', null), 'a, b, c'],
+  ]) {
+    const say = `${JSON.stringify(labels)} ${change}`, three = (g) => ['a', 'b', 'c'].map((id) => { const x = g.tab(); x.setProfile(id); return x; });
+    const g = await open({ labels }), tabs = three(g); assert.strictEqual(are(...tabs), 'a, b, c', say); await change(g); assert.strictEqual(are(...tabs), is, say);
+    const h = await open({ labels }), were = three(h), two = await open({ beside: h }); h.m.perch.persist(); h.m.perch.dispose(); await change(two); const back = await h.reload();
+    assert.strictEqual(are(...were.map((x) => back.same(x))), is, `closed: ${say}`);
+    const k = await open({ labels }), away = three(k); for (const x of away) await switchTo(k, x, 'codex', 'p-chatgpt');
+    await change(k); for (const x of away) await switchTo(k, x, 'claude'); assert.strictEqual(are(...away), is, `on Codex: ${say}`);
+  }
+  // undone and made again, it is picked again in each tab. While the labels can't be read nothing is changed, and what
+  // was known before still counts after a restart
+  {
+    const g = await open({ labels: BOTH }), t = g.tab(), u = g.tab(); goTo(g, u, 'c'); g.host.remove('personal'); g.host.make({ name: 'personal', ids: ['a', 'b'] }); assert.strictEqual(are(t, u), 'a alone, c');
+    g.v.fire({ type: 'setProfile', sid: t.id, group: 'personal' }); fs.writeFileSync(g.labelsFile, '{'); g.host.readLabels(); g.m.perch.persist(); assert.deepStrictEqual([are(t, u), g.host.groups()], ['a, c', []]);
+    const back = await g.reload(), [x, y] = [t, u].map((s) => back.same(s)); assert.strictEqual(are(x, y), 'a, c');
+    assert.strictEqual('perch.sessions.v1' in (await open({ labels: BOTH })).m.memento._dump(), false, 'a window with no tab saves none');
+    fs.writeFileSync(g.labelsFile, JSON.stringify({ version: 1, labels: ALL, due: {} })); back.host.readLabels(); assert.strictEqual(are(x, y), 'a, c alone');
+  }
+  // the tabs of a version that didn't save its groups are as they were: on a group's account they follow it
+  {
+    const g = await open({ labels: BOTH }), t = g.tab(), u = g.tab(); goTo(g, u, 'b'); g.m.perch.persist();
+    const state = g.m.memento._dump(); delete state['perch.sessions.v1'].groups; const old = install(state, { globals: g.m.globalState._dump() }); old.perch.start();
+    assert.strictEqual(are(...[t, u].map((x) => old.perch.get(x.id))), 'a, b alone'); assert.deepStrictEqual(old.memento._dump()['perch.sessions.v1'].groups, [{ key: 'personal', ids: ['a', 'b'] }], 'from now on it is known');
   }
   // an account's Due date: the tabs have it, and the order it makes, before the answer
   {

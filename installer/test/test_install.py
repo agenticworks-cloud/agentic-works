@@ -320,6 +320,19 @@ class _Installer(unittest.TestCase):
         """Cursor's folder first on the PATH: `code` opens Cursor."""
         return {**env, "PATH": f"{self.cursors_code().parent}:{env['PATH']}"}
 
+    # VS Code's own program is Contents/MacOS/Code in its app. With that folder on the PATH a Mac, to which Code and
+    # code are one name, finds it as `code`. Whatever it is asked, it opens a window and ends when VS Code quits: the
+    # installer waited at its first question (a user's Mac, 2026-12-28).
+    def vscode_app(self, program: str = "Contents/MacOS") -> tuple[Path, Path]:
+        """VS Code's app: its own program, found as `code` (run, it logs "the app itself ..."), and its command."""
+        app = self.tmp / "Applications" / "Visual Studio Code.app"
+        made = (app / program / "code", app / "Contents" / "Resources" / "app" / "bin" / "code")
+        for path, name in zip(made, ("the app itself", "code")):
+            path.parent.mkdir(parents=True)
+            path.write_text(STUB.format(name=name, extra=CODE))
+            path.chmod(0o755)
+        return made
+
     def cask_brew(self, env: dict[str, str]) -> Path:
         """brew is Homebrew's cask for VS Code (CASK); returns where it puts VS Code's own `code`, for MAC_CODE."""
         app = self.tmp / "Applications" / "Visual Studio Code.app" / "Contents" / "Resources" / "app" / "bin" / "code"
@@ -678,6 +691,32 @@ class TestVSCode(_Installer):
         self.assertIn("  ✓ VS Code (installed)", out)
         self.assertEqual([l for l in self.stub_log() if l.startswith("cursor-code")], [], "Cursor is never run")
 
+    def check_vscodes_command_is_asked(self, first: Path, stubs: tuple[str, ...] = MAC) -> None:
+        """A Mac with the folder `first` ahead on the PATH."""
+        env = self.env("macos", stubs)
+        rc, out = self.run_sourced({**env, "PATH": f"{first}:{env['PATH']}"}, self.MAIN, "/no/such/code")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.logged("the app itself"), [], out)
+        self.assertIn("  ✓ VS Code (already)\n", out)
+        self.assertTrue(any(l.startswith("code --list-extensions") for l in self.stub_log()), out)
+
+    def test_vscodes_app_itself_is_never_run_for_its_command(self) -> None:
+        self.check_vscodes_command_is_asked(self.vscode_app()[0].parent)
+
+    def test_a_link_to_vscodes_app_itself_isnt_run_for_its_command_either(self) -> None:
+        links = self.tmp / "links"
+        links.mkdir()
+        (links / "code").symlink_to(self.vscode_app()[0])
+        self.check_vscodes_command_is_asked(links)
+
+    def test_vscodes_app_itself_is_known_however_the_path_spells_its_folder(self) -> None:
+        self.check_vscodes_command_is_asked(self.vscode_app("contents/macos")[0].parent)
+
+    def test_an_app_that_has_no_command_is_passed_over(self) -> None:
+        program, command = self.vscode_app()
+        command.unlink()
+        self.check_vscodes_command_is_asked(program.parent, ALL_PRESENT)  # with another `code` after it
+
     def test_fresh_fedora_names_openssl3(self) -> None:
         (self.installs / "code").write_text(STUB.format(name="code", extra=CODE))
         rc, out = self.run_pipe(self.env("fedora", ("sudo", "dnf", "rpm", "curl", "gh"), RPM_MISSING="libssl.so.3"),
@@ -865,6 +904,107 @@ class TestPath(_Installer):
         self.assertEqual(rc, 0, out)
         self.assertIn("  ✓ code on the PATH (already)", out)
         self.assertNotIn("Cursor", out)
+
+    # `code` is VS Code's app itself: the command inside that app goes first in new terminals, whatever the login
+    # profile and the PATH hold already. What runs after the profile, such as ~/.zshrc, can still put the app first
+    # again: the step says what to do then.
+    APP_LINE = "      Your code command is VS Code's app itself: "
+
+    def app_first(self) -> tuple[dict[str, str], Path, Path]:
+        """A Mac where `code` is VS Code's app itself: the environment, the app's folder on the PATH, the command."""
+        program, command = self.vscode_app()
+        env = self.env("macos", ("brew",), SHELL="/bin/zsh")
+        return {**env, "PATH": f"{program.parent}:{env['PATH']}"}, program.parent, command.resolve()
+
+    def code_of_a_new_terminal(self, *path: Path) -> str:
+        """What `code` is once a login shell has read the profile, the folders of `path` first on its PATH before."""
+        login = f'PATH="{":".join(map(str, path))}:/usr/bin:/bin"; . "{self.home}/.zprofile"; command -v code'
+        check = subprocess.run([shutil.which("bash"), "-c", login], capture_output=True, timeout=30, check=False)
+        return check.stdout.decode().strip()
+
+    def test_new_terminals_get_vscodes_command_where_code_is_its_app_itself(self) -> None:
+        env, folder, command = self.app_first()
+        rc, out = self.run_sourced(env, self.PROBE + "; type -p code", "/no/such/code")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("  ✓ code on the PATH (.zprofile)\n", out)
+        self.assertEqual(out.splitlines()[-1], str(command), "the run's own PATH")
+        self.assertEqual(self.code_of_a_new_terminal(folder), str(command))
+
+    def test_a_code_that_is_vscodes_app_itself_is_said_on_every_run(self) -> None:
+        env, folder, _ = self.app_first()
+        for mark in ("(.zprofile)", "(.zprofile) (already)"):
+            rc, out = self.run_sourced(env, self.PROBE, "/no/such/code")
+            self.assertEqual(rc, 0, out)
+            self.assertIn(f"{self.APP_LINE}{folder}/code\n", out)
+            self.assertIn("take that code off your PATH", out)
+            said = [line for line in self.marks(out) if "code on the PATH" in line]
+            self.assertEqual(said, [f"✓ code on the PATH {mark}"], "the step ends once")
+        self.assertEqual((self.home / ".zprofile").read_text().count("export PATH"), 1, "one line, also after two runs")
+
+    def test_a_link_to_vscodes_command_inside_its_app_isnt_the_app_itself(self) -> None:
+        """Most Macs' `code`: what Homebrew links, and VS Code's own "Install 'code' command in PATH"."""
+        links = self.tmp / "links"
+        links.mkdir()
+        (links / "code").symlink_to(self.vscode_app()[1])
+        env = self.env("macos", ("brew",), SHELL="/bin/zsh")
+        rc, out = self.run_sourced({**env, "PATH": f"{links}:{env['PATH']}"}, self.PROBE, "/no/such/code")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("  ✓ code on the PATH (already)\n", out)
+        self.assertNotIn("app itself", out)
+        self.assertFalse((self.home / ".zprofile").exists())
+
+    def test_a_code_that_opens_cursor_stays_first_where_vscodes_app_itself_comes_after_it(self) -> None:
+        rc, out = self.run_sourced(self.cursor_first(self.app_first()[0]), self.PROBE, "/no/such/code")
+        self.assertEqual(rc, 0, out)
+        self.assertIn(self.CURSOR_LINE, out)
+        self.assertNotIn("app itself", out)
+        self.assertFalse((self.home / ".zprofile").exists())
+
+    def test_vscodes_command_goes_first_where_the_block_is_there_already(self) -> None:
+        """Agentic Works' block is in the profile from the Claude step (~/.local/bin)."""
+        env, folder, command = self.app_first()
+        local = 'export PATH="$HOME/.local/bin:$PATH"\n'
+        (self.home / ".zprofile").write_text(f"# added by agentic-works-install\n{local}# end agentic-works-install\n")
+        rc, out = self.run_sourced(env, self.PROBE, "/no/such/code")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.code_of_a_new_terminal(folder), str(command))
+        text = (self.home / ".zprofile").read_text()
+        self.assertIn(local, text)
+        self.assertEqual(text.count("# added by agentic-works-install"), 1, text)
+
+    def test_vscodes_command_goes_first_where_its_folder_is_on_the_path_after_the_apps(self) -> None:
+        env, folder, command = self.app_first()
+        rc, out = self.run_sourced({**env, "PATH": f"{env['PATH']}:{command.parent}"}, self.PROBE, "/no/such/code")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.code_of_a_new_terminal(folder, command.parent), str(command))
+
+    def test_vscodes_command_goes_first_where_the_line_for_it_is_commented_out(self) -> None:
+        env, folder, command = self.app_first()
+        (self.home / ".zprofile").write_text(f'# export PATH="{command.parent}:$PATH"\n')
+        rc, out = self.run_sourced(env, self.PROBE, "/no/such/code")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.code_of_a_new_terminal(folder), str(command))
+
+    def test_an_app_that_has_no_command_puts_nothing_on_the_path(self) -> None:
+        env, _, command = self.app_first()
+        command.unlink()
+        rc, out = self.run_sourced(env, self.PROBE, "/no/such/code")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("  – code on the PATH: VS Code isn't installed\n", out)
+        self.assertFalse((self.home / ".zprofile").exists())
+
+    def test_a_dry_run_only_shows_the_line_that_puts_vscodes_command_first(self) -> None:
+        env, _, command = self.app_first()
+        rc, out = self.run_sourced(env, self.PROBE + " --dry-run", "/no/such/code")
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f'      export PATH="{command.parent}:$PATH"\n', out)
+        self.assertFalse((self.home / ".zprofile").exists())
+
+    def test_a_profile_that_cant_be_written_is_said_where_code_is_vscodes_app_itself(self) -> None:
+        (self.home / ".zprofile").mkdir()
+        rc, out = self.run_sourced(self.app_first()[0], self.PROBE, "/no/such/code")
+        self.assertEqual(rc, 1, out)
+        self.assertIn(f"  ✗ code on the PATH: couldn't write {self.home}/.zprofile\n", out)
 
     def test_bash_profile_when_there(self) -> None:
         code = self.mac_app()

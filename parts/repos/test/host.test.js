@@ -11,6 +11,7 @@ const { Services } = require('../../../src/services');
 const { SPLASH, offering } = require('../../../test/chatIconOffer');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gannet-host-'));
+process.exitCode = 1;   // cleared at the end: a promise never kept would end the process quietly, as if all had passed
 const sh = (cmd, cwd) => childProcess.execSync(cmd, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } }).toString();
 const manifest = require('../package.json');
 // what Gannet keeps per machine lives in a file in its storage folder (on the remote under Remote-SSH), not globalState
@@ -34,12 +35,16 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
     const vscode = fakeVscode(opts);
     installVscode(vscode);
     const { runProcess } = require('../src/accounts.js');
+    let ghToken = 'gho_test', ranOut = null;   // the token gh gives, and one GitHub takes no more
     const run = async (cmd, args) => {
       if (cmd === 'gh' && args.join(' ') === 'auth status --hostname github.com') return { code: 0, stdout: 'Logged in to github.com account seanahn (keyring)\n', stderr: '' };
-      if (cmd === 'gh' && args[1] === 'token') return { code: 0, stdout: 'gho_test\n', stderr: '' };
+      if (cmd === 'gh' && args[1] === 'token') return { code: 0, stdout: ghToken + '\n', stderr: '' };
       return runProcess(cmd, args);
     };
-    const fetch = async () => ({ status: 200, ok: true, headers: { get: () => null }, text: async () => '', json: async () => [] });
+    const fetch = async (url, { headers }) => {
+      const ok = headers.Authorization !== 'Bearer ' + ranOut;
+      return { status: ok ? 200 : 401, ok, headers: { get: () => null }, text: async () => '', json: async () => (ok ? [] : { message: 'Bad credentials' }) };
+    };
     const ext = require('../src/extension.js');
     // never this machine's own /git: a test that wants extra directories passes them
     const activateWith = ext.activateWith;
@@ -335,6 +340,17 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       assert.strictEqual(st.accounts.cached('seanahn'), true);
       await vscode.commands.executeCommand('gannet.refresh');
       assert.strictEqual(st.accounts.cached('seanahn'), false, 'refresh drops cached tokens');
+    }
+
+    // a token that has run out, gh having another by then: GitHub is read with that one, and no one is said to be signed out
+    {
+      const { accounts, tree } = ext._state();
+      ranOut = await accounts.token('seanahn'); ghToken = 'gho_next';
+      tree.refresh();
+      const labels = [];
+      for (const root of await tree.getChildren()) labels.push(...(await tree.getChildren(root)).map((n) => tree.getTreeItem(n).label));
+      assert.deepStrictEqual([labels.includes('Signed out'), [...tree.problems], await accounts.token('seanahn')], [false, [], 'gho_next'], labels.join(', '));
+      ranOut = null; ghToken = 'gho_test';
     }
 
     // switched off with the window open: confirmStop says yes, and the stop that follows (the subscriptions, then
@@ -1222,6 +1238,9 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
         || (m.command === 'gannet.removeWorkspace' && m.when === "webviewId == 'gannet.main' && webviewSection == 'workspace'"), m.when);
     }
     for (const m of manifest.contributes.menus['view/title']) assert.strictEqual(m.when, m.command === 'gannet.openCentralPermissions' ? 'view == gannet.main && config.agenticWorks.agents.enabled' : 'view == gannet.main');
+    // an account is added from GitHub's own line, or the palette; the title has no + (Sean, 2026-12-29)
+    assert.deepStrictEqual(manifest.contributes.menus['view/title'].map((m) => m.command), ['gannet.refresh', 'gannet.openCentralPermissions']);
+    assert.ok(!manifest.contributes.menus.commandPalette.some((m) => m.command === 'gannet.addAccount'));
     // 0.5.0: the new-folder commands, hidden from the palette, on the newfolder row
     for (const id of ['gannet.newFolder', 'gannet.moveNewFolder', 'gannet.forgetNewFolder']) {
       assert.ok(manifest.contributes.commands.some((cm) => cm.command === id), id);
@@ -1281,6 +1300,12 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       const keptFiles = fs.existsSync(listsDir) ? fs.readdirSync(listsDir) : [];
       assert.strictEqual(keptFiles.length, 1, keptFiles.join());
       assert.ok(fs.readFileSync(path.join(listsDir, keptFiles[0]), 'utf8').includes('Keep the list'));
+      // told by the PRs part of a PR changed in its panel: the list in view is read again
+      const asked = () => rec.executed.filter((e) => e.id === 'kestrel.repoPulls').length, before = asked();
+      await vscode.commands.executeCommand('gannet.pullChanged', { repo: 'acme/widgets', number: 7 });
+      await new Promise((r) => setTimeout(r, 5));
+      assert.strictEqual(asked(), before + 1);
+      assert.ok(!manifest.contributes.commands.some((cm) => cm.command === 'gannet.pullChanged'), 'not in the manifest');
       for (const d of prsPart) d.dispose();
       // the page in front, named by a command for the Agents part that no manifest declares
       assert.ok(rec.commands.has('gannet.activeRepoPageFile'), 'registered gannet.activeRepoPageFile');
@@ -1611,6 +1636,46 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       for (const d of c.subscriptions.splice(0)) d.dispose();
       await ext.deactivate();
     }
+    // Add GitHub Account (note 110, "GitHub accounts"): gh signs another one in, on the Connections page, so that the PRs
+    // tab has it too. With no such page (Repos by itself), or no gh that can hold it, it is VS Code's own sign-in, whose
+    // account only Repos has, and the tree lists it; and a VS Code account's Sign in is always that
+    {
+      const others = vscode._sessionsChanged.listeners.splice(0);
+      const enoent = Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' });
+      let ghVersion = '2.45.0';
+      const runG = async (cmd, args) => { if (cmd === 'gh' && !ghVersion) throw enoent; return cmd === 'gh' && args[0] === '--version' ? { code: 0, stdout: `gh version ${ghVersion}\n`, stderr: '' } : run(cmd, args); };
+      const opened = [], signIns = () => rec.sessionCalls.filter((c) => c.opts.createIfNone).length;
+      vscode._rec.commands.set('agenticWorks.connections', (o) => { opened.push(o); });
+      const c = { globalState: makeMemento(), subscriptions: [], globalStorageUri: Uri.file(path.join(t, 'store-add')), extensionPath: path.join(__dirname, '..') };
+      await ext.activateWith(c, { run: runG, fetch, home: path.join(t, 'hAdd') });
+      const redrawn = [];
+      ext._state().tree.onDidChangeTreeData(() => redrawn.push(1));
+      const n = signIns();
+      await vscode.commands.executeCommand('gannet.addAccount');
+      assert.deepStrictEqual([opened, signIns(), redrawn.length], [[{ row: 'github', add: true }], n, 0], 'the page, with its sign-in begun');
+      await vscode.commands.executeCommand('gannet.signIn');
+      assert.deepStrictEqual([opened.length, signIns()], [1, n + 1], "a VS Code account's own");
+      opts.addAccount = { id: 'k', label: 'kim' };
+      ghVersion = ''; redrawn.length = 0;
+      await vscode.commands.executeCommand('gannet.addAccount');
+      assert.deepStrictEqual([opened.length, signIns(), redrawn.length], [1, n + 2, 1], 'no gh');
+      ghVersion = '2.39.2'; redrawn.length = 0;
+      await vscode.commands.executeCommand('gannet.addAccount');
+      assert.deepStrictEqual([opened.length, signIns(), redrawn.length], [1, n + 3, 1], 'one that holds one account only');
+      ghVersion = '2.45.0'; redrawn.length = 0;
+      vscode._rec.commands.delete('agenticWorks.connections');
+      vscode._extensionsChanged.fire();
+      await vscode.commands.executeCommand('gannet.addAccount');
+      assert.deepStrictEqual([opened.length, signIns(), redrawn.length], [1, n + 4, 1], 'no Connections page');
+      delete opts.addAccount;
+      redrawn.length = 0;
+      await vscode.commands.executeCommand('gannet.addAccount');
+      assert.deepStrictEqual([signIns(), redrawn.length], [n + 5, 0], 'given up: nothing to list');
+      vscode.accounts.length = 0;
+      vscode._sessionsChanged.listeners.push(...others);
+      for (const d of c.subscriptions.splice(0)) d.dispose();
+      await ext.deactivate();
+    }
     // note 721: pages written before they were hidden go once, the two current files with them; then the pages no window
     // shows go. The pages are under copies/repos, the current files at the top of the shared folder, whose other files
     // (the other parts') are never touched
@@ -1676,5 +1741,6 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       assert.ok(!fs.existsSync(path.join(oldPages, '.hidden-1')), 'no marker in the old place');
     }
     console.log('HOST OK');
+    process.exitCode = 0;   // it got here: the 1 set at the top is cleared
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 })().catch((e) => { console.error(e); fs.rmSync(tmp, { recursive: true, force: true }); process.exit(1); });

@@ -9,6 +9,9 @@ Pick one way for Claude to run; new Claude tabs then use it.
 - **AWS Bedrock**: **Use Bedrock…**, then an AWS profile or SSO sign-in already on this machine, and a region. It is
   checked with the AWS CLI; without the CLI, **Save anyway**.
 
+{{if code}} With VS Code in a browser, as here, **Log In** opens the sign-in's page in a new tab instead, and a box at
+the top of the window asks for the code it ends with.
+
 `claude` in a terminal is left as it is, unless you tick **Use for claude in the terminal too**. Values of yours
 already in `~/.claude/settings.json` are shown first: **Replace** or **Keep Mine**.
 

@@ -55,7 +55,9 @@ const counts = (agent, duration_ms, costTurn, cost, usage) => { const { emit } =
   { const { g, t, a } = await start(), was = t.agentSessionId; g.store.holds = [a.ids[0]]; a.refuse(five, WORDS); await until(() => g.runs(t).length === 2);
     assert.deepStrictEqual([g.runs(t)[1], g.lines(t), g.busy(t), a.disposed, t.agentSessionId], [['b', [CARRY]], [LINE], [true], true, was]);
     assert.ok(!g.events(t).some((e) => String(e.text).includes(WORDS) || /rate limit/.test(String(e.text))), 'none of its words');
-    g.agent(t).finish(); assert.deepStrictEqual([g.busy(t), g.events(t).filter((e) => e.kind === 'result').length, g.host.marksOf('a').length, t.onward.state, t.onward.going], [[true, false], 1, 1, '', false]); }
+    g.agent(t).finish(); assert.deepStrictEqual([g.busy(t), g.events(t).filter((e) => e.kind === 'result').length, g.host.marksOf('a').length, t.onward.state, t.onward.going], [[true, false], 1, 1, '', false]);
+    // the limit over, it is back on the first with its next message, and says so
+    g.at(16, 1); await g.say(t, 'later'); assert.deepStrictEqual([t.profile, g.lines(t).pop()], ['a', `${FIRST} has room again, so this tab is back on it.`]); }
 
   // queued messages: those the file holds aren't sent again; the others are, in order, whatever Claude Code said
   { const { g, t, a } = await start(); await g.say(t, 'two'); await g.say(t, 'three'); await g.say(t, 'four'); knobs.givesBack = 1; g.store.holds = [a.ids[0], a.ids[2]]; a.refuse(five, WORDS); await until(() => g.runs(t).length === 2);
@@ -662,7 +664,10 @@ const counts = (agent, duration_ms, costTurn, cost, usage) => { const { emit } =
   // … on another account: a new process there. What made room doesn't matter: a reading, a sign-in, a label, another
   // model
   for (const room of [(g) => g.read('b', { weekly_all: 0 }), (g) => g.signIn('b'), (g) => g.host.setLabel('c', 'personal')]) { const { g, t, a } = await waiting(); await room(g); await until(() => g.runs(t).length === 2); assert.deepStrictEqual([a.disposed, g.runs(t)[1][1].length, g.runs(t)[1][1][1]], [true, 2, 'two']);
-    assert.strictEqual(g.runs(t)[1][1][0], W.carryOnText({ stoppedAt: at(24, 15, 54), now: g.now(), waited: true, same: false })); }
+    assert.strictEqual(g.runs(t)[1][1][0], W.carryOnText({ stoppedAt: at(24, 15, 54), now: g.now(), waited: true, same: false }));
+    // from there it is back on the first, which it left as that was out
+    g.agent(t).finish(); g.agent(t).finish(); assert.strictEqual(t.busy, false);
+    g.at(16, 1); await g.say(t, 'later'); assert.deepStrictEqual([t.profile, g.lines(t).pop()], ['a', `${FIRST} has room again, so this tab is back on it.`]); }
   // an idle tab's message that finds all out: the same wait, and it alone goes out
   { const g = await open({ labels: BOTH }), t = g.tab(); g.mark('a', 'five_hour', FOUR); g.mark('b', 'seven_day', at(28, 21, 0)); await g.say(t, 'one'); assert.deepStrictEqual([g.lines(t), g.runs(t)], [[WAIT], []]); g.at(16, 1); await until(() => g.runs(t).length); assert.deepStrictEqual(g.runs(t), [['a', ['one']]]); }
   // ended by the user: what was queued is back in the box, nothing goes out later

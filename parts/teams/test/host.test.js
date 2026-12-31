@@ -194,9 +194,11 @@ function start(world, o = {}) {
 }
 const running = [];
 // a failed assertion must not leave pollers or tabs behind; and what a start registered goes, as VS Code has it at a stop:
-// left registered, it would go on hearing each change of a setting or of the focus, and slow the tests after it down
+// left registered, it would go on hearing each change of a setting or of the focus, and slow the tests after it down.
+// A tab goes also when its test has emptied ui.panels: left open, it looks for the Agents part's command 5 s on, while
+// a later test counts its own looks
 test.afterEach(() => {
-  for (const p of ui.panels) p.dispose();
+  for (const p of ui.allPanels.splice(0)) p.dispose();
   for (const h of running.splice(0)) { h.api.dispose(); if (h.context) for (const d of h.context.subscriptions.splice(0)) d.dispose(); }
 });
 // `ms`, and longer while a file is still being read or written: on a busy machine that can take more than `ms`
@@ -4036,9 +4038,10 @@ test('open chat: the re-check stops after twelve tries, and a reload does not st
   vsc.commands.getCommands = async (...a) => { asked++; return orig(...a); };
   try {
     const panel = await openTab(h, PLAT);
-    await settle(80);
+    // each look is waited for, however long it takes on a busy computer; then settle() is time for one too many
+    await until(() => asked >= 13); await settle();
     assert.strictEqual(asked, 13, 'once on load, then twelve re-checks');
-    panel.webview._receive({ type: 'ready' }); await settle(80);
+    panel.webview._receive({ type: 'ready' }); await until(() => asked >= 14); await settle();
     assert.strictEqual(asked, 14, 'a second load checks once and starts no new re-checks');
   } finally { vsc.commands.getCommands = orig; }
 });

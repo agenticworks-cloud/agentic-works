@@ -54,7 +54,7 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   const accounts = createAccounts({ vscode, run, hidden: () => settings().get('hiddenAccounts', []) });
   const clients = new Map();
   const clientFor = (login) => {
-    if (!clients.has(login)) clients.set(login, createClient({ fetch, token: () => accounts.token(login) }));
+    if (!clients.has(login)) clients.set(login, createClient({ fetch, token: (refused) => accounts.token(login, refused) }));
     return clients.get(login);
   };
   try { carryMachineState(store); } catch (e) { /* the standalone's state is a nicety */ }
@@ -578,7 +578,13 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
       await newFolders.forget(node.rec.path);   // the folder stays on disk
       tree.redraw();
     },
-    'gannet.addAccount': async () => { const a = await accounts.addVsCodeAccount(); if (a) tree.redraw(); },
+    // gh signs another account in, on the Connections page, so that the PRs tab has it too (note 110, "GitHub accounts");
+    // with no gh that can hold it, or no such page, VS Code does, and Repos alone has it
+    'gannet.addAccount': async () => {
+      if (await accounts.canAddToGh() && await sidebar.openConnections({ add: true })) return;
+      const a = await accounts.addVsCodeAccount();
+      if (a) tree.redraw();
+    },
     'gannet.signIn': async () => { await accounts.addVsCodeAccount(); tree.redraw(); },
     'gannet.hideAccount': async (node) => {
       if (!node || !node.account) return;
@@ -674,6 +680,8 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
     },
     // for the PRs part: what waits on him is no longer what it last said
     'gannet.waitingChanged': () => waiting.ask(),
+    // and who is asked to review a PR has changed in its panel: { repo, number }, checked by the panels
+    'gannet.pullChanged': (spec) => panels.pullChanged(spec),
     // the listed workspaces that exist, for the Agents part; and the gear's tab: { path }, checked by the panels
     'gannet.workspaces': () => listed(),
     'gannet.openPermissions': (spec) => permissions.open(spec),

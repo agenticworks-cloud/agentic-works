@@ -9,6 +9,8 @@ function mk(replies) {
   const http = {
     get: async (p, q, o) => { calls.push(o === undefined ? { m: 'GET', p, q } : { m: 'GET', p, q, o }); const r = replies.shift(); return typeof r === 'function' ? r(p, q) : r; },
     send: async (m, p, b) => { calls.push({ m, p, b }); const r = replies.shift(); return typeof r === 'function' ? r(p, b) : r; },
+    file: async (p, o) => { calls.push({ m: 'FILE', p, o }); return replies.shift(); },
+    fileAt: async (p) => { calls.push({ m: 'AT', p }); return replies.shift(); },
   };
   const auth = { siteUrl: () => 'https://example.atlassian.net' };
   return { api: createApi(http, auth), calls };
@@ -296,6 +298,23 @@ test('issueForNeeds asks for the needed fields and returns who for people', asyn
   assert.strictEqual(i.key, 'ACME-1'); assert.strictEqual(i.assignee, null); assert.strictEqual(i.creator.avatar, 'u'); assert.deepStrictEqual(i.description, { type: 'doc' });
   const err = Object.assign(new Error('no'), { status: 403 });
   await assert.rejects(mk([() => { throw err; }]).api.issueForNeeds('ACME-1'), (x) => x === err);
+});
+
+test("attachments: a ticket's files; none is an empty list", async () => {
+  const raw = (id, filename, mimeType, size) => ({ id, filename, mimeType, size, content: `https://example.atlassian.net/rest/api/3/attachment/content/${id}`, author: {} });
+  const { api, calls } = mk([{ fields: { attachment: [raw('501', 'a b.png', 'image/png', 12), raw('502', 'c.pdf', 'application/pdf', 3)] } }, { fields: {} }, {}]);
+  assert.deepStrictEqual(await api.attachments('ACME-1'), [{ id: '501', name: 'a b.png', type: 'image/png', size: 12 }, { id: '502', name: 'c.pdf', type: 'application/pdf', size: 3 }]);
+  assert.deepStrictEqual([await api.attachments('ACME-2'), await api.attachments('ACME-3')], [[], []]);
+  assert.deepStrictEqual(calls[0], { m: 'GET', p: '/rest/api/3/issue/ACME-1', q: { fields: 'attachment' } });
+});
+test("attachment and attachmentMedia: a file's bytes, and the id a text has it by, which only the address of its bytes tells", async () => {
+  const id = '0a1B2d4e-1111-4222-8333-444455556666', other = 'ffffffff-1111-4222-8333-444455556666';
+  const { api, calls } = mk([Buffer.from('png'), `https://media.example.net/file/${id}/binary?token=x&client=${other}&name=a.png`, `https://media.example.net/file/1/binary?client=${other}`, null]);
+  assert.deepStrictEqual(await api.attachment('5/1', 99), Buffer.from('png'));
+  assert.strictEqual(await api.attachmentMedia('5/1'), id.toLowerCase());
+  assert.strictEqual(await api.attachmentMedia('502'), null, 'an id in the rest of the address is about something else');
+  assert.strictEqual(await api.attachmentMedia('503'), null, 'the site gives the file itself');
+  assert.deepStrictEqual(calls.slice(0, 2), [{ m: 'FILE', p: '/rest/api/3/attachment/content/5%2F1', o: { max: 99 } }, { m: 'AT', p: '/rest/api/3/attachment/content/5%2F1' }]);
 });
 
 test('changelog never reads an entry twice when the last page is short', async () => {

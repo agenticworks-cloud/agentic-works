@@ -656,9 +656,9 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
   }
 
   /**
-   * Whether the PR list or the commits, read at `at`, may say what was before a merge or an update made here (act): read
-   * before it was over, or in the half minute after, since GitHub shows either a moment late (the updated branch's new
-   * head, whether the PRs left can still be merged).
+   * Whether the PR list or the commits, read at `at`, may say what was before a merge or an update made here (act), or a
+   * change in the PRs panel (pullChanged): read before it was over, or in the half minute after, since GitHub shows each a
+   * moment late (the updated branch's new head, whether the PRs left can still be merged, who is asked for a review).
    */
   const early = (tab, at) => at < tab.actedAt + SETTLE_TRIES * settleMs;
 
@@ -884,7 +884,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     const tab = {
       key: repo.toLowerCase(), repo, account, panel, view: null, want: LIST, seq: 0, list: null, commits: null, acting: null, disposed: false,
       reading: 0, readAt: null, settles: 0, settleTimer: null, settleDue: false,
-      actedAt: -Infinity,   // when the last merge or update made here was over (early)
+      actedAt: -Infinity,   // when the last merge or update made here was over, or a PR changed in the PRs panel (early)
       note: '', asking: null,   // what stands beside the button of the page's chat, and the Ask not answered yet: { want, slow }
       // the chosen copy, by its path (chosenCopy), and the copy whose switches the tab shows or is reading
       copyPath: null, switchesOf: null,
@@ -1069,6 +1069,19 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       else if (JSON.stringify(headerOf(tab)) !== JSON.stringify(was.header) || (was.links && (!!was.links.permissions !== offered(tab) || !!was.links.search !== offered(tab)))) draw(tab, was.body);
     }
   }
+  /**
+   * A PR, { repo, number }, changed in the PRs panel, as when a review is asked for there (note 530, "Asking for a
+   * review"): its page or the PR list, where the tab shows one of them, is read again, at once or as soon as it can be.
+   * GitHub's list may have it a moment late, as after a merge (early).
+   */
+  function pullChanged(spec) {
+    const tab = !stopped && spec && isRepo(spec.repo) && isNumber(spec.number) ? tabs.get(spec.repo.toLowerCase()) : null;
+    if (!tab) return;
+    tab.actedAt = Date.now();
+    const { want } = tab;
+    if (want.kind !== 'list' && !(want.kind === 'pull' && want.number === spec.number)) return;
+    if (tab.panel.visible && !tab.acting) read(tab, want); else tab.settleDue = true;
+  }
   const ws = vscode.workspace;
   const switchWatch = ws && typeof ws.onDidChangeConfiguration === 'function' ? ws.onDidChangeConfiguration((e) => {
     if (e && typeof e.affectsConfiguration === 'function' && e.affectsConfiguration('agenticWorks.agents.enabled')) recheck();
@@ -1089,6 +1102,8 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     openCopy,
     /** Run when Repos' tree changes, its copies with it; the Agents part's switch and behind.js are watched here. */
     recheck,
+    /** For gannet.pullChanged: { repo, number }, a PR changed in the PRs panel. */
+    pullChanged,
     /** For gannet.activeRepoPageFile: { path, label: 'commit' | 'PR' } for the page in front, or null. */
     activePageFile,
     /** Switched off with the window open (the part's confirmStop said yes): the stop that follows closes the tabs. */

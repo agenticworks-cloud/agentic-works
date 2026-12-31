@@ -293,6 +293,15 @@ console.log('PAGE OK');
   assert.ok(iWs > 0 && iWs < iDiv && iDiv < iGh && iGh < iTree, 'a Workspaces header, its rows, a GitHub header, the tree');
   assert.strictEqual((h.match(/class="sec"/g) || []).length, 2);
   assert.ok(!h.includes('<hr>'), 'the headers replace the rule');
+  // GitHub's line ends in the way to add an account (Sean, 2026-12-29: "can we have a link from the repos sidebar, maybe
+  // on the GITHUB line"): a button, so the keyboard reaches it, there without a hover, and plain in a heading of capitals
+  const line = /<div class="sec">GitHub(<button[^>]*>)([^<]*)<\/button><\/div>/.exec(h);
+  assert.ok(line, 'a button at the end of the line');
+  assert.deepStrictEqual([line[1], line[2]], ['<button id="add-account" type="button" title="Add a GitHub account">', '＋ Add Account…']);
+  const look = /\n  #add-account \{([^}]*)\}/.exec(h)[1];
+  for (const d of ['margin-left: auto', 'flex: none', 'font-weight: 400', 'letter-spacing: normal', 'text-transform: none', 'cursor: pointer']) assert.ok(look.includes(d + ';'), d);
+  assert.ok(!/display: none|visibility|opacity/.test(look), 'always in sight');
+  assert.match(h, /\n  \.sec \{[^}]*display: flex;/, 'which its margin puts at the end');
   // each workspace row leads with a folder icon, so it reads as a folder rather than a tree row
   const rows = P.workspacesHtml([{ path: '/git', label: '/git', missing: false }, { path: '/old', label: '~/old', missing: true }]);
   assert.strictEqual(rows.split(P.ICONS.folder).length - 1, 2, 'one folder icon a row');
@@ -665,6 +674,10 @@ console.log('PAGE OK');
       send({ type: 'waiting', view: null });
       assert.ok(w.hidden === true && w.innerHTML === '');
     }
+    // the button on GitHub's line: the host is asked, and nothing else happens here
+    posted.length = 0;
+    el('add-account').heard.click[0]({});
+    assert.deepStrictEqual(posted, [{ type: 'addAccount' }]);
     const arrows = (html) => (html.match(/class="behind"/g) || []).length;
     list();
     assert.strictEqual(arrows(tree.innerHTML), 0);

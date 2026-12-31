@@ -13,6 +13,10 @@ in the list and the one whose week resets sooner, which was in no release.
 Changed 2026-12-28 (Sean), on the branch `group-form-due`, merged locally into main in `46f5699b`
 and included in 1.1.62: [New group…](#new-group) has that switch too.
 
+Changed 2026-12-28 (Sean): a tab follows a group [by a pick in that tab only](#who-follows). Until then a new group took
+every open tab on its accounts along. Built on branch `group-by-pick`, from local main at `bb272523`, merged
+locally into main in `9d664a59`.
+
 "Today" below is Agentic Works 1.1.56 (`main` at `53e9e6ae`), from before groups, and the line numbers are that code's.
 The design builds on [note 230](230-profiles.how-a-tab-connects.md): profiles, the footer's list and switching. The
 Agents part's README says in short what groups do, under [Groups of
@@ -20,7 +24,7 @@ profiles](../../parts/agents/README.md#groups-of-profiles).
 
 In short: Claude accounts with the same label make a group, in an order. A tab set to the group runs on the first
 account that has room. When an account hits its 5-hour or weekly limit, the tab goes on by itself with the next one, and
-every tab on the machine leaves that account alone until the limit ends. Then they go back to it.
+every tab set to the group, in any window, leaves that account alone until the limit ends. Then they go back to it.
 
 ## Why
 
@@ -66,12 +70,15 @@ every tab on the machine leaves that account alone until the limit ends. Then th
 - **No on/off switch.** I had drawn one: "if you turn it off, what's the behavior?", then "but, then, what's the point
   of creating the group??" So making the group is what turns it on. A tab leaves it by picking one account, and Remove
   Group ends it.
+- **A tab follows a group by a pick in that tab only** (2026-12-28). He had put one tab on the group, "however, now all
+  other tabs say [the group's name] in the profile pills". It wasn't the pill alone, and it matters: "som[e] tabs may be
+  on [an account with an access of its own]", which the group's other accounts can lack.
 
 ## Goals, non-goals, anti-goals
 
 Goals:
 
-- At an account's limit work goes on at once, in every tab, with nobody there.
+- At an account's limit work goes on at once, in every tab that follows the group, with nobody there.
 - The first account is used whenever it has room, and left alone while it hasn't.
 - The user sees which account a tab is on, and why it moved.
 
@@ -90,6 +97,7 @@ Anti-goals (a failure even if it works):
 - A message lost on the way from one account to the next.
 - An answer or an approval given in the user's name by what the tab sends to go on.
 - A message sent on usage credits while another account has room.
+- A tab that goes to another account though nobody picked the group in it *(2026-12-28)*.
 - A claude.ai login stored, copied or passed on (note 230).
 
 ## What there is today
@@ -173,9 +181,19 @@ Tried on 2026-12-26 with 2.1.358 and the tabs' own code: what came up again of t
   which lets neighbours in the list go by whose week resets first instead. It is off until it is switched on, in the
   list or as the group is made.
 - A tab **follows** the group, or is **set to one account**. Either way it is on one account at a time, and holds that
-  profile's id as today. A tab on an account of a group follows the group, unless that account was picked by itself. So
-  the tabs open on either account when a group is made follow it, and an older install reads every tab as before. When
-  an account leaves its group, the tabs on it stay on it.
+  profile's id as today. When an account leaves its group, the tabs on it stay on it.
+- <a id="who-follows"></a>**A tab follows a group by a pick in that tab, and by nothing else** (Sean, 2026-12-28), as
+  the group's other accounts may lack an access that its work needs. These are such picks:
+  - the group's row in the tab's footer;
+  - [New group…](#new-group), made in a tab that is on one of the accounts;
+  - an account with the group's label, added from the tab's footer;
+  - a new tab that [starts on the group](#new-tabs-and-work-beside-a-tab), and a fork of one that follows.
+- **Every other tab stays on its account** when that comes into a group, or goes from one into another: it is set to it,
+  as if the account's own row had been picked. That holds in every window, also for what changed while one was closed;
+  for a label typed in Change a Profile; and for the account that a tab on Codex left, and goes back to. A tab that
+  waited in the group its account was in waits no more, as with Remove Group.
+- **The same group** is one with the same name, whichever accounts join or leave it, or one with another name and the
+  same accounts. The tabs that follow it go on following *(my call)*.
 
 ### The footer's list
 
@@ -249,13 +267,16 @@ list of new tabs doesn't have it, as it has no `＋ Add a profile…`.
 - **Create** waits for a name and two accounts. It gives them the label, and puts them together in the list, in that
   order, where the topmost of them stood. An account that has another label shows it in grey, and leaves that group
   *(my call)*. A name another group has is refused, as for the ✎.
-- The tabs open on either account follow the group from then on. A running turn isn't touched.
+- **The tab it is made in** follows the group from then on, if it is on one of the accounts. Every other tab [stays on
+  its account](#who-follows), and so does this one when it is on another, or on Codex: the group's row is there to be
+  picked *(my call)*. A running turn isn't touched.
 
 ### The label, and the Connections page
 
 - **Change a Profile** and **Add a Profile** have a **Label** box for a Claude sign-in (on Change, under Name and Icon;
   on Add, in the Claude sign-in's section, under Account email): "Accounts with the same label make a group. Leave it
-  empty for none." This is how an account joins or leaves a group later. One that joins keeps its place in the list.
+  empty for none." This is how an account joins or leaves a group later. One that joins keeps its place in the list,
+  and [the tabs on it](#who-follows) stay on it.
   A Save on Change leaves the label alone unless the box was changed, as it may have been changed elsewhere meanwhile.
   A label that can't be kept undoes nothing else, and is said after the verdict.
 - **The Connections page** shows a group as a box, where its first account's row would be, around its accounts' rows:
@@ -324,7 +345,8 @@ list of new tabs doesn't have it, as it has no `＋ Add a profile…`.
 | --- | --- |
 | Its account hits a limit | first@example.com hit its 5-hour limit and is out until 4:00 PM. This tab carries on with second@example.com. |
 | Its next message finds its account out | first@example.com is out until 4:00 PM. This tab carries on with second@example.com. |
-| An account before its own has room again | first@example.com has room again, so this tab is back on it. |
+| An account it had to leave has room again | first@example.com has room again, so this tab is back on it. |
+| Another account comes before its own, as once the group is picked | first@example.com has room and comes before second@example.com in the group, so this tab is on it now. |
 | Another account's week resets sooner now | second@example.com's week resets sooner, so this tab is on it now. |
 | Its account can't run | first@example.com is signed out. This tab carries on with second@example.com. **[Sign In]** |
 | Its account's plan doesn't have its model | first@example.com doesn't have Fable. This tab carries on with second@example.com. |
@@ -489,7 +511,7 @@ still needed. This message approves nothing: a question you asked the user is st
 ### New tabs, and work beside a tab
 
 - **A new tab,** Ask's and a session reopened from the list too, follows the group when the profile last used is one of
-  its accounts. Setting a tab to one account is for that tab only *(my call)*.
+  its accounts. Setting a tab to one account is for that tab only *(my call; Sean kept it on 2026-12-28)*.
 - **The first tab** a window opens by itself, and Get started's "ready", go by the account a new tab would start on, not
   by the one used last, which may be signed out *(my call)*.
 - **The "+" list** shows a group as the footer's list does, with nothing ticked: the group's row opens a tab that
@@ -508,7 +530,11 @@ still needed. This message approves nothing: a question you asked the user is st
 - **The marks** are in `~/.config/agentic-works/limits/`, a file for each sign-in and limit, so two windows that write
   at once lose nothing. Every window watches them; one that can't be written is kept by the window that made it. They
   hold no address, no login and no words of a conversation.
-- **With the tab:** whether it is set to one account (forgotten when that account leaves its group), and its wait. What
+- **With a window's tabs:** the groups, as they were when the tabs were last looked at by them. So a window sees as it
+  opens what changed while it was closed, and which tabs [stay on their account](#who-follows). An older install passes
+  over them. The tabs it saved (1.1.62 or older) come without: each stays as it showed there, so those on a group's
+  account, not set to it, follow the group.
+- **With the tab:** whether it is set to one account (forgotten once that account is in no group), and its wait. What
   is queued in a wait, pictures and files too, is in a file of the extension's own storage, gone with the wait: once
   each message is with Claude Code or in the box, or the tab is closed, it goes a minute after VS Code says that it has
   the tabs without that wait. VS Code says so a moment before they are on the disk, and killed in between it gives the
@@ -621,8 +647,8 @@ Going back:
 Those you would notice; the rest are marked in place.
 
 - Only Claude sign-ins you added can have a label for now, one each.
-- The tabs open when a group is made follow it, and so do new tabs after one of its accounts was used. Picking one
-  account holds for that tab only.
+- New tabs follow a group after one of its accounts was used. Picking one account holds for that tab only. (That the
+  tabs open when a group is made follow it was my call too: Sean [decided otherwise](#who-follows) on 2026-12-28.)
 - When a tab moves at a limit, what runs in its background ends, and Claude is told. To go back, the tab waits for it;
   and while every account is out, it goes on.
 - Claude gets a message from Agentic Works, not from you, to carry on. You see the line, and it approves nothing.
@@ -678,6 +704,10 @@ Which account:
 - **Picking the group's row** leaves the tab where it is until its next message. In a tab on a profile outside the
   group, it is a pick by hand, of the account a message would go to. A tab in which a profile with a group's label is
   added follows the group.
+- **New group… made in a tab that waits** ends the wait, as another row picked there does: what was queued goes back in
+  the box, also when the new group has an account with room.
+- **"Is back on it", or "is on it now":** a tab remembers for itself which accounts it had to leave. After a reload it
+  doesn't, and says the second of an account that comes first, which is as true.
 - **A new tab** that follows a group opens on the account a message would go to, and changes account without a line as
   long as it has no conversation.
 
@@ -740,6 +770,10 @@ Read back, after a reload or from the sessions list:
 
 ## Known limits
 
+- A chat reopened from the sessions list doesn't go back to the account it ran on. It starts where a new tab does, on
+  the account used last or on that one's group, as before groups. Its account can be picked before the first message.
+- A tab that came to follow a group with no pick, before that was changed on 2026-12-28, follows it still: nothing tells
+  it from one that was meant to. The account's own row sets it back.
 - `/compact` refused by a limit isn't run again by itself. The account is marked, so run again it goes to the next one.
 - MCP servers that sign in with OAuth, and claude.ai's connectors, are each account's own (note 230): after a move a
   tool may be missing, or ask for its sign-in.
@@ -783,7 +817,7 @@ In `parts/agents/src`, each with a test of its name but for the last four, which
 | `groupWords.js` | A tab's lines, what the accounts' rows say, and the message that carries on |
 | `sessionGrants.js` | What Always allowed for the session, for the next account's process |
 | `waitStore.js` | What is queued in a waiting tab, as a file |
-| `groupHost.js` | What a window knows of its groups, and the actions that make and change one |
+| `groupHost.js` | What a window knows of its groups, the actions that make and change one, and which tabs stay on their account |
 | `carryOn.js` | How a tab goes from one of its accounts to another: before a message, at a limit, over a reload |
 | `handOver.js` | One such move in the middle of a turn, from the refusal until the next process has its messages |
 | `waiting.js` | One wait of a tab, from its first line to its last |

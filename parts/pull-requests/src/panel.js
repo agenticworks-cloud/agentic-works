@@ -1,20 +1,27 @@
 'use strict';
 // The PRs panel (design 530, "The panel tab"): a webview view that draws the tracker's rows and routes the page's
-// clicks to the hand-off, the merger and the browser. The page never sends prompt text; prompts are looked up here by url.
+// clicks to the hand-off, the merger, the browser and the asking for a review. The page never sends prompt text; prompts
+// are looked up here by url.
 const crypto = require('crypto');
 const { originLines } = require('./origin');
 const { prChatSpec } = require('./handoff');
+const { described } = require('./reviewers');
+
+const VIEW = 'kestrel.prs';
 
 class PanelProvider {
-  constructor({ vscode, extensionUri, tracker, handoff, merger, origins = null, hide = (t) => t }) {
+  constructor({ vscode, extensionUri, tracker, handoff, merger, reviewers, origins = null, hide = (t) => t }) {
     this.vscode = vscode;
     this.extensionUri = extensionUri;
     this.tracker = tracker;
     this.handoff = handoff;
     this.merger = merger;
+    this.reviewers = reviewers;
     this.hide = hide;   // the PR's title as the chat's first sentence has it (note 721)
     this.origins = origins;   // this machine's chat per PR, looked up in the background (design 530, "Where a PR was made")
     this.view = null;
+    this.pageThere = false;   // it has said it is ready; VS Code throws the page away while the view is hidden
+    this.askNext = null;   // the PR to open the asking line for, once the page is there
     this.connections = false;   // the root has the Connections page, so the note may link to it
     tracker.onChange(() => this.render());
   }
@@ -22,6 +29,7 @@ class PanelProvider {
   resolveWebviewView(view) {
     const { vscode } = this;
     this.view = view;
+    this.pageThere = false;
     const media = vscode.Uri.joinPath(this.extensionUri, 'media');
     view.webview.options = { enableScripts: true, localResourceRoots: [media] };
     const nonce = crypto.randomBytes(16).toString('base64');
@@ -32,14 +40,17 @@ class PanelProvider {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; script-src 'nonce-${nonce}';">
 <link rel="stylesheet" href="${css}"></head><body><script nonce="${nonce}" src="${js}"></script></body></html>`;
     view.webview.onDidReceiveMessage((m) => this.onMessage(m));
-    view.onDidChangeVisibility(() => this.render());
+    view.onDidChangeVisibility(() => {
+      if (!view.visible) { this.pageThere = false; this.askNext = null; }
+      this.render();
+    });
     if (view.onDidDispose) view.onDidDispose(() => { if (this.view === view) this.view = null; });
     this.render();
   }
 
   onMessage(m) {
     if (!m || typeof m.type !== 'string') return;
-    if (m.type === 'ready') { this.render(); return; }
+    if (m.type === 'ready') { this.pageThere = true; this.render(); this.openAsking(); return; }
     if (m.type === 'connections') {
       Promise.resolve(this.vscode.commands.executeCommand('agenticWorks.connections', { row: 'github' })).catch(() => { /* the page is not there */ });
       return;
@@ -57,7 +68,31 @@ class PanelProvider {
       this.showPull(row.pr);
     } else if (m.type === 'seen') {
       this.tracker.markSeen(row.pr.url);
-    }
+    } else this.asking(row.pr.url, m);
+  }
+
+  /** What the page asks while he picks whom to ask for a review (design 530, "Asking for a review"). */
+  asking(url, m) {
+    const { reviewers } = this;
+    if (m.type === 'askOffer') reviewers.offers(url).then((list) => this.post({ type: 'askOffers', url, list: described(list) }));
+    else if (m.type === 'askFind') reviewers.find(url, m.text).then((r) => this.post({ type: 'askFound', url, n: m.n, ...r, list: described(r.list) }));
+    else if (m.type === 'ask') reviewers.ask(url, m.key);
+    else if (m.type === 'takeBack') reviewers.takeBack(url, m.key);
+  }
+
+  post(m) { if (this.view) this.view.webview.postMessage(m); }
+
+  /** Opens the line to ask on under a PR's row, for a click made elsewhere: the panel comes to the front first. */
+  async showAsking(url) {
+    this.askNext = url;
+    try { await this.vscode.commands.executeCommand(`${VIEW}.focus`); } catch (e) { this.askNext = null; throw e; }
+    this.openAsking();
+  }
+
+  openAsking() {
+    if (!this.askNext || !this.pageThere) return;   // the page asks again when it is ready
+    this.post({ type: 'askOpen', url: this.askNext });
+    this.askNext = null;
   }
 
   /**
@@ -80,7 +115,8 @@ class PanelProvider {
     else if (a.kind === 'update') {
       if (this.merger.updateFailed(row.pr.url)) await this.toChat(row.pr, a.prompt);
       else await this.merger.update(row.pr.url);
-    } else if (a.kind === 'open') this.open(row.pr.url);
+    } else if (a.kind === 'ask') await this.showAsking(row.pr.url);
+    else if (a.kind === 'open') this.open(row.pr.url);
     else return false;
     return true;
   }
@@ -99,8 +135,8 @@ class PanelProvider {
     spec.fill = prompt;
     const r = await this.handoff.openSession(spec);
     if (r === 'tab' || r === 'resumed') return 'chat';
-    const note = pr.origin && pr.origin.host
-      ? `This PR was made on ${pr.origin.host} (Claude session ${String(pr.origin.session).slice(0, 8)}); its chat isn't on this machine. `
+    const note = pr.origin
+      ? `This PR was made on ${pr.origin.host || 'an unnamed machine'} (Claude session ${String(pr.origin.session).slice(0, 8)}); its chat isn't on this machine. `
       : 'No Claude chat for this PR was found on this machine. ';
     return this.handoff.send(note + prompt);
   }
@@ -168,6 +204,10 @@ class PanelProvider {
       dot: r.state.dot,
       actionKind: handBack ? 'prompt' : r.state.action ? r.state.action.kind : null,
       extraText: r.state.extra ? r.state.extra.text : null,
+      canAsk: !!r.pr.canAsk,
+      asked: described(r.pr.asked || [], true),
+      waits: !!r.state.waits,   // its words say who is asked
+      askText: this.reviewers.busyText(r.pr.url),
       highlight: !!r.highlight,
       busy: !!this.merger.busy(r.pr.url),
       busyText: busyKind === 'update' ? 'updating…' : busyKind ? 'merging…' : null,

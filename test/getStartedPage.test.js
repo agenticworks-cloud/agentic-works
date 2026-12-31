@@ -73,12 +73,16 @@ assert.strictEqual(out.filter((m) => m.type === 'agents' && m.request.type === '
 
 // github: signed in as, Add Another Account
 host({ type: 'state', state: st({ github: { logins: ['a', 'b'] }, steps: [S('github', 'Sign in to GitHub', true)] }) });
-assert.ok(step('github').textContent.includes('Signed in as a, b.'));
+const signedInAs = () => [...step('github').querySelectorAll('p')].map((e) => e.textContent).find((t) => t.startsWith('Signed in'));
+assert.strictEqual(signedInAs(), 'Signed in as a, b.', 'which one gh uses only when it is known, and gh has several');
 assert.ok(!step('claude'), 'steps not shown are gone');
 assert.deepStrictEqual(open(), [], 'every step done: none opens by itself');
 step('github').querySelector('.name').click();
 button(step('github'), 'Add Another Account').click();
-assert.deepStrictEqual(out.pop(), { type: 'github' });
+assert.deepStrictEqual(out.pop(), { type: 'github', add: true });
+host({ type: 'state', state: st({ github: { logins: ['lee-acme', 'lee'], uses: 'lee-acme' }, steps: [S('github', 'Sign in to GitHub', true)] }) });
+assert.strictEqual(signedInAs(), 'Signed in as lee-acme, lee. gh and git use lee-acme.');
+assert.ok(!step('github').textContent.includes('Add a GitHub account'), "the Connections page's");
 host({ type: 'state', state: st({ steps: [S('github', 'Sign in to GitHub', false, 'Waiting for the sign-in in the terminal…')] }) });
 assert.ok(!step('github').textContent.includes('Signed in as'));
 button(step('github'), 'Sign In to GitHub').click();
@@ -129,7 +133,7 @@ assert.ok(button(step('github'), 'Sign In to GitHub'));
 ghStep({});
 assert.ok(!shown(ghNote));
 // signed in with a note (git not set up): the note shows beside who is signed in
-host({ type: 'state', state: st({ github: { logins: ['octocat'], running: false, code: null, note: "Signed in, but git isn't set up to use it: run gh auth setup-git in a terminal." }, steps: [S('github', 'Sign in to GitHub', true)] }) });
+host({ type: 'state', state: st({ github: { logins: ['octocat'], running: false, code: null, note: "Signed in to GitHub, but git isn't set up to use it: run gh auth setup-git in a terminal." }, steps: [S('github', 'Sign in to GitHub', true)] }) });
 step('github').querySelector('.name').click();   // a done step opens when its name is clicked
 assert.ok(shown(ghNote) && step('github').textContent.includes('Signed in as octocat.'));
 
@@ -196,8 +200,14 @@ assert.strictEqual(c.querySelector('.waiting').textContent, 'Signing in to Claud
 assert.ok(shown(c.querySelector('.waiting')));
 host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude'), S('skillPack', 'Agentic Development Skill Pack'), T('docs', 'Connect Example Docs'), S('codebase', 'Search your code')] }) });
 assert.ok(!shown(c.querySelector('.waiting')));
-// its login refused, where a private window can be opened (note 230): Log In in a Private Window, beside Log In
+// where the subscription's sign-in runs: a terminal's, or with VS Code in a browser that browser's (note 230)
 const sub = c.querySelector('.way[data-way="subscription"]');
+assert.strictEqual(sub.querySelector('.wayName').textContent, 'Claude subscription');
+for (const [claude, where] of [[{ companyGateway: '' }, 'a terminal'], [{ companyGateway: '', takesCode: true }, 'your browser'], [{ companyGateway: '' }, 'a terminal']]) {
+  host({ type: 'state', state: st({ claude, steps: [S('claude', 'Connect Claude'), S('skillPack', 'Agentic Development Skill Pack'), T('docs', 'Connect Example Docs'), S('codebase', 'Search your code')] }) });
+  assert.strictEqual(sub.querySelector('p').textContent, `Your Claude plan, with Claude Code's own sign-in in ${where}.`);
+}
+// its login refused, where a private window can be opened (note 230): Log In in a Private Window, beside Log In
 assert.ok(!button(sub, 'Log In in a Private Window'), 'not until Agents offers it');
 host({ type: 'agents', replies: [{ type: 'verdict', way: 'subscription', text: 'The sign-in landed on ops@acme.example, not me@example.com, so claude (personal) stays signed out.', ok: false, canForce: false, privateRetry: true }] });
 assert.ok(sub.textContent.includes('The sign-in landed on ops@acme.example'));
@@ -484,6 +494,196 @@ assert.strictEqual(step('email').querySelector('input[name=email]').value, 'save
   assert.strictEqual(d.activeElement, step('email').querySelector('input[name=email]'));
 }
 
+// ---- the same step with VS Code in a browser (note 230): while the host asks for the code the sign-in's page ends with
+// (companySignIn.code), its box in the buttons' place
+{
+  const base = { waiting: false, where: '', text: '', privateOffered: false };
+  const show = (companySignIn, waiting = '') => host({ type: 'state', state: st({ companySignIn: { ...base, ...companySignIn },
+    steps: [S('companySignIn', 'Sign in to Claude Enterprise', false, waiting), S('github', 'Sign in to GitHub')] }) });
+  const wanted = { waiting: true, code: 'wanted', email: 'ana.silva@example.com' };
+  const said = (of, text = '') => host({ type: 'companySignIn', of, text });
+  show({});
+  const c = step('companySignIn');
+  const buttons = () => [...c.querySelectorAll('button')].filter(shown).map((b) => b.textContent + (b.disabled ? ', off' : ''));
+  const lines = (role) => [...c.querySelectorAll(`[role=${role}]`)].filter(shown).map((e) => e.textContent).filter(Boolean);
+  // the app's step has nothing of it, whether it waits or not
+  assert.deepStrictEqual([[...c.querySelectorAll('input')].filter(shown).length, buttons()], [0, ['Sign In', 'Not Now']]);
+  show({ waiting: true }, 'Signing in to Claude Enterprise…');
+  assert.deepStrictEqual([[...c.querySelectorAll('input')].filter(shown).length, buttons()], [0, ['Sign In, off', 'Not Now, off']]);
+  // the keyboard back in the page from VS Code or another page of its, which leaves it on nothing here (Chrome's way)
+  const back = () => w.dispatchEvent(new w.Event('focus'));
+  d.activeElement.blur(); back();
+  assert.strictEqual(d.activeElement, d.body, 'nothing asked for: the keyboard is left where it is');
+  // the tab with the sign-in's page in front of this one, and this one in front again
+  const sight = (is) => { Object.defineProperty(d, 'visibilityState', { configurable: true, value: is }); d.dispatchEvent(new w.Event('visibilitychange')); };
+  out.length = 0; sight('hidden'); sight('visible');
+  assert.deepStrictEqual([d.activeElement === d.body, out], [true, []]);
+  c.querySelector('.name').click(); c.querySelector('.name').click();
+  assert.notStrictEqual(d.activeElement, c.querySelector('input'), 'closed and opened: no box to be in');
+  // asked for: what to do, and as whom; the box has the cursor
+  button(c, 'Sign In').focus();
+  show(wanted);
+  const box = c.querySelector('input');
+  assert.ok(shown(box) && c.textContent.includes('Sign in on the page that opened, as ana.silva@example.com.') && c.textContent.includes('It ends with a code: copy it and paste it here.'), c.textContent);
+  assert.deepStrictEqual([box.type, box.value, box.getAttribute('aria-label'), d.activeElement === box], ['text', '', 'Code', true]);
+  assert.deepStrictEqual([buttons(), lines('alert'), lines('status')], [['Continue', 'Copy the link', 'Cancel'], [], []]);
+  // for a screen reader: what to do is read with the box, and the line that says how it goes is there before its words
+  // are, taking no room, or they wouldn't be read out
+  assert.strictEqual(d.getElementById(box.getAttribute('aria-describedby')).textContent, 'Sign in on the page that opened, as ana.silva@example.com.It ends with a code: copy it and paste it here.');
+  assert.deepStrictEqual([...c.querySelectorAll('[role=status]')].map((e) => [shown(e), e.textContent, w.getComputedStyle(e).margin]), [[true, '', '0px']]);
+  // VS Code's question before it opens the page took the keyboard: back in the page, the box has it again, with nothing
+  // scrolled. What has it keeps it
+  box.blur();
+  let how = null;
+  box.focus = (o) => { how = o; w.HTMLElement.prototype.focus.call(box, o); };
+  back();
+  assert.deepStrictEqual([d.activeElement === box, !!how && how.preventScroll], [true, true]);
+  delete box.focus;
+  button(c, 'Cancel').focus(); back();
+  assert.strictEqual(d.activeElement, button(c, 'Cancel'));
+  // its page opened in another tab, which can cost this page the keyboard VS Code was giving back: the box has it as the
+  // person comes back from there, the first time. Later it stays where it was left
+  d.activeElement.blur(); sight('hidden');
+  assert.strictEqual(d.activeElement, d.body, 'not while it is out of sight');
+  sight('visible');
+  assert.strictEqual(d.activeElement, box);
+  show(wanted); box.blur(); sight('hidden'); sight('visible');
+  assert.strictEqual(d.activeElement, d.body);
+  // typed, it waits for Continue or Enter; pasted or dropped, it goes by itself, as it is
+  const put = (value, inputType) => { box.value = value; box.dispatchEvent(new w.InputEvent('input', { inputType, bubbles: true })); };
+  const sent = () => out.splice(0).map((m) => (m.type === 'companySignInRequest' ? m.request : m));
+  out.length = 0;
+  put('ab', 'insertText');
+  assert.deepStrictEqual(sent(), []);
+  button(c, 'Continue').click();
+  assert.deepStrictEqual(sent(), [{ type: 'code', code: 'ab' }]);
+  box.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  assert.deepStrictEqual(sent(), [{ type: 'code', code: 'ab' }]);
+  for (const by of ['insertFromPaste', 'insertFromDrop']) {
+    put(` ${by}#1 `, by);
+    assert.deepStrictEqual(sent(), [{ type: 'code', code: ` ${by}#1 ` }], by);
+  }
+  put('', 'deleteContentBackward');
+  assert.deepStrictEqual(sent(), []);
+  // not whole: why, read out, its text chosen so that the next paste takes its place; the line goes as that comes
+  put('half', 'insertFromPaste');
+  button(c, 'Cancel').focus();
+  said('code', "That isn't the whole code.");
+  assert.deepStrictEqual([lines('alert'), shown(box), box.value, box.selectionStart, box.selectionEnd, d.activeElement === box], [["That isn't the whole code."], true, 'half', 0, 4, true]);
+  button(c, 'Cancel').focus(); show(wanted);
+  assert.deepStrictEqual([lines('alert'), box.value, d.activeElement === button(c, 'Cancel')], [["That isn't the whole code."], 'half', true], 'a state that changes nothing leaves them, and the cursor');
+  put('hal', 'deleteContentBackward');
+  assert.deepStrictEqual(lines('alert'), []);
+  // its page's link: copied, the box has the cursor, as the code comes next, from a window this page may not see; not
+  // copied, or the person in another step by then, it stays where it is
+  out.length = 0;
+  const link = button(c, 'Copy the link');
+  link.focus(); link.click();
+  assert.deepStrictEqual([sent(), lines('status'), d.activeElement === link], [[{ type: 'copyLink' }], [], true], 'nothing said before it is copied');
+  said('copyLink');
+  assert.deepStrictEqual([lines('status'), lines('alert'), d.activeElement === box], [['The link is copied. Open it in a private window to sign in with another account.'], [], true]);
+  link.focus();
+  said('copyLink', "The link couldn't be copied: no clipboard");
+  assert.deepStrictEqual([lines('status'), lines('alert'), d.activeElement === link], [[], ["The link couldn't be copied: no clipboard"], true], 'the other line gone');
+  step('github').querySelector('.name').focus();
+  said('copyLink');
+  assert.strictEqual(d.activeElement, step('github').querySelector('.name'));
+  said('cancel');
+  assert.deepStrictEqual([lines('status'), lines('alert')], [[], []], 'cancelled: the states say the rest');
+  box.focus();
+  // checked: said so, nothing sent again, and the box keeps its text and the cursor; Cancel still there
+  put('whole#code', 'insertFromPaste');
+  out.length = 0;
+  said('code', 'an earlier one');
+  show({ ...wanted, code: 'checking' });
+  assert.deepStrictEqual([lines('status'), lines('alert'), box.readOnly, box.disabled, box.value, d.activeElement === box], [['Checking the code…'], [], true, false, 'whole#code', true]);
+  assert.deepStrictEqual(buttons(), ['Continue, off', 'Copy the link', 'Cancel']);
+  box.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  assert.deepStrictEqual(sent(), []);
+  button(c, 'Cancel').click();
+  assert.deepStrictEqual(sent(), [{ type: 'cancel' }]);
+  // whole: the line stays while the sign-in goes on, and the cursor where it was
+  box.setSelectionRange(3, 3);
+  said('code');
+  assert.deepStrictEqual([lines('status'), lines('alert'), box.selectionStart, box.selectionEnd], [['Checking the code…'], [], 3, 3]);
+  // not taken: asked for again
+  show(wanted);
+  assert.deepStrictEqual([lines('status'), lines('alert')], [[], []], 'checked no more');
+  said('code', 'Copy all of it.');
+  assert.deepStrictEqual([lines('status'), lines('alert'), box.readOnly, box.value, box.selectionEnd, buttons()[0]], [[], ['Copy all of it.'], false, 'whole#code', 10, 'Continue']);
+  // taken, or over: the buttons again, off while the step waits, and nothing kept in the box for the next time
+  show({ waiting: true }, 'Signing in to Claude Enterprise…');
+  assert.deepStrictEqual([buttons(), shown(box), box.value, lines('alert')], [['Sign In, off', 'Not Now, off'], false, '', []]);
+  // the cursor was in the box, and is on nothing as that goes (Chrome's way): on Sign In once it can be pressed
+  let focused = true; d.hasFocus = () => focused;   // the page's own, which jsdom tells by what in it has the keyboard
+  d.activeElement.blur();
+  show({ text: "Couldn't log in: That code wasn't accepted." });
+  assert.deepStrictEqual([buttons(), lines('alert')], [['Sign In', 'Not Now'], ["Couldn't log in: That code wasn't accepted."]]);
+  assert.strictEqual(d.activeElement, button(c, 'Sign In'));
+  // so too after Cancel, and that once. Not for one who has gone to another step by then, or to another part of VS Code,
+  // nor when the keyboard was on nothing as the box went
+  const cancelled = (then) => { show(wanted); button(c, 'Cancel').focus(); show({ waiting: true }); d.activeElement.blur(); then(); show({}); return d.activeElement; };
+  assert.strictEqual(cancelled(() => {}), button(c, 'Sign In'));
+  d.activeElement.blur(); show({});
+  assert.strictEqual(d.activeElement, d.body);
+  const other = step('github').querySelector('.name');
+  assert.strictEqual(cancelled(() => other.focus()), other);
+  other.blur(); show({});
+  assert.strictEqual(d.activeElement, d.body, 'that time is over');
+  assert.strictEqual(cancelled(() => { focused = false; }), d.body);
+  focused = true;
+  show(wanted); show(wanted); d.activeElement.blur(); show({ waiting: true }); show({});
+  assert.strictEqual(d.activeElement, d.body);
+  delete d.hasFocus;
+  // no email known: not named. The cursor isn't taken from another step; the step opened again has it in the box
+  step('github').querySelector('.name').click();
+  const elsewhere = button(step('github'), 'Sign In to GitHub');
+  elsewhere.focus();
+  show({ waiting: true, code: 'wanted', email: '' });
+  assert.ok(shown(box) && c.textContent.includes('Sign in on the page that opened.'), c.textContent);
+  out.length = 0; sight('visible');
+  assert.deepStrictEqual([d.activeElement === elsewhere, box.value, lines('alert'), lines('status'), out], [true, '', [], [], []]);
+  // each sign-in has its own first time; from Copy the link too
+  show({ text: '' }); show(wanted);
+  link.focus(); sight('hidden'); sight('visible');
+  assert.deepStrictEqual([d.activeElement === box, out.splice(0)], [true, []]);
+  // a browser that lets no page take the keyboard by itself: VS Code is asked for it, that once, and gives it as above
+  show({ text: '' }); show(wanted);
+  d.activeElement.blur(); sight('hidden');
+  box.focus = () => {};
+  sight('visible');
+  assert.deepStrictEqual([d.activeElement === d.body, out.splice(0)], [true, [{ type: 'focusPage' }]]);
+  sight('hidden'); sight('visible');
+  assert.deepStrictEqual(out, []);
+  delete box.focus; back();
+  assert.strictEqual(d.activeElement, box);
+  elsewhere.focus();
+  c.querySelector('.name').click(); c.querySelector('.name').click();
+  assert.strictEqual(d.activeElement, box);
+  // a reply for a step that has gone changes nothing
+  const gone = () => host({ type: 'state', state: st({ steps: [S('github', 'Sign in to GitHub')] }) });
+  gone(); said('code', 'late');
+  assert.ok(!step('companySignIn'));
+  // made anew while a sign-in waits that asks for none (the app's, in its terminal), and that over: the keyboard, which
+  // this page has, stays on nothing
+  d.hasFocus = () => true; show({ waiting: true }); show({});
+  assert.strictEqual(d.activeElement, d.body);
+  delete d.hasFocus; gone();
+  // made anew while the code is asked for, as when Get started is closed and opened again: the box at once, with the
+  // cursor, then and on the way back from the page; and what is in it, for its look
+  show(wanted);
+  const anew = step('companySignIn').querySelector('input');
+  assert.deepStrictEqual([shown(anew), d.activeElement === anew], [true, true]);
+  anew.blur(); sight('hidden'); sight('visible');
+  assert.strictEqual(d.activeElement, anew);
+  assert.strictEqual(anew.parentElement.parentElement.outerHTML, [
+    '<div><div id="signInCodeHow"><p>Sign in on the page that opened, as ana.silva@example.com.</p><p>It ends with a code: copy it and paste it here.</p></div>',
+    '<div class="row"><input type="text" name="signInCode" autocomplete="off" aria-label="Code" aria-describedby="signInCodeHow"><button type="button">Continue</button></div>',
+    '<p class="error" hidden="" role="alert"></p><p class="muted codeNote" role="status"></p>',
+    '<p><button class="link" type="button">Copy the link</button> · <button class="link" type="button">Cancel</button></p></div>',
+  ].join(''));
+}
+
 // ---- teams and jira
 out.length = 0;
 host({ type: 'state', state: st({ teams: { rowId: 'mail' }, jira: { rowId: '', site: 'https://example.atlassian.net', form: true },
@@ -492,6 +692,7 @@ host({ type: 'state', state: st({ teams: { rowId: 'mail' }, jira: { rowId: '', s
 host({ type: 'rows', rows: [mail] });
 assert.deepStrictEqual([...step('teams').querySelectorAll('.tool')].map((t) => t.dataset.id), ['mail'], 'the teams row, in its step');
 assert.ok(!button(step('teams'), 'Sign In to Teams'));
+assert.ok(!shown(step('teams').querySelector('.signInCode')), "nor the page's own code box, with nothing in it");
 button(step('teams'), 'Copy code and open').click();
 assert.deepStrictEqual(out.pop(), { type: 'tool', message: { type: 'copyAndOpen', id: 'mail' } });
 host({ type: 'state', state: st({ teams: { rowId: '' }, steps: [S('teams', 'Sign in to Teams')] }) });

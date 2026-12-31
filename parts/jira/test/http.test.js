@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test'); const assert = require('node:assert');
 const { SignInNeeded } = require('../src/auth');
-const { JiraError, ConfluenceUnavailable, Replaced, Offline, Timeout, createHttp } = require('../src/http');
+const { JiraError, ConfluenceUnavailable, Replaced, Offline, Timeout, TooBig, createHttp } = require('../src/http');
 const { createServerClock } = require('../src/serverClock');
 
 const json = (status, body, headers = {}) => new Response(body === null ? null : JSON.stringify(body), { status, headers });
@@ -67,9 +67,15 @@ test('429 carries retryAfterMs; network failure is Offline; abort is Timeout', a
   const g = fake([json(503, {})]);
   await assert.rejects(() => createHttp({ auth: mkAuth(), fetch: g.fetch }).get('/x'), (e) => e.status === 503 && e.retryAfterMs === null);
   const off = fake([new TypeError('fetch failed')]);
-  await assert.rejects(() => createHttp({ auth: mkAuth(), fetch: off.fetch }).get('/x'), (e) => e instanceof Offline && e.name === 'Offline');
+  await assert.rejects(() => createHttp({ auth: mkAuth(), fetch: off.fetch }).get('/x'), (e) => e instanceof Offline && e.name === 'Offline' && e.message === 'fetch failed');
   const hang = fake([(init) => new Promise((_, rej) => init.signal.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError'))))]);
   await assert.rejects(() => createHttp({ auth: mkAuth(), fetch: hang.fetch, timeoutMs: 20 }).get('/x'), (e) => e instanceof Timeout && e.name === 'Timeout');
+});
+test('an answer that comes in time is taken, and leaves no timer waiting', async () => {
+  const timers = () => process.getActiveResourcesInfo().filter((what) => what === 'Timeout').length, before = timers();
+  const slow = (init) => new Promise((ok, no) => { init.signal.addEventListener('abort', () => no(new DOMException('aborted', 'AbortError'))); setTimeout(() => ok(json(200, { a: 1 })), 20); });
+  assert.deepStrictEqual(await createHttp({ auth: mkAuth(), fetch: fake([slow]).fetch, timeoutMs: 60000 }).get('/x'), { a: 1 });
+  assert.strictEqual(timers(), before);
 });
 test('Jira error messages are collected', async () => {
   const f = fake([json(400, { errorMessages: ['Bad thing'], errors: { duedate: 'Invalid date' } })]);
@@ -194,4 +200,94 @@ test("any answer tells the time there, a refusal's and a change's too, from when
 });
 test("ConfluenceUnavailable's message is the spec's copy", () => {
   assert.strictEqual(new ConfluenceUnavailable().message, "Confluence isn't available with this sign-in");
+});
+
+// ---- a file's bytes: the site answers with the address of another host, which has the file and wants no sign-in
+const MEDIA = 'https://media.example.net/file/one/binary?token=signed-for-him';
+const to = (location, status = 302) => () => new Response(null, { status, headers: location === undefined ? {} : { location } });
+const bytes = (b, headers = {}) => () => new Response(Buffer.from(b), { status: 200, headers });
+const asked = (f) => f.calls.map(({ url, init }) => [url, init.headers.Authorization, init.redirect]);
+const files = (f, o = {}) => createHttp({ auth: mkAuth(), fetch: f.fetch, ...o });
+test('a file is read from where the site sends one on to; the sign-in goes to the site alone', async () => {
+  const f = fake([to(MEDIA), to('https://cdn.example.net/one.png', 303), bytes([1, 2, 3])]);
+  assert.deepStrictEqual(await files(f).file('/content/7/download', { max: 10 }), Buffer.from([1, 2, 3]));
+  assert.deepStrictEqual(asked(f), [['https://api.example.test/ex/jira/c1/content/7/download', 'Bearer t', 'manual'], [MEDIA, undefined, 'manual'], ['https://cdn.example.net/one.png', undefined, 'manual']]);
+  // the site may give it itself, there or at another address of its own, by its whole address or by its path
+  const own = fake([to('/files/7'), to('https://api.example.test/files/8'), bytes([4])]);
+  assert.deepStrictEqual(await files(own).file('/x', { max: 10 }), Buffer.from([4]));
+  assert.deepStrictEqual(asked(own).slice(1).map((c) => c.slice(0, 2)), [['https://api.example.test/files/7', 'Bearer t'], ['https://api.example.test/files/8', 'Bearer t']]);
+  // another host that sends one back to the site doesn't get the sign-in used there
+  const back = fake([to(MEDIA), to('https://api.example.test/ex/jira/c1/rest/api/3/myself'), bytes([6])]);
+  await files(back).file('/x', { max: 10 });
+  assert.deepStrictEqual(asked(back).map((c) => c[1]), ['Bearer t', undefined, undefined]);
+  // one with nothing in it
+  assert.strictEqual((await files(fake([() => new Response(null, { status: 204 })])).file('/x', { max: 10 })).length, 0);
+});
+test("a host whose name only begins as the site's does isn't the site, nor is the site's own at another port: no sign-in there", async () => {
+  for (const host of ['https://api.example.test.example.net', 'https://api.example.test:8443']) {
+    const f = fake([to(`${host}/one.png`), bytes([7])]);
+    assert.deepStrictEqual(await files(f).file('/x', { max: 10 }), Buffer.from([7]), host);
+    assert.deepStrictEqual(asked(f).map((c) => c[1]), ['Bearer t', undefined], host);
+  }
+});
+test('a file is followed only to a whole https address, five times at most, and no error names the address', async () => {
+  for (const [what, ...answers] of [['http', to('http://media.example.net/one')], ['none', to()], ['no address', to('https://')], ['a script', to('javascript:alert(1)')], ['a file here', to('file:///etc/hosts')], ['round and round', to(MEDIA)]]) {
+    const f = fake(answers);
+    await assert.rejects(files(f).file('/x', { max: 10 }), (e) => e instanceof JiraError && e.message === "Jira didn't say where the file is", what);
+    assert.strictEqual(f.calls.length, what === 'round and round' ? 6 : 1, what);
+  }
+  for (const answer of [json(400, {}), json(403, { message: MEDIA }), json(404, {})]) {
+    await assert.rejects(files(fake([to(MEDIA), answer]), { product: 'Confluence' }).file('/x', { max: 10 }), (e) => e instanceof JiraError && e.status === answer.status && e.message === `Confluence returned ${answer.status}`);
+  }
+});
+test("a file's 401 is the site's as with any read: one refresh; another host's isn't about the sign-in", async () => {
+  let n = 0; const auth = mkAuth({ header: async () => `Bearer t${n}`, onUnauthorized: async (sent) => { assert.strictEqual(sent, 'Bearer t0'); n++; return true; } });
+  const f = fake([json(401, {}), to(MEDIA), bytes([5])]);
+  assert.deepStrictEqual(await files(f, { auth }).file('/x', { max: 10 }), Buffer.from([5]));
+  assert.deepStrictEqual([n, asked(f).map((c) => c[1])], [1, ['Bearer t0', 'Bearer t1', undefined]]);
+  const refused = fake([() => json(401, {})]);
+  await assert.rejects(files(refused).file('/x', { max: 10 }), (e) => e instanceof SignInNeeded && e.reason === 'rejected');
+  await assert.rejects(files(refused, { unavailableOn401: true }).file('/x', { max: 10 }), ConfluenceUnavailable);
+  assert.strictEqual(refused.calls.length, 4, 'each asked twice');
+  const over = fake([to(MEDIA), json(401, {})]), never = mkAuth({ onUnauthorized: () => assert.fail('no refresh') });
+  await assert.rejects(files(over, { auth: never }).file('/x', { max: 10 }), (e) => e instanceof JiraError && !(e instanceof SignInNeeded) && e.status === 401);
+});
+test('a file over the most that is asked for is not read, whether its size is said or not', async () => {
+  let read = 0, let_go = 0;
+  const endless = (headers) => () => new Response(new ReadableStream({ pull(c) { read++; c.enqueue(new Uint8Array(4)); }, cancel() { let_go++; } }, { highWaterMark: 0 }), { status: 200, headers });
+  await assert.rejects(files(fake([endless({ 'content-length': '11' })])).file('/x', { max: 10 }), (e) => e instanceof TooBig && e.name === 'TooBig');
+  assert.deepStrictEqual([read, let_go], [0, 1], 'by what it says: nothing read, and the connection let go');
+  await assert.rejects(files(fake([to(MEDIA), endless({})])).file('/x', { max: 10 }), TooBig);
+  assert.deepStrictEqual([read, let_go], [3, 2], 'by what has come: no more read');
+  assert.strictEqual((await files(fake([bytes(Array(10).fill(1), { 'content-length': '10' })])).file('/x', { max: 10 })).length, 10, 'as big as may be');
+});
+test("a file's hosts that can't be reached, or take too long, are Offline and Timeout; one replaced meanwhile is Replaced", async () => {
+  const hangs = (init) => new Promise((_, no) => init.signal.addEventListener('abort', () => no(new DOMException('aborted', 'AbortError'))));
+  const stalls = (init) => new Response(new ReadableStream({ start(c) { init.signal.addEventListener('abort', () => c.error(new DOMException('aborted', 'AbortError'))); } }));
+  for (const before of [[], [to(MEDIA)]]) {
+    await assert.rejects(files(fake([...before, new TypeError('fetch failed')])).file('/x', { max: 10 }), Offline);
+    for (const slow of [hangs, stalls]) await assert.rejects(files(fake([...before, slow]), { timeoutMs: 20 }).file('/x', { max: 10 }), Timeout);
+    await assert.rejects(files(fake([...before, new TypeError('fetch failed')]), { replaced: () => true }).file('/x', { max: 10 }), Replaced);
+  }
+});
+test('where a file is: the address the site sends one on to, not gone to; null where the site gives the file itself', async () => {
+  const f = fake([to(MEDIA)]);
+  assert.strictEqual(await files(f).fileAt('/content/7'), MEDIA);
+  assert.deepStrictEqual(asked(f), [['https://api.example.test/ex/jira/c1/content/7', 'Bearer t', 'manual']]);
+  assert.strictEqual(await files(fake([to('/files/7'), to(MEDIA)])).fileAt('/x'), MEDIA, 'by way of another address of its own');
+  let let_go = 0;
+  assert.strictEqual(await files(fake([() => new Response(new ReadableStream({ cancel() { let_go++; throw new Error('closed already'); } }))])).fileAt('/x'), null);
+  assert.strictEqual(let_go, 1, 'the file not read, and what its end says no trouble');
+  const again = fake([json(401, {}), to(MEDIA)]);
+  assert.strictEqual(await files(again).fileAt('/x'), MEDIA);
+  await assert.rejects(files(fake([() => json(401, {})])).fileAt('/x'), SignInNeeded);
+  await assert.rejects(files(fake([json(404, {})])).fileAt('/x'), (e) => e.status === 404);
+  await assert.rejects(files(fake([json(500, {})]), { replaced: () => true }).fileAt('/x'), Replaced);
+});
+test("a file's answer tells the time at the site; the other host's doesn't", async () => {
+  const t = Date.parse('2026-11-10T10:05:00Z'), at = (ms) => new Date(t - ms).toUTCString();
+  const clock = createServerClock({ now: () => t });
+  const site = () => new Response(null, { status: 302, headers: { location: MEDIA, date: at(60000) } });
+  await files(fake([site, bytes([1], { date: at(900000) })]), { now: () => t, clock }).file('/x', { max: 10 });
+  assert.strictEqual(clock.now(), t - 60000);
 });

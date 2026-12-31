@@ -283,7 +283,7 @@ async function addFromPanel(view, msg, ctx, post) {
       if (!isEmail(account)) { verdict('That doesn\'t look like an email.'); return; }
       // one sign-in waits at a time, in its terminal or still asking where its page opens: another meanwhile is said,
       // and nothing is saved
-      if (view.meter.busy()) { if (view.meter.signIn) view.meter.signIn.terminal.show(); verdict('Another sign-in is waiting, in the Claude login terminal. Finish it or close it, then press Sign In… again.'); return; }
+      if (view.meter.busy()) { view.meter.showSignIn(); verdict(view.meter.otherWaiting('Sign In…')); return; }
       // ~/.claude while no profile has it and it holds no login; else a folder of its own, so that ~/.claude's login is
       // never replaced
       const inHome = st.claudeDirFree && !st.claudeLogin;
@@ -296,7 +296,7 @@ async function addFromPanel(view, msg, ctx, post) {
       const p = save(inHome ? { folder } : { folder, made: { folder: true } });
       if (!p || !keepAccount(p, { email: account })) return;   // kept before its sign-in opens, which is given it
       keepNewLabel(p);
-      verdict(`Added ${name}. Sign in in the terminal that opened; this panel notes it when you are done.`, true);
+      verdict(`Added ${name}. Sign in ${view.meter.signInWhere()}; this panel notes it when you are done.`, true);
       const landed = await view.profileSignIn(p.id, { quiet: true });   // its folder made, then Claude Code's sign-in there (R13); a refusal said here, not as a warning too
       await signInOver(view, p, landed, ctx, { gone, say, verdict, added });
       return;
@@ -320,7 +320,8 @@ function announce(view, say, at, from, name) {
 /**
  * What the panel says once its sign-in of profile `p` is over, `landed` as profileSignIn resolved: signed in, it is
  * added (`added`); refused, the sentence, with Sign In in a Private Window where a private window can be opened here
- * (note 230, "Where a sign-in opens"), for this profile alone (ctx.privateRetry); else why it stays signed out.
+ * (note 230, "Where a sign-in opens"), for this profile alone (ctx.privateRetry); else why it stays signed out, in
+ * Claude Code's own words when it refused the code of a sign-in in a browser window (meter.endedText).
  */
 async function signInOver(view, p, landed, ctx, { gone, say, verdict, added }) {
   if (landed) { const who = accountEmail(p.folder, require('os').homedir()); added(p, who ? `${p.name} is signed in as ${who}.` : `${p.name} is signed in.`); return; }
@@ -331,8 +332,10 @@ async function signInOver(view, p, landed, ctx, { gone, say, verdict, added }) {
     say({ type: 'verdict', way: 'signIn', text: refused, ok: false, canForce: false, privateRetry: p.id });
     return;
   }
-  verdict(refused ? refused : landed === false ? `The sign-in didn't finish, so ${p.name} stays signed out. Sign it in from a tab on it, or from the Connections page.`
-    : `${p.name} is saved, signed out: no sign-in could be opened here. Sign it in from a tab on it, or from the Connections page.`);
+  const why = landed === false ? view.meter.endedText(view.signInFolder(p)) : '';
+  verdict(refused ? refused : why ? `${/[.!?]$/.test(why) ? why : `${why}.`} ${p.name} stays signed out: sign it in from a tab on it, or from the Connections page.`
+    : landed === false ? `The sign-in didn't finish, so ${p.name} stays signed out. Sign it in from a tab on it, or from the Connections page.`
+      : `${p.name} is saved, signed out: no sign-in could be opened here. Sign it in from a tab on it, or from the Connections page.`);
 }
 
 /**
@@ -348,8 +351,8 @@ async function privateSignIn(view, msg, ctx, post) {
   if (!p) { ctx.privateRetry = null; verdict('This profile is no longer listed: it was removed, in another window say.'); return; }
   // one sign-in waits at a time (MeterHost.busy): said, and offered again for when that one is over
   if (view.meter.busy()) {
-    if (view.meter.signIn) view.meter.signIn.terminal.show();
-    say({ type: 'verdict', way: 'signIn', text: 'Another sign-in is waiting, in the Claude login terminal. Finish it or close it, then press Sign In in a Private Window again.', ok: false, canForce: false, privateRetry: id });
+    view.meter.showSignIn();
+    say({ type: 'verdict', way: 'signIn', text: view.meter.otherWaiting('Sign In in a Private Window'), ok: false, canForce: false, privateRetry: id });
     return;
   }
   ctx.privateRetry = null;

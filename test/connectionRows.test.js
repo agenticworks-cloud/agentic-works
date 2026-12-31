@@ -110,6 +110,90 @@ test('an account both parts report shows once, with the worse state and its reas
   assert.strictEqual(two.accounts.length, 2);
 });
 
+// gh's accounts as src/ghAccounts.js reads them
+const held = (login, over = {}) => ({ login, signedIn: true, active: false, ...over });
+const ACTIVE = { active: true };
+
+test("GitHub's accounts are those gh lists now, in its order, then VS Code's; each as the parts say it is", () => {
+  const answers = {
+    pullRequests: github(gh('lee', 'connected'), gh('lee-acme', 'connected')),
+    repos: github(code('mina', 'connected'), gh('lee', 'throttled', 'Rate limited.'), gh('lee-acme', 'connected')),
+  };
+  const r = one('github', { answers, ghAccounts: [held('lee-acme', ACTIVE), held('lee')] });
+  assert.deepStrictEqual(r.accounts, [{ login: 'lee-acme', via: 'gh', state: 'connected', role: 'default' },
+    { login: 'lee', via: 'gh', state: 'throttled', reason: 'Rate limited.', role: 'added' }, { login: 'mina', via: 'vscode', state: 'connected' }]);
+  assert.deepStrictEqual([r.state, r.reason], ['throttled', 'Rate limited.']);
+  // the one gh uses needn't be the first it lists, and VS Code's account of the same name is another
+  const both = one('github', { answers: { repos: github(code('lee', 'signedOut'), gh('lee', 'throttled')) }, ghAccounts: [held('lee'), held('lee-acme', ACTIVE)] });
+  assert.deepStrictEqual(both.accounts.map((a) => [a.login, a.via, a.state, a.role]),
+    [['lee', 'gh', 'throttled', 'added'], ['lee-acme', 'gh', 'connected', 'default'], ['lee', 'vscode', 'signedOut', undefined]]);
+});
+
+test('with one account there is no default to tell apart, nor when gh says of none that it uses it', () => {
+  const answers = { pullRequests: github(gh('lee', 'connected')) };
+  assert.deepStrictEqual(one('github', { answers, ghAccounts: [held('lee', ACTIVE)] }).accounts, [{ login: 'lee', via: 'gh', state: 'connected' }]);
+  assert.deepStrictEqual(one('github', { answers, ghAccounts: [held('lee'), held('sam')] }).accounts.map((a) => a.role), [undefined, undefined]);
+});
+
+// the part that lists it reads gh's accounts again within seconds; until then its word is older than gh's
+test('an account gh no longer has is gone from the row at once, and with it what was wrong with it', () => {
+  const answers = {
+    pullRequests: github(gh('lee-acme', 'connected'), gh('lee', 'signedOut', 'Expired.')),
+    // Repos' own state is its worst account's
+    repos: { rows: [{ id: 'github', state: 'signedOut', reason: 'Expired.', accounts: [gh('lee-acme', 'connected'), gh('lee', 'signedOut', 'Expired.'), code('mina', 'connected')] }] },
+  };
+  const r = one('github', { answers, ghAccounts: [held('lee-acme', ACTIVE)] });
+  assert.deepStrictEqual([r.accounts.map((a) => a.login), r.state, r.line, r.reason], [['lee-acme', 'mina'], 'connected', 'Signed in as lee-acme, mina', '']);
+  // gh not read, or listing none: the parts' word stands
+  for (const ghAccounts of [undefined, null, []]) {
+    const as = one('github', { answers, ghAccounts });
+    assert.deepStrictEqual([as.accounts.map((a) => a.login), as.state], [['lee-acme', 'lee', 'mina'], 'signedOut']);
+  }
+  // what is wrong with a part itself stays
+  const offline = { repos: { rows: [{ id: 'github', state: 'offline', reason: 'Offline.', accounts: [gh('lee-acme', 'connected'), gh('lee', 'connected')] }] } };
+  assert.deepStrictEqual([one('github', { answers: offline, ghAccounts: [held('lee-acme', ACTIVE)] })].map((x) => [x.state, x.reason]), [['offline', 'Offline.']]);
+  // and what it says of an account gh still has
+  const out = { repos: { rows: [{ id: 'github', state: 'signedOut', reason: 'Expired.', accounts: [gh('lee', 'signedOut')] }] } };
+  assert.strictEqual(one('github', { answers: out, ghAccounts: [held('lee', ACTIVE)] }).reason, 'Expired.');
+  // none left that a part has said anything of
+  const gone = one('github', { answers: { repos: github(gh('lee', 'connected')) }, ghAccounts: [held('lee-acme', ACTIVE)] });
+  assert.deepStrictEqual([gone.state, gone.accounts], ['unchecked', [{ login: 'lee-acme', via: 'gh', state: 'connected' }]]);
+});
+
+// one just added, or left out of both parts by their settings: its line is where it can be removed
+test('an account only gh lists has a line too, by its own check of it, and changes nothing of how the row is', () => {
+  const answers = { pullRequests: github(gh('lee-acme', 'connected')), repos: github(gh('lee-acme', 'connected')) };
+  const r = one('github', { answers, ghAccounts: [held('lee-acme', ACTIVE), held('sam', { signedIn: false }), held('lee')] });
+  // gh says the same of a token GitHub refused and of a network that is down: not known, rather than signed out
+  assert.deepStrictEqual(r.accounts.slice(1), [{ login: 'sam', via: 'gh', state: 'unchecked', role: 'added' }, { login: 'lee', via: 'gh', state: 'connected', role: 'added' }]);
+  assert.deepStrictEqual([r.state, r.open, r.line], ['connected', false, 'Signed in as lee-acme, lee']);
+  // before either part has answered too
+  const early = one('github', { answers: { repos: { rows: [], pending: true } }, ghAccounts: [held('lee-acme', ACTIVE), held('lee')] });
+  assert.deepStrictEqual([early.state, early.accounts.map((a) => a.role)], ['unchecked', ['default', 'added']]);
+  const many = one('github', { answers, ghAccounts: Array.from({ length: 25 }, (_, i) => held(`u${i}`, { active: i === 0 })) });
+  assert.strictEqual(many.accounts.length, 20);
+  // and while the parts are too slow to answer: gh's accounts stay on the page; but not in a row that isn't running
+  const slow = one('github', { answers: { repos: { error: 'timeout' } }, ghAccounts: [held('lee-acme', ACTIVE), held('lee')] });
+  assert.deepStrictEqual([slow.state, slow.reason, slow.accounts.map((a) => a.role)], ['unchecked', "Repos didn't answer in time.", ['default', 'added']]);
+  assert.deepStrictEqual(one('github', { answers: { repos: { error: 'notRunning' } }, ghAccounts: [held('lee', ACTIVE)] }).accounts, []);
+});
+
+// gh before 2.40 has one account, which it words otherwise and gives no token for by name: the parts see none
+test("with a gh too old for the parts its account isn't drawn, and a row a part sees no account for says that this is why", () => {
+  const old = { ghAccounts: [held('lee', { ...ACTIVE, old: true })] };
+  const none = { rows: [{ id: 'github', state: 'signedOut', reason: 'No GitHub account.' }] };
+  const row = (answers, more = old) => { const r = one('github', { answers, ...more }); return [r.state, r.reason, r.accounts.map((a) => a.login)]; };
+  const TOO_OLD = 'gh here is too old for Repos and the PRs tab, which need 2.40 or later. Update it.';
+  assert.deepStrictEqual(row({ pullRequests: none, repos: none }), ['signedOut', TOO_OLD, []]);
+  assert.deepStrictEqual(row({ pullRequests: none, repos: github(code('mina', 'connected')) }), ['signedOut', TOO_OLD, ['mina']], 'one of VS Code\'s, which only Repos has');
+  // not where gh has no part in it
+  const out = { rows: [{ id: 'github', state: 'signedOut', reason: 'mina is signed out.', accounts: [code('mina', 'signedOut', 'mina is signed out.')] }] };
+  assert.deepStrictEqual(row({ repos: out }), ['signedOut', 'mina is signed out.', ['mina']]);
+  assert.deepStrictEqual(row({ repos: github(code('mina', 'connected')) }), ['connected', '', ['mina']]);
+  assert.deepStrictEqual(row({ repos: { rows: [{ id: 'github', state: 'offline', reason: 'Offline.' }] } }), ['offline', 'Offline.', []]);
+  assert.deepStrictEqual(row({ pullRequests: none }, { ghAccounts: [held('lee', ACTIVE)] }), ['signedOut', 'No GitHub account.', ['lee']], 'a newer gh');
+});
+
 test('the GitHub row shows what answered, and is not running only when neither part answered', () => {
   const live = { pullRequests: { error: 'notRunning' }, repos: github(code('lee', 'connected')) };
   let r = one('github', { answers: live });
@@ -124,6 +208,23 @@ test('the GitHub row shows what answered, and is not running only when neither p
   assert.deepStrictEqual([r.state, r.line, r.reason], ['unchecked', 'Not checked yet', "Pull Requests didn't answer in time."]);
   r = one('github', { answers: { repos: { error: 'notRunning' } } });
   assert.strictEqual(r.line, "Repos isn't running.");
+  // named as the page names the parts
+  const titles = { pullRequests: 'PRs', repos: 'Repositories' };
+  assert.strictEqual(one('github', { titles, answers: { pullRequests: { error: 'timeout' }, repos: { error: 'timeout' } } }).reason, "PRs didn't answer in time.");
+  assert.strictEqual(one('github', { titles, answers: { repos: { error: 'notRunning' } } }).line, "Repositories isn't running.");
+});
+
+test('of two parts that name no account the GitHub row shows the worse state, and whom one of them says is signed in', () => {
+  const own = (state, over = {}) => ({ rows: [{ id: 'github', state, ...over }] });
+  const r = one('github', { answers: { pullRequests: own('connected'), repos: own('offline', { reason: 'Offline.' }) } });
+  assert.deepStrictEqual([r.state, r.reason], ['offline', 'Offline.']);
+  assert.strictEqual(one('github', { answers: { pullRequests: own('connected'), repos: own('connected', { who: 'lee' }) } }).line, 'Signed in as lee');
+  assert.strictEqual(one('github', { answers: { pullRequests: own('connected') } }).line, 'Connected');
+});
+
+test('the rows can be made of the least there is: the company file, which are shown, and the time', () => {
+  assert.deepStrictEqual(pageRows({ company: ACME, shown: ALL, now: NOW }).map((r) => [r.id, r.state]),
+    [['claude', 'notRunning'], ['github', 'notRunning'], ['tools', 'unchecked'], ['teams', 'notRunning'], ['jira', 'notRunning'], ['codex', 'notRunning']]);
 });
 
 test('a part and its tool disagree', () => {
@@ -317,6 +418,13 @@ test("a profile row's details: what it stopped, and what its button does", () =>
   // the company's sign-in profile (note 821): its Sign In, and no Change…, as it is locked
   assert.deepStrictEqual(details(profile('company-sign-in', { vendor: 'claude', way: 'signIn', company: true, state: 'signedOut' })),
     [{ stopped: 'New messages in Claude tabs.', does: "Runs Claude Code's sign-in for this profile, in a terminal." }]);
+});
+
+test("with VS Code in a browser a Claude sign-in's details name the browser, as its page opens there (note 230)", () => {
+  const does = (over) => rowsOf({ answers: profiles({ ...HOME_P, state: 'signedOut' }, CODEX_P), ...over }).filter((r) => r.id.startsWith('profile:')).map((r) => r.details.does);
+  const CODEX = "Runs Codex's login: Log In in your browser, or Device Code with a code.";
+  assert.deepStrictEqual(does({ takesCode: true }), ["Runs Claude Code's sign-in for this profile, in your browser.", CODEX]);
+  for (const app of [{}, { takesCode: false }]) assert.deepStrictEqual(does(app), ["Runs Claude Code's sign-in for this profile, in a terminal.", CODEX]);
 });
 
 test("one row has Connect Claude's control, marked here: today's claude row, or the walkthrough's profile (R64)", () => {

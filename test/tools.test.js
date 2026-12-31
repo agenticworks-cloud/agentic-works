@@ -10,6 +10,7 @@ const path = require('node:path');
 const { Tools, promptOf, platformKey, scrub, TOKEN_DIR, GITHUB_FIRST, NOT_INSTALLED, CATALOG_OFF, CATALOG_OFF_LEFT, FILTER_OFF } = require('../src/tools');
 const { readCompany } = require('../src/company');
 const EXAMPLE = require('./fixtures/exampleCompany');
+const { ghWith, statusText } = require('./fakeGh');
 const within = (p, ms = 1000) => Promise.race([p, new Promise((r) => setTimeout(() => r('timed out'), ms))]);
 
 const FIXTURE = path.join(__dirname, 'fixtures', 'fakeMcpServer.js');
@@ -967,8 +968,9 @@ test('moveEntries: an entry already right is not written again; a file it cannot
   assert.strictEqual(fs.readFileSync(bad.claude, 'utf8'), '{');
 });
 
-// ---- install: a server's program from its GitHub release, through gh (a fake runner here: no gh, no network)
-function installSetup({ tag, assets = { 'linux-x64': 'wiki-mcp-linux-x64', 'darwin-arm64': 'wiki-mcp-darwin-arm64' }, platform = 'linux-x64' } = {}) {
+// ---- install: a server's program from its GitHub release, through gh (a fake runner here: no gh, no network). `accounts`:
+// the gh that is asked which accounts it has (test/fakeGh.js)
+function installSetup({ tag, assets = { 'linux-x64': 'wiki-mcp-linux-x64', 'darwin-arm64': 'wiki-mcp-darwin-arm64' }, platform = 'linux-x64', accounts = ghWith() } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agentic-works-install-'));
   temps.push(home);
   const tmpDir = path.join(home, 'tmp'); fs.mkdirSync(tmpDir);
@@ -985,14 +987,14 @@ function installSetup({ tag, assets = { 'linux-x64': 'wiki-mcp-linux-x64', 'darw
   const run = async (argv) => {
     runs.push(argv);
     if (argv[0] !== 'gh') throw Object.assign(new Error(`spawn ${argv[0]} ENOENT`), { code: 'ENOENT' });
-    if (argv[1] === 'auth') return gh.signedIn ? { code: 0, stderr: '' } : { code: 1, stderr: 'You are not logged into any GitHub hosts. To log in, run: gh auth login\n' };
+    if (argv[1] === 'auth') return gh.status ? { code: 1, stderr: gh.status } : gh.signedIn ? { code: 0, stderr: '' } : { code: 1, stderr: 'You are not logged into any GitHub hosts. To log in, run: gh auth login\n' };
     if (argv[1] === 'release' && argv[2] === 'download') {
       if (gh.download.code === 0) fs.writeFileSync(argv[argv.indexOf('--output') + 1], gh.bytes);
       return { ...gh.download };
     }
     return { code: 1, stderr: 'unknown' };
   };
-  const tools = new Tools({ company: r.company, home, run, platform, tmpDir, claudeJson: path.join(home, '.claude.json') });
+  const tools = new Tools({ company: r.company, home, run, spawn: accounts.spawn, platform, tmpDir, claudeJson: path.join(home, '.claude.json') });
   return { home, tools, runs, gh, tmpDir, to: path.join(home, '.local', 'bin', 'wiki-mcp') };
 }
 
@@ -1046,6 +1048,21 @@ test('install: gh not signed in: "Sign in to GitHub first", the row\'s action, a
   assert.deepStrictEqual([again.state, again.action], ['connected', '']);
 });
 
+// a newer gh ends its check with 1 for any of its accounts (2.108.0; 2.45.0 with 0 whatever it found), and downloads as
+// the one it uses
+test('install: another of gh\'s accounts has run out: downloaded all the same; the one gh uses: "Sign in to GitHub first"', async () => {
+  const out = { says: 'Failed to log in to' };
+  for (const [used, other, ends] of [[{}, out, ['connected', '', 2]], [out, {}, ['notConnected', 'githubSignIn', 1]]]) {
+    const accounts = [['lee-acme', { active: true, ...used }], ['lee', other]];
+    for (const listed of [accounts, [...accounts].reverse()]) {   // gh lists the one it uses first; nothing here counts on that
+      const s = installSetup();
+      s.gh.status = statusText(...listed);
+      const r = await s.tools.connectNone('wiki');
+      assert.deepStrictEqual([r.state, r.action, s.runs.length], ends);
+    }
+  }
+});
+
 test('install: no asset for this platform: said, with the platform, and gh never run', async () => {
   const s = installSetup({ platform: 'linux-arm64' });
   const r = await s.tools.connectNone('wiki');
@@ -1067,6 +1084,35 @@ test('install: a download that fails: a short reason, token-like text scrubbed, 
   m.tools.run = async (argv) => { throw Object.assign(new Error(`spawn ${argv[0]} ENOENT`), { code: 'ENOENT' }); };
   const nogh = await m.tools.connectNone('wiki');
   assert.strictEqual(nogh.reason, "Example Wiki couldn't be downloaded: the GitHub CLI (gh) isn't installed; the Agentic Works installer installs it.");
+});
+
+// gh asks as the one account it uses, and says "not found" of a release that this one may not see
+test('install: a download that gh fails while another account is signed in: as whom it asked, and where that is changed', async () => {
+  const plain = 'The download of Example Wiki failed: release not found';
+  const as = (login) => `${plain}. gh asked as ${login}. If another account has it, press Make Default beside that one on the Connections page.`;
+  const silent = ghWith(['lee', 'lee-acme']);
+  silent.fails['auth status'] = ['EAGAIN'];
+  for (const [accounts, reason] of [
+    [ghWith(['lee', 'lee-acme']), as('lee')],
+    [ghWith(['lee', 'lee-acme'], { used: 'lee-acme' }), as('lee-acme')],
+    [ghWith(['lee']), plain],
+    [ghWith(['lee', 'lee-acme'], { used: '' }), plain],   // gh doesn't say which it uses
+    [silent, plain],   // nor anything at all
+    [ghWith(['lee', 'lee-acme'], { refused: ['lee-acme'] }), plain],   // offline, too, gh has none of them signed in
+  ]) {
+    const s = installSetup({ accounts });
+    s.gh.download = { code: 1, stderr: 'release not found\n' };
+    const r = await s.tools.connectNone('wiki');
+    assert.deepStrictEqual([r.state, r.reason], ['notConnected', reason]);
+  }
+  // one that gh fails without a word
+  const mute = installSetup({ accounts: ghWith(['lee']) });
+  mute.gh.download = { code: 4, stderr: '' };
+  assert.strictEqual((await mute.tools.connectNone('wiki')).reason, 'The download of Example Wiki failed: gh exited with code 4');
+  // one that gh got, and that couldn't be put in its place, is no matter of accounts
+  const s = installSetup({ accounts: ghWith(['lee', 'lee-acme']) });
+  s.tools._place = () => { throw new Error('EACCES: permission denied'); };
+  assert.strictEqual((await s.tools.connectNone('wiki')).reason, 'The download of Example Wiki failed: EACCES: permission denied');
 });
 
 (async () => {

@@ -85,6 +85,20 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
    found inside the app. And nothing goes on the PATH, for the run or for new terminals: `– code on the PATH: your
    code command opens Cursor; left as it is`, on every run. What isn't covered: note 101, *A Cursor `code` command is
    never taken for VS Code*.
+
+   *(2026-12-29; built on the branch `code-command`, from local main at `971036b5`, merged locally into main in
+   `3d91bebf`)* Nor is VS Code's app itself taken
+   for its command. The app's own program is `Contents/MacOS/Code`. With that folder on the PATH a Mac, to which `Code`
+   and `code` are one name, finds it as `code`. Whatever it is asked, it opens a window and ends when VS Code quits: on
+   a user's Mac the installer waited at its first question. `find_code` takes the command inside that same app,
+   `Contents/Resources/app/bin/code`, and passes over an app that has none. A link to the app's program is known for one
+   where `readlink -f` is there (macOS 12.3 and later).
+   New terminals get the command too. Its folder goes first on the PATH, in the usual block, whether that block is there
+   already or not, and also where the folder is on the PATH after the app's. What runs after the login profile, such as
+   `~/.zshrc`, can still put the app first again. So the step says on every run what `code` is, and "where one still
+   doesn't, take that code off your PATH".
+   Checked with a real VS Code on Linux, its app's folders laid out so: the installer before this opened a window and
+   waited, this one ran to its end, and `code` in a new login shell was the command.
 2a. **The profile** *(1.1.9–1.1.12)*, only with `--profile <name>` (step name `profile`), and since 1.1.19 only on
    macOS (on Linux the flag is refused: *Linux: a VS Code of its own*, below). Agentic Works, its
    companions, the look and the icons then go into a VS Code profile of that name, and the user's own profile is left
@@ -307,10 +321,43 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
    the step names the icons, `the company file's activity bar: repos, ai, teams, jira, extensions`. An `activityBar`
    that isn't such a list (not a list, empty, or a name not among the eleven; they are lower-case, so `Explorer` isn't
    one) gets the default icons, and the line says why. Like the rest of the step it is written only on a VS Code never
-   started. *(2026-12-05; my calls: names rather than VS Code's ids, and the default left as it was)* Merged
-   locally into main in `244c62f` (2026-12-05) and included in 1.1.36. It was the installer's alone, so a company file
-   changed later moved nobody's icons; since 1.1.51 Agentic Works reads it too, and puts a new one in for VS Code's
-   next start, unless the person has changed theirs ([note 822](822-company.publishing-the-file.md)).
+   started, with the exception just below. *(2026-12-05; my calls: names rather than VS Code's ids, and the default left
+   as it was)* Merged locally into main in `244c62f` (2026-12-05) and included in 1.1.36. It was the installer's alone,
+   so a company file changed later moved nobody's icons; since 1.1.51 Agentic Works reads it too, and puts a new one in
+   for VS Code's next start, unless the person has changed theirs ([note 822](822-company.publishing-the-file.md)).
+   **VS Code's own icons give way to a company's in a place of Agentic Works' own (2026-12-29).** Such a place is a
+   setup's profile (`--profile`), or on Linux Agentic Works' own VS Code (note 811). It has VS Code's icons already when
+   it was opened before this step ran there: VS Code was open during the run and made the profile itself, or a run
+   stopped half way. The step then said "VS Code already has an icon layout; leaving it as it is.", on every later run
+   too. On a user's Mac a company's profile so kept Explorer, Search, Source Control and Run and Debug. Agentic Works'
+   own change waits for VS Code to quit, which closing a Mac's windows doesn't do, for 24 hours at most, and leaves
+   Claude Code's and Codex's icons and the title bar as they are (note 822).
+   The step now writes there as well, once, all it writes but the window's size, when these three hold:
+   - the place is Agentic Works' own;
+   - the company file names the icons, with a valid `activityBar`;
+   - the person hasn't changed them. That is told as Agentic Works tells it at a start, from what it noted for that
+     install in `own-choices/` (note 822). Where it has noted nothing of them, as before its first start there, the
+     profile may be one somebody used before. They count as VS Code's own then only when they are as VS Code starts a
+     new place: its five first, in its order (Explorer, Search, Source Control, Run and Debug, Extensions), and none
+     hidden of the icons that a company file can name. Agentic Works itself takes whatever it finds at its first start
+     for nobody's choice, and puts a company's in at the next quit.
+
+   What the step wrote it also notes in Agentic Works' record, once that has the icons, as Agentic Works notes its own
+   writes. Else a start that goes by a newer company file would take them for the person's. VS Code's entries for other
+   extensions' icons stay as they are, and with VS Code open the step says to quit it and rerun. Without a company's
+   `activityBar` nothing changed: a person may give `--profile` a profile they used before, and Agentic Works would take
+   the installer's icons there for the person's own. *(my calls)* The helper also looks for the company file where
+   Agentic Works does now, a published one's copy first (note 822), for the mark below too: with the installer's own
+   file read instead, an older list could go over the one in use. `test/installerIcons.test.js` runs both programs on
+   the records they can meet, and holds the two rules together.
+   Replayed in a real VS Code, 1.148 on Linux, with throwaway homes, set up as on a Mac. A profile that VS Code had made
+   itself while a run was stuck: right from the first start after the next install. A second install after a quit, with
+   Agentic Works' helper still waiting before it, or its wait run out: right too. Source Control hidden with a
+   right-click before the second install: every icon stayed as it was. Hidden before the first, in a profile used
+   before: the step left the icons, and Agentic Works put the company's in at the next quit. Not tried on a Mac.
+   *(Sean, 2026-12-29: "i see all icons show up, explorer search, etc, that we wanted to remove. how?", then "yes" to
+   this change)* Built on the branch `profile-icons`, from local main at `0f111562`;
+   merged locally into main in `f4ed848b`.
    In the same write, an editor's title bar is left with Agents' two buttons alone, **Agents: New Tab…** and
    **Agents: Sessions…**: the others' command ids are added to `EditorTitle` in `menu.hiddenCommands`, which is where
    VS Code keeps a right-click hide (there is no setting). Whatever is already listed stays; a value that isn't that
@@ -1034,8 +1081,10 @@ window opened from inside it. The socket is VS Code's own test for the hand-over
   installed, until the next run or until Agentic Works starts in that window.
 - With `--skip settings` there is no second write of `settings.json`, so settings that went in late show only after
   a reload.
-- The Icons step is still skipped while VS Code runs. The user's snippets aren't copied where VS Code made the
-  profile's snippets folder first.
+- The Icons step is still skipped while VS Code runs, and says so on each run. A company's icons then come from Agentic
+  Works, once VS Code has quit (note 822). Claude Code's and Codex's icons and the title bar's other buttons stay until
+  a run with VS Code closed (step 6).
+- The user's snippets aren't copied where VS Code made the profile's snippets folder first.
 - The profile's first window isn't maximized when VS Code is open: during the run, or by the time the setup's `code`
   comes. Nor when the last window was on a screen that is gone and two or more are left: VS Code drops that state
   *(code)*.

@@ -145,8 +145,19 @@ function createTracker({ now }) {
     emit(true);
   }
 
+  /** Who is asked for a review now, as GitHub answered an ask made here (design 530, "Asking for a review"): no event. */
+  function setAsked(url, asked) {
+    const r = rows.get(url);
+    if (!r) return;
+    const pr = { ...r.pr, asked };
+    const next = { ...r, pr, state: rowState(pr) };
+    if (sameRow(r, next)) return;
+    rows.set(url, next);
+    emit(true);
+  }
+
   return {
-    apply, fail, drop, clearNote, setGlobalNote, setPollNote, remove, markSeen, setError, setHidden, hide, unhide,
+    apply, fail, drop, clearNote, setGlobalNote, setPollNote, remove, markSeen, setError, setAsked, setHidden, hide, unhide,
     rows: () => [...rows.values()].map((r) => ({ ...r, hidden: hidden.has(r.pr.url) })).sort((a, b) => b.changedAt - a.changedAt || (a.pr.url < b.pr.url ? -1 : a.pr.url > b.pr.url ? 1 : 0)),
     badge: () => [...rows.values()].filter((r) => r.state.actionable && !hidden.has(r.pr.url)).length,
     notes: () => [...(pollNote ? [pollNote] : []), ...(globalNote ? [globalNote] : []), ...notes.values()],

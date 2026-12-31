@@ -156,6 +156,13 @@ class GannetSidebar {
     return this.commands.has(CONNECTIONS);
   }
 
+  /** The Connections page at its GitHub row, asked for `more` there; false when there is no such page. */
+  async openConnections(more) {
+    if (!await this.hasConnections()) return false;
+    await this.vscode.commands.executeCommand(CONNECTIONS, { row: 'github', ...more });
+    return true;
+  }
+
   /** The connection's state changed, or the extensions did: the page is told whether to show its link. */
   async update() {
     await this.hasConnections();
@@ -672,9 +679,8 @@ class GannetSidebar {
       case 'waitingOpen': if (this.waiting) await this.waiting.open(m.url); return;
       case 'waitingClear': if (this.waiting) await this.waiting.clear(m.url, m.mark); return;
       case 'waitingMore': if (this.waiting) await this.waiting.openMore(); return;
-      case 'connections':
-        if (await this.hasConnections()) await cmd(CONNECTIONS, { row: 'github' });
-        return;
+      case 'connections': await this.openConnections(); return;
+      case 'addAccount': await cmd('gannet.addAccount'); return;
       case 'expand': {
         // a workspace directory's tree starts at `w:<path>`, for a listed directory only
         if (typeof m.id === 'string' && m.id.startsWith(WS_ID) && !this.store.node(m.id)) {

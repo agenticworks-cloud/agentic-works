@@ -59,7 +59,7 @@ function setup({ tracked = [], pages = {}, list = { prs: [], total: 0 }, bases =
     busy: () => false, busyKind: () => null, updateFailed: () => false,
   };
   const origins = { want: () => Promise.resolve(), get: (u) => local[u] || null };
-  const panel = new PanelProvider({ vscode, extensionUri: vscode.Uri.file('/ext'), tracker, handoff, merger, origins });
+  const panel = new PanelProvider({ vscode, extensionUri: vscode.Uri.file('/ext'), tracker, handoff, merger, origins, reviewers: { busyText: () => null } });
   const realAct = panel.act.bind(panel);
   panel.act = async (url, which) => { calls.act.push([url, which]); return realAct(url, which); };
   const view = createRepoView({ client, tokenFor, tracker, panel, handoff, origins, logins: () => logins, now: () => NOW });
@@ -290,6 +290,19 @@ test('pullAct runs a link only while the panel\'s row still shows what the tab d
   assert.deepStrictEqual([calls.act, calls.sent, calls.merged], [[], [], []], 'nothing runs for a link that has changed');
   assert.strictEqual(await view.pullAct({ repo: 'acme/widgets', number: 45, which: 'action', expect: { kind: 'merge', text: 'merge' } }), true);
   assert.deepStrictEqual(calls.merged, [U(45)], 'the link the row shows now runs once the tab has drawn it');
+});
+
+test('another\'s PR that waits for a review says for whom, in plain words; his own asks from its page', async () => {
+  const waits = { mergeState: 'BLOCKED', reviewDecision: 'REVIEW_REQUIRED', canAsk: true, asked: [{ kind: 'user', id: 'kim', name: 'Kim Doe' }, { kind: 'team', id: 'platform', name: 'Platform' }] };
+  const theirs = { ...waits, author: 'mina' }, words = 'waiting for Kim Doe and Platform';
+  const { view, ui } = setup({ tracked: [pr(45, waits)], pages: { 45: page(45, waits), 46: page(46, theirs) }, list: { prs: [pr(46, theirs)], total: 1 } });
+  const read = async (number) => (await view.pullPage({ repo: 'acme/widgets', number, account: 'lee' })).page;
+  assert.strictEqual((await view.repoPulls({ repo: 'acme/widgets', account: 'lee' })).pulls[0].state.text, words);
+  const other = await read(46), his = await read(45);
+  assert.deepStrictEqual([other.line.text, other.tracked], [words, null]);
+  assert.deepStrictEqual([his.tracked.text, his.tracked.actionKind], [words, 'ask']);
+  assert.strictEqual(await view.pullAct({ repo: 'acme/widgets', number: 45, which: 'action', expect: { kind: 'ask', text: words } }), true);
+  assert.deepStrictEqual([ui.executed.map((c) => c[0]), ui.opened], [['kestrel.prs.focus'], []], 'the panel comes to the front, not GitHub');
 });
 
 test('openPullChat asks the Agents part for the PR\'s chat and never the browser', async () => {

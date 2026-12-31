@@ -108,7 +108,7 @@ test('rows are drawn in order, with their names, lines and marks', () => {
   signIn.click();
   assert.deepStrictEqual(p.out.pop(), { type: 'githubAccount', login: 'mina', via: 'vscode' });
   // the controls and the tools row are in place
-  assert.ok(p.button(p.row('github'), 'Sign In to GitHub') || p.button(p.row('github'), 'Add Another Account'));
+  assert.ok(p.button(p.row('github').nextElementSibling, '＋ Add a GitHub account…'));
   assert.ok(p.row('tools').textContent.includes('Acme 365'));
   assert.ok(p.row('teams').textContent.includes('Acme 365'), "Teams' own tool row");
   p.button(p.row('codex'), 'Log In').click();
@@ -331,7 +331,7 @@ test("a removable row has Rename and Remove; the company's has neither; Add come
   const p = page();
   p.state(profileState());
   const labels = (id) => [...p.row(id).querySelectorAll('button')].map((b) => b.textContent);
-  const list = () => [...p.d.getElementById('rows').children].map((e) => e.dataset.id || e.textContent);
+  const list = () => [...p.d.getElementById('rows').children].map((e) => e.dataset.id || e.className);
   // each way its own: Sign In for a Claude sign-in, Log In and Device Code for ChatGPT, Change… for the rest
   assert.deepStrictEqual(labels('profile:company'), ['Change…'], "the company's: no Rename or Remove");
   assert.deepStrictEqual(labels('profile:p-1'), ['Sign In', 'Change…', 'Rename', 'Remove']);
@@ -340,7 +340,7 @@ test("a removable row has Rename and Remove; the company's has neither; Add come
   assert.ok(change('profile:p-1').classList.contains('secondary'), 'beside Sign In: secondary');
   assert.ok(!change('profile:p-k').classList.contains('secondary'), 'alone: primary');
   assert.deepStrictEqual(labels('profile:p-k'), ['Change…', 'Rename', 'Remove']);
-  assert.deepStrictEqual(list(), ['profile:company', 'profile:p-1', 'profile:p-c', 'profile:p-k', '＋ Add a profile…', 'github', 'tools', 'teams', 'jira']);
+  assert.deepStrictEqual(list(), ['profile:company', 'profile:p-1', 'profile:p-c', 'profile:p-k', 'addProfile', 'github', 'addAccount', 'tools', 'teams', 'jira']);
   // each posts { type: 'profile', action, id }, with the profile's own id; Add with none
   p.out.length = 0;
   const press = (id, label) => [...p.row(id).querySelectorAll('button')].find((b) => b.textContent === label).click();
@@ -359,13 +359,13 @@ test("a removable row has Rename and Remove; the company's has neither; Add come
   assert.deepStrictEqual(p.out, [{ type: 'profile', action: 'signIn', id: 'company-sign-in' }]);
   // a profile gone: its row goes, and Add follows the last one left
   p.state(profileState(PROFILE_ROWS.slice(0, 2)));
-  assert.deepStrictEqual(list(), ['profile:company', 'profile:p-1', '＋ Add a profile…', 'github', 'tools', 'teams', 'jira']);
+  assert.deepStrictEqual(list(), ['profile:company', 'profile:p-1', 'addProfile', 'github', 'addAccount', 'tools', 'teams', 'jira']);
   // none yet: Add alone, in Claude's place
   p.state(profileState([]));
-  assert.deepStrictEqual(list(), ['＋ Add a profile…', 'github', 'tools', 'teams', 'jira']);
+  assert.deepStrictEqual(list(), ['addProfile', 'github', 'addAccount', 'tools', 'teams', 'jira']);
   // today's claude and codex rows (Agents not running, or an older part): no Add
   p.state(stateOf());
-  assert.deepStrictEqual(list(), ['claude', 'github', 'tools', 'teams', 'jira', 'codex']);
+  assert.deepStrictEqual(list(), ['claude', 'github', 'addAccount', 'tools', 'teams', 'jira', 'codex']);
 });
 
 test('a name with markup shows as text', () => {
@@ -454,6 +454,147 @@ test("a Change… row's details say what Change… does, and a sign-in's what Si
   assert.ok(p.details().textContent.includes("Opens this profile's name and icon, to change them."));
 });
 
+// ---- GitHub's accounts (note 110, "GitHub accounts")
+
+const CODE = { userCode: 'AB12-CD34', verificationUri: 'https://github.com/login/device' };
+const ADD = '＋ Add a GitHub account…';
+const there = (login, via = 'gh') => ({ login, via, state: 'connected' });
+const held = (login, active = false) => ({ login, signedIn: true, active });
+// the state with GitHub's row picked: gh on lee-acme, with lee added to it, and mina in VS Code; `github`: its control's
+function githubState(github = {}, { accounts = [there('lee-acme'), there('lee'), there('mina', 'vscode')], ghAccounts = [held('lee-acme', true), held('lee')], answers = {}, ...over } = {}) {
+  const rows = rowsOf({ ...ANSWERS, pullRequests: { rows: [{ id: 'github', state: accounts.length ? 'connected' : 'signedOut', accounts }] }, ...answers }, { ghAccounts });
+  const quiet = { logins: ghAccounts.map((a) => a.login), running: false, phase: '', code: null, note: '', wait: '', adding: false, addNote: '', changing: false };
+  return stateOf({ rows, pick: 'github', controls: { ...CONTROLS, github: { ...quiet, ...github } }, ...over });
+}
+const NONE = { accounts: [], ghAccounts: [] };
+const running = (phase, over = {}) => ({ running: true, phase, wait: `${phase}…`, ...(phase === 'code' && { code: CODE }), ...over });
+// GitHub's row and the place under it where an account is added: the words and buttons each shows
+const inGithub = (p) => {
+  const seen = (root) => (root ? [...root.querySelectorAll('p, button')].filter(p.shown).map((e) => e.textContent) : null);
+  const place = () => p.d.querySelector('.addAccount');
+  return { place, adds: () => seen(place()), own: () => seen(p.row('github').querySelector('.body')),
+    press: (words) => { p.out.length = 0; p.button(place(), words).click(); return p.out.splice(0); } };
+};
+
+test("the account gh uses is marked default; one added to it has Make Default and Remove, and one of VS Code's its Sign In alone", () => {
+  const p = page();
+  const lines = () => [...p.row('github').querySelectorAll('.account')].map((l) => [...l.children].map((e) => e.textContent));
+  p.state(githubState());
+  assert.deepStrictEqual(lines(), [['lee-acme · gh · Connected', 'default', 'Sign In'], ['lee · gh · Connected', 'Sign In', 'Make Default', 'Remove'], ['mina · VS Code · Connected', 'Sign In']]);
+  const buttons = [...p.row('github').querySelectorAll('.account button')];
+  assert.strictEqual(p.row('github').querySelector('.account .inuse').title, "gh's commands use this account, and git does in a repo that names none of its own.");
+  assert.deepStrictEqual([buttons[2].title, buttons[3].title], ['gh and git use lee from then on, in place of lee-acme.', 'Signs lee out of gh on this computer. Nothing is deleted on GitHub.']);
+  assert.ok(buttons.every((b) => b.classList.contains('secondary')));
+  p.out.length = 0;
+  buttons.forEach((b) => b.click());
+  const lee = { type: 'githubAccount', login: 'lee', via: 'gh' };
+  assert.deepStrictEqual(p.out, [{ ...lee, login: 'lee-acme' }, lee, { ...lee, action: 'default' }, { ...lee, action: 'remove' }, { type: 'githubAccount', login: 'mina', via: 'vscode' }]);
+  // the other one made the default; then gh's one account, with nothing to tell it from
+  p.state(githubState({}, { ghAccounts: [held('lee', true), held('lee-acme')] }));
+  assert.deepStrictEqual(lines().slice(0, 2), [['lee · gh · Connected', 'default', 'Sign In'], ['lee-acme · gh · Connected', 'Sign In', 'Make Default', 'Remove']]);
+  p.state(githubState({}, { ghAccounts: [held('lee'), held('lee-acme', true)] }));
+  assert.deepStrictEqual([lines()[1], p.button(p.row('github'), 'Make Default').title],
+    [['lee-acme · gh · Connected', 'default', 'Sign In'], 'gh and git use lee from then on, in place of lee-acme.'], 'wherever gh lists it');
+  p.state(githubState({}, { accounts: [there('lee-acme')], ghAccounts: [held('lee-acme', true)] }));
+  assert.deepStrictEqual([lines(), inGithub(p).adds()], [[['lee-acme · gh · Connected', 'Sign In']], [ADD]]);
+});
+
+test("＋ Add a GitHub account… is under GitHub's row, open or closed; its sign-in runs there, in its place, and says there how it went", () => {
+  const p = page(), { place, adds, own, press } = inGithub(p);
+  p.state(githubState());
+  const row = p.row('github'), quiet = ['Sign In', 'Sign In', 'Make Default', 'Remove', 'Sign In'];
+  assert.deepStrictEqual([row.nextElementSibling === place(), adds(), own()], [true, [ADD], quiet], 'the row has no such button of its own, nor says again who is signed in');
+  assert.deepStrictEqual([...row.querySelectorAll('.row')].filter(p.shown), [], 'and no empty line of buttons');
+  const add = p.button(place(), ADD);
+  assert.deepStrictEqual([add.classList.contains('secondary'), add.title], [true, 'Adds another account to Repos and the PRs tab. gh and git keep using the one they use now.']);
+  row.querySelector('.name').click();
+  assert.deepStrictEqual([p.open().includes('github'), p.shown(add)], [false, true]);
+  row.querySelector('.name').click();
+  add.focus();
+  p.state(githubState());
+  assert.strictEqual(p.d.activeElement, add, 'a state that comes meanwhile leaves the focus on it');
+  assert.deepStrictEqual(press(ADD), [{ type: 'github', add: true }]);
+  const adding = (phase) => p.state(githubState(running(phase, { adding: true })));
+  adding('starting');
+  assert.deepStrictEqual([adds(), own()], [['starting…', 'Cancel'], quiet]);
+  assert.deepStrictEqual(press('Cancel'), [{ type: 'githubCancel' }]);
+  adding('code');
+  assert.deepStrictEqual([adds(), own()], [['First sign in to github.com as the account to add.', 'AB12-CD34', 'Enter it at https://github.com/login/device', 'Copy code & open', 'Cancel'], quiet]);
+  assert.deepStrictEqual([...press('Copy code & open'), ...press('Cancel')], [{ type: 'githubCopyCode' }, { type: 'githubCancel' }]);
+  adding('nocode');
+  assert.deepStrictEqual([adds(), own()], [['First sign in to github.com as the account to add.', 'nocode…', 'Open GitHub', 'Cancel'], quiet]);
+  assert.deepStrictEqual([...press('Open GitHub'), ...press('Cancel')], [{ type: 'githubOpenPage' }, { type: 'githubCancel' }]);
+  adding('finishing');
+  assert.deepStrictEqual([adds(), own()], [['finishing…'], quiet]);
+  p.state(githubState({ addNote: 'Added lee. gh and git keep using lee-acme.' }));
+  assert.deepStrictEqual([adds(), own()], [[ADD, 'Added lee. gh and git keep using lee-acme.'], quiet]);
+  p.state(githubState());
+  assert.deepStrictEqual(adds(), [ADD]);
+});
+
+test("an account's own Sign In shows its code and its words in the row; while it runs gh's buttons are off but the one that adds an account, which takes its place; while an account is changed, that one too", () => {
+  const p = page(), { adds, own } = inGithub(p);
+  const off = () => [...p.d.querySelectorAll('.account button, .addAccount button')].filter((b) => p.shown(b) && b.disabled).map((b) => b.textContent);
+  const quiet = ['Sign In', 'Sign In', 'Make Default', 'Remove', 'Sign In'], ghs = quiet.slice(0, 4);
+  p.state(githubState());
+  assert.deepStrictEqual(off(), []);
+  const make = p.button(p.row('github'), 'Make Default');
+  p.state(githubState(running('starting')));
+  assert.deepStrictEqual([own(), adds(), off()], [['starting…', 'Cancel', ...quiet], [ADD], ghs], "VS Code's has no part in it");
+  p.state(githubState(running('code')));
+  assert.deepStrictEqual([own(), adds()], [['AB12-CD34', 'Enter it at https://github.com/login/device', 'Copy code & open', 'Cancel', ...quiet], [ADD]]);
+  p.state(githubState({ note: 'GitHub signed in lee, not lee-acme.' }));
+  assert.deepStrictEqual([own(), adds(), off()], [['GitHub signed in lee, not lee-acme.', ...quiet], [ADD], []]);
+  p.state(githubState({ changing: true }));
+  assert.deepStrictEqual(off(), [...ghs, ADD]);
+  p.state(githubState());
+  assert.deepStrictEqual([off(), p.button(p.row('github'), 'Make Default') === make], [[], true], 'the same buttons all along');
+});
+
+test("with no GitHub account the row has Sign In to GitHub and nothing is under it, unless one is being added all the same; so with a row that isn't running", () => {
+  const p = page(), { adds, own } = inGithub(p);
+  p.state(githubState({}, NONE));
+  assert.deepStrictEqual([own(), adds()], [['Sign In to GitHub'], null]);
+  p.out.length = 0;
+  p.button(p.row('github'), 'Sign In to GitHub').click();
+  assert.deepStrictEqual(p.out, [{ type: 'github' }]);
+  p.state(githubState(running('code'), NONE));
+  assert.deepStrictEqual([own(), adds()], [['AB12-CD34', 'Enter it at https://github.com/login/device', 'Copy code & open', 'Cancel'], null]);
+  // begun by Repos' Add Account…
+  p.state(githubState(running('starting', { adding: true }), NONE));
+  assert.deepStrictEqual([own(), adds()], [[], ['starting…', 'Cancel']]);
+  p.state(githubState({ addNote: 'The code expired.' }, NONE));
+  assert.deepStrictEqual([own(), adds()], [['Sign In to GitHub'], [ADD, 'The code expired.']]);
+  p.state(githubState({}, NONE));
+  assert.strictEqual(adds(), null);
+  const stopped = { ...NONE, answers: { pullRequests: { error: 'notRunning' } } };
+  p.state(githubState({ addNote: 'The code expired.' }, stopped));
+  assert.deepStrictEqual([own(), adds()], [[], null]);
+  p.state(githubState(running('starting', { adding: true }), stopped));
+  assert.deepStrictEqual([own(), adds()], [[], ['starting…', 'Cancel']], 'it can be stopped');
+  // a state that says nothing of the controls
+  const bare = page();
+  for (const controls of [undefined, {}]) {
+    bare.state({ ...githubState(), controls });
+    assert.deepStrictEqual(inGithub(bare).adds(), [ADD]);
+  }
+});
+
+test("the page scrolls to the row it is opened at, and to a sign-in that adds an account each time it changes", () => {
+  const p = page(), went = [];
+  p.w.Element.prototype.scrollIntoView = function scrollIntoView(how) { went.push([this.dataset.id || this.className, how.block]); };
+  const after = (s) => { p.state(s); return went.splice(0); };
+  const to = (name) => [name, 'nearest'];
+  assert.deepStrictEqual(after(githubState()), [], 'no new open');
+  assert.deepStrictEqual(after(githubState({}, { pickSeq: 1 })), [to('github')]);
+  assert.deepStrictEqual(after(githubState({}, { pickSeq: 1 })), []);
+  const adding = (phase, pickSeq) => githubState(running(phase, { adding: true }), { pickSeq });
+  assert.deepStrictEqual(after(adding('starting', 2)), [to('github'), to('addAccount')], 'the code last: it is what to use');
+  assert.deepStrictEqual([after(adding('starting', 2)), after(adding('code', 2)), after(adding('code', 2))], [[], [to('addAccount')], []]);
+  for (const phase of ['code', 'finishing']) assert.deepStrictEqual(after(githubState(running(phase), { pickSeq: 2 })), [], "a sign-in in the row, which was clicked there");
+  assert.deepStrictEqual(after(githubState({}, { pick: 'nope', pickSeq: 3 })), [], 'a row not drawn');
+});
+
 test("a row's name keeps about 6em beside its line, and wraps anywhere", () => {
   const raw = connectionsHtml({ nonce: 'n', cspSource: 'x' });
   // a long line and its time can't squeeze the name to a letter a line; a 200-character name wraps, whole
@@ -480,7 +621,7 @@ const inBox = (p) => ({
   on: () => [...p.d.querySelectorAll('.step')].filter((r) => [...r.querySelectorAll('.sw')].some((b) => p.shown(b))).map((r) => [r.dataset.id.replace('profile:', ''), r.querySelector('.sw').getAttribute('aria-checked') === 'true', r.querySelector('.due .when').textContent]),
   button: (words) => p.button(p.d.querySelector('.group'), words),
   sent: (type) => p.out.filter((m) => m.type === type).map(({ type: _, ...rest }) => rest),
-  list: () => [...p.d.getElementById('rows').children].map((e) => (e.classList.contains('group') ? [e.dataset.key, ...[...e.querySelectorAll('.step')].map((s) => s.dataset.id)] : e.dataset.id || e.textContent)),
+  list: () => [...p.d.getElementById('rows').children].map((e) => (e.classList.contains('group') ? [e.dataset.key, ...[...e.querySelectorAll('.step')].map((s) => s.dataset.id)] : e.dataset.id || e.className)),
 });
 
 test("a group is a box around its accounts' rows, with its name, its buttons and each account's Due date", () => {
@@ -504,7 +645,7 @@ test("a group is a box around its accounts' rows, with its name, its buttons and
   p.out.length = 0; p.row('profile:b').querySelector('.due label').click();
   assert.deepStrictEqual(sent('groupAction'), [{ action: 'due', group: 'personal', id: 'b', on: true }]);
   assert.deepStrictEqual(texts('.group .groupUse'), ['The first that has room is used; of neighbours with Due date on, the one whose week resets first.']);
-  assert.deepStrictEqual(list(), [['personal', 'profile:a', 'profile:b'], 'profile:c', '＋ Add a profile…', 'github', 'tools', 'teams', 'jira']);
+  assert.deepStrictEqual(list(), [['personal', 'profile:a', 'profile:b'], 'profile:c', 'addProfile', 'github', 'addAccount', 'tools', 'teams', 'jira']);
   // each account's row keeps its own controls, and opens
   p.row('profile:a').querySelector('.name').click();
   assert.ok(p.button(p.row('profile:a'), 'Sign In'));
@@ -548,7 +689,7 @@ test("a group comes, is renamed, gains an account and goes: its rows stay open o
   const same = () => { assert.strictEqual(p.d.activeElement, box, 'the focus stays'); assert.strictEqual(box.value, 'half typed'); assert.deepStrictEqual(p.open().filter((id) => id.startsWith('profile:')), ['profile:a']); };
   const rows = ['profile:a', 'profile:b', 'profile:c'].map((id) => p.row(id));
   p.state(groupState()); same();
-  assert.deepStrictEqual(list(), [['personal', 'profile:a', 'profile:b'], 'profile:c', '＋ Add a profile…', 'github', 'tools', 'teams', 'jira']);
+  assert.deepStrictEqual(list(), [['personal', 'profile:a', 'profile:b'], 'profile:c', 'addProfile', 'github', 'addAccount', 'tools', 'teams', 'jira']);
   const first = p.d.querySelector('.group');
   p.state(groupState([{ ...PERSONAL, name: 'Personal' }])); same();
   assert.deepStrictEqual([texts('.group h3'), p.d.querySelector('.group') === first], [['Personal'], true], 'the box is kept');
@@ -559,9 +700,9 @@ test("a group comes, is renamed, gains an account and goes: its rows stay open o
   assert.deepStrictEqual(list()[0], ['personal', 'profile:c', 'profile:a', 'profile:b']);
   // one account leaves it
   p.state(groupState([{ ...PERSONAL, ids: ['profile:a', 'profile:b'] }])); same();
-  assert.deepStrictEqual(list().slice(0, 3), [['personal', 'profile:a', 'profile:b'], 'profile:c', '＋ Add a profile…']);
+  assert.deepStrictEqual(list().slice(0, 3), [['personal', 'profile:a', 'profile:b'], 'profile:c', 'addProfile']);
   p.state(groupState([])); same();
-  assert.deepStrictEqual(list(), ['profile:a', 'profile:b', 'profile:c', '＋ Add a profile…', 'github', 'tools', 'teams', 'jira']);
+  assert.deepStrictEqual(list(), ['profile:a', 'profile:b', 'profile:c', 'addProfile', 'github', 'addAccount', 'tools', 'teams', 'jira']);
   assert.ok(rows.every((r, i) => r === p.row(`profile:${'abc'[i]}`)), 'the rows are the same elements');
   // a group of another key takes its place
   p.state(groupState()); p.state(groupState([{ ...PERSONAL, key: 'work', name: 'work' }])); same();
@@ -642,20 +783,20 @@ test('two groups, each its own box; a row gone from a group leaves the box', () 
   const two = [{ ...PERSONAL, ids: ['profile:c', 'profile:a'] }, { key: 'work', name: 'work', ids: ['profile:b', 'profile:d'] }];
   p.state(groupState(two, more));
   const { list, sw, sent, texts } = inBox(p);
-  assert.deepStrictEqual(list().slice(0, 3), [['personal', 'profile:c', 'profile:a'], ['work', 'profile:b', 'profile:d'], '＋ Add a profile…']);
+  assert.deepStrictEqual(list().slice(0, 3), [['personal', 'profile:c', 'profile:a'], ['work', 'profile:b', 'profile:d'], 'addProfile']);
   assert.deepStrictEqual(texts('.group h3'), ['personal', 'work']);
   [...p.d.querySelectorAll('.group')][1].querySelector('button').click();
   sw('b').click(); sw('a').click();
   assert.deepStrictEqual(sent('groupAction'), [{ action: 'rename', group: 'work' }, { action: 'due', group: 'work', id: 'b', on: true }, { action: 'due', group: 'personal', id: 'a', on: false }]);
   p.state(groupState([two[0]], more.filter((r) => r.id !== 'profile:d')));
-  assert.deepStrictEqual(list().slice(0, 3), [['personal', 'profile:c', 'profile:a'], 'profile:b', '＋ Add a profile…']);
+  assert.deepStrictEqual(list().slice(0, 3), [['personal', 'profile:c', 'profile:a'], 'profile:b', 'addProfile']);
 });
 
 test('with no row but the accounts, ＋ Add a profile… is under them', () => {
   const p = page(), s = groupState();
   const rows = s.rows.filter((r) => r.id.startsWith('profile:'));
   p.state({ ...s, rows, addAt: addAt(rows, { company: ACME, shown: ALL }) });
-  assert.deepStrictEqual(inBox(p).list(), [['personal', 'profile:a', 'profile:b'], 'profile:c', '＋ Add a profile…']);
+  assert.deepStrictEqual(inBox(p).list(), [['personal', 'profile:a', 'profile:b'], 'profile:c', 'addProfile']);
 });
 
 test("a group's name with markup is text", () => {

@@ -1,10 +1,17 @@
 'use strict';
 // Row state (design 530, "States"): the first matching rule of the state table decides the row.
 const { summaryForHead } = require('./reviewSummary');
+const { labelOf } = require('./reviewers');
 
 // 4 (needs human review) waits on someone else, as 8 does: not in the badge.
 const ACTIONABLE_RULES = [2, 3, 5, 7, 9];
 const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+/** "waiting for A", "… A and B", "… A and 2 more": the people and teams asked for the review a PR waits for. */
+function waitsFor([first, ...rest]) {
+  const others = rest.length === 1 ? labelOf(rest[0]) : `${rest.length} more`;
+  return `waiting for ${labelOf(first)}${rest.length ? ` and ${others}` : ''}`;
+}
 
 /** The "+ N findings" / "+ N unresolved comments" chip beside the main state, or null. */
 function extraFor(pr, summary, ref) {
@@ -28,6 +35,13 @@ function rowState(pr) {
     extra: withExtra ? extraFor(pr, summary, ref) : null, detail,
   });
   const ask = (p) => ({ kind: 'prompt', prompt: p });
+  // It waits for a person's review and nothing else: once somebody is asked it says for whom. The key stays the same,
+  // so asking is no event. `waits` is for the page, which gives each name its ✕.
+  const review = (rule, withExtra, detail) => {
+    const asked = pr.asked || [];
+    const action = { kind: pr.canAsk ? 'ask' : 'open' };
+    return { ...out(rule, String(rule), asked.length ? waitsFor(asked) : 'needs human review', 'dim', action, withExtra, detail), waits: asked.length > 0 };
+  };
 
   if (pr.isDraft) {
     return out(1, '1', 'draft', 'dim', ask(`PR ${ref} is a draft; check whether it is ready to mark ready for review (${pr.url})`), false);
@@ -67,11 +81,11 @@ function rowState(pr) {
   // The review bot's blockers are reasons it may not approve (a control path, a dependency change), not code to
   // fix: the PR waits for a person's review.
   if (summary && summary.blockers > 0) {
-    return out(4, '4', 'needs human review', 'dim', { kind: 'open' }, false,
+    return review(4, false,
       summary.reasons.length ? summary.reasons.map((r) => `The auto-review may not approve: ${r}`) : ['The auto-review may not approve this PR.']);
   }
   if (!['CLEAN', 'UNSTABLE', 'HAS_HOOKS'].includes(pr.mergeState)) {
-    if (pr.reviewDecision === 'REVIEW_REQUIRED') return out(8, '8', 'needs human review', 'dim', { kind: 'open' }, true, ['A review is required before merging.']);
+    if (pr.reviewDecision === 'REVIEW_REQUIRED') return review(8, true, ['A review is required before merging.']);
     // Blocked only by a rule on commit messages, which a squash merge meets: mergeable, that way alone (design 530,
     // "Why a PR is blocked"). `whyBlocked` is null when it wasn't read.
     const why = pr.mergeState === 'BLOCKED' ? pr.whyBlocked : null;

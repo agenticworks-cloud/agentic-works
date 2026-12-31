@@ -3399,7 +3399,7 @@ window.close();
     // … and the label it has, which it would leave, in its description
     assert.deepStrictEqual([...form.querySelectorAll('.it')].map((n) => n.getAttribute('aria-description')), ['Label: personal', 'Label: personal', null]);
     click(box(form, 'work')); assert.deepStrictEqual([boxes(form).map((b) => b[1]), create(form).disabled], [['1', '', ''], true]); click(box(form, 'second@example.com')); click(create(form));
-    assert.deepStrictEqual(sent('newGroup'), [{ type: 'newGroup', name: 'mine', ids: ['a', 'b'], due: [] }]);
+    assert.deepStrictEqual(sent('newGroup'), [{ type: 'newGroup', sid: 't', name: 'mine', ids: ['a', 'b'], due: [] }]);
     // … and once only till the host has answered
     click(create(form)); press(name(form), 'Enter'); assert.deepStrictEqual([sent('newGroup').length, create(form).disabled], [1, true]);
     g1.host({ type: 'groupMade', error: 'Another group is named mine.' }); assert.strictEqual(form.querySelector('.err').textContent, 'Another group is named mine.');
@@ -3408,7 +3408,7 @@ window.close();
     type(name(form), 'mine too'); assert.deepStrictEqual([err(form).textContent, err(form).hidden], ['', true]);
     press(name(form), 'Enter'); assert.strictEqual(sent('newGroup').length, 2); g1.host({ type: 'groupMade', error: 'x' }); click(box(form, 'work')); assert.strictEqual(err(form).hidden, true);
     // made: the tabs came first; the list in its place, the focus on the group's row
-    type(name(form), ' My  Group '); click(create(form)); assert.deepStrictEqual(sent('newGroup').pop(), { type: 'newGroup', name: 'My Group', ids: ['a', 'b', 'c'], due: [] });
+    type(name(form), ' My  Group '); click(create(form)); assert.deepStrictEqual(sent('newGroup').pop(), { type: 'newGroup', sid: 't', name: 'My Group', ids: ['a', 'b', 'c'], due: [] });
     tabs({ ...TAB, group: { ...TAB.group, key: 'my group' } }, { ...FOUR, of: { groups: [{ ...GROUP, key: 'my group', name: 'My Group', ids: ['a', 'b', 'c'] }], canGroup: CAN } }); assert.strictEqual(plain(), form, 'the form till it is answered');
     g1.host({ type: 'groupMade', error: '' }); assert.deepStrictEqual([label(focused()), focused().dataset.group, rows(plain())[0]], ['My Group', '+group:my group', ['My Group', 'in order', true]]); }
   // Create wants a name, and spaces are none
@@ -3416,7 +3416,7 @@ window.close();
   // the accounts go in the order they are ticked, not the list's; Enter that ends a word being composed makes nothing
   { four(); const f = toForm(); box2(f, 'work').click(); box2(f, 'first@example.com').click(); typed(nameOf(f), 'mine');
     nameOf(f).dispatchEvent(new g1.w.KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true })); assert.deepStrictEqual(sent('newGroup'), []);
-    press(nameOf(f), 'Enter'); assert.deepStrictEqual(sent('newGroup'), [{ type: 'newGroup', name: 'mine', ids: ['c', 'a'], due: [] }]);
+    press(nameOf(f), 'Enter'); assert.deepStrictEqual(sent('newGroup'), [{ type: 'newGroup', sid: 't', name: 'mine', ids: ['c', 'a'], due: [] }]);
     // refused with the focus on an account: it stays there
     box2(f, 'work').focus(); g1.host({ type: 'groupMade', error: 'x' }); assert.deepStrictEqual([err(f).hidden, focused() === box2(f, 'work')], [false, true]); }
   // Due date is there too (Sean, 2026-12-28: "why don't i see the due date toggle in creating a profile group?"): under
@@ -3438,7 +3438,7 @@ window.close();
     focused().click(); press(focused(), 'ArrowUp'); assert.deepStrictEqual([on(f), focused() === box2(f, 'second@example.com')], ['false false true', true]);
     // switched before it is ticked or after, an account goes with its own; one that isn't ticked goes with none
     box2(f, 'work').click(); box2(f, 'second@example.com').click(); sw(f, 'second@example.com').click(); sw(f, 'first@example.com').click(); typed(nameOf(f), 'mine');
-    assert.deepStrictEqual([on(f), places(f)], ['true true true', ',2,1']); create(f).click(); assert.deepStrictEqual(g1.out, [{ type: 'newGroup', name: 'mine', ids: ['c', 'b'], due: ['c', 'b'] }]);
+    assert.deepStrictEqual([on(f), places(f)], ['true true true', ',2,1']); create(f).click(); assert.deepStrictEqual(g1.out, [{ type: 'newGroup', sid: 't', name: 'mine', ids: ['c', 'b'], due: ['c', 'b'] }]);
     // refused, each is as it was; why goes as one is switched, and the next Create has them as they are then
     g1.host({ type: 'groupMade', error: 'x' }); assert.deepStrictEqual([on(f), err(f).hidden], ['true true true', false]);
     sw(f, 'work').click(); assert.strictEqual(err(f).hidden, true); create(f).click(); assert.deepStrictEqual(sent('newGroup').pop().due, ['b']);
@@ -3446,7 +3446,7 @@ window.close();
     sw(f, 'work').click(); assert.strictEqual(create(f).disabled, true);
     // unticked and ticked again, an account still goes with its own
     g1.host({ type: 'groupMade', error: 'x' }); box2(f, 'work').click(); box2(f, 'work').click(); create(f).click();
-    assert.deepStrictEqual([on(f), sent('newGroup').pop()], ['true true true', { type: 'newGroup', name: 'mine', ids: ['b', 'c'], due: ['b', 'c'] }]);
+    assert.deepStrictEqual([on(f), sent('newGroup').pop()], ['true true true', { type: 'newGroup', sid: 't', name: 'mine', ids: ['b', 'c'], due: ['b', 'c'] }]);
     assert.strictEqual(on(fresh()), 'false true false', 'opened again, nothing is kept of it');
     const MORE = [account('d', 'third@example.com'), account('e', 'fifth@example.com')], OTHER = { ...GROUP, key: 'other', name: 'Other', ids: ['d', 'e'], due: ['e'] };
     four(TAB, { profiles: [...FOUR.profiles, ...MORE], of: { groups: [...OF.groups, OTHER], canGroup: [...OF.canGroup, ...MORE.map(({ id }) => ({ id, label: 'Other', resets: '' }))] } });

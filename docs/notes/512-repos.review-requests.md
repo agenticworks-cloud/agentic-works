@@ -9,7 +9,7 @@ the user as reviewer and add needs you folder as well", then "do as you suggest"
 Marked: *(Sean)* for what he said or agreed, *(my call)* for the rest.
 
 ```
-REPOS                              [+] [⟳]
+REPOS                                  [⟳]
  ▾ NEEDS YOU                             2
      Fix the login redirect            [✓]
      asks your review · acme/atlas #212 · Ben Doe · 2d
@@ -21,7 +21,7 @@ REPOS                              [+] [⟳]
        (people's, the newest first)
      ▸ Opened by bots                   31
  WORKSPACES
- GITHUB
+ GITHUB                    ＋ Add Account…
 ```
 
 ## What is in each

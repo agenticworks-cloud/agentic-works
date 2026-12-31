@@ -52,10 +52,15 @@ const CSS = `
   #ws { padding: 0 0 4px; }
   /* a section header, as VS Code draws a view's: small, bold, upper case, a line above all but the first; with no
      arrow it starts where the search box does */
-  .sec { height: 22px; line-height: 22px; padding-left: 8px; font-size: 11px; font-weight: 700; text-transform: uppercase;
+  .sec { display: flex; height: 22px; line-height: 22px; padding-left: 8px; font-size: 11px; font-weight: 700; text-transform: uppercase;
     letter-spacing: 0.04em; color: var(--vscode-sideBarSectionHeader-foreground, var(--vscode-descriptionForeground));
     background: var(--vscode-sideBarSectionHeader-background, transparent); }
   #ws + .sec { border-top: 1px solid var(--vscode-sideBarSectionHeader-border, var(--vscode-widget-border, transparent)); }
+  /* what adds an account, at the end of GitHub's line: a link, plain in a heading of capitals, there without a hover */
+  #add-account { flex: none; margin-left: auto; padding: 0 8px; border: 0; background: none; font: inherit; font-weight: 400;
+    letter-spacing: normal; text-transform: none; color: var(--vscode-textLink-foreground); cursor: pointer; }
+  #add-account:hover { text-decoration: underline; }
+  #add-account:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
   /* Needs you and Review requests (note 512), above Workspaces: their heads fold, their rows are two lines */
   #waiting:not([hidden]) + .sec, .wempty + .wsec, .wrow + .wsec, .wnote + .wsec, .wsec + .wsec { border-top: 1px solid var(--vscode-sideBarSectionHeader-border, var(--vscode-widget-border, transparent)); }
   .wsec, .wfold { display: flex; align-items: center; white-space: nowrap; overflow: hidden; cursor: pointer; padding-right: 8px; }
@@ -251,7 +256,7 @@ function pageHtml({ cspSource, scriptUri, selectUri, boxUri, boxCssUri, waitingU
   </div>
 </div>
 <div id="file-search-results" role="region" aria-label="File search results" hidden><div id="file-search-status" role="status"></div><div id="file-search-files"></div></div>
-<div id="browser"><div id="waiting" hidden></div><div class="sec">Workspaces</div><div id="ws"></div><div class="sec">GitHub</div><div id="conn"></div><div id="sticky" aria-hidden="true"></div><div id="tree" role="tree" aria-multiselectable="true" tabindex="0"></div></div>
+<div id="browser"><div id="waiting" hidden></div><div class="sec">Workspaces</div><div id="ws"></div><div class="sec">GitHub<button id="add-account" type="button" title="Add a GitHub account">＋ Add Account…</button></div><div id="conn"></div><div id="sticky" aria-hidden="true"></div><div id="tree" role="tree" aria-multiselectable="true" tabindex="0"></div></div>
 <script nonce="${nonce}" src="${selectUri}"></script><script nonce="${nonce}" src="${boxUri}"></script><script nonce="${nonce}" src="${waitingUri}"></script><script nonce="${nonce}" src="${scriptUri}"></script></body></html>`;
 }
 

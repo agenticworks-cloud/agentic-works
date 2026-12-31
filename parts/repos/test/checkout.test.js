@@ -18,6 +18,7 @@ const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { retu
 const TOKEN = 'gho_secret';
 const B64 = Buffer.from('x-access-token:' + TOKEN).toString('base64');
 async function rejects(p) { try { await p; } catch (e) { return e; } throw new Error('expected a rejection'); }
+process.exitCode = 1;   // cleared at the end: a promise never kept would end the process quietly, as if all had passed
 
 (async () => {
   try {
@@ -50,9 +51,10 @@ async function rejects(p) { try { await p; } catch (e) { return e; } throw new E
     assert.strictEqual(ghHelper('seanahn'), '!f() { test "$1" = get || exit 0; echo username=seanahn; echo password=$(gh auth token --hostname github.com --user seanahn); }; f');
 
     const home = path.join(tmp, 'home');
-    const make = (spawn, memento = makeMemento()) => {
+    // `kept`: the accounts' tokens as they were read before, each of which is given again until it is forgotten
+    const make = (spawn, { memento = makeMemento(), kept = {} } = {}) => {
       const local = createLocalRepos({ memento, home });
-      const accounts = { token: async (login) => { if (login === 'nobody') { const e = new Error('nobody is signed out'); e.kind = 'auth'; throw e; } return TOKEN; } };
+      const accounts = { token: async (login) => { if (login === 'nobody') { const e = new Error('nobody is signed out'); e.kind = 'auth'; throw e; } return kept[login] || TOKEN; }, forget: (login) => { delete kept[login]; } };
       const co = createCheckout({ run: runProcess, spawn, local, accounts, home, helperCommand: (a) => 'HELPER-' + a.login });
       return { co, local };
     };
@@ -116,6 +118,13 @@ async function rejects(p) { try { await p; } catch (e) { return e; } throw new E
       assert.deepStrictEqual([logged, files.length > 5, files.filter((f) => fs.readFileSync(f, 'latin1').includes(B64))], [true, true, []]);
     }
 
+    // git is given the token the account has by then: one kept from before may have run out
+    {
+      const spawn = recordSpawn(), { co } = make(spawn, { kept: { lee: 'gho_ran_out' } });
+      await co.checkout({ repo, account: { login: 'lee', source: 'gh' }, folder: path.join(tmp, 'ran-out') });
+      assert.deepStrictEqual(Object.values(spawn.envs[0]).filter((v) => v.startsWith('Authorization: ')), ['Authorization: Basic ' + B64]);
+    }
+
     // resuming a checkout whose clone was already renamed into place: set up and remembered, never cloned again
     {
       const folder = path.join(tmp, 'resume');
@@ -172,7 +181,7 @@ async function rejects(p) { try { await p; } catch (e) { return e; } throw new E
       const quietRun = async () => ({ code: 0, stdout: '', stderr: '' });
       const memento = makeMemento();
       const local = createLocalRepos({ memento, home });
-      const co = createCheckout({ run: quietRun, spawn: slowSpawn, local, accounts: { token: async () => TOKEN }, home, helperCommand: () => 'H' });
+      const co = createCheckout({ run: quietRun, spawn: slowSpawn, local, accounts: { token: async () => TOKEN, forget() {} }, home, helperCommand: () => 'H' });
       const folder = path.join(tmp, 'queue');
       const cancel = new EventEmitter();
       const token = { isCancellationRequested: false, onCancellationRequested: (fn) => { cancel.on('c', fn); return { dispose() {} }; } };
@@ -199,5 +208,6 @@ async function rejects(p) { try { await p; } catch (e) { return e; } throw new E
       assert.deepStrictEqual([(await third).path, (await fourth).path], [path.join(folder, 'seanahn-perch'), path.join(folder, 'perch-2')]);
     }
     console.log('CHECKOUT OK');
+    process.exitCode = 0;   // it got here: the 1 set at the top is cleared
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 })().catch((e) => { console.error(e); fs.rmSync(tmp, { recursive: true, force: true }); process.exit(1); });

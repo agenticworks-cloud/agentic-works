@@ -8,8 +8,14 @@ const RATE_FLOOR = 200;
 const NO_GH_RETRY_MS = 30000;
 const MIN_RATE_WAIT_MS = 5000;
 const PROBABLY_RUNNING = new Set(['PENDING', 'EXPECTED']);
+/**
+ * Whether a check still ran when the PR was read, or some weren't given: the rollup is FAILURE from the first that fails or is
+ * cancelled. More checks than are ever read (`tooMany`) are no reason to read it again.
+ */
+const wasRunning = (pr) => pr.checks.some((c) => c.state === 'pending' && !c.tooMany);
 const MISSING_RECHECK_MS = 900000;   // a missing hidden PR is fetched by url at most this often
 const MISSING_FETCHES = 5;   // hidden-but-missing PRs fetched by url per round
+const ASK_SETTLE_MS = 5000;   // a round begun this long after an ask was answered surely reads who is asked now
 const PR_URL = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/;
 
 const expired = (login) => `${login}: gh login expired, run \`gh auth login\``;
@@ -25,6 +31,7 @@ function createSync({ accounts, client, tracker, now, onRound = () => {}, onSign
   const watched = new Set();  // urls to keep fetching until a list returns them, the PR closes, or it is merged here
   const lastSeen = new Map(); // watched url -> last Pr fetched, kept in the rows when a fetch is skipped or fails
   const lastChecked = new Map(); // hidden-but-missing url -> when it was last fetched by url
+  const answered = new Map(); // url -> { asked, at }: an ask made here, until a round surely begun after it has read the PR
   let fastUntil = 0;
   let logins = [];            // the account list, reused until a relist
   let relist = true;          // list accounts before the next round: start, Refresh, settings, after a drop or no gh
@@ -33,7 +40,16 @@ function createSync({ accounts, client, tracker, now, onRound = () => {}, onSign
 
   const cacheFor = (login) => { if (!caches.has(login)) caches.set(login, new Map()); return caches.get(login); };
 
-  /** List + detail for one account with one token. Returns { items, prs, rates }; the cache is updated only on success. */
+  /** `pr` with who is asked as GitHub answered the last ask on it, until a round begun late enough has read it (`read`). */
+  function asAnswered(pr, read, began) {
+    const a = answered.get(pr.url);
+    if (!a) return pr;
+    if (read && began - a.at >= ASK_SETTLE_MS) { answered.delete(pr.url); return pr; }
+    return a.asked ? { ...pr, asked: a.asked } : pr;
+  }
+
+  /** List + detail for one account with one token. Returns { items, prs, read, rates }, `read` the urls whose details were
+   * read now; the cache is updated only on success. */
   async function fetchAccount(login, token) {
     const cache = cacheFor(login);
     const rates = [];
@@ -41,7 +57,7 @@ function createSync({ accounts, client, tracker, now, onRound = () => {}, onSign
     rates.push(listed.rateLimit);
     const need = listed.items.filter((i) => {
       const c = cache.get(i.id);
-      return !c || c.key !== fingerprint(i) || PROBABLY_RUNNING.has(i.rollup);
+      return !c || c.key !== fingerprint(i) || PROBABLY_RUNNING.has(i.rollup) || wasRunning(c.pr) || answered.has(i.url);
     });
     const fetched = new Map();
     if (need.length) {
@@ -59,7 +75,7 @@ function createSync({ accounts, client, tracker, now, onRound = () => {}, onSign
       if (c) prs.push(c.pr);
     }
     for (const id of [...cache.keys()]) if (!keep.has(id)) cache.delete(id);
-    return { items: listed.items, prs, rates };
+    return { items: listed.items, prs, read: [...fetched.values()].map((pr) => pr.url), rates };
   }
 
   const dropExpired = (login) => { expiredLogins.add(login); tracker.drop(login, expired(login)); relist = true; };
@@ -86,23 +102,21 @@ function createSync({ accounts, client, tracker, now, onRound = () => {}, onSign
     }
   }
 
-  /** Lists accounts again. A login that was listed and now isn't is dropped: quietly if pullRequests.accounts left it out,
-   * else with the expired note (gh no longer has it). */
+  /** Lists accounts again. A login that was listed and now isn't is dropped without a note: gh lists one whose token has
+   * expired too, so this one was signed out of gh, or pullRequests.accounts leaves it out. */
   async function listAccounts() {
+    relist = false;   // one asked for from here on comes after this one, which may have read gh too early for it
     let next;
     try { next = await accounts.list(); } catch (e) {
+      relist = true;
       if (e instanceof NoGhError) { noGh = true; onSignedIn(false); tracker.setGlobalNote(e.message); throw rateError(e.message, NO_GH_RETRY_MS, true); }
       throw e;
     }
     noGh = false;
     tracker.setGlobalNote(null);
-    for (const l of logins) {
-      if (next.includes(l)) continue;
-      if (!accounts.isAllowed || accounts.isAllowed(l)) tracker.drop(l, expired(l)); else tracker.drop(l, '');
-    }
+    for (const l of logins) if (!next.includes(l)) tracker.drop(l, '');
     logins = next;
     for (const l of [...expiredLogins]) if (!next.includes(l)) expiredLogins.delete(l);
-    relist = false;
     onSignedIn(next.length > 0);
   }
 
@@ -131,17 +145,19 @@ function createSync({ accounts, client, tracker, now, onRound = () => {}, onSign
   }
 
   async function run() {
-    if (relist) await listAccounts();
+    const began = now();
+    while (relist) await listAccounts();
 
     const results = [];   // { login, prs, items }
     const rates = [];
     let failure = null;
-    const fresh = new Set();   // watched urls fetched this round
+    const fresh = new Set();   // urls whose details were read this round, listed and watched
     try {
       for (const login of logins) {
         const r = await syncAccount(login);
         if (!r) continue;
         results.push({ login, prs: r.prs });
+        r.read.forEach((url) => fresh.add(url));
         rates.push(...r.rates);
         onRound({ login, count: r.prs.length, cost: r.rates.reduce((sum, x) => sum + ((x && x.cost) || 0), 0) });
         for (const i of r.items) { watched.delete(i.url); lastSeen.delete(i.url); }
@@ -174,7 +190,7 @@ function createSync({ accounts, client, tracker, now, onRound = () => {}, onSign
       const r = seen && results.find((x) => x.login === seen.account);
       if (r) r.prs = [...r.prs, seen];
     }
-    for (const r of results) { tracker.apply(r.login, r.prs); tracker.clearNote(r.login); }
+    for (const r of results) { tracker.apply(r.login, r.prs.map((pr) => asAnswered(pr, fresh.has(pr.url), began))); tracker.clearNote(r.login); }
     if (!failure) {
       try { await checkHiddenMissing(results); } catch (e) { failure = e; }
     }
@@ -203,6 +219,8 @@ function createSync({ accounts, client, tracker, now, onRound = () => {}, onSign
     unwatch(url) { watched.delete(url); lastSeen.delete(url); },
     fast() { fastUntil = now() + FAST_WINDOW_MS; },
     fastUntil: () => fastUntil,
+    /** GitHub's answer to an ask for a review, or to one taken back: who is asked now; null when no answer came. */
+    setAsked(url, asked) { answered.set(url, { asked, at: now() }); },
     tokenFor: (login) => accounts.token(login),
     /** What the Connections page asks (note 110): gh's logins, which of them expired, and whether gh has none. */
     status: () => ({ noGh, logins: noGh ? [] : [...logins], expired: new Set(expiredLogins) }),

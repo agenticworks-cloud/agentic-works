@@ -3647,11 +3647,11 @@ ${glyphCss}
    * New group… (note 232), a menu of its own in the list's place, so that nothing the host sends draws over what is
    * typed and ticked: a name, and the accounts that can have a label, ticked in the order to use them, each box its
    * account's place, and each with its Due date, as the group it is in now has it, off in none. Create sends them
-   * (newGroup), with the Due dates of those ticked, and waits for the answer (groupMade). ‹ and Escape go back to the
-   * list.
+   * (newGroup), with the Due dates of those ticked, and waits for the answer (groupMade). This tab then follows the
+   * group, if it is on one of them, and no other tab does. ‹ and Escape go back to the list.
    */
   function newGroupForm() {
-    const ticked = [], due = new Set(groups.flatMap((g) => g.due)), rows = new Map(), box = el('input', 'newname'), err = el('div', 'err'), create = el('button', 'create', 'Create');
+    const t = cur(), ticked = [], due = new Set(groups.flatMap((g) => g.due)), rows = new Map(), box = el('input', 'newname'), err = el('div', 'err'), create = el('button', 'create', 'Create');
     const sync = () => {
       for (const [id, { row, name }] of rows) {
         const place = ticked.indexOf(id) + 1;
@@ -3675,7 +3675,7 @@ ${glyphCss}
       create.type = 'button';
       create.addEventListener('click', () => {
         form.making = GROUP + labelKey(box.value); sync();
-        vscode.postMessage({ type: 'newGroup', name: cleanLabel(box.value), ids: ticked.slice(), due: ticked.filter((id) => due.has(id)) });
+        vscode.postMessage({ type: 'newGroup', sid: t.id, name: cleanLabel(box.value), ids: ticked.slice(), due: ticked.filter((id) => due.has(id)) });
       });
       head.append(back, el('span', '', 'New group')); line.append(box); foot.append(create);
       m.append(head, line, err, el('div', 'note', 'Accounts: tick them in the order to use them'));

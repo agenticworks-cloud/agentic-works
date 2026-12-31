@@ -35,7 +35,8 @@ const until = async (test, what) => { for (let i = 0; i < 400; i++) { if (test()
 
 /**
  * A repo with its GitHub, its colleague and its copy, and the store looking at it. `asked`: what GitHub was asked;
- * `ran`: each git command run, with what matters of its environment and no more, so that no failure prints this machine's.
+ * `ran`: each git command run, with what matters of its environment and no more, so that no failure prints this machine's;
+ * `token`: the account's, '' with none, and `kept`: the one read before, which is given again until it is forgotten.
  */
 let worlds = 0;
 const placesIn = (dir) => ({ bare: path.join(dir, 'github.git'), lee: path.join(dir, 'lee'), copy: path.join(dir, 'widgets') });
@@ -56,7 +57,7 @@ function world(o = {}) {
   const dir = path.join(tmp, 'w' + (++worlds)), { bare, lee, copy } = placesIn(dir), first = firstWorld();
   fs.cpSync(first, dir, { recursive: true });
   write(lee, { '.git/config': read(lee, '.git/config').replace(first, dir) });
-  const w = { dir, bare, lee, copy, t: 1e12, asked: [], ran: [], told: [], pulled: [], forgot: [], logged: [], token: TOKEN, hold: null, fail: null, before: null, after: null };
+  const w = { dir, bare, lee, copy, t: 1e12, asked: [], ran: [], told: [], pulled: [], forgot: [], logged: [], token: TOKEN, kept: '', hold: null, fail: null, before: null, after: null };
   // lee's work: a commit pushed to a branch of GitHub's
   w.push = (msg, files = {}, branch = 'develop') => { const sha = commit(w.lee, msg, files); git(w.lee, 'push', '-q', 'origin', `HEAD:refs/heads/${branch}`); return sha; };
   const has = (sha) => tries(bare, 'cat-file', '-e', `${sha}^{commit}`) !== null;
@@ -81,7 +82,8 @@ function world(o = {}) {
   };
   w.store = createBehind({
     run: (...a) => w.run(...a), clientFor: (login) => { w.as = login; return client; }, now: () => w.t, log: (e) => w.logged.push(String(e)),
-    accounts: { token: async (l) => { if (w.hold) await w.hold; if (l !== 'lee' || !w.token) throw new GitHubError('auth', 401, 'signed out'); return w.token; }, forget: (l) => w.forgot.push(l) }, ...o,
+    accounts: { token: async (l) => { if (w.hold) await w.hold; w.kept = w.kept || w.token; if (l !== 'lee' || !w.kept) throw new GitHubError('auth', 401, 'signed out'); return w.kept; },
+      forget: (l) => { w.forgot.push(l); if (l === 'lee') w.kept = ''; } }, ...o,
   });
   w.store.onChange((d) => w.told.push(d));
   w.store.onPulled((d) => w.pulled.push(d));
@@ -794,7 +796,7 @@ const shows = ({ count, of = '', ...o }) => ({ branch: 'develop', text: count ==
       w.runs = null; await w.look();
       assert.strictEqual(w.last(), null);
     }
-    // the fetch fails: git's words without the token, which is read afresh next time; nothing is merged
+    // the fetch fails: git's words without the token; nothing is merged
     {
       const w = world();
       w.push('two'); await w.look();
@@ -802,7 +804,7 @@ const shows = ({ count, of = '', ...o }) => ({ branch: 'develop', text: count ==
       w.runs = async (cmd, args, opts) => (args.includes('fetch') ? { code: 128, stdout: '', stderr: `remote: ${TOKEN}\nfatal: ${B64} refused\n` } : runProcess(cmd, args, opts));
       await w.store.pull(w.copy, { login: 'lee', at: 'row' });
       assert.deepStrictEqual(w.last(), shows({ count: 1, at: 'row', why: why('Not pulled: the fetch failed.', ['remote: ***', 'fatal: *** refused'], 'Nothing here was changed.') }));
-      assert.deepStrictEqual([head(w.copy), w.gitRan('merge'), w.forgot, w.pulled], [at, [], ['lee'], []]);
+      assert.deepStrictEqual([head(w.copy), w.gitRan('merge'), w.pulled], [at, [], []]);
     }
     // a token GitHub refuses: with no other to try, git would ask for a password, and all it says is that it can't. So
     // whose sign-in it was is said, in the branch list too; without a token of ours, git's own words are
@@ -812,7 +814,6 @@ const shows = ({ count, of = '', ...o }) => ({ branch: 'develop', text: count ==
       w.runs = async (cmd, args, opts) => (args.includes('fetch') ? { code: 128, stdout: '', stderr: its + '\n' } : runProcess(cmd, args, opts));
       const both = async () => { await w.store.pull(w.copy, { login: 'lee', at: 'row' }); return [w.last().why, await w.store.fetch(w.copy, 'lee')]; };
       assert.deepStrictEqual(await both(), [why('Not pulled: the fetch failed.', [no], 'Nothing here was changed.'), { ok: false, error: no }]);
-      assert.deepStrictEqual(w.forgot, ['lee', 'lee']);
       w.token = '';
       assert.deepStrictEqual(await both(), [why('Not pulled: the fetch failed.', [its], 'Nothing here was changed.'), { ok: false, error: its }]);
     }
@@ -823,7 +824,7 @@ const shows = ({ count, of = '', ...o }) => ({ branch: 'develop', text: count ==
       w.token = '';
       await w.store.pull(w.copy, { login: 'lee', at: 'row' });
       const plain = { args: [...DEVELOP, 'fetch', 'origin'], signedIn: false, secret: false, to: [], language: 'en', asks: false, hereOnly: false };
-      assert.deepStrictEqual([w.gitRan('fetch'), w.last().why.text, w.forgot], [[plain], 'Not pulled: the fetch failed.', []]);
+      assert.deepStrictEqual([w.gitRan('fetch'), w.last().why.text], [[plain], 'Not pulled: the fetch failed.']);
       w.token = TOKEN; w.ran.length = 0;
       git(w.copy, 'remote', 'set-url', 'origin', w.bare);
       await w.store.pull(w.copy, { login: 'lee', at: 'row' });
@@ -1086,6 +1087,15 @@ const shows = ({ count, of = '', ...o }) => ({ branch: 'develop', text: count ==
       assert.deepStrictEqual([head(w.copy), w.last(), w.status(), read(w.copy, 'old.bin')], [w.tip, null, '', 'n']);
       assert.strictEqual(w.gitRan('fetch').length, 1, 'and nothing fetched twice, this being a whole clone');
     }
+    // each is given the token the account has by then: one kept from before may have run out, before the fetch or during it
+    {
+      const w = await filteredWorld();
+      w.kept = 'gho_ran_out';
+      w.runs = async (cmd, args, opts) => { const r = await runProcess(cmd, args, opts); if (args.includes('fetch')) w.kept = 'gho_ran_out'; return r; };
+      await w.pull();
+      assert.deepStrictEqual([head(w.copy), w.last(), w.gitRan('fetch').map((r) => r.signedIn)], [w.tip, null, [true]]);
+      assert.deepStrictEqual(w.filtered().slice(0, 2), [`deep/né w.bin asked ${TOKEN}`, `old.bin asked ${TOKEN}`]);
+    }
     // no git that is given the token runs the copy's hooks, nor the program it may be set to ask which files changed, which
     // git runs whenever it reads its index, and the gits that Git LFS runs do too
     {
@@ -1121,7 +1131,7 @@ const shows = ({ count, of = '', ...o }) => ({ branch: 'develop', text: count ==
       const b = w.last();
       assert.deepStrictEqual(b, shows({ count: 1, at: 'row', why: why('Not pulled: the new files could not be made ready.', b.why.items, 'Nothing here was changed.') }));
       assert.deepStrictEqual([b.why.items[0], b.why.items.length], [`Error downloading ${bad}: ***`, 3]);
-      assert.deepStrictEqual([head(w.copy), w.status(), w.gitRan('merge'), w.pulled, w.forgot], [w.at, '', [], [], ['lee']]);
+      assert.deepStrictEqual([head(w.copy), w.status(), w.gitRan('merge'), w.pulled], [w.at, '', [], []]);
       assert.notStrictEqual(tries(w.copy, 'merge', '-q', '--ff-only', 'origin/develop'), '');
       assert.notStrictEqual(w.status(), '', 'as the merge does by itself');
     }

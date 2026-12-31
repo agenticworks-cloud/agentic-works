@@ -212,7 +212,8 @@ comment he is editing, in each reply, and in the new comment.
   the same format as Jira's descriptions), with the same renderer.
   Macros and other content jay can't edit show as labeled blocks, but
   a table is drawn as a table, read-only, since 2026-12-14 (410,
-  **Tables are drawn**).
+  **Tables are drawn**), and a picture is shown since 2026-12-29
+  (**Pictures**, below).
 - **Editing** works like jay's ticket description: in place, as
   formatted text, with ProseMirror and the lossless atoms of 410. Edit,
   then Save or Cancel. The title is edited in a plain box, as for
@@ -249,6 +250,60 @@ comment he is editing, in each reply, and in the new comment.
   status isn't `current` (archived, for one): no editor and no comment
   box, since saving sends status `current` and could un-archive the page
   *(ruling during the build)*.
+
+**Pictures (2026-12-29).** The pictures in a page's body and comments are
+shown, as a ticket's are. Sean's words, the look and the rules are in
+[410](410-jira.design.md), "Pictures". What differs for a page:
+
+- **A permission more.** To read a page's files, the sign-in needs
+  `read:attachment:confluence` ("Signing in", below). Without it the
+  pictures stay labels, nothing is asked for, and the tab says so above
+  the body, as Sean was told it would: "This sign-in can't read
+  Confluence's pictures yet. Sign in to Jira again to see them." It says
+  so only on a page that has a picture. The words, and the button **Sign
+  in again** beside them, are the builder's call.
+- **Sign in again** runs the sign-in of the company's tool that writes the
+  token file, as the sidebar's **Sign In** does (410, "Signing in"). Where
+  no such tool is known, it only reads the token file again. Once that has
+  ended, and Confluence has answered the new sign-in, the tab shows its
+  pictures, with no reload and with what he was typing left alone. After
+  any other new sign-in it does so within 30 seconds.
+- **Signed in again, and still no pictures.** The tool he signs in with may
+  not ask for the permission yet. The line then says so, rather than
+  sending him round once more: "This sign-in still can't read Confluence's
+  pictures. The tool that signs you in to Jira has to ask for one more
+  permission first: read:attachment:confluence." So does the line on each
+  page he opens after that in the same window. The button stays, for when
+  the tool has changed. He reads the same if he gave up halfway, as it
+  holds then too *(builder's call)*.
+- **Which file it is.** Confluence's list of a page's files has the id the
+  text has a picture by (`fileId`), so its name isn't needed. A picture
+  copied from another page may still be that page's file. The text then
+  names that page, and its list is asked for. If that page is gone, or he
+  may not see it, the picture is a label. Where no file has the id, the
+  one file of the picture's name is it *(builder's call)*.
+- **The names in the agents' copy.** A text may have a picture without
+  its name. The list of the page's files has it, so the list is read with
+  the page when there is such a picture. If that fails, the copy says
+  `[image]`, and the page opens all the same.
+- **The Jira keys the copy lists** are looked for outside these labels, as
+  a file's name can look like a key (`SCR-20261218-klmn.png`).
+
+**Known limits,** besides those in 410:
+
+- For the address the bytes come from, Atlassian's own list of
+  permissions has this one as Beta. It was enough on 2026-12-29: 34
+  pictures were asked for on eleven real pages, and each came whole.
+  Should it be refused one day, the older
+  `readonly:content.attachment:confluence` is to be asked for as well.
+  The address in the list of files is no way out: it is refused to an
+  OAuth sign-in.
+- After signing in again, a picture without a name in the text gets its
+  name in the copy only as the page is next loaded.
+- An API token is taken to be allowed to read files. One that isn't has
+  labels, and no line that says why; the log does.
+- Not yet tried on a picture in a real page's comment: none of those
+  eleven pages had one.
 
 ## Links into jay
 
@@ -356,8 +411,8 @@ wording is the builder's call)*:
   last-updated time;
 - the path from the space home;
 - the body as plain text, using the ADF → text writer of 410, with
-  macros as `[macro: <name>]` and, since 2026-12-14, tables as Markdown
-  tables;
+  macros as `[macro: <name>]`, since 2026-12-14 tables as Markdown
+  tables, and since 2026-12-29 pictures and other files by their names;
 - the page comments with author and time, capped at the newest 50,
   with inline comments quoted;
 - the page's children, one line each with title and id;
@@ -430,6 +485,9 @@ The same sign-in as Jira, no second login:
     - CQL search (v1): the classic `search:confluence`.
   - Without them, the Confluence side shows "This sign-in can't use
     Confluence yet" until the user logs in again with them.
+  - Since 2026-12-29 one more, for the files of a page and so its
+    pictures: `read:attachment:confluence`. Without it everything else
+    works as before (**Pictures**, above).
 - **A Jira-only API token:** Atlassian's newer tokens can be limited to
   Jira. A 401 from `/wiki`, or a 403 on the first call there (the
   probe), while Jira works shows "Confluence isn't available with this
@@ -526,7 +584,10 @@ Commands: `jay.openPage`, `jay.siteUrl`, `jay.activePageFile`, and
   - Space root: `/spaces/{id}/pages?depth=root`.
   - Comments: `/pages/{id}/footer-comments` and `/inline-comments`.
   - Update: `PUT /pages/{id}` with `version.number`.
-  - v1 is used for CQL search: `/wiki/rest/api/search?cql=…`.
+  - A page's files, since 2026-12-29: `/pages/{id}/attachments`.
+  - v1 is used for CQL search: `/wiki/rest/api/search?cql=…`, and since
+    2026-12-29 for a file's bytes:
+    `/wiki/rest/api/content/{page}/child/attachment/{file}/download`.
   - Check each of these against the current docs at plan time.
 - **Reuse from 410:**
   - the http client, auth, poller, mirror, events/seen, writes

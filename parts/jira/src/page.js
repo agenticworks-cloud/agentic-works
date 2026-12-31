@@ -4,7 +4,9 @@
 // 420, "The page tab" and "How the agent knows the page in front"). The Confluence twin of ticket.js's TicketTab; as there,
 // how a tab opens, and comes back after a reload or a restart of the extensions, is itemTabs.js's.
 const crypto = require('crypto');
-const { KEY_RE, NO_LINKS, LINKS_SOURCE, ICON_SOURCE } = require('./ticket');
+const { KEY_RE, NO_LINKS, PAGE_SOURCES } = require('./ticket');
+const { hasNamelessFile } = require('./adf');
+const { createPictures, pageFiles, whyNot } = require('./pictures');
 const { parsePageUrl } = require('./pageLinks');
 const { createSavedTabs } = require('./savedTabs');
 const { createItemTabs, attr } = require('./itemTabs');
@@ -42,6 +44,8 @@ class PageTab {
   constructor(owner, pageId, panel, title) {
     this.owner = owner; this.id = pageId; this.pageId = pageId; this.panel = panel; this.title = title;
     this.page = null; this.spaceKey = null; this.footer = []; this.inline = []; this.loaded = false;
+    // its pictures (pictures.js), and whether the page was told that they can be read
+    this.pictures = null; this.picturesOn = false;
     // dirty and editing: as a ticket tab's (ticket.js)
     this.dirty = false; this.editing = false; this.reread = false; this.waiting = false; this.disposed = false; this.scrollTo = null; this.chat = false; this.chatTimer = null; this.chatTries = 0;
     // as a ticket tab's (ticket.js): the last active state seen, the user's own opening, and the no-focus line said once
@@ -88,9 +92,10 @@ class PageTab {
     const { page, space, path, names } = got;
     this.page = page; this.spaceKey = space.key; this.spaceName = space.name; this.footer = got.footer; this.inline = got.inline;
     this.loaded = true; this.reread = false;
+    this.pictures = createPictures(got.find, { log: this.owner.log, rest: this.owner.rest }); this.picturesOn = this.owner.picturesOn();
     const reason = this.reason();
     this.post({ type: 'render', page, path, space: { key: space.key, name: space.name }, names: Object.fromEntries(names), footer: got.footer, inline: got.inline,
-      me: this.owner.me, editable: reason === null, readOnlyReason: reason, browseUrl: page.webUrl, chat, linkRules: this.owner.linkRules() });
+      me: this.owner.me, editable: reason === null, readOnlyReason: reason, browseUrl: page.webUrl, chat, pictures: this.picturesOn, linkRules: this.owner.linkRules() });
     this.watchChat();
     if (this.scrollTo) { this.post({ type: 'scrollTo', commentId: this.scrollTo }); this.scrollTo = null; }
     const file = this.owner.mirror.write(got.view);
@@ -123,9 +128,13 @@ class PageTab {
     }
   }
 
-  /** The 30 s poll: the version number only; the whole page when it moved on, or `stale` to an editing page. */
+  /** The 30 s poll: the version number only; the whole page when it moved on, or `stale` to an editing page. Before that,
+   *  whether its pictures can be read, when another sign-in has changed it: once Confluence can be asked for them with that
+   *  one, as the page asks at once. */
   async refresh() {
     if (!this.loaded || this.disposed) return;
+    const on = this.owner.picturesOn();
+    if (on !== this.picturesOn && this.owner.canRead()) { this.picturesOn = on; this.post({ type: 'pictures', on }); }
     const n = await this.owner.confluence.currentVersion(this.pageId);
     if (n === this.page.version.number) return;
     if (this.editing) { this.post({ type: 'stale' }); return; }
@@ -166,6 +175,8 @@ class PageTab {
       case 'unsent': owner.unsent(this, !!m.on); return;
       case 'typed': owner.typed(m.typed); return;
       case 'openChat': if (this.page) await this.openChat(openChat.pageSpec(this.page, { name: this.spaceName }, { hide: this.owner.hide })); return;
+      case 'picture': if (this.pictures) this.post({ type: 'picture', key: m.key, ...await this.pictures.get(m) }); return;
+      case 'signIn': await owner.signInAgain(); return this.refresh();
       case 'open': if (KEY_RE.test(String(m.key))) await owner.vscode.commands.executeCommand('jay.openTicket', String(m.key)); return;
       case 'openExternal':
         if (m.url !== undefined) return this.openUrl(m.url);
@@ -225,12 +236,15 @@ class PageTab {
  * @param o.me           { accountId, displayName }
  * @param o.access()     'full' | 'read' | 'none': what this sign-in may do in Confluence
  * @param o.noConfluence()  optional: why this sign-in has no Confluence, or null
+ * @param o.canReadFiles()  whether this sign-in may read the pages' files, and so their pictures (note 420, "Pictures")
+ * @param o.signInAgain()   has him sign in to Jira again; ends once he has, or has given up
  * @param o.isFocused()  whether this window has focus
  * @param o.siteUrl()    the site, for telling Confluence links from others
  * @param o.linkRules()  optional: { site, pages, projects }, what the tab's links may open in jay (note 411)
  * @param o.workspaceState, o.restoreGraceMs, o.handOverMs   optional: where the open tabs are kept (savedTabs.js), and its waits
  * @param o.signedOut()  whether he signed out, in any window: a tab that comes back then closes
- * @param o.canRead()    whether pages can be read: a tab left as the extensions restarted stays as it is until they can
+ * @param o.canRead()    whether pages can be read: a tab left as the extensions restarted stays as it is until they can, and
+ *                       none hears before that what another sign-in changes for its pictures
  * @param o.frontChanged()  optional: tells Perch to ask jay.activePageFile again (front.js)
  * @param o.services     optional: the part's context's, for the icon of the button that opens a chat (chatIcon.js)
  */
@@ -240,7 +254,18 @@ function createPages(o) {
   const chatIcon = follow(o.services, (icon) => { for (const tab of tabs.values()) tab.post({ type: 'chatIcon', icon }); });
   const owner = {
     vscode, confluence: o.confluence, writer: o.writer, mirror: o.mirror, me: o.me, front: null,
-    access: () => o.access(), noConfluence: () => (o.noConfluence ? o.noConfluence() : null), siteUrl: () => o.siteUrl(), linkRules: () => (o.linkRules ? o.linkRules() : NO_LINKS), searchUsers: (q) => o.searchUsers(q),
+    access: () => o.access(), canRead: () => o.canRead(), noConfluence: () => (o.noConfluence ? o.noConfluence() : null),
+    // Whether the tabs can show pictures: true, false, or 'still not' once signing in again from one of them has changed nothing
+    stillNot: false, picturesOn: () => o.canReadFiles() || (owner.stillNot && 'still not'),
+    // asked for once more while he signs in, it ends at once, which tells nothing yet
+    signing: 0,
+    async signInAgain() {
+      owner.signing++;
+      try { await o.signInAgain(); } finally { owner.signing--; }
+      if (!owner.signing) owner.stillNot = !o.canReadFiles();
+    },
+    rest: { until: 0 },   // the pictures' (pictures.js): over once there is another sign-in (resumeWaiting)
+    siteUrl: () => o.siteUrl(), linkRules: () => (o.linkRules ? o.linkRules() : NO_LINKS), searchUsers: (q) => o.searchUsers(q),
     isFocused: () => (o.isFocused ? o.isFocused() : vscode.window.state.focused),
     log: o.log || (() => {}),
     hide: o.hide || ((t) => t),
@@ -259,16 +284,21 @@ function createPages(o) {
       const [space, titles, kids, footer, inline] = await Promise.all([
         c.space(page.spaceId), ids.length ? tolerate(() => c.titles(ids), new Map()) : new Map(),
         tolerate(() => c.children(page.id, 'page'), { items: [] }), c.footerComments(id), c.inlineComments(id)]);
-      const who = [page.authorId, page.version && page.version.authorId, ...allComments(footer).map((x) => x.authorId), ...allComments(inline).map((x) => x.authorId)];
-      const users = await tolerate(() => c.users([...new Set(who.filter(Boolean))]), new Map());
+      const comments = [...allComments(footer), ...allComments(inline)];
+      const who = [page.authorId, page.version && page.version.authorId, ...comments.map((x) => x.authorId)];
+      const find = pageFiles(c, id), nameless = [page, ...comments].some((x) => hasNamelessFile(x.adf));
+      const [users, fileNames] = await Promise.all([
+        tolerate(() => c.users([...new Set(who.filter(Boolean))]), new Map()),
+        // for the copy, which has no more of a picture than its name
+        nameless && o.canReadFiles() ? find.names().catch((e) => { owner.log(`the names of a page's files couldn't be read: ${whyNot(e)}`); }) : undefined]);
       const names = new Map([...users].map(([k, u]) => [k, u.displayName]));
       const site = o.siteUrl();
       const path = ids.map((a) => ({ id: a, title: titles.get(a) || '…', url: `${site}/wiki/spaces/${encodeURIComponent(space.key)}/pages/${a}` }));
       const children = kids.items.map((k) => ({ id: k.id, title: k.title }));
-      const view = { page, spaceKey: space.key, spaceName: space.name, path, children, footer, inline, names,
+      const view = { page, spaceKey: space.key, spaceName: space.name, path, children, footer, inline, names, fileNames,
         footerTotal: Number.isInteger(footer.total) ? footer.total : footer.length,
         authorName: names.get(page.authorId), editorName: page.version ? names.get(page.version.authorId) : undefined };
-      return { page, space, path, names, footer, inline, view };
+      return { page, space, path, names, footer, inline, find, view };
     },
     viewChanged(tab) {
       const active = !!tab.panel.active, became = active && !tab.active;
@@ -301,7 +331,7 @@ function createPages(o) {
     const nonce = crypto.randomBytes(16).toString('base64');
     const src = (f) => webview.asWebviewUri(vscode.Uri.joinPath(media(), f));
     const csp = webview.cspSource;
-    const scripts = [LINKS_SOURCE, ICON_SOURCE].map((s) => `<script nonce="${nonce}">${s}</script>`).join('') + ['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'keptPage.js', 'page.js'].map((f) => `<script nonce="${nonce}" src="${src(f)}"></script>`).join('');
+    const scripts = PAGE_SOURCES.map((s) => `<script nonce="${nonce}">${s}</script>`).join('') + ['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'pictures.js', 'keptPage.js', 'page.js'].map((f) => `<script nonce="${nonce}" src="${src(f)}"></script>`).join('');
     return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; img-src ${csp} data:; font-src ${csp}; script-src 'nonce-${nonce}';">
 <link rel="stylesheet" href="${src('ticket.css')}"><link rel="stylesheet" href="${src('page.css')}"></head><body ${items.attributes(title)} data-page="${attr(pageId)}">${scripts}</body></html>`;
@@ -377,8 +407,8 @@ function createPages(o) {
     },
     /** Null for the agent, logged once per reason while a page tab is open (jay.activePageFile with agent files off). */
     noFile,
-    /** Loads the tabs that were waiting for a sign-in. */
-    resumeWaiting() { for (const tab of [...tabs.values()]) if (tab.waiting && !tab.disposed) tab.show(); },
+    /** There is a sign-in: loads the tabs that were waiting for one; and the pictures the last one was refused may be asked for. */
+    resumeWaiting() { owner.rest.until = 0; for (const tab of [...tabs.values()]) if (tab.waiting && !tab.disposed) tab.show(); },
     /** Confluence is not available with this sign-in: the waiting tabs say so; they still load if it comes back (resumeWaiting). */
     unavailable(message) { for (const tab of [...tabs.values()]) if (tab.waiting && !tab.disposed) tab.post({ type: 'loadError', message }); },
     /** Sign Out: every tab closes and is forgotten, one VS Code brought back and hasn't shown too. */

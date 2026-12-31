@@ -1865,18 +1865,18 @@ function dated(mail, clock, now, heard) {
   return seen;
 }
 
-/** A window: Threads on the shared folder, signed in while `signedIn` (`signInAgain()`: a new sign-in, of the same
- *  account). `open(out)`: its tab, whose page says it is ready, with the reply it kept if it kept one; `said()`: what
+/** A window: Threads on the shared folder, `account`'s, signed in while `signedIn` (`signInAgain()`: a new sign-in, of the
+ *  same account). `open(out)`: its tab, whose page says it is ready, with the reply it kept if it kept one; `said()`: what
  *  its page was told about replies. `off`: how far its computer's clock is ahead of `clock`, which is Microsoft's. */
 function windowOn(dir, mail, clock, { off = 0 } = {}) {
   const now = () => clock.now() + w.off;
   const site = createServerClock({ now });
   const store = createStore({ dir, now, siteNow: site.now, watch: () => ({ close() {}, on() {} }) });
   let sign = { mail: dated(mail, clock, now, site.heard), addresses: async () => [ME.emailAddress.address] };
-  const w = { store, off, signedIn: true, logs: [], signInAgain() { sign = { ...sign }; } };
+  const w = { store, off, account: 'u1', signedIn: true, logs: [], signInAgain() { sign = { ...sign }; } };
   w.threads = new Threads({
     extensionUri: MEDIA, now, siteNow: site.now, sleep: clock.sleep, store: () => store, signIn: () => (w.signedIn ? sign : null),
-    log: (l) => w.logs.push(String(l)),
+    account: () => w.account, log: (l) => w.logs.push(String(l)),
   });
   w.open = async (out) => {
     w.panel = w.threads.open('conv-1').panel;
@@ -2479,7 +2479,8 @@ test('a reply refused after its tab closed keeps its words: its thread, opened a
   assert.strictEqual(mail.posts.length, 3);
 });
 
-test('one refused after its tab closed, with its thread open again by then, is told there, with why', async () => {
+test('one refused after its tab closed, with its thread open again by then, is told there, with why', async (t) => {
+  const shown = noticesFrom(t);
   const { clock, mail, w } = await afterBusy({ next: [() => Promise.reject(gerr(429, 'Slow down', 5000))] });
   await clock.to(T0 + 5000);
   w.panel.dispose();
@@ -2490,9 +2491,11 @@ test('one refused after its tab closed, with its thread open again by then, is t
   assert.deepStrictEqual(minutesOf(mail), [0, 2]);
   assert.deepStrictEqual(w.last(), { type: 'failed', error: 'Not sent: Slow down', retry: false, pendingId: 'p1', text: 'On it.' });
   assert.strictEqual(w.store.pending('conv-1').settled, 'refused');
+  assert.deepStrictEqual(shown, [], 'and in no notice');
 });
 
-test("one refused while its thread's new tab isn't on it yet, or is on another reply, keeps its words for that tab", async () => {
+test("one refused while its thread's new tab isn't on it yet, or is on another reply, keeps its words for that tab", async (t) => {
+  const shown = noticesFrom(t);
   // the new tab's page hasn't loaded
   let { clock, mail, w } = await afterBusy({ next: [() => Promise.reject(gerr(429, 'Slow down', 5000))] });
   await clock.to(T0 + 5000);
@@ -2521,6 +2524,264 @@ test("one refused while its thread's new tab isn't on it yet, or is on another r
   w.threads.recount(); await settle();            // the store changed
   assert.ok(offersRetry(w));
   assert.deepStrictEqual([w.last().pendingId, w.last().text], ['p1', 'On it.']);
+  assert.deepStrictEqual(shown, [], 'that tab says so, no notice');
+});
+
+// ---- a reply that fails with its tab closed or out of view (note 320): he doesn't see its page, so a notice says it
+
+/** The notices shown from here on, each its text and then its buttons. `pressed`: the button he presses on each, or a
+ *  promise of it (none: he leaves it there). */
+function noticesFrom(t, pressed) {
+  const shown = [];
+  ui.answerError = (text, buttons) => { shown.push([text, ...buttons]); return pressed; };
+  t.after(() => { ui.answerError = undefined; });
+  return shown;
+}
+
+const closes = (panel) => panel.dispose();                   // he opened another email
+const goesOutOfView = (panel) => panel._setView(false, false);   // he turned to another tab beside it
+
+/** A window whose Send is on its way as he leaves its tab, which `leave`s then. `fails(e)`: how its POST then ends; none,
+ *  Microsoft took it. `over`: what the email it answers has. */
+async function leftAsItSends(leave = closes, over = {}) {
+  ui.panels.length = 0;
+  const dir = tmp(); const clock = virtualClock(); const mail = mailbox(clock);
+  mail.messages = [msg('m1', over)];
+  const w = windowOn(dir, mail, clock);
+  await w.open();
+  const post = deferred();
+  mail.plan.push(() => post.p);
+  await w.press(SEND);
+  leave(w.panel);
+  return { dir, clock, mail, w, fails: async (e) => { if (e) post.reject(e); else post.resolve(); await settle(); } };
+}
+const unread = async () => { throw named('Offline'); };   // a thread that can't be read
+const REPLY = 'our reply to the email "Nightly job failed"';
+
+test('a reply refused with its tab closed is told in a notice: its email, why, and that its text is kept', async (t) => {
+  const shown = noticesFrom(t);
+  for (const [e, how] of [
+    [gerr(400, 'The mailbox is full'), ': The mailbox is full.'],
+    [gerr(429, 'Slow down', 90000), ': Microsoft is busy. Try again in a minute.'],
+    [gerr(403, 'Access is denied'), ". This Microsoft login can't send mail."],
+  ]) {
+    const { fails } = await leftAsItSends();
+    assert.deepStrictEqual(shown, [], 'not while it is on its way');
+    await fails(e);
+    assert.deepStrictEqual(shown.splice(0), [[`Y${REPLY} wasn't sent${how} Its text is kept.`, 'Open']]);
+  }
+  // and when its record can't be written just then (another window holds the lock)
+  const { w, fails } = await leftAsItSends();
+  w.store.update = () => ({ ok: false });
+  await fails(gerr(400, 'The mailbox is full'));
+  assert.deepStrictEqual(shown, [[`Y${REPLY} wasn't sent: The mailbox is full. Its text is kept.`, 'Open']]);
+});
+
+test("one refused with its tab out of view is told in a notice too, whose Open brings that tab back, with why and Retry", async (t) => {
+  const pressed = deferred(), shown = noticesFrom(t, pressed.p);
+  const { mail, w, fails } = await leftAsItSends(goesOutOfView);
+  await fails(gerr(400, 'The mailbox is full'));
+  assert.deepStrictEqual(shown, [[`Y${REPLY} wasn't sent: The mailbox is full. Its text is kept.`, 'Open']]);
+  w.threads.recount(); await settle();            // the store changed
+  assert.deepStrictEqual(w.last(), { type: 'failed', error: 'Not sent: The mailbox is full', retry: true, pendingId: 'p1',
+    answers: 'p1', text: 'On it.', attempt: 1, startedAt: T0 });
+  const retry = retryOf(w);
+  pressed.resolve('Open'); await settle();
+  assert.deepStrictEqual([w.panel.disposed, w.panel.active, ui.panels.length], [false, true, 1]);
+  await w.press(retry);
+  assert.deepStrictEqual([w.last().type, mail.posts.length], ['sent', 2]);
+});
+
+test("its words are on record, for the next email he opens closes that tab: its thread, opened again, offers Retry with them", async (t) => {
+  noticesFrom(t);
+  const { w, fails } = await leftAsItSends(goesOutOfView);
+  await fails(gerr(400, 'The mailbox is full'));
+  w.threads.open('conv-2');
+  assert.ok(w.panel.disposed);
+  await w.open();
+  assert.ok(offersRetry(w));
+  assert.deepStrictEqual([w.last().pendingId, w.last().text], ['p1', 'On it.']);
+});
+
+test("one refused while its thread's new tab, which follows it, is out of view is told in a notice, and keeps its words for that tab", async (t) => {
+  const shown = noticesFrom(t);
+  const { clock, w } = await afterBusy({ next: [() => Promise.reject(gerr(429, 'Slow down', 5000))] });
+  await clock.to(T0 + 5000);
+  w.panel.dispose();
+  await clock.to(T0 + 10000);
+  await w.open();
+  goesOutOfView(w.panel);
+  await clock.to(T0 + 2 * MIN + 15000);
+  assert.deepStrictEqual(shown, [[`Y${REPLY} wasn't sent: Slow down. Its text is kept.`, 'Open']]);
+  assert.ok(offersRetry(w));
+});
+
+test("one that isn't on its thread after its 2 minutes is told then; one that couldn't be looked for, that it couldn't", async (t) => {
+  const shown = noticesFrom(t);
+  for (const leave of [closes, goesOutOfView]) {
+    for (const [reads, said] of [[true, `Y${REPLY} wasn't sent. Its text is kept.`], [false, `Couldn't check whether y${REPLY} went out. Its text is kept.`]]) {
+      const { clock, mail, fails } = await leftAsItSends(leave);
+      if (!reads) mail.thread = unread;
+      await fails(named('GraphTimeout'));
+      await clock.to(T0 + 2 * MIN - 1);
+      assert.deepStrictEqual(shown, [], 'it is still looked for');
+      await clock.to(T0 + 2 * MIN);
+      assert.deepStrictEqual(shown.splice(0), [[said, 'Open']]);
+      await clock.to(T0 + 10 * MIN);
+      assert.deepStrictEqual(shown, [], 'once');
+    }
+  }
+});
+
+test('so is one whose look a lost or a new sign-in calls off: nobody looks for it any more', async (t) => {
+  const shown = noticesFrom(t);
+  const lost = (w) => { w.signedIn = false; }, anew = (w) => w.signInAgain();
+  for (const [leave, signIn] of [[closes, lost], [closes, anew], [goesOutOfView, lost]]) {
+    const { clock, w, fails } = await leftAsItSends(leave);
+    await fails(named('GraphTimeout'));
+    signIn(w);
+    await clock.to(T0 + 10 * MIN);
+    assert.deepStrictEqual(shown.splice(0), [[`Couldn't check whether y${REPLY} went out. Its text is kept.`, 'Open']]);
+  }
+});
+
+test('a tab out of view looks on with the new sign-in: it is told once that look is over, as that one went', async (t) => {
+  const shown = noticesFrom(t);
+  for (const went of [false, true]) {
+    const { clock, mail, w, fails } = await leftAsItSends(goesOutOfView);
+    await fails(named('GraphTimeout'));
+    w.signInAgain();
+    await clock.to(T0 + 2 * MIN - 1);
+    assert.deepStrictEqual([w.last().type, shown], ['checking', []]);
+    if (went) mail.appears('On it.', T0 + 1000);
+    await clock.to(T0 + 10 * MIN);
+    assert.strictEqual(w.last().type, went ? 'sent' : 'failed');
+    assert.deepStrictEqual(shown, went ? [] : [[`Y${REPLY} wasn't sent. Its text is kept.`, 'Open']]);
+    shown.length = 0;
+  }
+});
+
+test("the notice's Open opens its email, which offers Retry with the words", async (t) => {
+  const pressed = deferred();
+  noticesFrom(t, pressed.p);
+  const { mail, w, fails } = await leftAsItSends();
+  await fails(gerr(400, 'The mailbox is full'));
+  assert.ok(ui.panels.every((p) => p.disposed), 'nothing opens by itself');
+  pressed.resolve('Open'); await settle();
+  w.panel = ui.panels.at(-1);
+  assert.ok(!w.panel.disposed);
+  await w.press({ type: 'ready' });
+  assert.ok(offersRetry(w));
+  assert.deepStrictEqual([w.last().pendingId, w.last().text], ['p1', 'On it.']);
+  await w.press(retryOf(w));
+  assert.deepStrictEqual([w.last().type, mail.posts.length], ['sent', 2]);
+});
+
+test("a notice he closes opens nothing, nor does Open once that mailbox isn't the window's: Email off, signed out, or in as another", async (t) => {
+  for (const [answer, meanwhile] of [[undefined, () => {}], ['Open', (w) => { w.threads.store = () => null; }],
+    ['Open', (w) => { w.account = null; }], ['Open', (w) => { w.account = 'u2'; }]]) {
+    const pressed = deferred();
+    const shown = noticesFrom(t, pressed.p);
+    const { w, fails } = await leftAsItSends();
+    await fails(gerr(400, 'The mailbox is full'));
+    assert.strictEqual(shown.length, 1);
+    meanwhile(w);
+    pressed.resolve(answer); await settle();
+    assert.strictEqual(ui.panels.length, 1);
+  }
+});
+
+test('a Retry that comes to nothing once he left its tab as it looked is told in a notice too', async (t) => {
+  const shown = noticesFrom(t);
+  const { clock, mail, dir } = await afterUnclear();
+  /** His Retry in a window of its own, whose tab he leaves during its look; `meanwhile(w)`, and the look's end. */
+  const retried = async (meanwhile, end, leave = closes) => {
+    const w = windowOn(dir, mail, clock), read = deferred();
+    await w.open();
+    assert.ok(offersRetry(w));
+    mail.held = read.p;
+    await w.press(retryOf(w));
+    assert.strictEqual(w.last().type, 'checking');
+    leave(w.panel);
+    meanwhile(w);
+    end(read); await settle();
+    return shown.splice(0);
+  };
+  const cantRead = (read) => read.reject(named('Offline')), notThere = (read) => read.resolve();
+  for (const leave of [closes, goesOutOfView]) {
+    assert.deepStrictEqual(await retried(() => {}, cantRead, leave), [[`Couldn't check whether y${REPLY} went out. Its text is kept.`, 'Open']]);
+  }
+  // not on the thread, but its record can't be written: nothing is posted
+  assert.deepStrictEqual(await retried((w) => { w.store.update = () => ({ ok: false }); }, notThere), [[`Y${REPLY} wasn't sent. Its text is kept.`, 'Open']]);
+  assert.strictEqual(mail.posts.length, 1);
+  // another window took the reply on meanwhile: that one says how it goes
+  assert.deepStrictEqual(await retried((w) => w.store.update('conv-1', (r) => ({ ...r, triedAt: clock.t })), cantRead), []);
+});
+
+test('no notice for a reply that went, one whose tab is in view, or one no longer on record as its window left it', async (t) => {
+  const shown = noticesFrom(t);
+  let s = await leftAsItSends();
+  await s.fails();                                // Microsoft took it
+  s = await leftAsItSends();
+  await s.fails(named('GraphTimeout'));
+  s.mail.appears('On it.', T0 + 1000);          // it is on its thread
+  await s.clock.to(T0 + 10 * MIN);
+  assert.strictEqual(s.w.store.pending('conv-1').settled, 'sent');
+  // its tab says it, once
+  const open = await afterBusy({ next: [() => Promise.reject(gerr(400, 'The mailbox is full'))] });
+  await open.clock.to(T0 + 3 * MIN);
+  open.w.threads.recount(); await settle();       // the store changed
+  assert.deepStrictEqual(open.w.said().filter((m) => m.type === 'failed').map((m) => m.error), ['Not sent: The mailbox is full']);
+  // another window found it on its thread, and this one can't look any more
+  s = await leftAsItSends();
+  await s.fails(named('GraphTimeout'));
+  s.w.signedIn = false; s.w.store.update('conv-1', (r) => ({ ...r, settled: 'sent', settledAt: s.clock.t }));
+  await s.clock.to(T0 + 10 * MIN);
+  // signed out: the folder is wiped, his words with it
+  s = await leftAsItSends();
+  await s.fails(named('GraphTimeout'));
+  s.w.signedIn = false; s.w.store.wipe();
+  await s.clock.to(T0 + 10 * MIN);
+  // Email switched off
+  s = await leftAsItSends();
+  await s.fails(named('GraphTimeout'));
+  s.w.threads.store = () => null;
+  await s.clock.to(T0 + 10 * MIN);
+  // another window's Retry has the next attempt, and other words of his took its place
+  for (const press of [(b) => retryOf(b), () => ({ type: 'send', text: 'B text', all: true, answering: 'm1', pendingId: 'b1' })]) {
+    const { clock, a, b, mail, answer } = await atTheEnd([() => new Promise(() => {})]);
+    a.panel.dispose();
+    await b.press(press(b));
+    assert.strictEqual(mail.posts.length, 2);
+    await answer();
+    await clock.to(T0 + 3 * MIN);
+  }
+  assert.deepStrictEqual(shown, []);
+});
+
+test("a tab that only followed the reply, closed too, tells nothing: the window it was sent in does", async (t) => {
+  const shown = noticesFrom(t);
+  const { dir, clock, mail, fails } = await leftAsItSends();
+  const b = windowOn(dir, mail, clock);
+  await b.open();
+  assert.strictEqual(b.last().type, 'checking');
+  b.panel.dispose();
+  await fails(named('GraphTimeout'));
+  await clock.to(T0 + 10 * MIN);
+  assert.strictEqual(shown.length, 1);
+});
+
+test("nothing in a notice's subject or reason is a link, which VS Code would make of [words](command:…), and a long one is cut", async (t) => {
+  const link = /\[([^\]]+)\]\(((?:https?:\/\/|command:|file:)[^)\s]+)(?: (["'])(.+?)(\3))?\)/i;   // VS Code's own pattern (1.148)
+  const evil = '[See the log](command:workbench.action.quit)';
+  assert.match(evil, link);
+  const shown = noticesFrom(t);
+  const { fails } = await leftAsItSends(closes, { subject: 'RE: ' + evil + ' and more'.repeat(20) });
+  await fails(gerr(400, '[Read more](https://example.com/x)'));
+  const [text] = shown[0];
+  assert.doesNotMatch(text, link);
+  assert.match(text, /^Your reply to the email "\[See the log\]\u2060\(command:workbench\.action\.quit\)( and more)+ and…" wasn't sent: \[Read more\]/);
+  assert.ok(/"(.*)"/.exec(text)[1].length <= 81, text);   // 80, and the sign that breaks the link
 });
 
 test('a window that goes within the 2 minutes after a 503 sends nothing more: another offers Retry once they are over', async () => {

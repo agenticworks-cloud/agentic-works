@@ -5,7 +5,9 @@ Proposal, 2026-12-03. Status: design approved by Sean the same day; built, 2026-
 from `main` at `1a9191d`, merged locally into main in `760da70` (2026-12-06)
 and included in 1.1.38. [Where a sign-in opens](#where-a-sign-in-opens), added 2026-12-18, is built the same day on
 branch `works2` from `main` at `48ab0d3c`, merged locally into main in `b313fe08` and included in 1.1.48
-([Built](#built)). A second company profile, a sign-in beside the gateway's, is [note
+([Built](#built)). [A sign-in in a browser window](#a-sign-in-in-a-browser-window), added 2026-12-28, is built the same
+day on branch `web-sign-in`, merged locally into main in `6d368bad` ([Built](#built)). A second company profile, a
+sign-in beside the gateway's, is [note
 821](821-company.two-claude-profiles.md)'s, built on works3 on 2026-12-19 to 20 and included in 1.1.50; where it
 changes this note's rules, they say so. The plan's decisions and the build's are under
 [Build rulings](#build-rulings). Written against Agentic Works 1.1.33: "today" below, and the line numbers before
@@ -98,6 +100,12 @@ or api, there will be profiles. a profile contains how to connect")*.
   else as before with a notice naming the account; saying where it opened; offering a private window's sign-in when one
   still lands on the wrong account; and keeping the check behind it all. Sean: "yes". See [Where a sign-in
   opens](#where-a-sign-in-opens).
+- **In a browser window, a sign-in ends with a code** *(Sean, 2026-12-28)*. With VS Code in a browser and Agentic Works
+  on a server, his sign-in ended at "localhost refused to connect": the page Claude Code opens comes back to the machine
+  it runs on, and his browser was on another one. I proposed to open Claude Code's other page there, which ends with a
+  code, and to ask for that code. Sean: "that's only for [the company's build] is running as web, right?"; then, to the
+  description: "yes". And while it was built: "make sure that whatever changes we made so far in this session for web
+  vscode, do not affect normal thick vscode". See [A sign-in in a browser window](#a-sign-in-in-a-browser-window).
 - **A profile's icon** *(Sean, 2026-12-05: "atm the icon for an LLM profile is determined by the target, claude or
   codex, except for the one configured from company profile: [the company's] icon. for user defined profiles, can we
   allow using [the company's] icon as well? i want to change [his Enterprise profile's] cursor to [the company's] icon.
@@ -856,9 +864,10 @@ every login that lands.
   2. Else a private window: incognito in Chrome and Chromium and a private window in Brave (`--incognito`), InPrivate in
      Edge (`--inprivate`), a private window in Firefox (`--private-window`). No account is signed in to claude.ai there,
      so its login page shows, the email filled in.
-- **Where it isn't steered, it opens as before:** Claude Code opens it. That is so on Windows *(my call)*; in VS Code on
-  the web (`code serve-web` on a tablet, say) or in a remote window, where the browser isn't on the machine the sign-in
-  runs on; on Linux with no display; in Safari or any other browser; and when the browser can't be told.
+- **Where it isn't steered, it opens as before:** Claude Code opens it. That is so on Windows *(my call)*; in a remote
+  window, where the browser isn't on the machine the sign-in runs on; on Linux with no display; in Safari or any other
+  browser; and when the browser can't be told. VS Code in a browser (`code serve-web` on a tablet, say) was one of these
+  until 2026-12-28, and has [a way of its own](#a-sign-in-in-a-browser-window) since.
 - **It says where it opened** *(my wording)*.
   - Steered to a profile: "Perch: the sign-in opened in Chrome's Personal profile. Sign in there as me@example.com."
   - Steered to a private window: "Perch: the sign-in opened in a Chrome incognito window, where no account is signed
@@ -894,6 +903,95 @@ every login that lands.
     that ends with an error then would have the page opened a second time, by VS Code.
   - An older `claude` set in `agents.claude.executable`, which may not use `BROWSER` (covered by the 15-second notice).
 
+### A sign-in in a browser window
+
+Added 2026-12-28 (What Sean decided). With VS Code in a browser, Agentic Works runs on a server, and the browser is on
+the person's own computer. The page Claude Code opens comes back to `localhost`, which is then the wrong machine. Claude
+Code also writes a link, meant for a browser on another computer: its page ends with a code to paste back. In such a
+window Agentic Works runs the sign-in without a terminal, opens that page in the person's browser, and asks for the
+code.
+
+- **Where.** With VS Code in a browser (`vscode.env.uiKind` is `Web`) and its server on Linux or macOS: `takesCode`, in
+  `parts/agents/src/meterHost.js`, and in the root's `src/signInActions.js` for what its pages say. The VS Code app
+  never does it, on the person's own computer or over SSH: its sign-ins, their words and their buttons are as they were
+  *(Sean)*. A server on Windows opens the terminal, as before *(my call)*.
+- **Which sign-ins.** Every Claude sign-in there: Get started's step
+  ([note 821](821-company.two-claude-profiles.md#get-started)), a tab's Sign In, the footer's Log In, a Connections
+  row's Sign In, the Add panel's Sign In…, Connect Claude's Log In, and VS Code's walkthrough. ChatGPT's has Device Code
+  for this.
+- **The run** (`parts/agents/src/signInCode.js`) is `claude auth login` with the arguments, the folder and the
+  environment its terminal would have, with no shell, in a process group of its own. `BROWSER` is `true`, the program
+  that does nothing, so that the page Claude Code opens by itself opens nowhere *(my call)*. Its page is the first https
+  address it writes that is on claude.ai, claude.com or anthropic.com, whose path ends in `/oauth/authorize`, and that
+  doesn't come back to this machine. Until it is there the status bar says "Opening Claude's sign-in page…" *(my
+  call)*. With none in 15 seconds, or once Claude Code ends without one, the sign-in runs in its terminal as before, and
+  the output says why *(my call)*.
+- **The page** opens with `vscode.env.openExternal`, in a new tab of the person's browser. VS Code asks first whether to
+  open the site, unless it is trusted. Whatever comes of it, the place that asks for the code is shown again after it:
+  VS Code's question takes the keyboard and gives it back to a web view's outer frame only, so a code pasted there went
+  nowhere (seen in VS Code 1.151.1). Get started's page then puts the keyboard in the code's box *(my call)*. The
+  question's Configure Trusted Domains shows a list in the place of the box at the top of the window. So a box out of
+  sight counts as closed only once VS Code is done with the page.
+- **Back from the page,** the first time, Get started's page puts the keyboard in the box once more *(my call)*. With
+  the server 25 to 90 ms away, the new tab sometimes comes in front just as VS Code gives the keyboard back. Get
+  started's page then never gets it, and a code pasted goes nowhere: 14 of 45 tries in Chrome 150. From 158 on, Chrome
+  lets no sandboxed frame, as VS Code's web views are, take the keyboard by itself (its policy
+  `focus-without-user-activation`). There the page asks for it (`focusPage`), and VS Code gives it as Get started's tab
+  is shown again, unless another editor is the active one: in Chromium 159, 18 of 90 tries needed that, and all 90 codes
+  went in.
+- **The code** is asked for by Get started's step when Sign In was pressed there, else by a box at the top of the window
+  (`parts/agents/src/codeBox.js`): "Sign in on the page that opened, as me@example.com. It ends with a code: copy it and
+  paste it here."
+  - A code pasted goes by itself. One typed goes with Enter, or with Continue in the step *(my call)*.
+  - A code is two parts with one `#` between them. Anything else isn't given to Claude Code: "That isn't the whole code.
+    Copy all of it, the # in the middle included, and paste it again.", its text selected, so that the next paste takes
+    its place *(my call)*. What Claude Code says of a code while it waits for another is shown the same way.
+  - Get started's step has **Cancel**. The box closed ends the sign-in, as closing its terminal does; so does another
+    box in its place, which VS Code doesn't tell apart from Esc *(my call)*. Once the login is there, either comes too
+    late: Claude Code still has its account to write.
+  - The step's box goes after Cancel or a refusal, and the keyboard, if it was there, is then on Sign In *(my call)*. A
+    screen reader reads what to do with the box, and what becomes of a code as it comes.
+- **Copy the link,** in both places, is for a browser signed in to claude.ai with another account: opened in a private
+  window, the page asks who signs in. It stands in for Sign In in a Private Window, which needs a browser on the machine
+  Agentic Works runs on, and isn't offered here. In the step it puts the keyboard in the box too, for the code that
+  comes next *(my call)*.
+- **Its end.** Claude Code writes the login, then its account, then ends. A login seen is left 5 seconds for that, and
+  after an end with no login seen yet one is looked for 10 seconds more *(my calls)*. The account is then checked as
+  every sign-in's is. Cancel, the box closed, a Remove of its profile, the window closing, and the 15 minutes any
+  sign-in has, all stop Claude Code.
+- **Not signed in.** A refused code ends Claude Code, and its own words say why ("Couldn't log in: That code wasn't
+  accepted. …"); Sign In starts a new one. All it wrote since the code is passed on, up to 600 characters, as a
+  company's managed settings refuse an account in several lines; nothing is when any part of the code is in it *(my
+  call)*. A sign-in that is over by itself without a word, its 15 minutes run out say, is told of too, as no terminal
+  shows it: "Perch: the sign-in didn't finish. Sign in again." *(my call)*. Get started and the panels have their own
+  line for it.
+- **One at a time still.** Another sign-in meanwhile brings back the place that waits, and says where it is: "in the box
+  at the top of the window", or "in Get started".
+- **The code and the link** are used once: they are in no output, notice or command line, and are kept nowhere. Why a
+  code was refused is told to the person, not to the output.
+- **The company's program** (`signIn.browserCommand`, note 821) isn't used in a browser window: its own window would
+  open on the server *(my call)*.
+- **The words.** Where the app names a terminal, the panels, the Connections page and Connect Claude name the browser,
+  or the page that opens *(my wording)*.
+- **Checked** 2026-12-28, with no real account. The module, with Claude Code 2.1.351 and 2.1.358 in a container with no
+  network and a made-up Anthropic: the link, half a code, a good one in `~/.claude` and in a folder of its own, a
+  refused one, an account that managed settings refuse, and a stop. The window, with real clicks and keys in VS Code
+  1.151.1 in a hidden browser (Chromium 159, and Chrome 150 for the keyboard) and a stand-in for Claude Code, the server
+  beside the browser and 60 ms away from it: the step, the box, each answer to VS Code's question, Cancel, two sign-ins
+  at once, the page reloaded, and the terminal when no page comes. The VS Code app, with the same clicks on `main` and
+  on this branch: the step with a browser profile of that account, with none, and with no browser that can be steered;
+  two sign-ins at once; its terminal closed; another account; a folder of its own; and what its pages say. What is
+  shown, the notices, the terminals, what the browser is given and Claude Code's command line came out the same.
+- **Left to check live:** the page that shows the code, on a real account, and the paste of a real code.
+- **Known limits:**
+  - The window's page reloaded ends a sign-in that waits: Sign In again.
+  - An extension host killed outright leaves Claude Code waiting until the server stops.
+  - A panel says "Sign in on the page that opens" before the sign-in starts, so it also says so when the terminal opens
+    after all.
+  - VS Code's own walkthrough has one text for every window, the app's too, so its page doesn't speak of the code.
+  - A company's own tool whose sign-in comes back to `localhost` has the same trouble in a browser window. That is the
+    tool's to change, not part of this.
+
 ### The Connections page
 
 - **Rows.** The Agents part answers `perch.connectionState` with a row per profile, in the pill's order, instead of
@@ -911,8 +1009,9 @@ every login that lands.
   answers, and while it isn't running, doesn't answer in time, or is an older part, today's `claude` and `codex`
   rows show there instead, with their controls.
 - **Controls:**
-  - the way's own controls, as today: Sign In (the terminal sign-in, or Codex's Log In and Device Code), and the
-    gateway's, the key's and Bedrock's, which are Change…;
+  - the way's own controls, as today: Sign In (the terminal sign-in, or in a browser window [the one that ends with a
+    code](#a-sign-in-in-a-browser-window)), Codex's Log In and Device Code, and the gateway's, the key's and Bedrock's,
+    which are Change…;
   - on the walkthrough's profile, Connect Claude's control instead of its way's;
   - Change… on every profile the user added ([A profile's icon](#a-profiles-icon)): after Sign In, after Log In and
     Device Code, and after Connect Claude's control, it is the quieter button, for the name and the icon only;
@@ -1111,6 +1210,30 @@ browser that doesn't start:
    |<-- the refusal, with Sign In in a Private Window: the same sign-in, its page in a private window      |
 ```
 
+A sign-in in a browser window (2026-12-28; [A sign-in in a browser window](#a-sign-in-in-a-browser-window)), and a code
+that is refused:
+
+```
+ Get started's step,  Agents part                    claude auth login              The person's browser
+ or the box on top    (on the server)                (no terminal, BROWSER=true)    (claude.ai)
+   |-- Sign In --------->|                                 |                              |
+   |                     |-- run: --email <account> ------>|                              |
+   |                     |<-- the link to the page that ends with a code                  |
+   |                     | [no link in 15 s, or it ended: the terminal, as in the first flow]
+   |                     |-- openExternal: a new tab, once VS Code's question is answered ->|
+   |<-- asks for the code; shown again after that question |                              |-- sign in: a code
+   |-- the code -------->|                                 |                              |
+   |<-- [not two parts with one #: said so, and nothing given]                            |
+   |                     |-- the code -------------------->|                              |
+   |<-- [it says something of the code, and still waits: that, and asked for again]       |
+   |                     |<-- the login, then its account, then its end                   |
+   |                     |-- the account checked, as in the second flow                   |
+   |<-- signed in; nothing is asked for any more           |                              |
+   |                     |<-- [the code refused: its end, and why]                        |
+   |<-- why, in its own words; Sign In starts a new one    |                              |
+   |-- [Cancel, or the box closed] ->|-- stop ------------>|                              |
+```
+
 Moving a tab between two Claude sign-ins, and the org that refuses another account's session:
 
 ```
@@ -1259,6 +1382,14 @@ Changing a profile's icon (2026-12-05; [A profile's icon](#a-profiles-icon)), an
     before; a second press while the browser is asked is told one waits. From the final review: Connect Claude's held
     login judged by rule 1 too; no page in 15 seconds, or one that isn't Anthropic's, named as opened as before; a
     warning's button for a removed profile says so; the button on Agentic Works' own Connect Claude controls.
+32. (2026-12-28) [A sign-in in a browser window](#a-sign-in-in-a-browser-window): with the server on Linux or macOS
+    only, Windows opening its terminal as before. `BROWSER` is a program that does nothing. No page that ends with a
+    code in 15 seconds, or Claude Code ended without one, and the terminal opens as before. A code is two parts with one
+    `#`, and one pasted goes by itself. The box at the top closed ends the sign-in. 5 seconds for Claude Code to end
+    once its login is seen, 10 for a login to be seen once it has ended. The place that asks is shown again once VS Code
+    is done with the page. The company's program isn't used there. A refusal's words passed on whole, up to 600
+    characters; a sign-in over by itself without a word told of; the status bar until the page is there; the keyboard on
+    Sign In after Cancel or a refusal. The words are mine.
 
 ## Left to the builder
 
@@ -2049,3 +2180,10 @@ from local `main` at `12aea6586`, without a plan, with the PR list read again af
 The footer's `log in` for a sign-in signed out or refused (What Sean decided; Usage readings, in the design and in the
 build rulings) was built on `footer-log-in` on 2026-12-28, from local `main` at `a0e7a1583`, without a plan; merged
 locally into main in `bf8370cf` and included in 1.1.61.
+
+A sign-in in a browser window (What Sean decided; A sign-in in a browser window; my call 32) was built on `web-sign-in`
+on 2026-12-28, from local `main` at `cfc5408ca`, without a plan, with Get started's step
+([note 821](821-company.two-claude-profiles.md#get-started)); merged locally into main in `6d368bad`.
+Its review found nothing that changes in the VS Code app. Its two Important items (VS Code's list of trusted domains in
+the box's place, which ended the sign-in; a refusal of several lines, of which only the last was passed on) and its six
+Minor ones were fixed on the branch.

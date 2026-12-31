@@ -296,12 +296,9 @@ test('wikiBaseUrl per sign-in kind', () => {
   assert.strictEqual(mkf(envSetup(WRAPPER('tok'))).wikiBaseUrl(), 'https://example.atlassian.net/wiki');
   assert.strictEqual(mkf(setup(fresh())).wikiBaseUrl(), 'https://api.atlassian.com/ex/confluence/cloud-1/wiki');
 });
+const putScope = (s, scope) => fs.writeFileSync(s.file, JSON.stringify({ ...JSON.parse(fs.readFileSync(s.file, 'utf8')), scope }));
+const withScope = (scope) => { const s = setup(fresh()); putScope(s, scope); return mk(s); };
 test('confluenceAccess reads the token file scope', () => {
-  const withScope = (scope) => {
-    const s = setup(fresh()); const c = JSON.parse(fs.readFileSync(s.file, 'utf8'));
-    if (scope !== undefined) c.scope = scope;
-    fs.writeFileSync(s.file, JSON.stringify(c)); return mk(s);
-  };
   assert.strictEqual(withScope(undefined).confluenceAccess(), 'none');
   assert.strictEqual(withScope('read:jira-work').confluenceAccess(), 'none');
   assert.strictEqual(withScope('read:jira-work read:page:confluence').confluenceAccess(), 'read');
@@ -309,6 +306,18 @@ test('confluenceAccess reads the token file scope', () => {
   assert.strictEqual(createApiTokenAuth({ site: 'https://example.atlassian.net', email: 'a@example.com', token: 't' }).confluenceAccess(), 'full');
   assert.strictEqual(mkf(envSetup(WRAPPER('tok'))).confluenceAccess(), 'full');
   assert.strictEqual(mkf(setup(fresh())).confluenceAccess(), 'none');
+});
+test("confluenceFiles: whether Confluence's files may be read, by the token file's scope as it is now; an API token may", () => {
+  assert.strictEqual(withScope(undefined).confluenceFiles(), false);
+  assert.strictEqual(withScope('read:page:confluence write:page:confluence read:attachment:confluence.more').confluenceFiles(), false);
+  assert.strictEqual(withScope('read:page:confluence read:attachment:confluence offline_access').confluenceFiles(), true);
+  const s = setup(fresh()); putScope(s, 'read:page:confluence');
+  const a = mkf(s);
+  assert.strictEqual(a.confluenceFiles(), false);
+  putScope(s, 'read:page:confluence read:attachment:confluence');   // signed in again
+  assert.strictEqual(a.confluenceFiles(), true);
+  assert.strictEqual(createApiTokenAuth({ site: 'https://example.atlassian.net', email: 'a@example.com', token: 't' }).confluenceFiles(), true);
+  assert.strictEqual(mkf(envSetup(WRAPPER('tok'))).confluenceFiles(), true);
 });
 
 // ---- a file that Agentic Works keeps (note 140): kept_by stands where the long-lived token was. The part never renews

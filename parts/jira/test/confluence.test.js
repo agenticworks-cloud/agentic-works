@@ -11,6 +11,7 @@ function mk(replies) {
   const http = {
     get: async (p, q) => { calls.push({ m: 'GET', p, q }); return next(replies.shift(), p, q); },
     send: async (m, p, b, o) => { calls.push(o === undefined ? { m, p, b } : { m, p, b, o }); return next(replies.shift(), p, b); },
+    file: async (p, o) => { calls.push({ m: 'FILE', p, o }); return next(replies.shift(), p, o); },
   };
   const auth = { siteUrl: () => 'https://example.atlassian.net' };
   return { cf: createConfluence(http, auth), calls };
@@ -173,6 +174,20 @@ test('pageComments reads more than the newest 50', async () => {
   const many = Array.from({ length: 60 }, (_, i) => ({ id: 'c' + i, version: { authorId: 'u', createdAt: 't' + String(i).padStart(2, '0') } }));
   const { cf } = mk([{ results: many }, ...many.map(() => ({ results: [] })), { results: [] }]);
   assert.strictEqual((await cf.pageComments('1')).length, 60);
+});
+test("attachments: all of a page's files, each with the id its text has it by", async () => {
+  const raw = (n, over) => ({ id: 'att' + n, status: 'current', title: `p${n}.png`, mediaType: 'image/png', fileSize: 10 * n, fileId: 'file-' + n, downloadLink: `/download/attachments/7/p${n}.png`, ...over });
+  const { cf, calls } = mk([{ results: [raw(1), raw(2)], _links: { next: '/wiki/api/v2/pages/7/attachments?cursor=CUR2' } }, { results: [raw(3, { title: 'spec.pdf', mediaType: 'application/pdf' })] }]);
+  assert.deepStrictEqual(await cf.attachments('7/8'), [
+    { id: 'att1', fileId: 'file-1', name: 'p1.png', type: 'image/png', size: 10 },
+    { id: 'att2', fileId: 'file-2', name: 'p2.png', type: 'image/png', size: 20 },
+    { id: 'att3', fileId: 'file-3', name: 'spec.pdf', type: 'application/pdf', size: 30 }]);
+  assert.deepStrictEqual(calls.map(({ m, p, q }) => [m, p, q.cursor]), [['GET', '/api/v2/pages/7%2F8/attachments', undefined], ['GET', '/api/v2/pages/7%2F8/attachments', 'CUR2']]);
+});
+test("attachment: a file's bytes, from the address made for tools, not from the one the list gives", async () => {
+  const { cf, calls } = mk([Buffer.from('png')]);
+  assert.deepStrictEqual(await cf.attachment('7/8', 'att/1', 99), Buffer.from('png'));
+  assert.deepStrictEqual(calls, [{ m: 'FILE', p: '/rest/api/content/7%2F8/child/attachment/att%2F1/download', o: { max: 99 } }]);
 });
 test('users keeps accountType and an absolute avatar', async () => {
   const { cf } = mk([{ results: [{ accountId: 'a', displayName: 'Ana Lima', accountType: 'atlassian', profilePicture: { path: '/wiki/aa-avatar/a' } }, { accountId: 'b', displayName: 'Bot', accountType: 'app' }] }]);

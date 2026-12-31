@@ -33,6 +33,7 @@ const { McpStdioClient, PROTOCOL_VERSION } = require('./mcpClient');
 const { CLAUDE_JSON, registration, register, unregister } = require('./claudeMcp');
 const { readCatalogs, catalogOn } = require('./skillChoices');
 const { readSignIn } = require('./keptFile');
+const { parseStatus, readAccounts, signedInTo } = require('./ghAccounts');
 const { McpHttp } = require('../parts/agents/src/mcpHttp');
 const { serverNow, listFile, skillsDir, writeList } = require('../parts/agents/src/companyServer');
 const { sweepSkills } = require('../parts/agents/src/skillFetch');
@@ -500,7 +501,9 @@ class Tools {
       return false;
     }
     if (this.disposed) return false;
-    if (auth.code !== 0) { this._set(id, { state: 'notConnected', reason: GITHUB_FIRST, action: 'githubSignIn' }); return false; }
+    // gh fails this check for any account it has; it downloads as the one it uses
+    const used = parseStatus(auth.stderr).accounts.find((a) => a.active);
+    if (auth.code !== 0 && !(used && used.signedIn)) { this._set(id, { state: 'notConnected', reason: GITHUB_FIRST, action: 'githubSignIn' }); return false; }
     this._set(id, { state: 'connecting', reason: `Downloading ${asset}…` });
     let dir = '';
     try {
@@ -514,7 +517,7 @@ class Tools {
       } catch (e) {
         throw new Error(scrub(e && e.message));
       }
-      if (r.code !== 0) throw new Error(scrub(lastLine(r.stderr)) || `gh exited with code ${r.code}`);
+      if (r.code !== 0) throw new Error((scrub(lastLine(r.stderr)) || `gh exited with code ${r.code}`) + await this._askedAs());
       if (!fs.existsSync(tmp)) throw new Error('gh gave no file');
       this._place(tmp, inst.to);
     } catch (e) {
@@ -526,6 +529,14 @@ class Tools {
     if (this.disposed) return false;
     this._set(id, { reason: '' });
     return true;
+  }
+
+  // To gh a release that its account may not see is "not found". So, with another account signed in too: as whom it asked,
+  // and where that is changed (note 110, "GitHub accounts"); else ''
+  async _askedAs() {
+    const { accounts } = await readAccounts(this.spawn), used = (accounts || []).find((a) => a.active);
+    if (!used || signedInTo(accounts).length < 2) return '';
+    return `. gh asked as ${used.login}. If another account has it, press Make Default beside that one on the Connections page.`;
   }
 
   // The downloaded file to `to`: copied beside it first (the temp dir may be another disk), then renamed over it.

@@ -10,6 +10,7 @@ const { vscode, ui } = install();
 const { createTickets } = require('../src/ticket');
 const { createMirror } = require('../src/mirror');
 const { createWriter } = require('../src/writes');
+const { SignInNeeded } = require('../src/auth');
 
 const browseUrl = (k) => `https://example.atlassian.net/browse/${k}`;
 const doc = (t) => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: t }] }] });
@@ -20,6 +21,11 @@ const iss = (key, o = {}) => ({
   created: '2026-11-02T13:21:00.000Z', updated: '2026-11-18T09:05:00.000Z', description: doc('Body'), ...o,
 });
 const settle = () => new Promise((r) => setTimeout(r, 15));
+/** Waits, up to two seconds or so, until done() holds. */
+const until = async (done) => { for (let i = 0; i < 130 && !done(); i++) await settle(); };
+// a test's tabs go with it: one left open looks for the Agents part's command 5 s on, while a later test counts its own
+// looks
+test.afterEach(() => { for (const p of ui.allPanels.splice(0)) p.dispose(); });
 
 function fakeApi(issues, opts = {}) {
   const calls = [];
@@ -91,15 +97,71 @@ test('the page runs the link rules (jiraLinks.js, note 411) under its nonce, bef
   assert.ok(at >= 0, 'the rules are in the page, whole, under its nonce');
   assert.ok(at < html.indexOf(`<script nonce="${nonce}" src=`), 'before the page\'s own scripts');
   assert.ok(html.includes(`<script nonce="${nonce}">${fs.readFileSync(path.join(__dirname, '..', 'src', 'chatIcon.js'), 'utf8')}</script>`), 'and the button\'s icon (chatIcon.js, note 224)');
+  assert.ok(html.includes(`<script nonce="${nonce}">${fs.readFileSync(path.join(__dirname, '..', 'src', 'mediaLabel.js'), 'utf8')}</script>`), 'and what a picture is called (mediaLabel.js, note 410)');
   assert.match(html.slice(html.indexOf('<body')).replace(/<script[^>]*>[^]*?<\/script>/g, ''), /^<body [^>]*><\/body><\/html>$/, 'and nothing beside the scripts, which would show');
-  // keptPage.js, which the page's own script asks what the tab held, before that one
-  assert.deepStrictEqual([...html.matchAll(/<script nonce="([^"]+)" src="[^"]*\/([^"/]+)"><\/script>/g)].map((s) => [s[1], s[2]]),
-    ['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'keptPage.js', 'ticket.js'].map((f) => [nonce, f]));
+  // pictures.js and keptPage.js, which the page's own script asks for its pictures and what the tab held, before that one
+  assert.deepStrictEqual([...html.matchAll(/<script nonce="([^"]+)" src="file:\/\/\/ext\/media\/([^"/]+)"><\/script>/g)].map((s) => [s[1], s[2]]),
+    ['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'pictures.js', 'keptPage.js', 'ticket.js'].map((f) => [nonce, f]));
+});
+
+// ---- pictures (note 410, "Pictures"): which file each is, and how it is read, is in pictures.test.js
+test("a picture the page asks for is read from the ticket's files and answered; each load looks at them anew", async () => {
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+  const s = setup(), asked = [];
+  let files = [{ id: '71', name: 'flow.png', type: 'image/png', size: 11 }];
+  Object.assign(s.f.api, {
+    attachments: async (key) => { asked.push(['attachments', key]); return files; },
+    attachment: async (id, max) => { asked.push(['attachment', id, max]); return PNG; },
+    attachmentMedia: async (id) => { asked.push(['attachmentMedia', id]); return `m${id}`; },
+  });
+  const panel = await opened(s);
+  assert.strictEqual(posted(panel, 'render')[0].pictures, true, 'a sign-in that can read a ticket can read its files');
+  assert.deepStrictEqual(asked, [], 'nothing before the page asks');
+  panel.webview._receive({ type: 'picture', key: 'one', id: 'M71', name: 'flow.png' }); await settle();
+  panel.webview._receive({ type: 'picture', key: 'its name', id: 'M71', name: 'flow.png', nameOnly: true }); await settle();
+  assert.deepStrictEqual(posted(panel, 'picture'), [{ type: 'picture', key: 'one', uri: `data:image/png;base64,${PNG.toString('base64')}`, name: 'flow.png' }, { type: 'picture', key: 'its name', uri: null, name: 'flow.png' }]);
+  assert.deepStrictEqual(asked, [['attachments', 'DEMO-1'], ['attachment', '71', 8 * 1024 * 1024]]);
+  // someone adds a file and he reloads: it is there, by its id
+  files = [...files, { id: '72', name: 'two.png', type: 'image/png', size: 11 }];
+  panel.webview._receive({ type: 'reload' }); await settle();
+  panel.webview._receive({ type: 'picture', id: 'm72' }); await settle();
+  assert.strictEqual(posted(panel, 'picture').pop().name, 'two.png');
+  // one that can't be read is a line in the log, never an error, which would sign him out
+  const heard = s.logs.length;
+  s.f.api.attachment = async () => { throw Object.assign(new Error('https://media.example.net/x?token=y'), { name: 'JiraError', status: 403 }); };
+  panel.webview._receive({ type: 'picture', key: 'two', id: 'm72', name: 'two.png' }); await settle();
+  assert.deepStrictEqual(posted(panel, 'picture').pop(), { type: 'picture', key: 'two', uri: null, name: 'two.png', again: true });
+  assert.deepStrictEqual(s.logs.slice(heard), ["a picture couldn't be read: JiraError 403"]);
+});
+test("a sign-in that was refused a picture isn't asked for more as the ticket loads anew, until there is another", async () => {
+  const s = setup(); let asked = 0, fails = true;
+  s.f.api.attachments = async () => { asked++; if (fails) throw new SignInNeeded('rejected'); return []; };
+  const panel = await opened(s), ask = async () => { panel.webview._receive({ type: 'picture', id: 'm1' }); await settle(); return [asked, posted(panel, 'picture').pop().again]; };
+  assert.deepStrictEqual(await ask(), [1, true]);
+  panel.webview._receive({ type: 'reload' }); await settle();
+  assert.deepStrictEqual([posted(panel, 'render').length, await ask()], [2, [1, true]]);
+  fails = false; s.tickets.resumeWaiting();
+  assert.deepStrictEqual(await ask(), [2, undefined]);
+});
+test('once there is a sign-in, every tab that waited for one loads, and no other does', async () => {
+  const s = setup({ issues: [iss('DEMO-1'), iss('DEMO-2'), iss('DEMO-3')] }), { issue } = s.f.api, tabs = [];
+  const open = async (key) => { tabs.push(await opened(s, key)); tabs.at(-1).webview._receive({ type: 'unsent', on: true }); };   // so the next has a tab of its own
+  await open('DEMO-1');
+  s.f.api.issue = async () => { throw new SignInNeeded('none'); };
+  await open('DEMO-2'); await open('DEMO-3');
+  s.f.api.issue = issue;
+  s.tickets.resumeWaiting(); await settle();
+  assert.deepStrictEqual(tabs.map((t) => t.webview.posted.map((m) => m.type).filter((x) => ['waiting', 'render'].includes(x))), [['render'], ['waiting', 'render'], ['waiting', 'render']]);
+});
+test('a picture asked for in a tab that has not loaded is let be', async () => {
+  const s = setup({ issues: [] }), panel = await opened(s), heard = s.logs.length;
+  panel.webview._receive({ type: 'picture', id: 'm1' }); await settle();
+  assert.deepStrictEqual([posted(panel, 'picture'), s.logs.slice(heard)], [[], []]);
 });
 
 test('open fetches, renders, writes the file, records seen and sets current when focused', async () => {
-  const epic = iss('DEMO-5', { type: 'Epic', isEpic: true, summary: 'The epic' });
-  const s = setup({ issues: [iss('DEMO-1', { parentKey: 'DEMO-5', summary: 'Fix the <b>thing</b>' }), epic, iss('DEMO-2', { parentKey: 'DEMO-5' })] });
+  const epic = iss('DEMO-5', { type: 'Epic', isEpic: true, summary: 'The epic', parentKey: 'DEMO-9' });
+  const s = setup({ issues: [iss('DEMO-1', { parentKey: 'DEMO-5', summary: 'Fix the <b>thing</b>' }), epic, iss('DEMO-2', { parentKey: 'DEMO-5' }), iss('DEMO-9', { summary: 'The goal' })] });
   const panel = await opened(s);
   assert.strictEqual(panel.viewType, 'jay.ticket');
   assert.strictEqual(panel.title, 'Jira\u2064', 'one ticket tab, so its label names the kind (with a mark that shows as nothing); the page shows the key');
@@ -109,8 +171,8 @@ test('open fetches, renders, writes the file, records seen and sets current when
   assert.ok(s.f.count('issue') >= 1 && s.f.count('comments') === 1);
   const [r] = posted(panel, 'render');
   assert.strictEqual(r.issue.key, 'DEMO-1');
-  assert.strictEqual(r.total, 1);
-  assert.deepStrictEqual(r.path, [{ key: 'DEMO-5', summary: 'The epic' }]);
+  assert.deepStrictEqual([r.comments.map((c) => c.id), r.total], [['10'], 1]);
+  assert.deepStrictEqual(r.path, [{ key: 'DEMO-9', summary: 'The goal' }, { key: 'DEMO-5', summary: 'The epic' }]);
   assert.deepStrictEqual(r.me, ME);
   assert.deepStrictEqual(r.priorities.map((p) => p.id), ['2', '3']);
   assert.strictEqual(r.browseUrl, browseUrl('DEMO-1'));
@@ -604,10 +666,11 @@ test('open chat: the re-check stops after twelve tries, for good', async () => {
   vscode.commands.getCommands = async (...a) => { asked++; return get(...a); };
   try {
     const panel = await opened(s);
-    await settle(); await settle();
+    // each look is waited for, however long it takes on a busy computer; then settle() is time for one too many
+    await until(() => asked >= 13); await settle();
     assert.strictEqual(asked, 13, 'once on load, then twelve re-checks');
     await panel.webview._receive({ type: 'reload' });
-    await settle(); await settle();
+    await until(() => asked >= 14); await settle();
     assert.strictEqual(asked, 14, 'a later load checks once, and starts no more re-checks');
   } finally { vscode.commands.getCommands = get; }
 });

@@ -57,6 +57,7 @@ const realCodeIndex = origLoad.call(Module, require.resolve('../src/codeIndex.js
 const realSignInBrowser = origLoad.call(Module, require.resolve('../src/signInBrowser.js'), module, false);   // the machine's browser is faked; the script and its folder are real
 // the company's sign-in program and the callback's request are faked; the address helpers are real
 const realSignInProgram = origLoad.call(Module, require.resolve('../src/signInProgram.js'), module, false);
+const realSignInCode = origLoad.call(Module, require.resolve('../src/signInCode.js'), module, false);   // its run is faked; the rule for a whole code is real
 const HOUR = 3600000;
 const LIMITS = () => [{ kind: 'session', percent: 9, resetsAt: new Date(Date.now() + HOUR + 60000).toISOString(), model: null }, { kind: 'weekly_all', percent: 5, resetsAt: new Date(Date.now() + 150 * HOUR).toISOString(), model: null }];
 
@@ -311,7 +312,8 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
   const box = Object.assign({ bedrock: false, awsCreds: true, login: true, usage: { limits: LIMITS(), error: null }, cost: null, fetches: 0,
     codex: { limits: CODEX_LIMITS(4, 1), error: null, plan: 'plus', at: Date.now() - 60000 }, codexReads: 0, securityRuns: [], usageAsked: [],
     browser: null, browserAsks: [], launches: [], launchFails: false,
-    programs: [], delivered: [], programStops: 0, program: null, deliverOk: true }, meter);
+    programs: [], delivered: [], programStops: 0, program: null, deliverOk: true,
+    codeRuns: [], codePage: '' }, meter);
   // the meter of a folder of its own (a sign-in profile's, `claudeDir`), and with box.keychain every meter, ~/.claude's
   // too: the real one, on this machine's HOME and files, with its usage endpoint and `security` faked, so neither the
   // network nor the Keychain is reached. box.keychain ((item, options) => a login's token, or none) makes it macOS: a
@@ -355,6 +357,22 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
     };
     ui.lists.push(qp); return qp;
   };
+  // a box at the top of the window (createInputBox), kept in ui.boxes: there until it is hidden (Esc, another box in its
+  // place) or disposed of, onDidHide told of either, once, as VS Code tells it
+  ui.boxes = [];
+  const makeBox = () => {
+    const on = { value: [], accept: [], button: [], hide: [] }, hear = (list) => (f) => { list.push(f); return { dispose() {} }; };
+    const b = { title: '', prompt: '', placeholder: '', value: '', valueSelection: undefined, validationMessage: '', buttons: [], busy: false, ignoreFocusOut: false, shown: false, shows: 0, disposed: false,
+      onDidChangeValue: hear(on.value), onDidAccept: hear(on.accept), onDidTriggerButton: hear(on.button), onDidHide: hear(on.hide),
+      show() { this.shown = true; this.shows++; }, hide() { if (!this.shown) return; this.shown = false; for (const f of on.hide) f(); }, dispose() { this.disposed = true; this.hide(); },
+      // test helpers: a text typed, a character at a time; one pasted in place of what is there; Enter; its first button
+      type(text) { for (const c of text) { this.value += c; for (const f of on.value) f(this.value); } },
+      paste(text) { this.value = text; for (const f of on.value) f(text); },
+      enter() { for (const f of on.accept) f(); },
+      press() { for (const f of on.button) f(this.buttons[0]); },
+    };
+    ui.boxes.push(b); return b;
+  };
   // an editor tab: a page of its own, which VS Code can hide, focus, close, and bring back after a reload
   const makePanel = (viewType, title, show, options) => {
     const got = []; let onMsg = () => {}; const gone = [], changed = [];
@@ -383,6 +401,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
   const focus = (p) => { for (const x of ui.panels) x.active = false; p.active = true; };
   // a message, its detail, and the buttons it offers (ui.buttons: [message, labels]); the next of ui.answers is what is picked
   const say = (list) => (msg, ...rest) => { list.push(msg); if (rest[0] && typeof rest[0] === 'object' && rest[0].detail) ui.details.push(rest[0].detail); const labels = rest.filter((x) => typeof x === 'string'); if (labels.length) ui.buttons.push([msg, labels]); const a = ui.answers.shift(); return Promise.resolve(a); };
+  ui.progressAt = [];   // where each withProgress shows (ProgressLocation); its title and messages are in ui.progress
   const vscodeStub = {
     workspace: { registerTextDocumentContentProvider: (scheme, provider) => { ui.providers[scheme] = provider; return { dispose() {} }; }, openTextDocument: async (uri) => { if (uri === undefined) { const doc = { uri: { scheme: 'untitled', fsPath: 'Untitled-1' }, isUntitled: true, getText: () => '' }; ui.untitled.push(doc); return doc; } return { uri }; }, workspaceFolders: (workspaceFolders || [process.cwd()]).map((fsPath) => ({ uri: { fsPath } })), getConfiguration: (section, uri) => section === 'workbench.editor' ? { get: (k) => ui.editorSettings[k] } : ({ get: (name) => { const k = keyIn(section, name), fc = uri && uri.fsPath && ui.folderConfig[uri.fsPath]; if (fc && k in fc) return fc[k]; const all = Object.assign({ 'newTabs': 'sidebar', 'claude.permissionMode': 'default', 'codex.sandboxMode': 'workspace-write', 'codex.approvalPolicy': 'never', 'ideContext': false, 'claude.gatewayEnv': '/nonexistent/perch-test/gateway-env' /* the developer's own gateway file must not reach the tests */ }, cfgBox); return k in all ? all[k] : section === 'agenticWorks' && name in all ? all[name] : ''; }, inspect: (name) => { const k = keyIn(section, name); return { globalValue: cfgBox[k], workspaceValue: (ui.workspaceConfig || {})[k], workspaceFolderValue: uri && uri.fsPath ? (ui.folderConfig[uri.fsPath] || {})[k] : undefined }; }, update: async (name, v, target) => { const k = keyIn(section, name); if (ui.failConfigUpdate) throw new Error(ui.failConfigUpdate); ui.configUpdates.push(uri && uri.fsPath ? [k, v, target, uri.fsPath] : [k, v, target]); if (target === 3 && uri && uri.fsPath) (ui.folderConfig[uri.fsPath] = ui.folderConfig[uri.fsPath] || {})[k] = v; else Object.assign(cfgBox, { [k]: v }); for (const f of ui.listeners.config) f(settingsChanged([k])); } }), onDidChangeConfiguration: (f) => { ui.listeners.config.push(f); return { dispose() {} }; }, onDidChangeWorkspaceFolders: (f) => { ui.listeners.folders.push(f); return { dispose() {} }; } },
     window: {
@@ -393,6 +412,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
       // what was offered is kept in ui.quickPicks; a list that takes several gives back every item the pick matches
       showQuickPick: async (items, o) => { const list = await items; ui.quickPicks.push({ items: list, options: o || {} }); if (!picks.length) return undefined; const p = picks.shift(); return o && o.canPickMany ? list.filter(p) : list.find(p); },
       createQuickPick: () => makeList(),
+      createInputBox: () => makeBox(),
       // every editor tab of Perch's: those with a page, and those VS Code has kept without one until they are shown
       tabGroups: { get activeTabGroup() { return ui.group ? ui.group() : this.all[0]; }, get all() { return ui.groups || [...ui.addedGroups, { viewColumn: 2, tabs: [...ui.waiting, ...ui.panels.filter((p) => !p.disposed).map((p) => ({ label: p.title, input: { viewType: 'mainThreadWebview-' + p.viewType } })), { label: 'a.js', input: { uri: {} } }, { label: 'Other', input: { viewType: 'mainThreadWebview-other.view' } }] }]; },   // ui.addedGroups: groups a command has made, left of it
         onDidChangeTabs: (f) => { ui.listeners.tabs.push(f); return { dispose() {} }; },
@@ -402,7 +422,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
       showTextDocument: async (doc, o) => { ui.shown.push([doc, o]); ui.columns.push(o && o.viewColumn); ui.opened.push([doc.uri.fsPath, o && o.selection ? [o.selection.a, o.selection.c] : null]); },
       showInputBox: (o, token) => new Promise((resolve) => { ui.asked.push(o); if (ui.inputs.length) { resolve(ui.inputs.shift()); return; } ui.pendingInputs.push(resolve); if (token) token.onCancellationRequested(() => { const i = ui.pendingInputs.indexOf(resolve); if (i >= 0) ui.pendingInputs.splice(i, 1); resolve(undefined); }); }),
       createStatusBarItem: (id, align, prio) => { const it = { id, prio, text: '', tooltip: '', shown: false, disposed: false, show() { this.shown = true; }, hide() { this.shown = false; }, dispose() { this.disposed = true; this.shown = false; } }; ui.bars.push(it); return it; },
-      withProgress: async (o, task) => { ui.progress.push(o.title); return task({ report: (r) => ui.progress.push(r.message) }); },
+      withProgress: async (o, task) => { ui.progress.push(o.title); ui.progressAt.push(o.location); return task({ report: (r) => ui.progress.push(r.message) }); },
       showOpenDialog: async (o) => { ui.dialogs.push(o); return ui.picked; },
       createWebviewPanel: (viewType, title, show, options) => makePanel(viewType, title, show, options),
       registerWebviewPanelSerializer: (viewType, z) => { ui.serializers[viewType] = z; return { dispose() {} }; },
@@ -471,6 +491,23 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
         return { started, done, stop: () => { box.programStops++; } };
       },
       deliverCallback: async (url) => { box.delivered.push(url); return box.deliverOk !== false; },
+    });
+    // a sign-in that ends with a code (note 230, "A sign-in in a browser window"), never run: each start kept in
+    // box.codeRuns, with the codes it is given and how often it is stopped. Its page is box.codePage (a value, or a
+    // promise): none by default, as of a program that writes none. A test has it answer: says(text), still waiting for a
+    // code; ends({ code, said }), over, as a stop ends it unless box.codeStays. The rule for a whole code is real
+    if (req === './signInCode') return Object.assign({}, realSignInCode, {
+      startCodeSignIn: (argv, o = {}) => {
+        const run = { argv, env: o.env, pageWaitMs: o.pageWaitMs, given: [], stops: 0, over: false };
+        let settle, answer = () => {};
+        const done = new Promise((r) => { settle = r; });
+        run.says = (said) => answer({ over: false, said });
+        run.ends = (r) => { if (run.over) return; run.over = true; const e = Object.assign({ code: 0, signal: null, error: '', stopped: false, said: '' }, r); settle(e); answer({ over: true, said: e.said }); };
+        box.codeRuns.push(run);
+        return { page: Promise.race([box.codePage, done.then(() => '')]), done,
+          give: (code) => new Promise((r) => { run.given.push(code); answer = r; }),
+          stop: () => { if (run.over || run.stops) return; run.stops++; if (!box.codeStays) run.ends({ code: 143, stopped: true }); } };
+      },
     });
     if (req === './sessionStore') return fakeStore;
     if (req === './codexMeter') return { readCodexUsage: () => { box.codexReads++; if (box.codex instanceof Error) throw box.codex; return box.codex; } };

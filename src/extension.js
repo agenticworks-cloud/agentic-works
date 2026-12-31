@@ -27,7 +27,8 @@ const { watchContexts } = require('./contextWatch');
 const { GetStarted } = require('./getStarted');
 const { Connections, CONNECTION_KEYS } = require('./connections');
 const { setCompanyGitAddress } = require('./gitIdentity');
-const { GithubSignIn, DEVICE_URL } = require('./githubSignIn');
+const { GithubSignIn, signedInText, DEVICE_URL } = require('./githubSignIn');
+const { readAccounts, signedInTo, changeAccount } = require('./ghAccounts');
 const { dropWindowClassName } = require('./windowClass');
 const { publishCompany } = require('./publishCommand');
 const { offUntilTrusted, showNotice } = require('./off');
@@ -65,10 +66,11 @@ function claimGetStartedRequest() {
 }
 // The parts' context keys the Get started page ticks on: VS Code cannot read one back, so Agentic Works notes their setContext
 // (and chirp.signInCodeWaiting, a Teams code waiting, which it shows; perch.newTabReady, on which a first run's tab
-// opens; perch.companySignInOpened, where the sign-in step's page opened, which it shows (note 821); and the parts'
+// opens; perch.companySignInOpened, where the sign-in step's page opened, which it shows (note 821), and
+// perch.companySignInCode, while that step is to ask for the code its page ends with (note 230); and the parts'
 // change signals, <prefix>.connection, on which the Connections page asks the part again)
 const WATCHED_CONTEXTS = ['kestrel.signedIn', 'perch.gatewayReady', 'perch.gatewayRefused', 'perch.claudeConnected', 'perch.skillPackChosen', 'chirp.signedIn', 'jay.signedIn',
-  'perch.companySignedIn', 'chirp.signInCodeWaiting', 'perch.newTabReady', 'perch.companySignInOpened', ...CONNECTION_KEYS];
+  'perch.companySignedIn', 'chirp.signInCodeWaiting', 'perch.newTabReady', 'perch.companySignInOpened', 'perch.companySignInCode', ...CONNECTION_KEYS];
 const PRS_VIEW_COMMAND = 'workbench.view.extension.kestrel';   // kestrel's panel view container id
 // each side bar container, by the part that shows it (src/sideBar.js)
 const SIDE_BAR_PARTS = { perch: 'agents', pigeon: 'email', jay: 'jira', gannet: 'repos', chirp: 'teams' };
@@ -87,9 +89,10 @@ const isWeb = (u) => typeof u === 'string' && /^https?:\/\//i.test(u);
 const elsewhere = () => !!vscode.env.remoteName || vscode.env.uiKind === vscode.UIKind.Web;
 
 class AgenticWorks {
-  // `makeTools`: for tests, a stand-in for Connect Your Tools' Tools (src/tools.js); `ghLogins`: the accounts gh is
-  // signed in to (tests never run this machine's gh: under AGENTIC_WORKS_TEST_HARNESS_STRICT_GH, set by the test stubs and
-  // `make test`, an Agentic Works made without one throws; the name is one nobody sets by accident)
+  // `makeTools`: for tests, a stand-in for Connect Your Tools' Tools (src/tools.js); `ghAccounts`: gh's accounts, as
+  // src/ghAccounts.js reads them, or `ghLogins`: only the names it is signed in to, the first the one it uses (tests never
+  // run this machine's gh: under AGENTIC_WORKS_TEST_HARNESS_STRICT_GH, set by the test stubs and `make test`, an Agentic
+  // Works made with neither, nor spawnGh, throws; the name is one nobody sets by accident)
   // `spawnGh`: child_process.spawn for GitHub's sign-in (a fake in tests; under the same flag, the real one throws)
   // `syncSkills`: src/skills.js's pass, which copies Agentic Works' own skills and the company's into the home at each
   // start (a fake in tests; under the same flag, none runs: a test's company file, with no skills, would remove the
@@ -105,8 +108,8 @@ class AgenticWorks {
   // activity bar once VS Code has exited (a fake in tests; under the same flag, the real one throws)
   // `keepSignIns`: src/keepSignIns.js's createKeepSignIns, which looks after the company's sign-ins that are kept in VS
   // Code's storage (note 140; a fake in tests; under the same flag, none is made)
-  constructor(base, parts, output, { makeTools = (opts) => new Tools(opts), ghLogins, spawnGh, startCodeCommand = realStartCodeCommand, syncSkills, gitAddress, carryOver, cleanUp, readActivityBar, spawnActivityBar, makeTimeOff = createTimeOff, keepSignIns } = {}) {
-    if (!ghLogins && process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH) throw new Error("Agentic Works: tests must stub ghLogins (activate(base, { ghLogins }))");
+  constructor(base, parts, output, { makeTools = (opts) => new Tools(opts), ghAccounts, ghLogins, spawnGh, startCodeCommand = realStartCodeCommand, syncSkills, gitAddress, carryOver, cleanUp, readActivityBar, spawnActivityBar, makeTimeOff = createTimeOff, keepSignIns } = {}) {
+    if (!ghAccounts && !ghLogins && !spawnGh && process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH) throw new Error("Agentic Works: tests must stub ghLogins (activate(base, { ghLogins }))");
     this.base = base;
     this.output = output;
     this.install = installOf(base, { log: (l) => this.log(l) });   // whose record of the person's changes this is (note 822)
@@ -115,10 +118,14 @@ class AgenticWorks {
     this.startCodeCommand = startCodeCommand;   // the company's program for Teams' code page (a fake in tests)
     this.makeTimeOff = makeTimeOff;    // the company's program for days off (a fake in tests)
     this.codeHelper = null;            // that program while it runs for a tools row's code: { id, stop }
-    this.ghLogins = ghLogins || defaultGhLogins;
     this.spawnGh = spawnGh || (process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH
       ? () => { throw new Error('Agentic Works: tests must stub spawnGh (activate(base, { spawnGh }))'); }
       : require('node:child_process').spawn);
+    // gh's accounts on github.com, [{ login, signedIn, active }], null while gh doesn't say; `old` on the one account of a
+    // gh before 2.40, which the PRs tab and Repos can't use
+    this.ghAccounts = ghAccounts || (ghLogins
+      ? async () => (await ghLogins()).map((login, i) => ({ login, signedIn: true, active: i === 0 }))
+      : async () => { const r = await readAccounts(this.spawnGh); return r.single ? r.accounts.map((a) => ({ ...a, old: true })) : r.accounts; });
     this.syncSkills = syncSkills || (process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH ? () => null : skills.syncSkills);
     this.carryOver = carryOver || (process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH ? () => null : require('./carryOver').carryOver);
     this.cleanUp = cleanUp || (process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH ? () => null : require('./cleanUp').cleanUp);
@@ -132,7 +139,8 @@ class AgenticWorks {
     this.keepSignIns = keepSignIns || (process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH ? () => null : require('./keepSignIns').createKeepSignIns);
     this.signIns = null;               // what it made, null where there is nothing to keep or to put back (offerSignIns)
     this.signInsOffer = null;
-    this.github = null;                // GitHub's sign-in while it runs: { flow, done, asked } (startGithubSignIn)
+    this.github = null;                // GitHub's sign-in while it runs: { flow, add, done, asked } (startGithubSignIn)
+    this.ghChange = null;              // one of gh's accounts being made its default, or removed (changeGithubAccount)
     this.getStarted = null;            // the Get started page's host (src/getStarted.js), made once startAll has begun
     this.connections = null;           // the Connections page's host (src/connections.js), made with its command
     this.tools = null;                 // made the first time Connect Your Tools (or a sign-in that uses it) needs it
@@ -634,18 +642,22 @@ class AgenticWorks {
     return undefined;
   }
 
-  // GitHub's sign-in, with no terminal (src/githubSignIn.js): gh's device sign-in over HTTPS, its one-time code for
-  // the Get started page (or, from the command, a notification), then git set up to use it. One at a time: asked
-  // again while it runs, the same one. Once it ends the PRs part looks for the new login (not at its next 30 s retry)
-  // and the page hears how it went.
-  startGithubSignIn() {
-    if (this.github) return this.github;
+  // GitHub's sign-in, with no terminal (src/githubSignIn.js): gh's device sign-in over HTTPS, its one-time code for the
+  // page it was begun on (or, from the command, a notification), then git set up to use it, or gh set back to the account
+  // it used. It is for the account gh uses; or for another than those gh has (`add`), or for one of these (`want`; note
+  // 110, "GitHub accounts"). One at a time: asked again while it runs, the same one, but one that adds an account takes
+  // the place of any other that waits, whose code is for another account. Once it ends the PRs part looks for the new
+  // login (not at its next 30 s retry) and the pages hear how it went
+  startGithubSignIn({ add = false, want = '' } = {}) {
+    const running = this.github;
+    if (running && (running.add || !add)) return running;
+    if (running) running.flow.cancel();
     let shown;
     // what the person is asked for first: { code } with gh's code, or with none when gh waits on a code that couldn't
     // be read (phase nocode); null when the sign-in ends before either
     const asked = new Promise((resolve) => { shown = resolve; });
     const flow = new GithubSignIn({
-      spawn: this.spawnGh,
+      spawn: this.spawnGh, add, want,
       onUpdate: (st) => {
         if (st.phase === 'code') shown({ code: st.code });
         else if (st.phase === 'nocode') {
@@ -657,15 +669,16 @@ class AgenticWorks {
         if (this.connections) this.connections.changed();
       },
     });
-    const g = { flow, asked };
+    const g = { flow, add, asked };
     this.github = g;
-    g.done = flow.run().then((r) => {
+    // not beside the sign-in it takes the place of, nor beside a change of gh's accounts: once that is over
+    const before = running ? running.done : this.ghChange;
+    g.done = (before ? before.then(() => flow.run()) : flow.run()).then((r) => {
       shown(null);
       if (this.github === g) this.github = null;
       if (r.ok) this.log(`GitHub sign-in: done${r.gitSetUp ? '' : '; gh auth setup-git failed'}`);
       else if (!r.cancelled) this.log(`GitHub sign-in: ${r.error}`);
-      Promise.resolve(vscode.commands.executeCommand('kestrel.refresh')).catch(() => { /* the PRs part is off */ });
-      if (this.parts.has('repos') && this.state('repos') === 'on') Promise.resolve(vscode.commands.executeCommand('gannet.refresh')).catch(() => { /* Repos stopped */ });
+      this.refreshGithub();
       if (this.getStarted) this.getStarted.githubDone(r);
       if (this.connections) this.connections.githubDone(r);
       return r;
@@ -673,6 +686,31 @@ class AgenticWorks {
     if (this.getStarted) this.getStarted.refresh();
     if (this.connections) this.connections.changed();
     return g;
+  }
+
+  // Pull Requests and Repos read gh's accounts again now, and what each of them sees
+  refreshGithub() {
+    Promise.resolve(vscode.commands.executeCommand('kestrel.refresh')).catch(() => { /* the PRs part is off */ });
+    if (this.parts.has('repos') && this.state('repos') === 'on') Promise.resolve(vscode.commands.executeCommand('gannet.refresh')).catch(() => { /* Repos stopped */ });
+  }
+
+  // One of gh's accounts made its default (`what`: 'default') or signed out of gh on this computer ('remove'), from the
+  // Connections page (note 110, "GitHub accounts"): '', or why it couldn't be. One at a time, and none while a sign-in
+  // runs: a gh writes back all it read as it started, so of two at once one would undo the other. It lasts until the
+  // pages have the new list, so that a button of an account just gone can't be pressed
+  async changeGithubAccount(what, login) {
+    if (this.github || this.ghChange) return 'gh is busy with another account';
+    const change = changeAccount(this.spawnGh, what, login).then(async (why) => {
+      if (why) this.log(`GitHub: ${login} couldn't be ${what === 'remove' ? 'removed from gh' : "made gh's default"}: ${why}`);
+      else if (what === 'remove') this.refreshGithub();
+      await Promise.all([this.getStarted, this.connections].filter(Boolean).map((page) => page.signIn.readLogins()));
+      this.ghChange = null;
+      if (this.connections) this.connections.changed();
+      return why;
+    });
+    this.ghChange = change;
+    if (this.connections) this.connections.changed();
+    return change;
   }
 
   // The code to the clipboard and GitHub's device page in the browser (only GitHub's own page)
@@ -868,8 +906,9 @@ class AgenticWorks {
     if (this.tools) this.tools.dispose();
     if (this.toolsPanel) this.toolsPanel.dispose();
     // the keeper of the sign-ins is asked first, and side by side with the parts: VS Code gives an extension about 5 s
-    // in all, and a sign-in that is just being renewed has to reach its file in that time
-    await Promise.all([this.askSignIns('stop'), ...[...this.parts.keys()].map((id) => this.stop(id))]);
+    // in all, and a sign-in that is just being renewed has to reach its file in that time; as gh has to be set back to the
+    // account it used, when GitHub has just signed another in
+    await Promise.all([this.askSignIns('stop'), this.github && this.github.done.catch(() => {}), ...[...this.parts.keys()].map((id) => this.stop(id))]);
     if (this.signInsOffer) this.signInsOffer.dispose();
     for (const e of this.parts.values()) this.stopClosingTabs(e);
     if (this.untrackSerializers) this.untrackSerializers();
@@ -903,17 +942,6 @@ function markdownCommands() {
     vscode.commands.registerCommand('agenticWorks.markdownEdit', orOlder('markdown.reopenAsSource', 'workbench.action.reopenTextEditor')),
     vscode.commands.registerCommand('agenticWorks.markdownPreview', orOlder('markdown.reopenAsPreview', 'markdown.showPreview')),
   ];
-}
-
-// The accounts gh is signed in to on github.com, from `gh auth status` (argv, no shell); [] when none or no gh.
-function defaultGhLogins() {
-  return new Promise((resolve) => {
-    require('node:child_process').execFile('gh', ['auth', 'status', '--hostname', 'github.com'], { timeout: 10000 }, (err, stdout, stderr) => {
-      const text = `${stdout || ''}\n${stderr || ''}`;
-      const logins = [...text.matchAll(/Logged in to github\.com (?:account|as) ([\w-]+)/g)].map((m) => m[1]);
-      resolve(err && !logins.length ? [] : [...new Set(logins)]);
-    });
-  });
 }
 
 function outputChannel(context) {
@@ -998,38 +1026,40 @@ function start(context, options = {}) {
   // tabs start on, once it can run, an open one shown rather than another opened (perch.openFirstTab, note 821)
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.openFirstTab', (spec) => besideWalkthrough('perch.openFirstTab', spec)));
   // the PRs part reads the logins the GitHub CLI holds; signing in is gh's own, without a terminal (startGithubSignIn).
-  // Already signed in, it says so first and offers another account. From here (the Command Palette, Connect Your
-  // Tools) the code comes in a notification with Copy Code & Open GitHub; the Get started page shows its own.
+  // Already signed in, it says so first and offers another account, which the Connections page adds while it has GitHub's
+  // row. From here (the Command Palette, Connect Your Tools) the code comes in a notification with Copy Code & Open
+  // GitHub; the Get started page shows its own. Its Cancel is this sign-in's alone: VS Code leaves the notification up,
+  // though another sign-in may have taken this one's place.
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.githubSignIn', async () => {
+    let add = false;
     if (!r.github) {
-      const logins = await Promise.resolve().then(() => r.ghLogins()).catch(() => []);
+      const logins = signedInTo(await Promise.resolve().then(() => r.ghAccounts()).catch(() => null));
       if (logins.length) {
         const ANOTHER = 'Add Another Account';
         const pick = await vscode.window.showInformationMessage(`GitHub is signed in as ${logins.join(', ')}.`, ANOTHER);
         if (pick !== ANOTHER) return;
+        if (r.connections.canPick('github')) { r.connections.open({ row: 'github', add: true }); return; }
+        add = true;
       }
     }
-    const g = r.startGithubSignIn();
+    const g = r.startGithubSignIn({ add });
     const asked = await g.asked;
     const CANCEL = 'Cancel';
     if (asked && asked.code) {
       const COPY = 'Copy Code & Open GitHub';
       const pick = await vscode.window.showInformationMessage(`Your GitHub sign-in code is ${asked.code.userCode}. Enter it on GitHub in your browser.`, COPY, CANCEL);
       if (pick === COPY) await r.copyGithubCode();
-      else if (pick === CANCEL) r.cancelGithubSignIn();
+      else if (pick === CANCEL) g.flow.cancel();
     } else if (asked) {
       // gh waits on a code that couldn't be read here (to 1.1.13 nothing was said, for the code's 15 minutes)
       const OPEN = 'Open GitHub';
       const pick = await vscode.window.showInformationMessage(GITHUB_NO_CODE, OPEN, CANCEL);
       if (pick === OPEN) await r.openGithubPage();
-      else if (pick === CANCEL) r.cancelGithubSignIn();
+      else if (pick === CANCEL) g.flow.cancel();
     }
     const result = await g.done;
-    if (result.ok) {
-      vscode.window.showInformationMessage(result.gitSetUp ? 'Signed in to GitHub.' : "Signed in to GitHub, but git isn't set up to use it: run gh auth setup-git in a terminal.");
-    } else if (!result.cancelled) {
-      vscode.window.showErrorMessage(result.error);
-    }
+    if (result.ok) vscode.window.showInformationMessage(signedInText(result) || 'Signed in to GitHub.');
+    else if (!result.cancelled) vscode.window.showErrorMessage(result.error);
   }));
   // agenticWorks.companySource cleared: the copy taken from it goes, so company.json is read again (company.js, shared
   // with Agents, can't read settings); a failure is logged and the copy stays
@@ -1111,7 +1141,7 @@ function start(context, options = {}) {
   const started = r.startAll();
   r.askSignIns('begin');   // side by side with them, and not awaited either
   // made once startAll has begun: the watch on the parts' context keys (r.contexts) is in place from its first line
-  r.getStarted = new GetStarted({ agenticWorks: r, vscode, store: context.globalState, ghLogins: () => r.ghLogins(), log: (l) => r.log(l),
+  r.getStarted = new GetStarted({ agenticWorks: r, vscode, store: context.globalState, log: (l) => r.log(l),
     gitAddress: (address, orgs) => r.gitAddress(address, orgs) });
   r.ready = Promise.all([companyKeys, started, r.companyApplied]).then(() => undefined).catch((err) => r.log(`Agentic Works could not start its parts: ${errorText(err)}`));
   // the company's activity bar, from VS Code's next start: after the settings (ready waits on them) and never holding

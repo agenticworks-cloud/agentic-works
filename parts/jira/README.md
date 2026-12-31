@@ -150,7 +150,10 @@ polling for mentions. With an OAuth token file, the login that wrote it
 must have granted Confluence's granular scopes (such as
 `read:page:confluence`), and saved them as `scope` in the file; without
 them the Confluence side says "This sign-in can't use Confluence yet".
-Jira is unaffected.
+Jira is unaffected. The pictures in a page need one scope more,
+`read:attachment:confluence`. Without it they show as labels, and a page
+with pictures says so, with a **Sign in again** button. That helps once
+your login asks for the scope; until then the page says that it has to.
 
 Design and rulings: [docs/notes/420-confluence.design.md](../../docs/notes/420-confluence.design.md).
 
@@ -229,10 +232,17 @@ folders, in "Jira results" and on "Open KEY".
   your own comments. What you haven't sent is still there after a reload
   of the window, or a restart of the extensions, here and on a Confluence
   page.
-- **Content jay can't edit,** such as tables, panels and images, is
+- **Content jay can't edit,** such as tables, panels and pictures, is
   kept exactly as it is. You can move or delete it, but not edit
   inside it. A table is shown as a table, and the plain-text copy has
-  it as a Markdown table; the rest shows as a label.
+  it as a Markdown table. A picture is shown too (below); the rest shows
+  as a label.
+- **Pictures** (png, jpeg, gif and webp, up to 8 MB each) load as you
+  scroll to them, here and on a Confluence page. A click shows one full
+  size, and another click has it fit again. Other files, and pictures
+  that can't be shown, are labels with their name, such as
+  `[file: Report.pdf]`. The plain-text copy has the names, not the
+  pictures.
 - **Links:** a click on a link to a ticket of jay's site, or on a
   ticket key of a project jay knows, opens that ticket here, as a click
   on a sub-task does; one to a Confluence page of the site opens it in

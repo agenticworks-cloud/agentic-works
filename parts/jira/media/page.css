@@ -7,6 +7,9 @@
 .read-only-note { opacity: 0.8; }
 .page-body { margin-top: 12px; }
 .page-body > .page-edit { float: right; }
+.sign-in { display: flex; gap: 8px; align-items: baseline; margin-bottom: 8px; padding-right: 8px; color: var(--vscode-descriptionForeground); }
+.sign-in .text { overflow-wrap: anywhere; }   /* the permission's name, in a narrow tab */
+.sign-in button { flex: none; }
 .confluence-now { margin: 8px 0; padding: 6px 10px; border: 1px solid var(--vscode-panel-border); }
 .confluence-now summary { cursor: pointer; font-weight: 600; }
 .theirs-title { font-size: 1.2em; margin: 6px 0; }

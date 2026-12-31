@@ -5999,6 +5999,74 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     }
   }
 
+  // ---- perch.openTabIfNone (Agentic Works' Get started, at its Done and its "I'm done for now"; Sean, 2026-12-29: "if
+  // there's no chat tab at all, open one"): a new tab in an editor, unless the window has one
+  {
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-tab-if-none-')), gwFile = path.join(dir, 'env');
+    fs.writeFileSync(gwFile, 'export ANTHROPIC_BASE_URL=https://gw.example/llm-api\nexport ANTHROPIC_AUTH_TOKEN=t\n');
+    const ask = (m) => within(m.commands['perch.openTabIfNone']());
+    const tabs = (m) => m.perch.sessions.map((s) => [s.kind, s.location, s.onGateway() ? 'a gateway' : s.profile]);
+    {
+      const m = install();   // claude (personal), signed in: new tabs start on it, in the side bar
+      let answered = false;
+      const asks = [1, 2].map(() => m.commands['perch.openTabIfNone']().then((a) => { answered = true; return a; }));
+      await flush();
+      assert.deepStrictEqual([answered, tabs(m)], [false, []], 'it waits for the tabs VS Code brings back');
+      assert.deepStrictEqual(await within(Promise.all(asks)), ['opened', 'there'], 'asked twice at once: one tab');
+      assert.deepStrictEqual(tabs(m), [['claude', 'editor', 'p-home']], 'a Claude tab where a new one starts, in an editor');
+      const [s] = m.perch.sessions, [p] = m.ui.panels;
+      assert.deepStrictEqual([s.prefill, m.ui.panels.length, p.active], ['', 1, true], 'empty, in front');
+      p.fire({ type: 'ready' }); await flush(); p.fire({ type: 'ready' }); await flush();
+      assert.deepStrictEqual(p.events(s.id).filter((e) => e.kind === 'fill' || e.kind === 'caret'), [{ kind: 'caret' }], 'the keyboard in its box once its page is ready, and not at the page\'s next start');
+      m.perch.closeSession(s.id);
+      assert.deepStrictEqual([await ask(m), tabs(m).length], ['opened', 1], 'closed since: one opens again');
+      m.perch.dispose();
+    }
+    // any tab of the window counts, and stays as it is: nothing is opened, shown or given the keyboard
+    const saved = { 'perch.sessions.v1': { active: 'back', counters: { claude: 1, codex: 0 }, sessions: [{ id: 'back', kind: 'claude', title: 'Came back', titled: true, resume: 'sess-back', location: 'sidebar' }] } };
+    for (const [state, open, why, n = 1] of [
+      [undefined, (m) => m.commands['perch.newClaude'](), 'a Claude tab in the side bar'],
+      [undefined, (m) => { m.commands['perch.newClaude'](); m.commands['perch.newCodex'](); }, 'two of them', 2],
+      [undefined, (m) => { m.perch.addSession('codex', { location: 'editor' }); m.ui.panels[0].show(true, false); }, 'a Codex tab in an editor, the keyboard elsewhere'],
+      [saved, () => {}, 'one VS Code brings back'],
+    ]) {
+      const m = install(state); open(m);
+      const seen = () => [tabs(m), m.ui.panels.map((p) => [p.active, p.reveals]), m.ui.executed.length], before = seen();
+      assert.deepStrictEqual([before[0].length, await ask(m), seen()], [n, 'there', before], why);
+      m.perch.dispose();
+    }
+    // which one: Claude where a new tab starts while that can run, else Codex if that can, else Claude all the same; of
+    // the two, only one whose New Tab entry shows, while either does (note 822)
+    const GATEWAY = { 'claude.gatewayEnv': gwFile, 'claude.defaultBackend': 'gateway' }, OUT = { login: false }, BOTH_OUT = { login: false, codexLoggedIn: false };
+    const NO_CLAUDE = { 'agenticWorks.agents.claudeTabButton': false }, NO_CODEX = { 'agenticWorks.agents.codexTabButton': false };
+    const realFetch = globalThis.fetch;
+    try {
+      for (const [o, want, why, status = 200] of [
+        [{ meter: OUT }, ['codex', 'p-chatgpt'], 'Claude signed out, Codex logged in'],
+        [{ meter: BOTH_OUT }, ['claude', 'p-home'], 'neither can run: Claude, to sign in there'],
+        [{ meter: BOTH_OUT, profiles: [] }, ['claude', ''], 'no profile at all: Claude, to add one there'],
+        [{ config: GATEWAY, meter: OUT }, ['claude', 'a gateway'], 'none used yet, and new tabs start on a gateway that takes the key'],
+        [{ config: GATEWAY, meter: OUT }, ['codex', 'p-chatgpt'], 'the gateway refuses it', 401],
+        [{ config: NO_CODEX, meter: OUT }, ['claude', 'p-home'], 'only Codex can run, and New Codex Tab is hidden'],
+        [{ config: NO_CLAUDE }, ['codex', 'p-chatgpt'], 'Claude can run, and New Claude Tab is hidden'],
+        [{ config: { ...NO_CLAUDE, ...NO_CODEX } }, ['claude', 'p-home'], 'both hidden: as with both shown'],
+        [{ config: { ...NO_CLAUDE, ...NO_CODEX }, meter: OUT }, ['codex', 'p-chatgpt'], 'both hidden, only Codex can run'],
+      ]) {
+        globalThis.fetch = async () => ({ ok: status === 200, status, json: async () => (status === 200 ? { data: [{ id: 'router' }] } : { error: { message: 'Key is blocked' } }), text: async () => '' });
+        const m = install(undefined, o);
+        assert.deepStrictEqual([await ask(m), tabs(m)], ['opened', [[want[0], 'editor', want[1]]]], why);
+        m.perch.dispose();
+      }
+    } finally { globalThis.fetch = realFetch; }
+    // the window closing before the wait is over: none opens
+    {
+      const m = install(), asked = ask(m);
+      m.perch.dispose();
+      assert.deepStrictEqual([await asked, tabs(m)], ['failed', []]);
+    }
+  }
+
   // ---- agents.firstStart.openClaudeTab: one Claude tab on the right, once; false is written first, at the scope that held true
   {
     const KEY = 'firstStart.openClaudeTab', settle = async () => { await wait(150); await flush(); };
@@ -13584,7 +13652,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       m.ui.terminals[1].dispose(); await until(() => !m.perch.meter.signIn);
       m.perch.profileSignIn(HOME_P.id); await until(() => m.ui.terminals.length === 3);
       p.fire({ type: 'privateSignIn', id: work.id }); await flush(); await flush();
-      assert.deepStrictEqual([m.ui.terminals.length, panelSaid(p).pop()], [3, busy], 'waiting in its terminal');
+      assert.deepStrictEqual([m.ui.terminals.length, panelSaid(p).pop(), m.ui.terminals[2].shows], [3, busy, 2], 'waiting in its terminal, shown again');
       m.ui.terminals[2].dispose(); await until(() => !m.perch.meter.signIn);
       const pressed = async () => {
         const n = m.ui.terminals.length;
@@ -13929,6 +13997,416 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         await until(() => pc.got.some((x) => x.type === 'verdict' && /couldn't be confirmed/.test(x.text)));
         assert.strictEqual('privateRetry' in pc.got.filter((x) => x.type === 'verdict').pop(), false, 'Connect Claude\'s, unconfirmed: nothing offered');
       } finally { Date.now = realNow; }
+    });
+
+    // ---- a sign-in in a browser window (note 230, "A sign-in in a browser window"): its page couldn't come back to this
+    // machine, so it is one that ends with a code, which a box at the top of the window asks for, with no terminal. Claude
+    // Code's run is faked (m.box.codeRuns), and so is the page it writes (m.box.codePage)
+    const CODE_PAGE = 'https://claude.ai/oauth/authorize?z-made-up&login_hint=dev%40acme.example', PASTED = 'madeupcode0123#madeupstate456';
+    const NOT_WHOLE = 'That isn\'t the whole code. Copy all of it, the # in the middle included, and paste it again.';
+    const REFUSED = 'Couldn\'t log in: That code wasn\'t accepted. Sign in again to get a new code.';
+    const AT_TOP = 'in the box at the top of the window', UNFINISHED = 'Perch: the sign-in didn\'t finish. Sign in again.';
+    /** `m`'s window shown in a browser, where Claude Code writes `page`. */
+    const inBrowser = (m, page = CODE_PAGE) => { m.vscode.UIKind = { Desktop: 1, Web: 2 }; m.vscode.env.uiKind = 2; m.box.codePage = page; m.perch.meter.loginPollMs = 5; return m; };
+    /** Work signed in from its tab, in a browser window, on the account kept for it. */
+    const webSignIn = async (open, { page, quiet = false, before = () => {}, ...o } = {}) => {
+      const m = inBrowser(open(tabs({ id: 'w', profile: 'p-1' }), Object.assign({ profiles: [HOME_P, WORK], config: { 'claude.executable': '/opt/claude' } }, o)), page); await flush();
+      keepAccounts(m, { 'p-1': { email: 'dev@acme.example' } }); before(m);
+      const w = m.perch.profileSignIn('p-1', { quiet }); await until(() => m.box.codeRuns.length); await flush(); await flush();
+      return { m, w, run: m.box.codeRuns[0], box: m.ui.boxes[0], folder: folderIn(m, WORK) };
+    };
+    /** What Claude Code does with a good code: the login, its account a moment later, then its end. */
+    const takes = async (run, folder) => { await lands(folder, oauth('dev@acme.example', 'a-dev', 'o-acme')); run.ends(); };
+    /** The output's lines on a sign-in, after their time. */
+    const signInLines = (m) => m.ui.traces.filter((t) => t.includes(' sign-in: ')).map((t) => t.slice(t.indexOf(' sign-in: ') + 1));
+
+    await it('in the VS Code app, here or over ssh, and on Windows, a sign-in opens its terminal as ever: no code is asked for, whatever Claude Code could give (note 230)', async (open) => {
+      const cases = { 'the app': [{}, 1, 'linux'], 'the app on a Mac': [{}, 1, 'darwin'], 'the app over ssh': [{ remote: 'ssh-remote' }, 1, 'linux'], 'an older app': [{}, undefined, 'linux'], 'Windows, in a browser': [{}, 2, 'win32'] };
+      for (const [where, [o, uiKind, platform]] of Object.entries(cases)) {
+        const m = inBrowser(open(tabs({ id: 'h', profile: 'p-0' }), Object.assign({ profiles: [HOME_P], meter: { login: false }, config: { 'claude.executable': '/opt/claude' } }, o))); await flush();
+        m.vscode.env.uiKind = uiKind;
+        const w = onPlatform(platform, () => m.perch.profileSignIn('p-0')); await until(() => m.ui.terminals.length);
+        const [t] = m.ui.terminals, line = platform === 'win32' ? [t.o.shellPath, ...t.o.shellArgs].join(' ') : t.sent.join();
+        assert.deepStrictEqual([m.box.codeRuns, m.ui.boxes, m.ui.external], [[], [], []], where);
+        assert.ok(platform === 'win32' ? line === `/opt/claude --settings ${SIGN_IN_SETTINGS} auth login` : line === claudeLogin(), `${where}: ${line}`);
+        // pressed again, and what a panel says of it: the terminal's words
+        onPlatform(platform, () => m.perch.profileSignIn('p-0')); await flush(); await flush();
+        assert.deepStrictEqual([m.ui.infos, t.shows], [['Perch: a Claude login is already waiting for you, in the Claude login terminal.'], 2], where);
+        assert.strictEqual(onPlatform(platform, () => m.perch.meter.signInWhere()), 'in the terminal that opened', where);
+        t.dispose();
+        assert.strictEqual(await within(w), false, where);
+        assert.deepStrictEqual([m.ui.infos.length, m.ui.warnings, m.ui.progress], [1, [], []], `${where}: its terminal closed, nothing said`);
+        assert.ok(!('takesCode' in onPlatform(platform, () => m.perch.connectState())), `${where}: nor do Connect Claude's words`);
+      }
+    });
+
+    await it('in a browser window a sign-in opens its page there, and no terminal; the code pasted in the box at the top signs in (note 230)', async (open) => {
+      process.env.CLAUDE_SECURESTORAGE_CONFIG_DIR = '/elsewhere';   // what a sign-in runs without (R34)
+      const given = [];   // what VS Code is asked to open, as it gets it
+      const before = (m) => { const openExternal = m.vscode.env.openExternal; m.vscode.env.openExternal = (u) => { given.push(u); return openExternal(u); }; };
+      let r; try { r = await webSignIn(open, { before }); } finally { delete process.env.CLAUDE_SECURESTORAGE_CONFIG_DIR; }
+      const { m, w, run, box, folder } = r;
+      for (const [platform, is] of [['linux', true], ['darwin', true], ['win32', false], ['freebsd', false]]) assert.strictEqual(onPlatform(platform, () => m.perch.meter.takesCode()), is, platform);
+      // what a terminal would have on its line, run without one. BROWSER is a program that does nothing: the page Claude
+      // Code would open is the one that comes back to this machine
+      assert.deepStrictEqual([run.argv, run.pageWaitMs], [['/opt/claude', '--settings', ownSettings(folder), 'auth', 'login', '--email', 'dev@acme.example'], 15000]);
+      const env = Object.assign({}, process.env, signInEnv(folder), { BROWSER: 'true' }); delete env.CLAUDE_SECURESTORAGE_CONFIG_DIR;
+      assert.deepStrictEqual(run.env, env);
+      assert.deepStrictEqual([m.ui.external, m.ui.terminals, m.box.browserAsks, m.ui.infos], [[CODE_PAGE], [], [], []], 'its page, as Claude Code wrote it; nothing said');
+      assert.deepStrictEqual(given, [CODE_PAGE], 'as a string, which VS Code opens as it is: a Uri\'s query it decodes and encodes again (note 411)');
+      assert.deepStrictEqual([m.ui.progress, m.ui.progressAt], [['Opening Claude\'s sign-in page\u2026'], [10]], 'the status bar, while Claude Code hasn\'t given it yet');
+      assert.deepStrictEqual([box.title, box.prompt, box.ignoreFocusOut, box.shown, box.buttons.map((b) => [b.iconPath.id, b.tooltip])],
+        ['Claude sign-in', 'Sign in on the page that opened, as dev@acme.example. It ends with a code: copy it and paste it here.', true, true, [['link', 'Copy the link']]]);
+      assert.deepStrictEqual([m.perch.meter.busy(), m.perch.meter.signingIn(folder), m.perch.meter.signingIn()], [true, true, false], 'the sign-in that waits, in Work\'s folder');
+      box.paste(` ${PASTED} `);
+      assert.deepStrictEqual([run.given, box.busy], [[PASTED], true], 'given as it is pasted, the space around it trimmed');
+      await takes(run, folder);
+      assert.strictEqual(await within(w), true);
+      assert.deepStrictEqual([m.ui.infos, m.ui.warnings, box.disposed, run.stops, m.perch.meter.busy()], [['Perch: Work is signed in. Send your message again.'], [], true, 0, false]);
+      assert.deepStrictEqual(signInLines(m), ['sign-in: this window is in a browser, so its page is the one that ends with a code', 'sign-in: Claude Code ended with code 0']);
+      // the code, and the link that is this sign-in's own: in no line of the output, notice or command line
+      assert.deepStrictEqual([...m.ui.traces, ...m.ui.infos, ...run.argv].filter((x) => /madeup|made-up/.test(x)), []);
+      // over: nothing kept of its end, its folder's reading asked with the new login, and no other login looked for
+      const stamp = m.perch.meter.loginStamp; let looks = 0;
+      m.perch.meter.loginStamp = function (dir) { looks++; return stamp.call(this, dir); };
+      await wait(30);
+      assert.deepStrictEqual([m.perch.meter.endedWhy(folder), m.perch.meter.endedText(folder), m.box.usageAsked.filter((t) => t === 'new-login').length, looks], ['', '', 1, 0]);
+    });
+
+    await it('~/.claude\'s sign-in in a browser window names no folder, and with no account known its box names none (note 230)', async (open) => {
+      const m = inBrowser(open(tabs({ id: 'h', profile: 'p-0' }), { profiles: [HOME_P], meter: { login: false }, config: { 'claude.executable': '/opt/claude' } })); await flush();
+      const w = m.perch.profileSignIn('p-0'); await until(() => m.ui.boxes.length);
+      const [run] = m.box.codeRuns, [box] = m.ui.boxes;
+      assert.deepStrictEqual([run.argv, 'CLAUDE_CONFIG_DIR' in run.env, box.prompt], [['/opt/claude', '--settings', SIGN_IN_SETTINGS, 'auth', 'login'], false, 'Sign in on the page that opened. It ends with a code: copy it and paste it here.']);
+      box.paste(PASTED); m.box.login = true; await wait(20); fs.writeFileSync(path.join(m.home, '.claude.json'), oauth('me@example.com', 'a-me', 'o-me')); run.ends();
+      assert.strictEqual(await within(w), true);
+      assert.deepStrictEqual(m.ui.infos, ['Perch: Claude is logged in. Send your message again.']);
+    });
+
+    await it('a code typed is given with Enter; one that isn\'t whole is said so in the box, its text selected to be pasted over (note 230)', async (open) => {
+      const { w, run, box, folder } = await webSignIn(open);
+      box.type('madeupcode0123');
+      assert.deepStrictEqual([run.given, box.validationMessage], [[], ''], 'nothing given or said as it is typed');
+      box.enter(); await flush();
+      assert.deepStrictEqual([run.given, box.validationMessage, box.valueSelection, box.busy, box.shown], [[], NOT_WHOLE, [0, 14], false, true]);
+      box.type('#');
+      assert.strictEqual(box.validationMessage, '', 'no longer said once it changes');
+      // the page's address pasted over it is no code; a character typed over that is no paste; the code, shorter, is
+      box.paste(CODE_PAGE); await flush();
+      assert.deepStrictEqual([run.given, box.validationMessage, box.valueSelection], [[], NOT_WHOLE, [0, CODE_PAGE.length]]);
+      box.paste('m'); await flush();
+      assert.deepStrictEqual([run.given, box.validationMessage], [[], '']);
+      box.paste(CODE_PAGE); await flush(); box.paste(PASTED);
+      assert.deepStrictEqual([run.given, box.busy], [[PASTED], true]);
+      await takes(run, folder);
+      assert.strictEqual(await within(w), true);
+    });
+
+    await it('what Claude Code says of a code while it waits for another is said in the box, and the next one is given; one at a time (note 230)', async (open) => {
+      const HALF = 'That doesn\'t look like the full code. Copy all of it, including the # in the middle.';
+      const { w, run, box, folder } = await webSignIn(open);
+      box.paste('one#code'); box.paste('another#code'); box.enter(); await flush();
+      assert.deepStrictEqual([run.given, box.busy], [['one#code'], true], 'one at a time');
+      run.says(HALF); await flush();
+      assert.deepStrictEqual([box.busy, box.validationMessage, box.valueSelection], [false, HALF, [0, 12]]);
+      box.paste('two#code'); run.says(''); await flush();
+      assert.deepStrictEqual([box.busy, box.validationMessage], [false, 'That code wasn\'t taken. Copy all of it from the page again, and paste it here.'], 'nothing of its own to say');
+      box.paste(PASTED);
+      assert.deepStrictEqual(run.given, ['one#code', 'two#code', PASTED]);
+      await takes(run, folder);
+      assert.strictEqual(await within(w), true);
+    });
+
+    await it('a refused code ends the sign-in, Claude Code\'s own line said as a warning, unless quiet; Sign In starts a new one (note 230)', async (open) => {
+      const { m, w, run, box, folder } = await webSignIn(open);
+      box.paste(PASTED); await flush(); run.ends({ code: 1, said: REFUSED });
+      assert.strictEqual(await within(w), false);
+      assert.deepStrictEqual([m.ui.warnings, m.ui.buttons, m.ui.infos, box.disposed, box.validationMessage, m.perch.meter.endedText(folder)], [['Perch: ' + REFUSED], [], [], true, '', REFUSED]);
+      assert.strictEqual(m.perch.meter.endedWhy(folder), '', 'no Cancel');
+      assert.deepStrictEqual(signInLines(m).slice(1), ['sign-in: Claude Code ended with code 1'], 'its words are not the output\'s');
+      const q = m.perch.profileSignIn('p-1', { quiet: true }); await until(() => m.ui.boxes.length === 2);
+      assert.deepStrictEqual([m.box.codeRuns.length, m.perch.meter.endedText(folder), m.ui.external.length], [2, '', 2], 'a new one, nothing said of it yet');
+      m.ui.boxes[1].paste(PASTED); m.box.codeRuns[1].ends({ code: 1, said: REFUSED });
+      assert.strictEqual(await within(q), false);
+      assert.strictEqual(m.ui.warnings.length, 1, 'quiet: the caller says it');
+      // ~/.claude's, the same
+      const h = inBrowser(open(tabs({ id: 'h', profile: 'p-0' }), { profiles: [HOME_P], meter: { login: false }, config: { 'claude.executable': '/opt/claude' } })); await flush();
+      const g = h.perch.profileSignIn('p-0'); await until(() => h.ui.boxes.length);
+      h.ui.boxes[0].paste(PASTED); h.box.codeRuns[0].ends({ code: 1, said: REFUSED });
+      assert.strictEqual(await within(g), false);
+      assert.deepStrictEqual([h.ui.warnings, h.ui.infos], [['Perch: ' + REFUSED], []]);
+      // over with nothing said: that it is, unless quiet
+      const u = h.perch.profileSignIn('p-0'); await until(() => h.ui.boxes.length === 2); h.box.codeRuns[1].ends({ code: 1 });
+      assert.deepStrictEqual([await within(u), h.ui.infos, h.ui.warnings.length], [false, [UNFINISHED], 1]);
+      const v = h.perch.profileSignIn('p-0', { quiet: true }); await until(() => h.ui.boxes.length === 3); h.box.codeRuns[2].ends({ code: 1 });
+      assert.deepStrictEqual([await within(v), h.ui.infos.length], [false, 1]);
+    });
+
+    await it('the box closed ends the sign-in, as closing its terminal would: Claude Code stopped, nothing said (note 230)', async (open) => {
+      const { m, w, run, box, folder } = await webSignIn(open);
+      box.hide();   // Esc, or another box in its place
+      assert.strictEqual(await within(w), false);
+      assert.deepStrictEqual([run.stops, m.ui.infos, m.ui.warnings, m.perch.meter.busy(), m.perch.meter.endedWhy(folder), box.disposed], [1, [], [], false, 'cancelled', true]);
+      assert.strictEqual(signInLines(m).length, 1, 'nor in the output');
+      // while a code is checked, Claude Code slow to stop: what it says by then is said nowhere
+      const b = await webSignIn(open, { meter: { codeStays: true } });
+      b.box.paste('one#code'); b.box.hide(); assert.strictEqual(await within(b.w), false);
+      b.run.says('Copy all of it.'); await flush();
+      assert.deepStrictEqual([b.box.validationMessage, b.box.busy], ['', true], 'left as it closed');
+      // signed in there already, and left at that: its reading isn't asked for again
+      const c = await webSignIn(open, { before: (m) => logIn(folderIn(m, WORK), 'old-login') }); await wait(20);
+      const asked = c.m.box.usageAsked.length;
+      c.box.hide(); assert.strictEqual(await within(c.w), false); await wait(20);
+      assert.strictEqual(c.m.box.usageAsked.length, asked);
+    });
+
+    await it('what VS Code asks before it opens the page may take the box\'s place, as its list of trusted domains does: the sign-in goes on, and the box is back after it, whatever was answered (note 230)', async (open) => {
+      const answers = { opened: (o) => o.yes(true), 'not opened': (o) => o.yes(false), failed: (o) => o.no(new Error('no opener')) };
+      for (const [how, answer] of Object.entries(answers)) {
+        const o = {};
+        const { m, w, run, box, folder } = await webSignIn(open, { before: (m) => { m.vscode.env.openExternal = () => new Promise((yes, no) => Object.assign(o, { yes, no })); } });
+        box.hide(); await wait(20);
+        assert.deepStrictEqual([run.stops, box.disposed, box.shown, m.perch.meter.signingIn(folder)], [0, false, false, true], `${how}: still asked`);
+        answer(o); await flush();
+        assert.deepStrictEqual([box.shown, m.perch.meter.signingIn(folder)], [true, true], how);
+        box.hide();   // its person's to close, from then on
+        assert.strictEqual(await within(w), false, how);
+        assert.deepStrictEqual([run.stops, m.perch.meter.endedWhy(folder)], [1, 'cancelled'], how);
+      }
+    });
+
+    await it('Copy the link copies the page\'s address, for a private window say, and the box stays (note 230)', async (open) => {
+      const { m, w, box } = await webSignIn(open);
+      box.press(); await flush();
+      assert.deepStrictEqual([m.ui.copied, m.ui.infos, box.shown], [[CODE_PAGE], ['Perch: the sign-in\'s link is copied.'], true]);
+      m.vscode.env.clipboard = { writeText: async () => { throw new Error('not allowed'); } };
+      box.press(); await flush();
+      assert.deepStrictEqual([m.ui.warnings, m.ui.infos.length], [['Perch: the sign-in\'s link couldn\'t be copied: not allowed'], 1]);
+      box.hide(); await within(w);
+    });
+
+    await it('a page VS Code doesn\'t open leaves the box, whose link can be copied, and the output says so without it (note 230)', async (open) => {
+      // asked about the site and declined: false; or no way to open one
+      for (const [openExternal, why] of [[async () => false, 'not opened'], [async () => { throw new Error('no opener'); }, 'no opener'], [() => Promise.reject('busy'), 'busy'], [() => Promise.reject(), 'undefined']]) {
+        const m = inBrowser(open(tabs({ id: 'w', profile: 'p-1' }), { profiles: [HOME_P, WORK], config: { 'claude.executable': '/opt/claude' } })); await flush();
+        m.vscode.env.openExternal = openExternal;
+        const w = m.perch.profileSignIn('p-1'); await until(() => m.ui.boxes.length); await flush();
+        assert.deepStrictEqual([m.ui.boxes[0].shown, signInLines(m).slice(1), m.ui.warnings], [true, [`sign-in: the page couldn't be opened: ${why}`], []]);
+        m.ui.boxes[0].hide(); await within(w);
+      }
+    });
+
+    await it('a sign-in asked for while one waits for its code brings the box back, and says it waits there (note 230)', async (open) => {
+      let comes = null;
+      const { m, w, folder } = await webSignIn(open, { page: new Promise((r) => { comes = r; }) });
+      const again = `Perch: a Claude login is already waiting for you, ${AT_TOP}.`;
+      m.perch.profileSignIn('p-1'); await flush(); await flush();
+      assert.deepStrictEqual([m.ui.infos, m.box.codeRuns.length, m.ui.boxes.length, m.perch.meter.busy()], [[again], 1, 0, true], 'its page still to come');
+      comes(CODE_PAGE); await until(() => m.ui.boxes.length); await flush();
+      const shows = m.ui.boxes[0].shows;
+      m.perch.profileSignIn('p-0'); await flush(); await flush();
+      assert.deepStrictEqual([m.ui.infos, m.box.codeRuns.length, m.ui.boxes.length, m.ui.boxes[0].shows], [[again, again], 1, 1, shows + 1]);
+      m.ui.boxes[0].paste(PASTED); await takes(m.box.codeRuns[0], folder);
+      assert.strictEqual(await within(w), true);
+    });
+
+    await it('a Remove of its profile, or the window closing, stops a sign-in that waits for its page or its code, and nothing opens after (note 230)', async (open) => {
+      const profiles = [HOME_P, Object.assign({}, WORK, { made: { folder: true } })];
+      const ways = { removed: (m) => { m.ui.answers = ['Remove']; return m.commands['perch.profileAction']({ action: 'remove', id: 'p-1' }); }, closed: async (m) => m.perch.meter.dispose() };
+      for (const [how, over] of Object.entries(ways)) {
+        for (const codeStays of [false, true]) {   // over as it is stopped, or its page written all the same
+          let comes = null;
+          const a = await webSignIn(open, { page: new Promise((r) => { comes = r; }), profiles, meter: { codeStays } }); logoutRuns(a.m);
+          await over(a.m);
+          assert.strictEqual(a.run.stops, 1, `${how}: stopped at once`);
+          comes(CODE_PAGE); await wait(20); a.run.ends({ code: 143, stopped: true });
+          assert.deepStrictEqual([await within(a.w), a.m.ui.boxes, a.m.ui.external, a.m.ui.terminals, signInLines(a.m)], [undefined, [], [], [], []], `${how}, its page still to come`);
+        }
+        const b = await webSignIn(open, { profiles }); logoutRuns(b.m);
+        await over(b.m); await wait(20);
+        assert.strictEqual(await within(b.w), false, how);
+        assert.deepStrictEqual([b.run.stops, b.box.disposed, b.m.perch.meter.busy(), b.m.ui.terminals, b.m.ui.infos.filter((t) => /sign-in/.test(t))], [1, true, false, [], []], `${how}, waiting for its code`);
+      }
+      // another profile's Remove leaves it be, whether its page or its code is waited for
+      const SPARE = { id: 'p-3', name: 'Spare', vendor: 'claude', way: 'signIn', folder: '~/.config/agentic-works/profiles/p-3/claude', made: { folder: true } };
+      let comes = null;
+      const c = await webSignIn(open, { page: new Promise((r) => { comes = r; }), profiles: [...profiles, SPARE] }); logoutRuns(c.m);
+      fs.mkdirSync(folderIn(c.m, SPARE), { recursive: true });
+      c.m.ui.answers = ['Remove']; await c.m.commands['perch.profileAction']({ action: 'remove', id: 'p-3' });
+      comes(CODE_PAGE); await until(() => c.m.ui.boxes.length);
+      assert.deepStrictEqual([c.m.profiles().profiles.map((x) => x.name), c.run.stops, c.m.ui.boxes[0].shown], [['claude (personal)', 'Work'], 0, true]);
+      c.m.ui.boxes[0].hide(); await within(c.w);
+    });
+
+    await it('a Claude Code that gives no page that ends with a code signs in in its terminal, as before, once that try is over; the output says why (note 230)', async (open) => {
+      const inTerminal = (a) => [a.m.ui.terminals.map((t) => t.sent[0]), a.m.ui.infos, a.m.ui.boxes, a.m.ui.external, a.m.box.codeRuns.length];
+      const asEver = (a) => [[claudeLogin(a.folder) + ' --email dev@acme.example'], [AS_BEFORE('dev@acme.example')], [], [], 1];
+      // none in time: stopped, and its end waited for
+      const a = await webSignIn(open, { page: '', meter: { codeStays: true } }); await wait(20);
+      assert.deepStrictEqual([a.run.stops, a.m.ui.terminals, a.m.perch.meter.busy()], [1, [], true], 'not two at once');
+      a.run.ends({ code: 143, stopped: true }); await until(() => a.m.ui.terminals.length);
+      assert.deepStrictEqual(inTerminal(a), asEver(a));
+      assert.deepStrictEqual(signInLines(a.m), ['sign-in: Claude Code gave no page that ends with a code in time, so it signs in in a terminal']);
+      a.m.ui.terminals[0].dispose(); assert.strictEqual(await within(a.w), false);
+      // ended by itself, or never started
+      for (const [end, why] of [[{ code: 1, said: 'unknown command madeup' }, 'ended with code 1 before it gave a page that ends with a code'], [{ code: null, signal: 'SIGKILL' }, 'ended with SIGKILL before it gave a page that ends with a code'], [{ code: null, error: 'ENOENT' }, 'couldn\'t be started without a terminal (ENOENT)']]) {
+        const b = await webSignIn(open, { page: new Promise(() => {}) });
+        b.run.ends(end); await until(() => b.m.ui.terminals.length);
+        assert.deepStrictEqual([inTerminal(b), signInLines(b.m), b.run.stops], [asEver(b), [`sign-in: Claude Code ${why}, so it signs in in a terminal`], 0]);
+        b.m.ui.terminals[0].dispose(); assert.strictEqual(await within(b.w), false);
+      }
+      // removed, or its window closed, while that end is waited for: no terminal opens
+      const c = await webSignIn(open, { page: '', meter: { codeStays: true } }); await flush();
+      c.m.perch.meter.dispose(); c.run.ends({ code: 143, stopped: true }); await wait(20);
+      assert.deepStrictEqual(c.m.ui.terminals, []);
+    });
+
+    await it('a login seen before Claude Code ends, or a moment after: waited for either way, and one that doesn\'t end is stopped (note 230)', async (open) => {
+      // seen first: it ends by itself, a moment later
+      const a = await webSignIn(open); a.box.paste(PASTED);
+      await lands(a.folder, oauth('dev@acme.example', 'a-dev', 'o-acme')); await wait(40);
+      assert.deepStrictEqual([a.run.stops, a.m.perch.meter.signingIn(a.folder), a.box.busy], [0, true, true], 'left to end');
+      a.run.ends(); assert.strictEqual(await within(a.w), true);
+      // ended first
+      const b = await webSignIn(open); b.box.paste(PASTED); b.run.ends(); await wait(20);
+      assert.deepStrictEqual([b.m.perch.meter.signingIn(b.folder), b.m.perch.meter.codeLandMs, b.box.busy, b.box.validationMessage], [true, 10000, true, ''], 'still looked for, and no other code asked for');
+      await lands(b.folder, oauth('dev@acme.example', 'a-dev', 'o-acme')); assert.strictEqual(await within(b.w), true);
+      // one that doesn't end by itself
+      const c = await webSignIn(open); assert.strictEqual(c.m.perch.meter.codeEndMs, 5000); c.m.perch.meter.codeEndMs = 30; c.box.paste(PASTED);
+      await lands(c.folder, oauth('dev@acme.example', 'a-dev', 'o-acme')); assert.strictEqual(await within(c.w), true); assert.strictEqual(c.run.stops, 1);
+      // ended well, and no login came of it: over, signed out
+      const d = await webSignIn(open); d.m.perch.meter.codeLandMs = 30; d.box.paste(PASTED); d.run.ends();
+      assert.strictEqual(await within(d.w), false); assert.deepStrictEqual([d.box.disposed, d.m.ui.warnings, d.m.ui.infos], [true, [], [UNFINISHED]]);
+      // ended badly, its login there all the same; or by a signal, with none
+      const e = await webSignIn(open); e.box.paste(PASTED);
+      await lands(e.folder, oauth('dev@acme.example', 'a-dev', 'o-acme')); e.run.ends({ code: 1, said: 'made up' });
+      assert.deepStrictEqual([await within(e.w), e.m.ui.warnings], [true, []]);
+      const f = await webSignIn(open); f.run.ends({ code: null, signal: 'SIGKILL' });
+      assert.deepStrictEqual([await within(f.w), signInLines(f.m).pop(), f.m.ui.warnings, f.m.ui.infos], [false, 'sign-in: Claude Code ended with SIGKILL', [], [UNFINISHED]]);
+      // signed in there already: neither that login nor its going is the new one
+      const g = await webSignIn(open, { before: (m) => { logIn(folderIn(m, WORK), 'old-login'); m.perch.meter.codeEndMs = 5; } });
+      await wait(30); assert.strictEqual(g.m.perch.meter.signingIn(g.folder), true, 'the old one');
+      fs.rmSync(path.join(g.folder, '.credentials.json')); await wait(30);
+      assert.strictEqual(g.m.perch.meter.signingIn(g.folder), true, 'none');
+      g.box.paste(PASTED); await takes(g.run, g.folder);
+      assert.strictEqual(await within(g.w), true);
+      // its login there as Claude Code ends: over then, not at the next look
+      const h = await webSignIn(open, { before: (m) => { m.perch.meter.loginPollMs = 60000; } }); h.box.paste(PASTED);
+      await takes(h.run, h.folder); await flush();
+      assert.strictEqual(h.m.perch.meter.busy(), false);
+      assert.strictEqual(await within(h.w), true);
+    });
+
+    await it('its login there and Claude Code slow to end: what it says by then is no answer to the code, and closing the box comes too late to cancel (note 230)', async (open) => {
+      const ACCOUNT = oauth('dev@acme.example', 'a-dev', 'o-acme');
+      const a = await webSignIn(open); a.box.paste(PASTED);
+      await lands(a.folder, ACCOUNT); a.run.says('Login successful.'); await flush();
+      assert.deepStrictEqual([a.box.validationMessage, a.box.valueSelection, a.box.busy], ['', undefined, true]);
+      a.box.paste('another#code');
+      assert.deepStrictEqual(a.run.given, [PASTED], 'no other code is given');
+      a.run.ends(); assert.strictEqual(await within(a.w), true);
+      // closed between the login and its account, which Claude Code is left to write
+      const b = await webSignIn(open); b.box.paste(PASTED);
+      const landing = lands(b.folder, ACCOUNT); b.box.hide(); await landing;
+      assert.deepStrictEqual([b.run.stops, b.m.perch.meter.signingIn(b.folder)], [0, true]);
+      b.run.ends(); assert.strictEqual(await within(b.w), true);
+      assert.deepStrictEqual([b.m.ui.infos, b.m.perch.meter.endedWhy(b.folder)], [['Perch: Work is signed in. Send your message again.'], '']);
+    });
+
+    await it('a code waited for a quarter of an hour: the sign-in is over, its box gone and Claude Code stopped (note 230)', async (open) => {
+      const realNow = Date.now;
+      try {
+        const { m, w, run, box } = await webSignIn(open);
+        Date.now = () => realNow() + 14 * 60000; await wait(30);
+        assert.deepStrictEqual([run.stops, box.shown], [0, true]);
+        Date.now = () => realNow() + 16 * 60000;
+        assert.strictEqual(await within(w), false);
+        assert.deepStrictEqual([run.stops, box.disposed, m.perch.meter.busy(), m.ui.warnings, m.ui.infos], [1, true, false, [], [UNFINISHED]]);
+      } finally { Date.now = realNow; }
+    });
+
+    await it('the panels in a browser window: signed in on the page that opens, the box named while one waits, and why a code was refused (note 230)', async (open) => {
+      const m = inBrowser(open(tabs({ id: 'h', profile: '' }), { profiles: [HOME_P], config: { 'claude.executable': '/opt/claude' } })); await flush();
+      logoutRuns(m);
+      const v = view(m); await flush();
+      v.fire({ type: 'addProfile', sid: 'h' });
+      const p = await addPanel(m), add = (name, account) => p.fire({ type: 'addProfile', name, vendor: 'claude', way: 'signIn', account }), said = () => panelSaid(p).pop();
+      add('Work', 'dev@acme.example'); await until(() => m.ui.boxes.length);
+      assert.strictEqual(said().text, 'Added Work. Sign in on the page that opens; this panel notes it when you are done.');
+      await flush(); const shows = m.ui.boxes[0].shows;
+      add('Other', 'other@example.com'); await flush(); await flush();
+      assert.deepStrictEqual([said().text, m.ui.boxes[0].shows], [`Another sign-in is waiting, ${AT_TOP}. Finish it or close it, then press Sign In… again.`, shows + 1]);
+      m.ui.boxes[0].paste(PASTED); m.box.codeRuns[0].ends({ code: 1, said: REFUSED });
+      await until(() => /^Couldn't log in/.test(said().text));
+      assert.deepStrictEqual([said(), m.ui.warnings], [{ type: 'verdict', way: 'signIn', text: `${REFUSED} Work stays signed out: sign it in from a tab on it, or from the Connections page.`, ok: false, canForce: false }, []]);
+      add('Other', 'other@example.com'); await until(() => m.ui.boxes.length === 2);
+      m.ui.boxes[1].paste(PASTED); m.box.codeRuns[1].ends({ code: 1, said: 'Couldn\'t log in' });
+      await until(() => /^Couldn't log in\. /.test(said().text));
+      assert.strictEqual(said().text, 'Couldn\'t log in. Other stays signed out: sign it in from a tab on it, or from the Connections page.');
+      // Connect Claude's Log In, ~/.claude signed in on an account another profile has: the same words
+      const c = inBrowser(open(tabs({ id: 'h', profile: 'p-0' }), { profiles: [HOME_P, WORK], config: { 'claude.executable': '/opt/claude' } })); await flush();
+      keepAccounts(c, { 'p-0': { email: 'me@example.com' }, 'p-1': { email: 'dev@acme.example', accountUuid: 'a-dev', organizationUuid: 'o-acme' } });
+      fs.writeFileSync(path.join(c.home, '.claude.json'), oauth('dev@acme.example', 'a-dev', 'o-acme'));
+      c.globalState.update('perch.claude.connection', 'apiKey');
+      c.commands['perch.connectClaude']();
+      const q = c.ui.panels.filter((x) => x.viewType === 'perch.connectClaude' && !x.disposed)[0], verdict = () => q.got.filter((x) => x.type === 'verdict').pop().text;
+      q.fire({ type: 'ready' }); await flush();
+      assert.strictEqual(q.got.filter((x) => x.type === 'state').pop().state.takesCode, true, 'its words name the browser');
+      q.fire({ type: 'subscription' }); await until(() => c.ui.boxes.length);
+      assert.strictEqual(verdict(), '~/.claude is signed in as dev@acme.example, which Work already uses. Sign in as me@example.com on the page that opens; this panel notes it when you are done.');
+      c.ui.boxes[0].paste(PASTED); c.box.codeRuns[0].ends({ code: 1, said: REFUSED });
+      await until(() => verdict() === REFUSED);
+      assert.strictEqual(verdict(), REFUSED);
+      // signed out: the plain words; its box closed: as a terminal closed
+      const n = inBrowser(open(tabs({ id: 'h', profile: 'p-0' }), { profiles: [HOME_P, WORK], meter: { login: false }, config: { 'claude.executable': '/opt/claude' } })); await flush();
+      n.commands['perch.connectClaude']();
+      const s = n.ui.panels.filter((x) => x.viewType === 'perch.connectClaude' && !x.disposed)[0], last = () => s.got.filter((x) => x.type === 'verdict').pop().text;
+      s.fire({ type: 'ready' }); await flush();
+      const w = n.perch.profileSignIn('p-1'); await until(() => n.ui.boxes.length);   // Work's waits: another folder's
+      s.fire({ type: 'subscription' }); await flush(); await flush();
+      assert.strictEqual(last(), `Another sign-in is waiting, ${AT_TOP}. Finish it or close it, then press Log In again.`);
+      n.ui.boxes[0].hide(); await within(w);
+      s.fire({ type: 'subscription' }); await until(() => n.ui.boxes.length === 2);
+      assert.strictEqual(last(), 'Sign in on the page that opens; this panel notes it when you are done.');
+      n.ui.boxes[1].hide(); await until(() => /didn't finish/.test(last()));
+      assert.strictEqual(last(), 'The sign-in didn\'t finish. Press Log In to try again.');
+    });
+
+    await it('no claude program to sign in with: the Add panel and Connect Claude say that none could be opened, in the app and in a browser window (note 230)', async (open) => {
+      for (const shownIn of [(m) => m, inBrowser]) {
+        const m = shownIn(open(tabs({ id: 'h', profile: '' }), { profiles: [HOME_P], meter: { login: false } })); await flush();
+        m.perch.meter.loginPollMs = 5; m.perch.meter.loginProgram = () => ''; m.changeExtensions({ 'anthropic.claude-code': null });
+        const p = await addPanel(m, { vendor: 'claude' }), said = () => panelSaid(p).pop();
+        p.fire({ type: 'addProfile', name: 'Work', vendor: 'claude', way: 'signIn', account: 'dev@acme.example' });
+        await until(() => panelSaid(p).length > 1);
+        assert.deepStrictEqual(said(), { type: 'verdict', way: 'signIn', text: 'Work is saved, signed out: no sign-in could be opened here. Sign it in from a tab on it, or from the Connections page.', ok: false, canForce: false });
+        m.commands['perch.connectClaude']();
+        const q = m.ui.panels.filter((x) => x.viewType === 'perch.connectClaude' && !x.disposed)[0], verdicts = () => q.got.filter((x) => x.type === 'verdict' && x.way === 'subscription');
+        q.fire({ type: 'ready' }); await flush();
+        q.fire({ type: 'subscription' }); await until(() => verdicts().length > 1);
+        assert.deepStrictEqual(verdicts().pop(), { type: 'verdict', way: 'subscription', text: 'No sign-in could be opened here.', ok: false, canForce: false });
+        assert.deepStrictEqual([m.ui.terminals, m.box.codeRuns, m.ui.boxes], [[], [], []]);
+        // the Claude Code extension's panel, the last way in: opened, and the login made there waited for
+        m.changeExtensions({ 'anthropic.claude-code': { version: '2.1.0' } });
+        q.fire({ type: 'subscription' }); await until(() => m.ui.executed.includes('claude-vscode.editor.openLast')); await wait(20);
+        assert.deepStrictEqual([verdicts().length, verdicts().pop().ok], [3, true]);
+        m.box.login = true; fs.writeFileSync(path.join(m.home, '.claude.json'), oauth('me@example.com', 'a-me', 'o-me'));
+        await until(() => q.got.some((x) => x.type === 'saved'));
+        assert.strictEqual(m.globalState._dump()['perch.claude.connection'], 'subscription');
+      }
+    });
+
+    await it('Connect Claude\'s Log In pressed again while ~/.claude\'s sign-in waits: that one brought back and waited for, and said so when it doesn\'t finish (note 230)', async (open) => {
+      const m = open(tabs({ id: 'h', profile: 'p-0' }), { profiles: [HOME_P], meter: { login: false }, config: { 'claude.executable': '/opt/claude' } }); await flush();
+      m.commands['perch.connectClaude']();
+      const p = m.ui.panels.filter((x) => x.viewType === 'perch.connectClaude' && !x.disposed)[0], verdicts = () => p.got.filter((x) => x.type === 'verdict');
+      p.fire({ type: 'ready' }); await flush();
+      const waits = { type: 'verdict', way: 'subscription', text: 'Sign in in the terminal that opened; this panel notes it when you are done.', ok: true, canForce: false };
+      p.fire({ type: 'subscription' }); await until(() => m.ui.terminals.length); await flush();
+      p.fire({ type: 'subscription' }); await flush(); await flush();
+      assert.deepStrictEqual([verdicts(), m.ui.terminals.length, m.ui.terminals[0].shows], [[waits, waits], 1, 2]);
+      m.ui.terminals[0].dispose(); await until(() => verdicts().length > 2);
+      assert.deepStrictEqual(verdicts().pop(), { type: 'verdict', way: 'subscription', text: 'The sign-in didn\'t finish. Press Log In to try again.', ok: false, canForce: false });
     });
 
     await it('Connect Claude\'s Log In is given claude (personal)\'s account, and a login on another profile\'s is refused: nothing connected or kept (final review 1)', async (open) => {
@@ -15918,6 +16396,12 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.strictEqual(await within(w), false);
       assert.deepStrictEqual([m.box.programs.map((p) => p.argv), m.perch.meter.endedWhy(), !!m.ui.terminals[0].exitStatus], [[['/opt/acme/sign-in-browser', PAGE, CALLBACK]], 'closed', true]);
       assert.deepStrictEqual([m.ui.infos, openedIn(m)], [[IN_PROGRAM, 'Perch: the sign-in window was closed, so Claude Enterprise stays signed out.'], ['your company\'s sign-in window', '']]);
+      // asked for in a private window: there, and not the program's
+      m.box.browser = INCOGNITO;
+      const p = m.perch.profileSignIn(SI, { privateWindow: true }); await until(() => m.ui.terminals.length === 2);
+      handOver(m.ui.terminals[1]); await until(() => m.box.launches.length || m.box.programs.length > 1);
+      assert.deepStrictEqual([m.box.programs.length, m.box.launches], [1, [[...INCOGNITO.argv, PAGE]]]);
+      m.ui.terminals[1].dispose(); assert.strictEqual(await within(p), false);
     });
 
     await it('Connect Claude\'s subscription Log In, reusing the company\'s sign-in profile on ~/.claude: its page goes to the program too (note 821)', async (open) => {
@@ -16099,6 +16583,11 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       await lands(folder, oauth(BEN, 'a-ben', 'o-acme'));
       await until(() => m.profiles().last.claude === SI);
       assert.strictEqual(m.profiles().last.claude, SI, 'its pass: the last used');
+      assert.deepStrictEqual(m.ui.infos, ['Perch: Claude Enterprise is signed in. Send your message again.'], 'and said, as it wasn\'t quiet');
+      // asked for in a private window by Get started's step: in one
+      const g = m.commands['perch.companySignIn']({ quiet: true, privateWindow: true }); await until(() => m.ui.terminals.length === 5);
+      assert.deepStrictEqual(m.box.browserAsks.pop(), { email: BEN, privateWindow: true });
+      m.ui.terminals[4].dispose(); await within(g);
       // another sign-in waiting (a tab's): busy, nothing opened, its terminal brought back; not quiet, said too
       const n = m.ui.terminals.length;
       const t = m.perch.profileSignIn(SI); await until(() => m.ui.terminals.length === n + 1);
@@ -16118,6 +16607,133 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         Date.now = () => realNow() + 31000;
         assert.deepStrictEqual(await within(u), { text: 'Signed in, but the account couldn\'t be confirmed, so Claude Enterprise stays signed out. Press Sign In again.', privateOffered: false });
       } finally { Date.now = realNow; }
+    });
+
+    // in a browser window (note 230, "A sign-in in a browser window"): Get started's step asks for the code itself
+    // (`inPlace`), as perch.companySignInCode says, and hands it over with perch.companySignIn.request
+    const codeContext = (m) => shownAs(m, 'perch.companySignInCode');
+    /** Get started's Sign In on the company's sign-in profile, in a browser window, waiting for its code. */
+    const fromStarted = async (open, o = { quiet: true, inPlace: true }, openExternal = null, more = {}) => {
+      const m = inBrowser(open(undefined, { company: CO_SI, globals: SAVED, config: { 'claude.executable': '/opt/claude' }, ...more })); await flush();
+      if (openExternal) m.vscode.env.openExternal = openExternal;
+      const g = m.commands['perch.companySignIn'](o); await until(() => codeContext(m).length || m.ui.boxes.length); await flush();
+      return { m, g, run: m.box.codeRuns[0], folder: folderIn(m, signInProfile(m)), step: (msg) => m.commands['perch.companySignIn.request'](msg) };
+    };
+
+    await it('perch.companySignIn from Get started in a browser window: its step asks for the code, takes it, and no box opens (note 821)', async (open) => {
+      const HALF = 'That doesn\'t look like the full code. Copy all of it, including the # in the middle.';
+      const { m, g, run, folder, step } = await fromStarted(open);
+      assert.deepStrictEqual([codeContext(m), m.ui.external, m.ui.boxes, m.ui.terminals, m.ui.infos, run.argv.slice(-2)], [['wanted'], [CODE_PAGE], [], [], [], ['--email', BEN]]);
+      assert.deepStrictEqual([await step({ type: 'copyLink' }), m.ui.copied, m.ui.infos], [{ ok: true }, [CODE_PAGE], []], 'the link copied; the step says so itself');
+      // one that isn't whole: said, and nothing given
+      assert.deepStrictEqual([await step({ type: 'code', code: 'half' }), await step({ type: 'code' }), run.given, codeContext(m)], [{ text: NOT_WHOLE }, { text: NOT_WHOLE }, [], ['wanted']]);
+      const first = step({ type: 'code', code: 'one#code' }); await flush();
+      assert.deepStrictEqual([run.given, codeContext(m)], [['one#code'], ['wanted', 'checking']]);
+      assert.deepStrictEqual([await step({ type: 'code', code: 'another#code' }), run.given.length], [{}, 1], 'one at a time');
+      run.says(HALF);
+      assert.deepStrictEqual([await first, codeContext(m)], [{ text: HALF }, ['wanted', 'checking', 'wanted']], 'asked for again');
+      const good = step({ type: 'code', code: ` ${PASTED} ` });
+      await lands(folder, oauth(BEN, 'a-ben', 'o-acme')); run.ends();
+      assert.deepStrictEqual([await within(good), await within(g), run.given, codeContext(m).slice(3)], [{ ok: true }, { ok: true }, ['one#code', PASTED], ['checking', '']]);
+      assert.deepStrictEqual([m.profiles().last.claude, m.ui.infos, m.ui.warnings, m.ui.boxes], [SI, [], [], []], 'signed in, the last used, and nothing said here');
+      // over: nothing is asked for, so nothing is taken
+      assert.deepStrictEqual([await step({ type: 'code', code: PASTED }), await step({ type: 'copyLink' }), await step({ type: 'cancel' }), await step(), m.ui.copied.length], [{}, {}, {}, {}, 1]);
+      assert.deepStrictEqual([...m.ui.traces, ...m.ui.contexts.map(([, v]) => String(v))].filter((x) => /madeup|made-up|#code/.test(x)), []);
+    });
+
+    await it('perch.companySignIn from Get started in a browser window: cancelled there, its code refused, or another Sign In meanwhile (note 821)', async (open) => {
+      const a = await fromStarted(open);
+      assert.deepStrictEqual([await a.step(), await a.step({ type: 'other' }), codeContext(a.m)], [{}, {}, ['wanted']]);
+      for (const [e, why] of [[new Error('not allowed'), 'not allowed'], ['no clipboard', 'no clipboard'], [undefined, 'undefined']]) {
+        a.m.vscode.env.clipboard = { writeText: async () => { throw e; } };
+        assert.deepStrictEqual(await a.step({ type: 'copyLink' }), { text: `The link couldn't be copied: ${why}` });
+      }
+      assert.deepStrictEqual([await a.step({ type: 'cancel' }), await within(a.g), a.run.stops, codeContext(a.m)], [{ ok: true }, { cancelled: true }, 1, ['wanted', '']]);
+      // then one that can't be opened, with no claude program: nothing of the one before
+      const noneOpens = async ({ m }) => { m.perch.meter.loginProgram = () => ''; assert.deepStrictEqual(await within(m.commands['perch.companySignIn']({ quiet: true, inPlace: true })), { ok: false }); };
+      await noneOpens(a);
+      const b = await fromStarted(open), given = b.step({ type: 'code', code: PASTED }); b.run.ends({ code: 1, said: REFUSED });
+      assert.deepStrictEqual([await within(given), await within(b.g), codeContext(b.m).pop(), b.m.ui.warnings], [{ ok: true }, { text: REFUSED, privateOffered: false }, '', []], 'why, for the step to say');
+      await noneOpens(b);
+      // cancelled while a code is checked, Claude Code slow to stop: what it says by then asks for no other
+      const d = await fromStarted(open, undefined, null, { meter: { codeStays: true } }), held = d.step({ type: 'code', code: 'one#code' });
+      await d.step({ type: 'cancel' }); d.run.says('Copy all of it.');
+      assert.deepStrictEqual([await within(held), await within(d.g), codeContext(d.m)], [{ ok: true }, { cancelled: true }, ['wanted', 'checking', '']]);
+      // another meanwhile, from the step's page in another window's place, a tab, or VS Code's walkthrough: Get started is brought back
+      const c = await fromStarted(open), opened = c.m.ui.executedWith.length, started = () => c.m.ui.executedWith.slice(opened).filter(([id]) => id === 'agenticWorks.getStarted');
+      assert.deepStrictEqual([await within(c.m.commands['perch.companySignIn']({ quiet: true, inPlace: true })), started()],
+        [{ busy: true, text: 'Another sign-in is waiting, in Get started. Finish it or cancel it, then press Sign In again.' }, [['agenticWorks.getStarted', { step: 'companySignIn' }]]]);
+      assert.deepStrictEqual([(await within(c.m.commands['perch.companySignIn']())).busy, c.m.ui.infos, started().length], [true, ['Perch: a Claude login is already waiting for you, in Get started.'], 2]);
+      // Get started not opened: the output says so
+      const run = c.m.vscode.commands.executeCommand, lines = signInLines(c.m).length;
+      for (const [e, why] of [[new Error('no such command'), 'no such command'], ['switched off', 'switched off'], [undefined, 'undefined']]) {
+        c.m.vscode.commands.executeCommand = async (id, ...o) => { if (id === 'agenticWorks.getStarted') throw e; return run(id, ...o); };
+        await within(c.m.commands['perch.companySignIn']({ quiet: true })); await flush();
+        assert.strictEqual(signInLines(c.m).pop(), `sign-in: Get started couldn't be opened: ${why}`);
+      }
+      assert.strictEqual(signInLines(c.m).length, lines + 3);
+      c.m.vscode.commands.executeCommand = run;
+      // the window closing: its context goes too, and Claude Code is stopped
+      c.m.perch.meter.dispose();
+      assert.deepStrictEqual([await within(c.g), c.run.stops, codeContext(c.m).pop()], [{ ok: false }, 1, '']);
+    });
+
+    await it('perch.companySignIn from Get started in a browser window, the company\'s sign-in profile on ~/.claude: its step asks for the code there too, and says a refusal (note 821)', async (open) => {
+      const { m, g, run, step } = await fromStarted(open, undefined, null, { meter: { login: false } });
+      assert.deepStrictEqual([signInProfile(m).folder, 'CLAUDE_CONFIG_DIR' in run.env, codeContext(m), m.ui.boxes], ['~/.claude', false, ['wanted'], []]);
+      const given = step({ type: 'code', code: PASTED }); run.ends({ code: 1, said: REFUSED });
+      assert.deepStrictEqual([await within(given), await within(g), m.ui.warnings], [{ ok: true }, { text: REFUSED, privateOffered: false }, []], 'nothing said here');
+    });
+
+    await it('in a browser window the place that asks for the code is shown again once VS Code is done with the page: its question on it takes the keyboard, and doesn\'t give it back (note 230)', async (open) => {
+      const started = (m) => m.ui.executedWith.filter(([id]) => id === 'agenticWorks.getStarted').map((c) => c.slice(1));
+      let answers = [];
+      const asks = () => new Promise((yes, no) => { answers.push({ yes, no }); });
+      for (const [how, done] of Object.entries({ opened: (a) => a.yes(true), declined: (a) => a.yes(false), 'not opened': (a) => a.no(new Error('no opener')) })) {
+        answers = [];
+        const s = await fromStarted(open, undefined, asks);
+        assert.deepStrictEqual([answers.length, started(s.m)], [1, []], `${how}: nothing while it is asked about`);
+        done(answers[0]); await flush();
+        assert.deepStrictEqual(started(s.m), [[{ step: 'companySignIn' }]], how);
+        await s.step({ type: 'cancel' }); await within(s.g);
+        // the box at the top, the same
+        answers = [];
+        const b = await fromStarted(open, {}, asks), [box] = b.m.ui.boxes;
+        assert.strictEqual(box.shows, 1, how);
+        done(answers[0]); await flush();
+        assert.deepStrictEqual([box.shows, started(b.m)], [2, []], how);
+        // over by then: neither comes back
+        answers = [];
+        const o = await fromStarted(open, undefined, asks);
+        await o.step({ type: 'cancel' }); await within(o.g);
+        done(answers[0]); await flush();
+        assert.deepStrictEqual(started(o.m), [], `${how}, over by then`);
+        box.hide(); await within(b.g);
+      }
+    });
+
+    await it('perch.companySignIn from VS Code\'s walkthrough in a browser window: the box at the top asks, a refusal said once; Get started\'s in the app opens its terminal (note 821)', async (open) => {
+      const a = await fromStarted(open, {}), [box] = a.m.ui.boxes;
+      assert.deepStrictEqual([box.prompt, codeContext(a.m)], [`Sign in on the page that opened, as ${BEN}. It ends with a code: copy it and paste it here.`, []]);
+      box.paste(PASTED); a.run.ends({ code: 1, said: REFUSED });
+      assert.deepStrictEqual([await within(a.g), a.m.ui.warnings], [{ text: REFUSED, privateOffered: false }, ['Perch: ' + REFUSED]]);
+      const again = a.m.commands['perch.companySignIn'](); await until(() => a.m.ui.boxes.length === 2);
+      a.m.ui.boxes[1].hide();
+      assert.deepStrictEqual([await within(again), a.m.ui.warnings.length, a.m.ui.infos], [{ cancelled: true }, 1, []]);
+      // over with nothing said: that it is; then one that can't open, which says so itself, and nothing of the one before
+      const third = a.m.commands['perch.companySignIn'](); await until(() => a.m.ui.boxes.length === 3); a.m.box.codeRuns[2].ends({ code: null, signal: 'SIGKILL' });
+      assert.deepStrictEqual([await within(third), a.m.ui.warnings.length, a.m.ui.infos], [{ ok: false }, 1, [UNFINISHED]]);
+      a.m.perch.meter.loginProgram = () => '';
+      assert.deepStrictEqual([await within(a.m.commands['perch.companySignIn']()), a.m.ui.infos.length], [{ ok: false }, 1]);
+      const q = await fromStarted(open); q.run.ends({ code: 1 });
+      assert.deepStrictEqual([await within(q.g), q.m.ui.infos], [{ ok: false }, []], 'Get started says it itself');
+      // the VS Code app: `inPlace` changes nothing, and neither does the page Claude Code could give
+      const m = inBrowser(open(undefined, { company: CO_SI, globals: SAVED, config: { 'claude.executable': '/opt/claude' } })); await flush();
+      m.vscode.env.uiKind = 1;
+      const g = m.commands['perch.companySignIn']({ quiet: true, inPlace: true }); await until(() => m.ui.terminals.length);
+      assert.deepStrictEqual([await within(m.commands['perch.companySignIn']({ quiet: true, inPlace: true })), m.box.codeRuns, codeContext(m), m.ui.boxes, m.ui.external], [{ busy: true }, [], [], [], []]);
+      m.ui.terminals[0].dispose();
+      assert.deepStrictEqual(await within(g), { ok: false });
     });
 
     await it('perch.companySignedIn and perch.newTabReady follow the profile and the last used', async (open) => {

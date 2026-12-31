@@ -67,7 +67,8 @@ reply. It signs in with the Teams part's Microsoft sign-in, so it works only whi
   a line naming that message in its box. The reply box answers the newest email
   from a person, Reply all or Reply: Ctrl+Enter (Cmd+Enter on a Mac) sends, and Enter is a new line. A send whose
   outcome is unknown is looked for on the thread, for up to 2 minutes, before it is sent again: by itself, once, when
-  Microsoft was busy (a 503), and else by **Retry**.
+  Microsoft was busy (a 503), and else by **Retry**. It goes on though you close its tab. When it fails while you don't
+  see that tab, a notice says so, whose **Open** shows the email with your words and Retry.
 - **Email never changes your mailbox**, but by sending a reply: it marks nothing read, and moves or deletes nothing.
 - **In place of the list**, when it can't check, a line says why, with a button: **Sign in to Microsoft**, **Allow
   mail**, **Switch Teams on** or **Try again**; no folders show then.

@@ -237,7 +237,8 @@ README's [For a company's installer](../../README.md#for-a-companys-installer) s
   call)* Per person: `agenticWorks.agents.claudeTabButton` and `agenticWorks.agents.codexTabButton` (true by default;
   off hides the New Claude Tab or New Codex Tab buttons and menu entries, through context keys the Agents part sets;
   the Claude one also hides the New Claude Tab buttons inside Connect Claude and the gateway form, which arrived with
-  [note 821](821-company.two-claude-profiles.md) *(my call, at the merge with main)*) and
+  [note 821](821-company.two-claude-profiles.md) *(my call, at the merge with main)*; since 2026-12-29 the chat at Get
+  started's end is of the kind still shown: [note 101](101-agentic-works.md), *A chat at the end*) and
   `agenticWorks.getStarted.stepsOff` (a list, `[]` by default). Machine-wide (`scope: machine`), put in place by
   the company: `agenticWorks.companySource` (where the single file is) and `agenticWorks.companyVersion` (`3` for
   exactly 3, `>=3` for 3 or later; anything else asks for nothing). *(my call)*
@@ -326,7 +327,9 @@ README's [For a company's installer](../../README.md#for-a-companys-installer) s
   it expects to find, and a start that wants another bar stops it and starts a new one. A start that finds a bar that
   is neither of the two takes it as the person's change, whatever became of the helper. Not on Windows. *(my call)* The
   read (python, up to 10 s) runs once the start is ready, so it never holds up the parts or the first start's pages.
-  *(final review)*
+  *(final review)* Since 2026-12-29 a run of the installer with VS Code closed writes a company's bar too, by the same
+  rule and noted in the same record, in a place of Agentic Works' own. It also hides Claude Code's and Codex's icons and
+  the title bar's buttons, which this script leaves alone (note 810, step 6).
 - **The Connections row:** Company file, first among the rows, with a location set. It says "checking" and the
   place while the start's fetch is still out, "version N" when the copy is current, and when the location was passed
   over, why, and "using version N" or "individual mode". Below `agenticWorks.companyVersion` it adds "version N; the
@@ -336,9 +339,13 @@ README's [For a company's installer](../../README.md#for-a-companys-installer) s
 
 From the build, for Sean:
 
-- **Live check:** that `process.ppid` is VS Code's main process on macOS. It is on the Linux desktop (seen, 1.148,
-  2026-12-23); code-server and remote windows differ. A wrong pid only means the helper writes early, VS Code
-  overwrites it at exit, and the bar applies later or not at all.
+- `process.ppid` is VS Code's main process on the Linux desktop (seen, 1.148, 2026-12-23) and on macOS (seen, 1.151,
+  2026-12-29); code-server and remote windows differ. A wrong pid only means the helper writes early, VS Code
+  overwrites it at exit, and the bar applies later or not at all. **Live check:** a company's bar taken at a quit on a
+  Mac.
+- The helper waits 24 hours at most, from the start of a window. A Mac's VS Code goes on when its windows are closed, so
+  the wait can run out; the next window to start there begins another, for the quit after it. Until then VS Code's own
+  icons show *(tried with a wait of 15 s, 2026-12-29)*.
 - **Live check:** Windows is untested: the folder rename in place of a link, and the activity bar, which is neither
   read nor written there at start.
 - Switching between the link and the folder fallback (a link that could not be made or renamed over) leaves no copy

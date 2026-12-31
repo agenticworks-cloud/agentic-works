@@ -68,6 +68,7 @@ class CarryOn {
     // this tab's own marks (accountMarks.js), by the account's id. They hold whatever becomes of the window's, which a
     // reading can end: so no account is tried twice in five minutes by one tab
     this.own = new Map();
+    this.away = new Set();   // the accounts it left as they couldn't be used: with room again, it is back on one of these
     // ---- of the running turn, until the tab is idle
     this.going = false;      // it went on after a refusal, or is about to
     this.conversations = []; // each conversation the tab was in since: their files say which messages were taken up
@@ -111,9 +112,10 @@ class CarryOn {
     const [from, to] = [tab.profile, next.to].map((id) => next.accounts.find((a) => a.id === id)), { is, mark } = from.state;
     // none can run (`hold`): the message is held on the first, whose own note says why
     if (next.how !== 'hold' && (tab.agentSessionId || tab.periods.some((p) => p.said))) {
-      const why = WHY[is] || (profileGroups.sooner(to.id, from.id) ? 'week' : 'room');
+      const why = WHY[is] || (profileGroups.sooner(to.id, from.id) ? 'week' : this.away.has(to.id) ? 'room' : 'before');
       this.say(movedLine({ why, from, to, model: modelName(mark && mark.model), now: tab.view.now() }));
     }
+    if (is !== 'room') this.away.add(from.id);
     // Claude isn't told of a move between turns
     if (backgroundRuns(tab)) tab.post({ kind: 'note', text: WORK_ENDED });
     tab.moveTo(to.id);

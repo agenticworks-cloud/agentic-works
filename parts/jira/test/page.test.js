@@ -8,6 +8,7 @@ const { install } = require('./vscodeStub');
 const { vscode, ui } = install();
 const { createPages, VIEW_TYPE } = require('../src/page');
 const { createPageMirror } = require('../src/pageMirror');
+const { ConfluenceUnavailable } = require('../src/http');
 
 const SITE = 'https://example.atlassian.net';
 const LABEL = 'Confluence\u2064';   // a tab's: its kind, with a mark that shows as nothing for a title of its own
@@ -20,7 +21,16 @@ const pg = (o = {}) => ({
   ancestors: [{ id: '999' }, { id: '1000' }], editor: 'v2', ...o,
 });
 const comment = (id, who, t, o = {}) => ({ id, kind: 'footer', authorId: who, createdAt: '2026-11-02T10:00:00.000Z', version: 1, adf: doc(t), replies: [], ...o });
+// the page's one file, and a text with it as a picture
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+const FILES = [{ id: 'att1', fileId: 'f1', name: 'flow.png', type: 'image/png', size: 11 }];
+const withPicture = (attrs) => ({ type: 'doc', version: 1, content: [{ type: 'mediaSingle', content: [{ type: 'media', attrs: { type: 'file', id: 'f1', collection: 'contentId-1001', ...attrs } }] }] });
 const settle = () => new Promise((r) => setTimeout(r, 15));
+/** Waits, up to two seconds or so, until done() holds. */
+const until = async (done) => { for (let i = 0; i < 130 && !done(); i++) await settle(); };
+// a test's tabs go with it: one left open looks for the Agents part's command 5 s on, while a later test counts its own
+// looks
+test.afterEach(() => { for (const p of ui.allPanels.splice(0)) p.dispose(); });
 const httpError = (status, msg) => Object.assign(new Error(msg), { name: 'JiraError', status, messages: [msg] });
 
 function fakeConfluence(pages) {
@@ -34,6 +44,7 @@ function fakeConfluence(pages) {
     children: rec('children', () => ({ items: [{ id: '1003', kind: 'page', title: 'Child page', position: 0 }], next: null })),
     footerComments: rec('footerComments', () => [comment('c1', 'acc-bo', 'Looks good', { replies: [comment('c2', 'acc-ann', 'Thanks')] })]),
     inlineComments: rec('inlineComments', () => [comment('i1', 'acc-bo', 'Typo?', { kind: 'inline', quote: 'Hello', resolved: false })]),
+    attachments: rec('attachments', () => FILES), attachment: rec('attachment', () => PNG),
     users: rec('users', (ids) => new Map(ids.filter((i) => i === 'acc-ann' || i === 'acc-bo').map((i) => [i, { accountId: i, displayName: i === 'acc-ann' ? 'Ann Example' : 'Bo Sample' }]))),
   };
   return { c, calls, count: (n) => calls.filter((x) => x[0] === n).length };
@@ -56,7 +67,7 @@ function setup({ pages = [pg()], access = 'full', writerResult, extra = {} } = {
   const pagesApi = createPages({
     vscode, extensionUri: vscode.Uri.file('/ext'), confluence: f.c, writer: w.writer, mirror, me: ME,
     onShown: (id) => shown.push(id), searchUsers: async (q) => { searched.push(q); return [{ accountId: 'acc-bo', displayName: 'Bo Sample' }]; },
-    access: () => access, isFocused: () => ui.focused, siteUrl: () => SITE, log: (e) => logs.push(String(e)), ...extra,
+    access: () => access, canRead: () => true, canReadFiles: () => true, isFocused: () => ui.focused, siteUrl: () => SITE, log: (e) => logs.push(String(e)), ...extra,
   });
   const file = path.join(dir, 'pages', 'DEMO-1001.confluence');
   return { dir, map, f, w, shown, searched, mirror, pages: pagesApi, file, logs, current: () => { try { return fs.readFileSync(path.join(dir, 'current.confluence'), 'utf8'); } catch (_) { return null; } } };
@@ -86,6 +97,7 @@ test('the render message carries the owner\'s linkRules', async () => {
   const s = setup({ extra: { linkRules: () => rules } });
   const [r] = posted(await opened(s), 'render');
   assert.deepStrictEqual(r.linkRules, rules);
+  assert.deepStrictEqual(posted(await opened(setup()), 'render')[0].linkRules, { site: null, pages: false, projects: [] }, 'an owner with none');
 });
 
 test('the page runs the link rules (jiraLinks.js, note 411) under its nonce, before its own scripts', async () => {
@@ -95,11 +107,12 @@ test('the page runs the link rules (jiraLinks.js, note 411) under its nonce, bef
   assert.ok(at >= 0, 'the rules are in the page, whole, under its nonce');
   assert.ok(at < html.indexOf(`<script nonce="${nonce}" src=`), 'before the page\'s own scripts');
   assert.ok(html.includes(`<script nonce="${nonce}">${fs.readFileSync(path.join(__dirname, '..', 'src', 'chatIcon.js'), 'utf8')}</script>`), 'and the button\'s icon (chatIcon.js, note 224)');
+  assert.ok(html.includes(`<script nonce="${nonce}">${fs.readFileSync(path.join(__dirname, '..', 'src', 'mediaLabel.js'), 'utf8')}</script>`), 'and what a picture is called (mediaLabel.js, note 410)');
   assert.match(html.slice(html.indexOf('<body')).replace(/<script[^>]*>[^]*?<\/script>/g, ''), /^<body [^>]*><\/body><\/html>$/, 'and nothing beside the scripts, which would show');
   assert.deepStrictEqual([...html.matchAll(/<link rel="stylesheet" href="[^"]*\/([^"/]+)">/g)].map((s) => s[1]), ['ticket.css', 'page.css'], 'a ticket\'s styles, its footer\'s among them, then its own');
-  // keptPage.js, which the page's own script asks what the tab held, before that one
-  assert.deepStrictEqual([...html.matchAll(/<script nonce="([^"]+)" src="[^"]*\/([^"/]+)"><\/script>/g)].map((s) => [s[1], s[2]]),
-    ['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'keptPage.js', 'page.js'].map((f) => [nonce, f]));
+  // pictures.js and keptPage.js, which the page's own script asks for its pictures and what the tab held, before that one
+  assert.deepStrictEqual([...html.matchAll(/<script nonce="([^"]+)" src="file:\/\/\/ext\/media\/([^"/]+)"><\/script>/g)].map((s) => [s[1], s[2]]),
+    ['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'pictures.js', 'keptPage.js', 'page.js'].map((f) => [nonce, f]));
 });
 
 test('open creates one panel labelled Confluence, renders it and writes the agent file', async () => {
@@ -128,8 +141,10 @@ test('open creates one panel labelled Confluence, renders it and writes the agen
   const text = fs.readFileSync(s.file, 'utf8');
   assert.match(text, /Confluence page 1001: Demo Home/);
   assert.match(text, /Path: Demo Space Home › …/);
+  assert.match(text, /Space: DEMO \(Demo Space\)/);
   assert.match(text, /Child page \(1003\)/);
   assert.match(text, /Bo Sample:\n  Looks good/);
+  assert.match(text, /> Hello\n.* Bo Sample: Typo\?/);
   assert.strictEqual(s.current().replace(/^# Brought to the front: .*\n/m, ''), text);
   assert.strictEqual(s.pages.frontFile(), s.file);
   assert.deepStrictEqual(s.shown, ['1001']);
@@ -141,6 +156,17 @@ test('open creates one panel labelled Confluence, renders it and writes the agen
   assert.strictEqual(ui.panels.length, 1);
   assert.strictEqual(panel.revealed, 1);
   assert.strictEqual(s.f.calls.length, before);
+});
+
+test('the names of its author, its last editor and all who commented are asked for at once, each once; without them it still shows', async () => {
+  const s = setup({ pages: [pg({ authorId: 'acc-1', version: { ...pg().version, authorId: 'acc-2' } })] });
+  s.f.c.footerComments = async () => [comment('c1', 'acc-3', 'a', { replies: [comment('c2', 'acc-4', 'b')] }), comment('c4', 'acc-1', 'c'), comment('c5', null, 'd')];
+  s.f.c.inlineComments = async () => [comment('i1', 'acc-5', 'e', { kind: 'inline', replies: [comment('i2', 'acc-6', 'f')] })];
+  await opened(s);
+  assert.deepStrictEqual(s.f.calls.filter(([n]) => n === 'users'), [['users', ['acc-1', 'acc-2', 'acc-3', 'acc-4', 'acc-5', 'acc-6']]]);
+  s.f.c.users = async () => { throw httpError(500, 'down'); };
+  s.map.set('1002', pg({ id: '1002', version: undefined }));   // nor with what Confluence doesn't tell of its last change
+  assert.deepStrictEqual(posted(await opened(s, '1002'), 'render').map((m) => m.names), [{}]);
 });
 
 test('a 404 or 403 posts loadError and writes no file', async () => {
@@ -176,6 +202,124 @@ test('the 30 s refresh: unchanged posts nothing, new while editing posts stale, 
   assert.strictEqual(posted(panel, 'render')[1].page.title, 'Renamed');
   assert.strictEqual(panel.title, LABEL, 'a renamed page keeps the kind label');
   assert.match(fs.readFileSync(s.file, 'utf8'), /Renamed/);
+});
+
+// ---- pictures (note 420, "Pictures"): which file each is, and how it is read, is in pictures.test.js
+test("a picture the page asks for is read from the page's files and answered; each load looks at them anew", async () => {
+  const s = setup(), panel = await opened(s);
+  panel.webview._receive({ type: 'picture', key: 'one', id: 'f1', name: 'flow.png', collection: 'contentId-1001' });
+  await settle();
+  assert.deepStrictEqual(posted(panel, 'picture'), [{ type: 'picture', key: 'one', uri: `data:image/png;base64,${PNG.toString('base64')}`, name: 'flow.png' }], 'by the key it was asked for with');
+  panel.webview._receive({ type: 'picture', key: 'its name', id: 'f1', nameOnly: true });
+  panel.webview._receive({ type: 'picture', key: 'two', id: 'f2' });
+  await settle();
+  assert.deepStrictEqual(posted(panel, 'picture').slice(1), [{ type: 'picture', key: 'its name', uri: null, name: 'flow.png' }, { type: 'picture', key: 'two', uri: null }]);
+  assert.deepStrictEqual(s.f.calls.filter(([n]) => /^attachment/.test(n)), [['attachments', '1001'], ['attachment', '1001', 'att1', 8 * 1024 * 1024]]);
+  // he adds a file and reloads: it is there
+  s.f.c.attachments = async () => [...FILES, { ...FILES[0], id: 'att2', fileId: 'f2', name: 'two.png' }];
+  panel.webview._receive({ type: 'reload' }); await settle();
+  panel.webview._receive({ type: 'picture', id: 'f2' }); await settle();
+  assert.strictEqual(posted(panel, 'picture').pop().name, 'two.png');
+});
+test('a picture asked for in a tab that has not loaded is let be', async () => {
+  const s = setup({ pages: [] }), panel = await opened(s), heard = s.logs.length;
+  panel.webview._receive({ type: 'picture', id: 'f1' }); await settle();
+  assert.deepStrictEqual([posted(panel, 'picture'), s.logs.slice(heard)], [[], []]);
+});
+test("a picture that can't be read is a line in the log, never an error, which would sign him out", async () => {
+  const s = setup(), panel = await opened(s), heard = s.logs.length;
+  s.f.c.attachments = async () => { throw httpError(403, 'https://media.example.net/x?token=y'); };
+  panel.webview._receive({ type: 'picture', key: 'k', id: 'f1' }); await settle();
+  assert.deepStrictEqual(posted(panel, 'picture'), [{ type: 'picture', key: 'k', uri: null, again: true }]);
+  assert.deepStrictEqual(s.logs.slice(heard), ["a picture couldn't be read: JiraError 403"]);
+});
+test("a sign-in that was refused a picture isn't asked for more as the page loads anew, or by another page, until there is another", async () => {
+  const s = setup({ pages: [pg(), pg({ id: '1002' })] }), panel = await opened(s);
+  let asked = 0, fails = true;
+  s.f.c.attachments = async () => { asked++; if (fails) throw new ConfluenceUnavailable(); return FILES; };
+  const ask = async (tab) => { tab.webview._receive({ type: 'picture', id: 'f1' }); await settle(); return [asked, posted(tab, 'picture').pop().again]; };
+  assert.deepStrictEqual(await ask(panel), [1, true]);
+  panel.webview._receive({ type: 'reload' }); await settle();
+  assert.deepStrictEqual([posted(panel, 'render').length, await ask(panel), await ask(await opened(s, '1002'))], [2, [1, true], [1, true]]);
+  fails = false; s.pages.resumeWaiting();
+  assert.deepStrictEqual(await ask(ui.panels.at(-1)), [2, undefined]);
+});
+test('once there is a sign-in, every tab that waited for one loads, and no other does', async () => {
+  const s = setup({ pages: [pg(), pg({ id: '1002' }), pg({ id: '1003' })] }), { page } = s.f.c, tabs = [];
+  const open = async (id) => { tabs.push(await opened(s, id)); tabs.at(-1).webview._receive({ type: 'unsent', on: true }); };   // so the next has a tab of its own
+  await open('1001');
+  s.f.c.page = async () => { throw Object.assign(new Error('sign in'), { name: 'SignInNeeded' }); };
+  await open('1002'); await open('1003');
+  s.f.c.page = page;
+  s.pages.resumeWaiting(); await settle();
+  assert.deepStrictEqual(tabs.map((t) => t.webview.posted.map((m) => m.type).filter((x) => ['waiting', 'render'].includes(x))), [['render'], ['waiting', 'render'], ['waiting', 'render']]);
+});
+test('the page is told whether its pictures can be read, and hears at once when signing in again has changed it', async () => {
+  let can = false, asked = 0;
+  const s = setup({ extra: { canReadFiles: () => can, signInAgain: async () => { asked++; can = true; } } }), panel = await opened(s);
+  assert.strictEqual(posted(panel, 'render')[0].pictures, false);
+  await s.pages.refreshVisible();
+  assert.strictEqual(posted(panel, 'pictures').length, 0);
+  panel.webview._receive({ type: 'editing', on: true });   // what he is typing stays as it is
+  panel.webview._receive({ type: 'signIn' }); await settle();
+  assert.strictEqual(asked, 1);
+  assert.deepStrictEqual(posted(panel, 'pictures'), [{ type: 'pictures', on: true }]);
+  // the poll says it too, as he may sign in elsewhere: once, and even when the page itself can't be read
+  can = false; s.f.c.currentVersion = async () => { throw new Error('down'); };
+  await s.pages.refreshVisible(); await s.pages.refreshVisible();
+  assert.deepStrictEqual(posted(panel, 'pictures').slice(1), [{ type: 'pictures', on: false }]);
+  assert.strictEqual(posted(panel, 'render').length, 1);
+});
+test('signing in again in vain: the page is told at once, and so is each opened after it, until the pictures can be read', async () => {
+  let can = false, ends;
+  const s = setup({ pages: [pg(), pg({ id: '1002' })], extra: { canReadFiles: () => can, signInAgain: () => new Promise((r) => { ends = r; }) } });
+  const panel = await opened(s); panel.webview._receive({ type: 'unsent', on: true });   // so the next page has a tab of its own
+  panel.webview._receive({ type: 'signIn' }); await settle();
+  assert.deepStrictEqual(posted(panel, 'pictures'), [], 'not while he signs in');
+  ends(); await settle(); await s.pages.refreshVisible();
+  assert.deepStrictEqual(posted(panel, 'pictures'), [{ type: 'pictures', on: 'still not' }], 'once');
+  const next = await opened(s, '1002');
+  assert.deepStrictEqual([panel.disposed, posted(next, 'render')[0].pictures], [false, 'still not']);
+  can = true; await s.pages.refreshVisible();
+  assert.deepStrictEqual([panel, next].map((p) => posted(p, 'pictures').at(-1)), Array(2).fill({ type: 'pictures', on: true }));
+});
+test('signed in again, the page hears of its pictures only once Confluence can be asked for them', async () => {
+  let files = false, ready = true;
+  const s = setup({ extra: { canReadFiles: () => files, canRead: () => ready, signInAgain: async () => { files = true; ready = false; } } }), panel = await opened(s);
+  panel.webview._receive({ type: 'signIn' }); await settle();
+  assert.deepStrictEqual(posted(panel, 'pictures'), [], 'it would ask for them in vain, and rest');
+  ready = true; await s.pages.refreshVisible();
+  assert.deepStrictEqual(posted(panel, 'pictures'), [{ type: 'pictures', on: true }]);
+});
+test('Sign in again pressed once more meanwhile, which ends at once: nothing is said of it before the sign-in under way has ended', async () => {
+  const runs = [], s = setup({ extra: { canReadFiles: () => false, signInAgain: () => new Promise((ok, fail) => { runs.push({ ok, fail }); }) } }), panel = await opened(s);
+  const press = async () => { panel.webview._receive({ type: 'signIn' }); await settle(); }, told = async () => { await settle(); await s.pages.refreshVisible(); return posted(panel, 'pictures').map((m) => m.on); };
+  await press(); await press();
+  runs[1].ok(); assert.deepStrictEqual(await told(), []);
+  runs[0].fail(new Error('no terminal')); assert.deepStrictEqual(await told(), [], 'it failed, which tells nothing of the pictures');
+  await press(); runs[2].ok(); assert.deepStrictEqual(await told(), ['still not']);
+});
+test("the copy has the name of a picture the text has without one, asked for only then, and where files can be read", async () => {
+  const copy = (s) => fs.readFileSync(s.file, 'utf8'), nameless = pg({ adf: withPicture() });
+  let s = setup({ pages: [nameless] }), panel = await opened(s);
+  assert.match(copy(s), /## Body\n\[image: flow\.png\]\n/);
+  assert.strictEqual(posted(panel, 'render')[0].page.adf.content[0].content[0].attrs.alt, undefined, "the page's text, which he may edit, is as Confluence has it");
+  panel.webview._receive({ type: 'picture', id: 'f1' }); await settle();
+  assert.strictEqual(s.f.count('attachments'), 1, 'one question for both');
+  for (const [pages, extra] of [[[pg({ adf: withPicture({ alt: 'flow.png' }) })], {}], [[nameless], { canReadFiles: () => false }]]) {
+    s = setup({ pages, extra }); await opened(s);
+    assert.strictEqual(s.f.count('attachments'), 0);
+  }
+  assert.match(copy(s), /## Body\n\[image\]\n/);
+  // one in a comment alone; and names that can't be had cost nothing else
+  s = setup(); s.f.c.footerComments = async () => [comment('c1', 'acc-bo', '', { replies: [comment('c2', 'acc-ann', '', { adf: withPicture() })] })];
+  await opened(s);
+  assert.match(copy(s), /Ann Example:\n +\[image: flow\.png\]\n/);
+  s = setup({ pages: [nameless] }); s.f.c.attachments = async () => { throw httpError(403, 'https://media.example.net/x?token=y'); };
+  panel = await opened(s);
+  assert.strictEqual(posted(panel, 'render').length, 1);
+  assert.match(copy(s), /## Body\n\[image\]\n/);
+  assert.deepStrictEqual(s.logs.filter((l) => /names/.test(l)), ["the names of a page's files couldn't be read: JiraError 403"]);
 });
 
 test('refreshVisible rethrows offline and throttling for the poller; logs the rest', async () => {
@@ -466,10 +610,11 @@ test('open chat: the re-check stops after twelve tries, for good, and when the t
   vscode.commands.getCommands = async (...a) => { asked++; return get(...a); };
   try {
     const first = await opened(s);
-    await settle(); await settle();
+    // each look is waited for, however long it takes on a busy computer; then settle() is time for one too many
+    await until(() => asked >= 13); await settle();
     assert.strictEqual(asked, 13, 'once on load, then twelve re-checks');
     await first.webview._receive({ type: 'reload' });
-    await settle(); await settle();
+    await until(() => asked >= 14); await settle();
     assert.strictEqual(asked, 14, 'a later load checks once, and starts no more re-checks');
     const s2 = setup({ extra: { chatEveryMs: 1 } });
     const panel = await s2.pages.open('1001') && ui.panels.at(-1);

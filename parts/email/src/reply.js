@@ -5,6 +5,7 @@
 const { isAutomated, fromHim } = require('./rules');
 const { dayClock } = require('./time');
 const { textToHtml } = require('./html');
+const { shortName } = require('./ask');
 
 const LOOK_EVERY_MS = 15000;
 const LOOK_FOR_MS = 120000;     // Microsoft takes a reply before it is in Sent Items, so a look goes on this long
@@ -16,6 +17,16 @@ const CANT_SEND = "This Microsoft login can't send mail.";
 const SIGN_IN_AGAIN = 'Not sent: sign in to Microsoft again.';
 const BUSY = 'Not sent: Microsoft is busy. Try again in a minute.';
 const NOT_REACHED = "Not sent: couldn't reach Microsoft. Try again in a minute.";   // no token within the POST's 30 s
+
+/** What a notice says of a reply that failed with its tab closed: the subject of the email it answers, and how it went,
+ *  as send()'s `error` has it. VS Code makes a link of [words](https:…) in a notice, and of [words](command:…) one that
+ *  runs a command: the subject is other people's words, so a sign that doesn't show parts the two brackets. */
+function missedLine(subject, error) {
+  const reply = `reply to the email "${shortName(subject, 80)}"`;
+  const why = error === 'Not sent' ? '' : error.startsWith('Not sent: ') ? error.slice('Not sent'.length) : `. ${error}`;
+  const line = error === COULD_NOT_CHECK ? `Couldn't check whether your ${reply} went out` : `Your ${reply} wasn't sent${why}`;
+  return `${line}${/[.!?]$/.test(line) ? '' : '.'} Its text is kept.`.replace(/\]\(/g, ']\u2060(');
+}
 
 const oneLine = (x) => String(x == null ? '' : x).replace(/\s+/g, ' ').trim();
 /** A text as the look compares it: a link's target dropped (Graph's text form writes `text<url>`), whitespace and line
@@ -187,4 +198,4 @@ function createReplier({ mail, addresses, now = Date.now, sleep = (ms) => new Pr
   return { send, lookFor, lookUntil };
 }
 
-module.exports = { replyTarget, recipients, replyLine, createReplier, LOOK_FOR_MS, COULD_NOT_CHECK };
+module.exports = { replyTarget, recipients, replyLine, createReplier, missedLine, LOOK_FOR_MS, COULD_NOT_CHECK };

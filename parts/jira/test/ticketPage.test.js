@@ -5,9 +5,10 @@ const fs = require('fs'); const path = require('path');
 const { JSDOM } = require('jsdom');
 const { SPLASH, CUBE } = require('../../../test/chatIconOffer');
 const { keptDrafts, sendTo } = require('./keptDrafts');
+const { drawnPictures } = require('./drawnPictures');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'media', f), 'utf8');
-const SCRIPTS = [...['jiraLinks.js', 'chatIcon.js'].map((f) => fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8')), ...['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'keptPage.js', 'ticket.js'].map(read)];
+const SCRIPTS = [...['jiraLinks.js', 'chatIcon.js', 'mediaLabel.js'].map((f) => fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8')), ...['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'pictures.js', 'keptPage.js', 'ticket.js'].map(read)];
 const RULES = { site: 'https://example.atlassian.net', pages: true, projects: ['PLAT'] };
 
 const doc = (...content) => ({ type: 'doc', version: 1, content });
@@ -48,10 +49,11 @@ function vscodeOpens(w) {
 
 /** The page as the host makes it, its ticket, its tab's title and its workspace's word (`here`) on the body. `state`: what
  *  VS Code kept for it over a reload; `storage` and `shared`: what the window, and every window, keeps for its pages,
- *  refused without. */
-function page({ state, tab = 'Jira', here = 'w1', storage, shared } = {}) {
+ *  refused without. `IntersectionObserver`: a browser's, which jsdom has none of. */
+function page({ state, tab = 'Jira', here = 'w1', storage, shared, IntersectionObserver } = {}) {
   const dom = new JSDOM(`<!doctype html><body data-kind="jay.ticket" data-tab="${tab}" data-here="${here}" data-key="DEMO-1"></body>`, { runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window; const posted = []; const scrolled = []; let saved = state;
+  if (IntersectionObserver) w.IntersectionObserver = IntersectionObserver;
   if (storage) Object.defineProperty(w, 'sessionStorage', { configurable: true, value: storage });
   if (shared) Object.defineProperty(w, 'localStorage', { configurable: true, value: shared });
   w.HTMLElement.prototype.scrollIntoView = function () { scrolled.push(this); };   // jsdom has no layout, nor this
@@ -87,7 +89,7 @@ test('render shows path, fields, description and comments with no innerHTML of J
   const c = x.d.querySelector('.comment');
   assert.strictEqual(c.querySelector('.author').textContent, '<b>Alex</b>');
   assert.strictEqual(c.querySelector('.body').textContent, '<script>window.pwned=2</script>');
-  assert.ok(!SCRIPTS.slice(3).some((s) => /innerHTML|outerHTML|insertAdjacentHTML/.test(s)), 'the page scripts never use innerHTML');
+  assert.ok(!SCRIPTS.slice(4).some((s) => /innerHTML|outerHTML|insertAdjacentHTML/.test(s)), 'the page scripts never use innerHTML');
   assert.deepStrictEqual(JSON.parse(JSON.stringify(x.saved())), { key: 'DEMO-1' });
   assert.ok(x.of('getTransitions').length >= 1, 'transitions are fetched on open');
   x.click(x.d.querySelector('.path .crumb'));
@@ -156,6 +158,48 @@ test('a table can have its text selected outside the editor; in it, it is moved 
   assert.match(css, /\.jay-doc \.jay-atom-table\s*\{[^}]*user-select: text/);
   assert.match(css, /\.ProseMirror \.jay-atom-table\s*\{[^}]*border: 1px dashed/);
   assert.match(css, /\.jay-atom-table\s*\{[^}]*overflow-x: auto/, 'a wide table scrolls inside itself');
+});
+
+// Sean, 2026-12-29: "confluence pages in the main window atm does not show pictures"; and yes to the same for tickets
+const withPictures = (o, more) => ({ ...render(o), pictures: true, linkRules: RULES, ...more });
+const at = (x, sel) => ({ x, at: x.d.querySelector(sel) });
+/** A page that comes back with `open` in it, over a ticket whose description is `adf`. */
+const cameBack = (open, adf) => { const x = page({ state: { key: 'DEMO-1', ...open } }); x.send(withPictures({ issue: { description: adf } })); return x; };
+drawnPictures({
+  page, site: 'Jira', render: (adf, more) => withPictures({ issue: { description: adf } }, more), text: '.description .body', editor: '.description .ProseMirror',
+  edit: (x) => x.click(x.d.querySelector('.description .edit')), saved: (x) => { x.click(x.d.querySelector('.description .save')); return x.of('save').at(-1).value; },
+  places: {
+    'a comment': (adf) => { const x = page(); x.send(withPictures({ comments: [comment('10', ALEX, adf)] })); return at(x, '.comment .body'); },
+    'a comment being edited': (adf) => { const x = page(); x.send(withPictures({ comments: [comment('11', ME, adf)] })); x.click(x.d.querySelector('.comment .edit')); return at(x, '.comment-edit .ProseMirror'); },
+    'a new comment that is open again': (adf) => at(cameBack({ comment: { adf } }, null), '.new-comment .ProseMirror'),
+    'what Jira has by now, beside a draft': (adf) => at(cameBack({ desc: { adf: doc(p(t('Mine'))), base: null } }, adf), '.description .jira-now .body'),
+  },
+});
+test('what he typed has its pictures by name alone while the ticket is not there yet', () => {
+  const adf = doc({ type: 'mediaSingle', content: [{ type: 'media', attrs: { id: 'm1', type: 'file', collection: 'c', alt: 'flow.png' } }] });
+  const x = page({ state: { key: 'DEMO-1', desc: { adf, base: null }, comment: { adf } } });
+  assert.deepStrictEqual([...x.d.querySelectorAll('.held .jay-atom, .new-comment .jay-atom')].map((a) => a.textContent), ['[image: flow.png] Open in Jira', '[image: flow.png] Open in Jira']);
+  assert.deepStrictEqual(x.of('picture'), []);
+});
+
+test("a picture's look: no box or button once there is one, white behind it, no wider than the tab, full size over the tab's width", () => {
+  const css = read('ticket.css'), rule = (selector) => (css.match(new RegExp(`^${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`, 'm')) || [])[1] || '';
+  assert.match(rule('.jay-atom-media.drawn'), /border: none/);
+  assert.match(rule('.jay-atom-media.drawn > .open-jira'), /display: none/);
+  assert.match(rule('.jay-file img'), /max-width: 100%.*height: auto/);
+  assert.match(rule('.jay-file img'), /background: #fff/);
+  // the text begins 20 px in and is 980 px wide at most; a tab wider than that is used up to 36 px from its edge
+  assert.match(rule('body'), /padding: 12px 20px 40px; max-width: 980px/);
+  assert.match(rule('.jay-atom > .jay-file.full'), /max-width: calc\(100% \+ max\(0px, 100vw - 1036px\)\); overflow-x: auto/, 'no further, wherever its text begins');
+  assert.match(rule('.jay-atom-inline.drawn'), /max-width: 100%/, "one in a line too, as 100% is its text's width then");
+  assert.match(rule('.jay-atom > .jay-file.full img'), /width: auto !important; height: auto; max-width: none !important/);
+  assert.match(rule('.jay-doc .jay-atom-media.drawn'), /user-select: text/, 'a copied text has them');
+  assert.match(rule('.jay-atom-media'), /white-space: normal/, 'in an editor, where every space shows, no empty line between a picture and its words');
+  assert.match(rule('.jay-atom-media'), /opacity: 1/, 'a picture beside a label, in a row of files, is not dimmed as the label is');
+  assert.match(rule('.jay-file:not(.pic), .jay-atom-media > .open-jira'), /opacity: 0\.85/);
+  assert.match(rule('[data-type="mediaGroup"] > .jay-file img'), /width: auto; height: 160px/, 'in a row of files, one as high as the other');
+  assert.match(rule('li .jay-atom-media > .jay-file img'), /margin: 0/, 'in a list, under its step');
+  assert.match(rule('.jay-atom-media:not(.drawn) > .jay-caption, li .jay-atom-media > .jay-caption'), /text-align: left/, 'and the words with it, as with a label');
 });
 
 // 2026-12-05, after the same in a Teams tab: the page had the host open a link in Jira text, with openExternal, which
@@ -352,6 +396,26 @@ test('@ opens the user list and inserts a mention', () => {
   x.send({ type: 'pending', op: 'comment' });
   x.send({ type: 'result', op: 'comment', result: { ok: true, value: {} } });
   assert.strictEqual(viewIn(x.d.querySelector('.new-comment')).state.doc.textContent, '', 'a posted comment clears the box');
+});
+
+test("in the ticket's other editors, the description's and a comment's own: @ searches users, Ctrl+Enter saves, and Escape closes one, but not while it is being saved", () => {
+  const x = page(); x.send(render());
+  for (const [box, type, text] of [['.description', 'save', 'value'], ['.comment.mine', 'editComment', 'adf']]) {
+    const at = (sel) => x.d.querySelector(`${box} ${sel}`), start = () => x.click(at('.edit'));
+    const press = (key, ctrlKey) => { const view = viewIn(x.d.querySelector(box)); view.someProp('handleKeyDown', (f) => f(view, new x.w.KeyboardEvent('keydown', { key, ctrlKey }))); };
+    start(); typeInto(viewIn(x.d.querySelector(box)), ' @al');
+    const { requestId, ...asked } = x.of('searchUsers').pop();
+    assert.deepStrictEqual(asked, { type: 'searchUsers', query: 'al', assignable: false }, box);
+    x.send({ type: 'users', requestId, users: [ALEX] });
+    assert.strictEqual(at('.mention-list button').textContent, 'Alex Kim', box);
+    x.click(at('.cancel'));
+    start(); press('Escape');
+    assert.strictEqual(at('.jay-editor'), null, box);
+    start(); retype(viewIn(x.d.querySelector(box)), 'Now this'); press('Enter', true);
+    assert.deepStrictEqual(x.of(type).map((m) => m[text]), [doc(p(t('Now this')))], box);
+    press('Escape');
+    assert.ok(at('.jay-editor'), `${box}: it is on its way`);
+  }
 });
 
 test('own comment has Edit, others\' do not', () => {

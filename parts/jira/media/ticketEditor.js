@@ -1,8 +1,8 @@
 'use strict';
 // The ticket page's ProseMirror side: read-only rendering of ADF, and the editor used for the description and comments
-// (history, keymap, lists, input rules, @-mentions; atoms as labeled chips, but a table drawn, read-only). Loaded after
-// prosemirror.js and adfPm.js, before ticket.js or page.js (the Confluence page), as window.jayEditor. Jira text
-// reaches the DOM only through ProseMirror's serializer and textContent.
+// (history, keymap, lists, input rules, @-mentions; atoms as labeled chips, but a table drawn, read-only, and a picture
+// where it can be shown). Loaded after prosemirror.js and adfPm.js, before ticket.js or page.js (the Confluence page), as
+// window.jayEditor. Jira text reaches the DOM only through ProseMirror's serializer and textContent.
 (function () {
   const PM = window.PM;
   const { schema, fromAdf, toAdf } = window.makeAdfPm(PM.model);
@@ -68,10 +68,32 @@
     table.appendChild(body);
     return table;
   }
-  /** A chip (inline) or box (block) labeling an atom; media gets an "Open in Jira" button (openLabel: another product).
-   *  A table is drawn instead (tableDom). `opts`: renderAdf's, for what is drawn in a table's cells. */
-  function atomDom(adf, inline, opts = {}) {
-    const { onOpenJira, openLabel, linkRules } = opts;
+  /** Fills the element of a picture, a row of files or a file in a line (note 410, "Pictures"): each file, as
+   *  `opts.pictures` draws it (pictures.js); a button to see them in Jira (openLabel: another product); and the words under
+   *  a picture. */
+  function drawMedia(dom, adf, opts) {
+    const { filesIn, captionIn } = self.mediaLabel;
+    dom.classList.add('jay-atom-media');
+    if (isObj(adf.attrs) && typeof adf.attrs.layout === 'string') dom.dataset.layout = adf.attrs.layout;
+    for (const file of filesIn(adf)) {
+      const e = el('span');
+      dom.append(e, ' ');
+      opts.pictures.add(e, file, adf);
+    }
+    const b = el('button', 'open-jira', opts.openLabel || 'Open in Jira');
+    b.type = 'button';
+    b.addEventListener('click', () => opts.onOpenJira());
+    dom.appendChild(b);
+    const caption = captionIn(adf);
+    if (!caption) return;
+    const words = el('div', 'jay-caption');
+    words.append(...renderAdf({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: caption.content }] }, opts).childNodes);
+    dom.appendChild(words);
+  }
+  /** A chip (inline) or box (block) labeling an atom. A table is drawn instead (tableDom), and so is a picture
+   *  (drawMedia). `opts`: renderAdf's, for what is drawn in those. */
+  function atomDom(adf, inline, opts) {
+    const { linkRules } = opts;
     const type = typeOf(adf);
     const dom = el(inline ? 'span' : 'div', 'jay-atom ' + (inline ? 'jay-atom-inline' : 'jay-atom-block'));
     dom.setAttribute('data-type', type);
@@ -87,13 +109,8 @@
     } else if (grid) {
       dom.classList.add('jay-atom-table');
       dom.appendChild(grid);
-    } else if (MEDIA.has(type)) {
-      dom.appendChild(document.createTextNode('[image] '));
-      const b = el('button', 'open-jira', openLabel || 'Open in Jira');
-      b.type = 'button';
-      b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); if (onOpenJira) onOpenJira(); });
-      dom.appendChild(b);
-    } else if (type === 'panel') {
+    } else if (MEDIA.has(type)) drawMedia(dom, adf, opts);
+    else if (type === 'panel') {
       const line = firstLine(adf);
       dom.textContent = line ? `[panel: ${line}]` : '[panel]';
     } else if (MACROS.has(type)) dom.textContent = `[macro: ${(adf.attrs && adf.attrs.extensionKey) || ''}]`;
@@ -108,15 +125,19 @@
   }
 
   // ---- read-only rendering ----
-  /** ADF as DOM, through ProseMirror's serializer; never an HTML string. */
-  function renderAdf(adf, { meId, onOpenJira, openLabel, linkRules } = {}) {
+  /**
+   * ADF as DOM, through ProseMirror's serializer; never an HTML string.
+   * @param opts.meId       the account whose mentions stand out     @param opts.linkRules  what its cards may open (note 411)
+   * @param opts.pictures, opts.onOpenJira(), opts.openLabel         as createEditor's
+   */
+  function renderAdf(adf, opts) {
     let doc;
-    try { doc = fromAdf(adf); } catch (_) { return el('div', 'jay-unreadable', `[content jay cannot show: ${openLabel || 'Open in Jira'}]`); }
+    try { doc = fromAdf(adf); } catch (_) { return el('div', 'jay-unreadable', `[content jay cannot show: ${opts.openLabel || 'Open in Jira'}]`); }
     const base = DOMSerializer.fromSchema(schema);
     const nodes = Object.assign({}, base.nodes, {
-      atomBlock: (n) => atomDom(n.attrs.adf, false, { meId, onOpenJira, openLabel, linkRules }),
-      atomInline: (n) => atomDom(n.attrs.adf, true, { meId, onOpenJira, openLabel, linkRules }),
-      mention: (n) => mentionDom(n, meId),
+      atomBlock: (n) => atomDom(n.attrs.adf, false, opts),
+      atomInline: (n) => atomDom(n.attrs.adf, true, opts),
+      mention: (n) => mentionDom(n, opts.meId),
     });
     const ser = new DOMSerializer(nodes, base.marks);
     const out = el('div', 'jay-doc');
@@ -222,6 +243,7 @@
    * An editor in `mount` holding `adf` (null: empty).
    * @param o.onSubmit()  Mod-Enter     @param o.onCancel()  Escape     @param o.onChange()  after each change
    * @param o.searchUsers(query, cb)    for @-mentions     @param o.onOpenJira()  a media chip's button (labeled o.openLabel)
+   * @param o.pictures                  the tab's (pictures.js)
    * @returns { view, toAdf(), isEmpty(), destroy() }
    */
   function createEditor(mount, adf, o = {}) {
@@ -247,7 +269,7 @@
       ],
     });
     const atomView = (inline) => (node) => {
-      const dom = atomDom(node.attrs.adf, inline, { onOpenJira: o.onOpenJira, openLabel: o.openLabel });
+      const dom = atomDom(node.attrs.adf, inline, { onOpenJira: o.onOpenJira, openLabel: o.openLabel, pictures: o.pictures });
       return { dom, ignoreMutation: () => true, stopEvent: (e) => !!(e.target && e.target.closest && e.target.closest('.open-jira')) };
     };
     const view = new EditorView(wrap, {

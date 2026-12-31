@@ -1076,6 +1076,286 @@ class LayoutTests(_Case):
         self.assertFalse((self.user / "globalStorage" / "state.vscdb").exists())
 
 
+class OwnPlaceIconsTests(_Case):
+    """A VS Code opened on Agentic Works' own place before the installer's Icons step came to it, as when an earlier run
+    stopped half way: VS Code has put its own icons there. The company's take their place, unless the person changed them
+    (note 810). The place is the --profile's, or on Linux a VS Code of its own."""
+
+    BAR = ["email", "repos", "ai"]
+    SAID = "the company file's activity bar: email, repos, ai\n"
+    KEPT = "VS Code already has an icon layout; leaving it as it is.\n"
+    VSCODES = ["explorer", "search", "scm", "debug", "extensions", "ai", "email", "jira", "repos", "teams"]
+    INSTALL = "0123456789abcdef"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.company.parent.mkdir(parents=True)
+        self._company({"name": "Acme Works", "activityBar": self.BAR})
+        pkg = self.exts / "openai.chatgpt-1.2.3" / "package.json"
+        pkg.parent.mkdir(parents=True)
+        pkg.write_text(json.dumps({"contributes": {"viewsContainers": {"activitybar": [{"id": "codex"}]}}}))
+        self.storage = self.user / "globalStorage" / "storage.json"
+        self.storage.parent.mkdir(parents=True)
+        self.storage.write_text(json.dumps({  # as VS Code makes a profile: a folder of its own naming
+            "userDataProfiles": [{"location": "-3919205c", "name": "Acme Works"}],
+            "windowsState": {"lastActiveWindow": {"folder": "file:///home/me/proj", "uiState": {
+                "mode": 1, "x": 100, "y": 80, "width": 900, "height": 640}}, "openedWindows": []}}))
+        self.db = self.user / "profiles" / "-3919205c" / "globalStorage" / "state.vscdb"
+        self.notes = self.home / ".config" / "agentic-works" / "own-choices"
+        os.environ.pop("AGENTIC_WORKS_TERMINAL_BIN", None)  # _Case puts the environment back
+
+    def _company(self, data: object) -> None:
+        self.company.write_text(json.dumps(data))
+
+    def _entries(self, names: List[str], hidden: List[str] = ()) -> list:
+        """The list VS Code keeps when its bar shows names: Claude Code's, Codex's and another extension's icons too."""
+        ids = dict(self.h.ACTIVITY_BAR)
+        out = [{"id": ids[n], "pinned": True, "visible": False, "order": i} for i, n in enumerate(names)]
+        out += [{"id": ids[n], "pinned": False, "visible": False} for n in hidden]
+        return out + [{"id": "workbench.view.extension." + n, "pinned": True, "visible": True}
+                      for n in ("claude-sidebar", "codex", "other")]
+
+    def _state(self, names: Optional[List[str]] = None, started: bool = True, value: Optional[str] = None) -> None:
+        """The place's state.vscdb: those icons (VS Code's own when not said); started: Agentic Works has been in it."""
+        names = self.VSCODES if names is None else names
+        items = {KEY: json.dumps(self._entries(names)) if value is None else value}
+        if started:
+            items["agenticworks.agentic-works"] = json.dumps({"agenticWorks.installId": self.INSTALL, "x": 1})
+        self.db.parent.mkdir(parents=True, exist_ok=True)
+        if self.db.exists():
+            self.db.unlink()
+        con = sqlite3.connect(str(self.db))
+        con.execute("CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)")
+        con.executemany("INSERT INTO ItemTable (key, value) VALUES (?, ?)", list(items.items()))
+        con.commit()
+        con.close()
+
+    def _notes(self, record: Optional[dict] = None, lock: Optional[dict] = None) -> None:
+        """What Agentic Works keeps of this install (src/companyChoices.js): its record, and its waiting helper's lock."""
+        self.notes.mkdir(parents=True, exist_ok=True)
+        for ext, data in (("json", record), ("lock", lock)):
+            kept = self.notes / f"{self.INSTALL}.{ext}"
+            if kept.exists():
+                kept.unlink()
+            if data is not None:
+                kept.write_text(json.dumps(data))
+
+    def _run(self, *before: str, running: bool = False) -> Tuple[int, str]:
+        with mock.patch.object(self.h, "vscode_running", return_value=running):
+            return self.run_cli(*(before or ("--profile", "Acme Works")), "vscode-layout")
+
+    def _value(self, key: str) -> object:
+        con = sqlite3.connect(str(self.db))
+        row = con.execute("SELECT value FROM ItemTable WHERE key=?", (key,)).fetchone()
+        con.close()
+        return json.loads(row[0]) if row else None
+
+    def _put(self, key: str, value: object) -> None:
+        con = sqlite3.connect(str(self.db))
+        con.execute("INSERT INTO ItemTable (key, value) VALUES (?, ?)", (key, json.dumps(value)))
+        con.commit()
+        con.close()
+
+    def _assert_the_companys(self) -> None:
+        entries = self._value(KEY)
+        ids = dict(self.h.ACTIVITY_BAR)
+        self.assertEqual([e["id"] for e in entries if e["pinned"]],
+                         [ids[n] for n in self.BAR] + ["workbench.view.extension.other"],
+                         "the company's, in its order, and another extension's as it was")
+        self.assertEqual({e["id"] for e in entries if not e["pinned"]},
+                         {vid for n, vid in self.h.ACTIVITY_BAR if n not in self.BAR}
+                         | set(self.h.VENDOR_VIEWLETS) | {"workbench.view.extension.codex"})
+        self.assertEqual(len(entries), len({e["id"] for e in entries}), "each once")
+
+    def _assert_left(self, *before: str) -> None:
+        def files() -> dict:
+            return {p: p.read_bytes() for p in [self.db] + list(self.notes.glob("*"))}
+
+        was = files()
+        for running in (False, True):  # with VS Code open, no word of quitting it: a rerun would leave them too
+            self.assertEqual(self._run(*before, running=running), (2, self.KEPT))
+        self.assertEqual(files(), was)
+
+    def test_vscodes_own_icons_give_way(self) -> None:
+        self._state(self.VSCODES[:5], started=False)  # Agentic Works' own icons come with its first start
+        windows = self.storage.read_text()
+        self.assertEqual(self._run(), (0, self.SAID))
+        self._assert_the_companys()
+        self.assertIn("workbench.action.splitEditor", self._value("menu.hiddenCommands")["EditorTitle"])
+        self.assertEqual(self._value("workbench.panel.pinnedPanels"),
+                         [{"id": "workbench.panel.repl", "pinned": False, "visible": False}])
+        self.assertEqual(self.storage.read_text(), windows, "its windows have been open: they keep their size")
+        # written once: what the person changes from here on stays
+        self._put(KEY, self._entries(["scm"]))
+        self.assertEqual(self._run(), (0, "already set\n"))
+        self.assertEqual(self._value(KEY), self._entries(["scm"]))
+
+    def test_an_entry_it_doesnt_know_stays(self) -> None:
+        odd = [None, "x", {"id": 7}, {"id": ["x"], "pinned": True}, {"id": {}}, {"id": "remote", "pinned": False}]
+        self._state(started=False, value=json.dumps(self._entries(self.VSCODES) + odd))
+        self.assertEqual(self._run(), (0, self.SAID))
+        self.assertEqual(self._value(KEY)[-len(odd):], odd)
+
+    def test_they_give_way_once_agentic_works_has_started_there_too(self) -> None:
+        waiting = {"pid": 4242, "wanted": self.BAR, "expect": self.VSCODES}
+        companys, vscodes, older = ({"written": {"activityBar": names}} for names in (self.BAR, self.VSCODES, ["ai"]))
+        for why, shows, record, lock in (
+            ("its helper waits for VS Code to quit, or gave up", self.VSCODES, companys, waiting),
+            ("its helper couldn't start", self.VSCODES, vscodes, None),
+            ("its helper wrote them, and left Claude Code's and Codex's", self.BAR, companys, None),
+            ("the company has named others since", self.VSCODES, older, waiting),
+            ("the person put them as the company's now are", self.BAR, older, None),
+            ("noted as theirs, put as the company's since", self.BAR, dict(older, chosen={"activityBar": ["scm"]}), None),
+            ("a record of other choices", self.VSCODES, {"chosen": {"workbench.statusBar.visible": True}}, None),
+            ("a record that isn't one", self.VSCODES, [], None),
+            ("no record left", self.VSCODES, None, None),
+        ):
+            with self.subTest(why):
+                self._state(shows)
+                self._notes(record, lock)
+                self.assertEqual(self._run(), (0, self.SAID))
+                self._assert_the_companys()
+
+    def test_an_id_that_isnt_one_is_none(self) -> None:
+        """Agentic Works makes a new one then, whose record starts empty (installOf in src/companyChoices.js)."""
+        theirs = {"chosen": {"activityBar": self.VSCODES}}
+        for install in (f"../own-choices/{self.INSTALL}", self.INSTALL + "0", 7, None):
+            with self.subTest(install):
+                self._state()
+                self._put("agenticworks.agentic-works", {"agenticWorks.installId": install})
+                self._notes(theirs)
+                (self.notes / f"{self.INSTALL}0.json").write_text(json.dumps(theirs))
+                self.assertEqual(self._run(), (0, self.SAID))
+                self._assert_the_companys()
+
+    def test_what_it_wrote_is_noted_as_agentic_works_own(self) -> None:
+        """As Agentic Works notes its own writes (noteChange in src/companyChoices.js): else its next start, when that goes
+        by a newer company file, would take the icons for the person's."""
+        record, others = self.notes / f"{self.INSTALL}.json", {"workbench.statusBar.visible": True}
+        for why, shows, chosen in (("VS Code's own", self.VSCODES, others),
+                                   ("the person's before", self.BAR, dict(others, activityBar=["scm"]))):
+            with self.subTest(why):
+                self._state(shows)
+                self._notes({"userDir": "/u", "chosen": chosen, "written": dict(others, activityBar=self.VSCODES)})
+                record.chmod(0o600)
+                self.assertEqual(self._run(), (0, self.SAID))
+                self.assertEqual(json.loads(record.read_text()), {
+                    "userDir": "/u", "chosen": others, "written": dict(others, activityBar=self.BAR)})
+                self.assertEqual(record.stat().st_mode & 0o777, 0o600)
+        self._state()
+        self._notes({"written": {"activityBar": self.VSCODES}})
+        err = io.StringIO()
+        with mock.patch.object(self.h, "_write_atomic", side_effect=OSError("no space")), contextlib.redirect_stderr(err):
+            self.assertEqual(self._run(), (0, self.SAID), "the icons are in all the same")
+        self._assert_the_companys()
+        self.assertEqual(err.getvalue(), f"agentic-works-install-helper: {record}: no space\n")
+        self._state()
+        self._notes()
+        self.assertEqual(self._run(), (0, self.SAID))
+        self.assertEqual(list(self.notes.iterdir()), [], "none kept: none made")
+
+    def test_icons_arranged_before_anything_was_noted_stay(self) -> None:
+        """Where Agentic Works noted nothing of them (it never started there, or couldn't read them), only icons as VS Code
+        lays them out in a new place are taken for VS Code's own: the place may be one somebody has used before."""
+        five = self.VSCODES[:5]
+        for why, shows, hidden in (
+            ("one hidden", five[:4], five[4:]),
+            ("one gone", five[1:], []),
+            ("one moved", five[1:] + five[:1], []),
+            ("a part's first", ["ai"] + five, []),
+            ("a part's before the last of them", five[:4] + ["ai"] + five[4:], []),
+            ("a part's hidden", five + ["email"], ["ai"]),
+            ("all hidden", [], five),
+        ):
+            for started, record in ((False, None), (True, None), (True, {"chosen": {}, "written": {"x": 1}})):
+                with self.subTest(why, started=started, record=record):
+                    self._state(started=started, value=json.dumps(self._entries(shows, hidden)))
+                    self._notes(record)
+                    self._assert_left()
+
+    def test_icons_the_person_changed_stay(self) -> None:
+        moved = ["search", "explorer"] + self.VSCODES[2:]
+        written, older = {"written": {"activityBar": self.BAR}}, {"written": {"activityBar": ["ai"]}}
+        waiting = {"pid": 4242, "wanted": self.BAR, "expect": self.VSCODES}
+        for why, shows, record, lock in (
+            ("noted as theirs", self.VSCODES, dict(written, chosen={"activityBar": self.VSCODES}), None),
+            ("noted as none", [], dict(written, chosen={"activityBar": []}), None),
+            ("noted as theirs, the company's before", ["ai"], dict(older, chosen={"activityBar": ["ai"]}), None),
+            ("noted as none, now the company's before", ["ai"], dict(older, chosen={"activityBar": []}), None),
+            ("one hidden while the helper waited", self.VSCODES[1:], written, waiting),
+            ("one moved while it waited", moved, written, waiting),
+            ("found changed by the helper", self.VSCODES, written, dict(waiting, skipped=True, found=self.VSCODES)),
+            ("all hidden, no helper", [], written, None),
+            ("one added to the company's", self.BAR + ["scm"], written, None),
+            ("the company's in another order", self.BAR[::-1], written, None),
+        ):
+            with self.subTest(why):
+                self._state(shows)
+                self._notes(record, lock)
+                self._assert_left()
+
+    def test_icons_that_cant_be_read_stay(self) -> None:
+        for value in ("not json", '"x"', "{}", "null"):
+            with self.subTest(value):
+                self._state(value=value)
+                self._assert_left()
+
+    def test_without_a_companys_icons_they_stay(self) -> None:
+        for data in ({"name": "Acme Works"}, {"name": "Acme Works", "activityBar": ["Explorer"]},
+                     {"activityBar": self.BAR}):
+            with self.subTest(data):
+                self._state(started=False)
+                self._company(data)
+                self._assert_left()
+
+    def test_the_persons_own_vscode_keeps_its_icons(self) -> None:
+        self.db = self.storage.parent / "state.vscdb"
+        self._state(started=False)
+        was = self.db.read_bytes()
+        for running in (False, True):
+            with mock.patch.object(self.h, "vscode_running", return_value=running):
+                self.assertEqual(self.run_cli("vscode-layout"), (2, self.KEPT))
+        self.assertEqual(self.db.read_bytes(), was)
+
+    def test_a_vscode_of_its_own_on_linux(self) -> None:
+        self.db = self.storage.parent / "state.vscdb"
+        self._state(started=False)
+        with mock.patch.dict("os.environ", {"AGENTIC_WORKS_TERMINAL_BIN": "/home/me/.local/share/agentic-works/acme/bin"}), \
+                mock.patch.object(self.h, "vscode_running", return_value=False):
+            self.assertEqual(self.run_cli("vscode-layout"), (0, self.SAID))
+        self._assert_the_companys()
+
+    def test_with_vscode_open_it_says_to_quit_it(self) -> None:
+        self._state()
+        was = self.db.read_bytes()
+        self.assertEqual(self._run(running=True), (2, "VS Code is running: quit VS Code and rerun.\n"))
+        self.assertEqual(self.db.read_bytes(), was)
+
+    def test_the_icons_a_list_shows(self) -> None:
+        """As src/activity-bar.py reads it, too: test/installerIcons.test.js."""
+        for entries, names in (
+            (self._entries(self.VSCODES), self.VSCODES),
+            (self._entries(["teams", "ai"], ["scm", "jira"]), ["teams", "ai"]),
+            (self._entries(["ai"]) + self._entries(["ai", "scm"]), ["ai", "scm"]),
+            ([None, "x", {}, {"id": 7, "pinned": True}, {"id": ["x"], "pinned": True}], []),
+            ([{"id": "workbench.view.scm", "pinned": 1}, {"id": "workbench.view.debug"}], []),
+        ):
+            with self.subTest(names):
+                self.assertEqual(self.h.shown_icons(entries), names)
+
+    def test_the_company_file_is_the_one_agentic_works_reads(self) -> None:
+        """src/company.js, companyFile: the copy taken from a published file's address goes before the installer's own."""
+        kept = self.home / ".config" / "agentic-works"
+        with mock.patch.dict("os.environ"):
+            del os.environ["AGENTIC_WORKS_COMPANY_FILE"]
+            self.assertEqual(self.h.company_file(), kept / "company.json")
+            (kept / "company").mkdir(parents=True)
+            self.assertEqual(self.h.company_file(), kept / "company.json", "a folder with no company file in it")
+            (kept / "company" / "company.json").write_text("{}")
+            self.assertEqual(self.h.company_file(), kept / "company" / "company.json")
+        self.assertEqual(self.h.company_file(), self.company, "AGENTIC_WORKS_COMPANY_FILE before both")
+
+
 class NoOnboardingTests(_Case):
     """`vscode-no-onboarding`: VS Code's first-launch welcome (its Copilot sign-in) off, in the user's own settings.json
     (2026-11-27). The setting is application-wide, read only from there; with VS Code open, the window that makes a

@@ -22,11 +22,15 @@ Each range's `x00` note is its overview: it lists the range's notes, and says wh
 
 A note is `docs/notes/NNN-<category>.<topic>.md`, and starts with `# NNN — Title`. Within a range, each category starts
 on a multiple of ten, which leaves room to add notes without renumbering. When you add one, list it in its range's
-overview. `test/notes.test.js` fails when a note isn't listed, when two have one number, when a file names a note that
-isn't there, and when a link between the repo's Markdown files leads nowhere.
+overview. `test/notes.test.js` fails when a note isn't listed, when two have one number, when a new one takes an old
+number, when a file names a note that isn't there, and when a link between the repo's Markdown files leads nowhere.
 
-Take a number that neither `main`, as it is now, nor a branch still being worked on uses. Branches are merged locally,
-so a note merged since you branched may already hold the number your branch shows as free.
+Take a number that neither `main`, as it is now, nor a branch still being worked on uses, and never an old one from the
+table at the end. Branches are merged locally, so a note merged since you branched may already hold the number your
+branch shows as free.
+
+When your note makes more than ten numbers in a row with no gap, finish your work first. Then show the user how you
+would regroup the notes, and move none of them before a yes.
 
 ## Names in the notes
 
@@ -46,9 +50,10 @@ Email, `parts/email`, was made here and has no older name, but its ids start `pi
 ## Numbers before 2026-12-22
 
 Until then each part's notes were in the part's own folder, with numbers of their own: 101 was six notes. That day they
-all came here and were numbered by area. Four of `docs/notes` kept their number: 101, 105, 110 and 131 (the folders). No
-other old number is used again, so one found in an older commit, release or conversation leads to no wrong note, unless
-it was a part's own 101, 105 or 110. Here is what each became:
+all came here and were numbered by area. Four of `docs/notes` kept their number: 101, 105, 110 and 131 (the folders).
+Two old ones went to new notes by mistake: 115 on 2026-12-26, and 116 a day later. No other old number is used again, so
+one found in an older commit, release or conversation leads to no wrong note, unless it is an old 115 or 116, or was a
+part's own 101, 105 or 110. Here is what each became:
 
 | Folder | Old number → number now |
 | --- | --- |

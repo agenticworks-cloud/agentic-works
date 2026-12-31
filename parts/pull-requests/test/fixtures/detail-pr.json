@@ -69,30 +69,9 @@
         },
         "reviewThreads": {
           "nodes": [
-            {
-              "isResolved": false,
-              "comments": {
-                "nodes": [
-                  {
-                    "author": {
-                      "login": "a"
-                    }
-                  }
-                ]
-              }
-            },
-            {
-              "isResolved": true,
-              "comments": {
-                "nodes": []
-              }
-            },
-            {
-              "isResolved": false,
-              "comments": {
-                "nodes": []
-              }
-            }
+            { "isResolved": false },
+            { "isResolved": true },
+            { "isResolved": false }
           ]
         }
       },

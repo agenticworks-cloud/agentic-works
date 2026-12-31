@@ -24,6 +24,7 @@ function fakeFetch(answer) {
 const apiRepo = (i) => ({ full_name: `o${i}/r${i}`, owner: { login: `o${i}` }, name: `r${i}`, private: i % 2 === 0, archived: false, default_branch: 'main', html_url: `https://github.com/o${i}/r${i}`, clone_url: `https://github.com/o${i}/r${i}.git` });
 
 async function rejects(p) { try { await p; } catch (e) { return e; } throw new Error('expected a rejection'); }
+process.exitCode = 1;   // cleared at the end: a promise never kept would end the process quietly, as if all had passed
 
 (async () => {
   // listRepos follows Link: rel="next" over two pages
@@ -41,8 +42,7 @@ async function rejects(p) { try { await p; } catch (e) { return e; } throw new E
     assert.ok(first.url.includes('affiliation=owner,collaborator,organization_member'));
     assert.ok(first.url.includes('per_page=100'));
     assert.ok(first.url.includes('sort=pushed'));
-    assert.strictEqual(first.opts.headers.Authorization, 'Bearer ' + TOKEN);
-    assert.strictEqual(first.opts.headers['X-GitHub-Api-Version'], '2022-11-28');
+    assert.deepStrictEqual(first.opts.headers, { Authorization: 'Bearer ' + TOKEN, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'gannet' });
   }
   // max stops after the first page
   {
@@ -117,6 +117,36 @@ async function rejects(p) { try { await p; } catch (e) { return e; } throw new E
     }
     const refused = await kindOf(403, left, 'You need at least read:org scope or user scope to list your organizations.');
     assert.deepStrictEqual([refused.kind, refused.status], ['other', 403], 'a scope the token lacks is no limit');
+  }
+  // a token GitHub refuses may have run out, and gh have another by then: it is asked for once more, told which was
+  // refused, and the call sent again with the one that comes, all else as it was
+  {
+    const HAVE = 'a'.repeat(40);
+    // GitHub, which takes the token `good` alone; and gh, whose token is `now` once `old` has been refused
+    const taking = (good, answer) => fakeFetch((url, o, n) => (o.headers.Authorization === 'Bearer ' + good ? answer(url, n) : response(401, { message: 'Bad credentials ' + o.headers.Authorization })));
+    const holding = (now) => { const f = async (refused) => { f.asked.push(refused); return refused === undefined ? 'old' : now; }; f.asked = []; return f; };
+    const sent = (f) => f.calls.map((c) => c.opts.headers.Authorization.replace('Bearer ', ''));
+    const f = taking('new', () => response(304, '')), token = holding('new');
+    assert.strictEqual(await createClient({ fetch: f, token }).branchTip('acme', 'widgets', 'develop', HAVE), HAVE);
+    assert.deepStrictEqual([token.asked, sent(f)], [[undefined, 'old'], ['old', 'new']]);
+    const [first, second] = f.calls;
+    assert.deepStrictEqual({ url: second.url, ...second.opts.headers }, { url: first.url, ...first.opts.headers, Authorization: 'Bearer new' });
+    // gh has no other, or that one is refused too: refused it is, with no token in what is said, and not asked for ever
+    for (const [now, calls] of [['old', ['old']], ['new', ['old', 'new']]]) {
+      const no = taking('neither', null), gh = holding(now);
+      const e = await rejects(createClient({ fetch: no, token: gh }).listOrgs());
+      assert.deepStrictEqual([e.kind, e.status, e.message, gh.asked, sent(no)], ['auth', 401, 'Bad credentials Bearer ***', [undefined, 'old'], calls]);
+    }
+    // gh has none any more: what it says
+    const none = new GitHubError('auth', 401, 'gh has no token for lee'), out = taking('new', null);
+    assert.strictEqual(await rejects(createClient({ fetch: out, token: async (refused) => { if (refused) throw none; return 'old'; } }).listOrgs()), none);
+    assert.deepStrictEqual(sent(out), ['old']);
+    // whatever else goes wrong has nothing to do with the token
+    for (const status of [403, 404, 429, 500, 0]) {
+      const gh = holding('new'), bad = fakeFetch(() => { if (!status) throw new Error('offline'); return response(status, { message: 'x' }); });
+      assert.strictEqual((await rejects(createClient({ fetch: bad, token: gh }).listOrgs())).status, status);
+      assert.deepStrictEqual([gh.asked, bad.calls.length], [[undefined], 1], String(status));
+    }
   }
   // review fixes: an empty repo's root is a 404 "This repository is empty."; a submodule is listed as a file
   {
@@ -264,4 +294,5 @@ async function rejects(p) { try { await p; } catch (e) { return e; } throw new E
     assert.deepStrictEqual(W(new GitHubError('other', 0, 'Could not reach GitHub: down')), { kind: 'other', message: 'Could not reach GitHub: down' });
   }
   console.log('GITHUB OK');
+  process.exitCode = 0;   // it got here: the 1 set at the top is cleared
 })().catch((e) => { console.error(e); process.exit(1); });

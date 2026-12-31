@@ -87,15 +87,20 @@ GANNET                                   [+ account] [⟳]
 
 - Each account is a top-level node, labelled with its login and where it came from: `gh` or `VS Code`.
 - **From gh:** every github.com account `gh auth status` lists. The token for an account is read with
-  `gh auth token --user <login>` each time it is needed after a restart, then kept in memory.
+  `gh auth token --user <login>` each time it is needed after a restart, then kept in memory. *(Since 2026-12-29 it is
+  read again when GitHub refuses it: [A token that runs out](#a-token-that-runs-out-2026-12-29).)*
 - **From VS Code:** `vscode.authentication` with the `github` provider and the `repo` scope; VS Code keeps the
   sign-in. The **+ account** button runs VS Code's GitHub sign-in, letting the user pick another account.
+  *(Since 2026-12-29 **＋ Add Account…**, on the GITHUB line, stands in its place and signs the account in to gh, on
+  the Connections page, so that the PRs tab has it too. VS Code signs one in only without a gh that can hold it. [Note
+  110](110-connections.md#github-accounts) has the design.)*
 - The same login from both sources shows once; gh's token is preferred. *(builder's call)*
 - **Configure:** a setting `repos.hiddenAccounts` (logins not to show), with a **Hide account** action on an
   account node that adds to it. Hiding never touches gh, nor VS Code's sign-in. An extension cannot sign out of
   VS Code's built-in GitHub session, and doing so would sign the account out of every extension using it
   (Copilot too), so for a VS Code account Hide is the whole of "remove"; the node's tooltip says to use VS Code's
-  Accounts menu to sign out. *(builder's call)*
+  Accounts menu to sign out. *(builder's call)* *(Since 2026-12-29 an account added to gh has **Remove** on the
+  Connections page, which signs it out of gh on this computer: same section of note 110.)*
 - github.com only for now; GitHub Enterprise hosts that gh knows about are left for later. *(builder's call)*
 
 ### Recent
@@ -410,7 +415,9 @@ GITHUB                               [+ account] [⟳]
 - **One view, a webview,** like Perch's Sessions panel. With one view in the container, VS Code merges its
   header into the **REPOS** title (**GANNET** until 0.5.3, **GITHUB** until 1.1.2), so there is no header row;
   **+ account** and **⟳** sit in that title *(Sean)*, and since 1.1.38, while the Agents part is on, a shield that
-  opens the central Permissions tab (note [710](710-permissions.per-folder.md#copytab)).
+  opens the central Permissions tab (note [710](710-permissions.per-folder.md#copytab)). *(Since 2026-12-29 **+
+  account** is gone from it: **＋ Add Account…** is at the right end of the GITHUB line, always shown. Sean: "can we have
+  a link from the repos sidebar, maybe on the GITHUB line".)*
 - **On top, the workspace directories** as a small configuration panel, not a tree: one row per directory (`~` for
   home, full path as tooltip), with **Reveal** and **✕ Remove from list** buttons
   that show on hover, **Missing** on a directory that is gone (Reveal is not offered there), and an **Add folder…**
@@ -1666,7 +1673,8 @@ the partial folders removed on start; the setting is retired, and a folder alrea
 ## Errors
 
 - A gh account whose `gh auth token` fails, or any account whose token GitHub refuses (401): the account node
-  shows **signed out**, with **Sign in** (VS Code accounts) or a note to run `gh auth login` (gh accounts).
+  shows **signed out**, with **Sign in** (VS Code accounts) or a note to run `gh auth login` (gh accounts). *(Since
+  2026-12-29 a refused one is asked for once more first: [A token that runs out](#a-token-that-runs-out-2026-12-29).)*
 - Rate limit (403/429 with the rate-limit headers): the node shows the error and when to try again. *(Since 2026-12-23
   the secondary limit too, for too much at once. It may be a 403 with calls left in the hour, told from a refusal by its
   words or its `Retry-After`; the time shown is that one, or none, not the hour's reset.)*
@@ -1712,6 +1720,43 @@ lately went from the sidebar, and was missing at the next start too, until a lat
 Built on the branch `four-fixes`, from local main at `0d8532a0`, merged locally into main in `99206757` and included
 in 1.1.56.
 
+### A token that runs out (2026-12-29)
+
+Since gh 2.108.0, of 2026-12-16, the token of a new sign-in runs out after a few hours, and gh gets another by itself
+when it is next run. A copy of the token is good only until then
+([GitHub's words on it](https://github.com/cli/cli/issues/15361)). Repos read an account's token once and kept it for as
+long as the window was open. So after those hours GitHub refused it, and the account read "Signed out" here and on the
+Connections page until ⟳, though gh had a good one by then. A check out or a pull was refused with the old one too. Macs
+meet this first, as Homebrew has the newest gh. The PRs tab already asked gh again ([note 530](530-prs.design.md)).
+
+Sean said "yes" to the first of these rules; the others are my calls:
+
+- **A token GitHub refuses is asked for once more** (`get` in `src/github.js`). If another comes, the question is sent
+  again with it, all else as it was. If none does, or GitHub refuses that one too, the account is signed out, as before.
+  Nothing but a refusal (401) has a token asked for again.
+- **Once for all who were refused** (`token` in `src/accounts.js`). Repos asks GitHub several things at a time, so a
+  token that has run out is refused several times over. They all wait for one run of gh, and whoever is refused later is
+  given what it brought.
+- **git is given a token read right before:** for a check out, for a pull and its files, and for the branch list's
+  fetch. Reading one takes some 50 ms, where a git that was refused would have to be run again from its start. A push
+  from the terminal never had the trouble, as git asks gh for a token each time.
+
+What gh 2.108.0 does, by its source; the first and the third were tried too, with the real one and a made-up GitHub:
+
+- When the token has run out, or has less than ten minutes left, `gh auth token` gets a new one and gives that. The old
+  one may end before its time then, so any gh that is run can be what ends the one Repos has.
+- When GitHub can't be reached for a new one, it gives the old one.
+- When GitHub won't renew it, it fails, then and from then on. The account reads "Signed out", as it should.
+
+**Known limits:**
+
+- Git LFS files that take longer to come than the token has left, ten minutes or more, may be refused partway. The pull
+  or the check out has to be started again then *(inferred)*.
+- An account that does read "Signed out" stays so until ⟳, a new window, or a sign-in on the Connections page, as
+  before.
+
+Built on works8, from local main at `67c10807`; merged locally into main in `ed522b0a`.
+
 ## Build details
 
 Rulings settled while planning the build, all builder's calls:
@@ -1749,7 +1794,9 @@ Rulings settled while planning the build, all builder's calls:
   a folder as a `file` with no `download_url`; both are recognised.
 - **Push as** can be run again on a repo already set up: it clears the earlier helpers first. Repo names are
   matched without regard to case.
-- A refused token is dropped from memory, and ⟳ drops every cached token, so `gh auth login` then ⟳ is enough.
+- A refused token is dropped from memory, and ⟳ drops every cached token, so `gh auth login` then ⟳ is enough. *(Since
+  2026-12-29 the question is asked again by itself when gh has another:
+  [A token that runs out](#a-token-that-runs-out-2026-12-29).)*
 - Recent's pool is one page (100) of GitHub's recently pushed repos plus All repos once opened; a repo used in
   Gannet but in neither is not shown until All repos is opened. A repo GitHub answers 404 for shows **No longer
   on GitHub** and leaves Recent. Tree items carry no ids, since a repo shows under both Recent and All repos *(since
@@ -1801,7 +1848,13 @@ Expanding a folder of a repo that is only on GitHub, and opening a file:
   |                | [200]            |               |               |                 |
   |                |<-- entries, sizes ---------------------------------|                |
   |<-- children ---|  (repo moves to top of Recent)  |               |                 |
-  |                | [401]  account shown signed out  |               |                 |
+  |                | [401]            |               |               |                 |
+  |                |-- was refused -->|               |               |                 |
+  |                |                  |-- read anew ->|               |                 |
+  |                |                  |<-- token -----|               |                 |
+  |                |<-- token --------|               |               |                 |
+  |                |-- GET again, if it is another ------------------>|                 |
+  |                | [401 again, or no other]  account shown signed out                 |
   |                | [403 + X-GitHub-SSO]  "authorize org" with link   |                 |
   |                | [403/429 rate limit]  error + retry time         |                 |
   |-- click a.js ->| [size > 10 MB]  note + Open on GitHub             |                 |
@@ -2000,7 +2053,8 @@ commits behind.
 - **As the account the repo is listed under** *(Sean)*. Its token goes in git's environment, as at a check out, and for
   that one command GitHub's HTTPS address stands in for origin's. So a copy whose `origin` is an SSH address pulls too,
   and its settings stay as they are. With no token, or an origin that isn't on GitHub, git goes by its own settings. The
-  branch list's fetch is signed in the same way now *(my call)*.
+  branch list's fetch is signed in the same way now *(my call)*. Since 2026-12-29 the token is read anew each time
+  ([A token that runs out](#a-token-that-runs-out-2026-12-29)).
 - **The token goes no further than it has to** *(my calls)*:
   - It is sent to that one repo's address, in place of any header the user's own settings have for GitHub.
   - No git that is given it runs the copy's hooks, which would find it in their environment, nor the program a copy can

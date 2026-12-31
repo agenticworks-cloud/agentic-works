@@ -110,6 +110,11 @@ function install() {
         return Promise.resolve(typeof ui.infoChoice === 'function' ? ui.infoChoice(m, items) : ui.infoChoice);
       },
       showErrorMessage: (m, ...items) => { ui.errors.push({ message: m, items }); return Promise.resolve(ui.errorChoice); },
+      // ui.warningChoice: as infoChoice
+      showWarningMessage: (m, ...items) => {
+        (ui.warnings = ui.warnings || []).push({ message: m, items });
+        return Promise.resolve(typeof ui.warningChoice === 'function' ? ui.warningChoice(m, items) : ui.warningChoice);
+      },
       createTreeView: (id, options) => {
         const visibility = new Emitter();
         const tree = {

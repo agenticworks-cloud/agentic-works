@@ -32,6 +32,9 @@
 // through the Agents part (perch.companySignIn, quiet: the step says its own line). While it waits, the step says so
 // and where its page opened (perch.companySignInOpened); then the answer's line, a refusal's with Sign In in a Private
 // Window when offered. It is ticked once that profile is signed in (perch.companySignedIn), or with Not Now.
+// With VS Code in a browser its page ends with a code (note 230, "A sign-in in a browser window"), which the step asks
+// for while the Agents part says so (perch.companySignInCode): the code, the page's link and Cancel go there
+// (perch.companySignIn.request), and the code is never logged. In the VS Code app nothing asks for one.
 // Each of the company's tools (its file's mcpServers) is a step of its own, `tool:` and its id, in the file's order:
 // its row (src/toolsRows.js), its details, its Not Now, ticked once that row is connected. Until 2026-12-24 one step,
 // `tools`, held them all, done with the last of them (Sean: "having ... tools group and child steps in there is
@@ -43,6 +46,7 @@
 // finished on this machine (finishedFile), for every app, profile and window here; from then on Agentic Works opens
 // the page only when asked (Agentic Works: Get Started, an installer's request file), whatever a step's mark says
 // later (Sean, 2026-12-13). "I'm done for now", under the steps, records it finished with steps left (doneForNow).
+// That link, and Done in Choose your parts, open a chat beside the page when the window has none (openChatIfNone).
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -51,6 +55,7 @@ const { getStartedHtml } = require('./getStartedPage');
 const { stepDetails } = require('./stepDetails');
 const { companyEmail, EMAIL_KEY } = require('./company');
 const { SignInActions } = require('./signInActions');
+const { WAIT_GITHUB } = require('./githubSignIn');
 const { CONNECTION_KEYS, stepsOff } = require('./connections');
 const { gitAddressLine } = require('./gitIdentity');
 
@@ -77,6 +82,7 @@ const GIT_APPLIED_KEY = 'agenticWorks.email.gitApplied';
 const gitApplied = (address, orgs) => [address, ...orgs.map((o) => o.toLowerCase()).sort()].join(' ');
 const OPEN_FIRST_TAB = 'agenticWorks.openFirstTab';
 const TAB_OPEN = ['opened', 'revealed'];   // perch.openFirstTab's answers when a tab is there
+const OPEN_TAB_IF_NONE = 'perch.openTabIfNone';
 // the pack new chats get, as the details name it (a test holds these to PACKS in parts/agents/src/skillPacks.js)
 const SKILL_PACK_LABELS = { tstack: 'tstack', pstack: 'pstack', superpowers: 'Superpowers', trivialpowers: 'Trivialpowers', none: 'no skill pack' };
 // the company's: the email first, as the company's sign-in profile signs in with it (note 821)
@@ -102,20 +108,15 @@ const VIEW_OF = { github: ['repos', 'gannet'], companySignIn: ['agents', 'perch'
 const FINISHED_VIEW = ['repos', 'gannet'];
 const NOT_NOW = { companySignIn: 'agenticWorks.companySignInNotNow', claude: 'agenticWorks.connectClaudeNotNow',
   codebase: 'agenticWorks.codebaseSearchNotNow' };
-// GitHub's sign-in, by its phase (src/githubSignIn.js)
-const WAIT_GITHUB = { starting: "Starting GitHub's sign-in…", code: 'Copy the code, then enter it on GitHub in your browser.',
-  // gh waits on a code this page has none of to show (a wording of gh's not known here): gh from 2.101 copies the
-  // code itself where it can, so pasting it on GitHub's page may well work; the step offers that page and Cancel
-  nocode: "This page couldn't read the code gh printed. gh may have copied it for you: open GitHub and paste it there. If that doesn't work, cancel and run gh auth login in a terminal.",
-  finishing: 'Setting up git to use your sign-in…' };
 const WAIT_BROWSER = 'Finish signing in in your browser.';
 const WAIT_CLAUDE = 'Signing in to Claude in the terminal…';
+const WAIT_CLAUDE_CODE = 'Signing in to Claude…';   // one whose page ends with a code (takesCode): in no terminal
 // the company's key helper is running (Get a key, with gateway.keyCommand): in the Agents part, which keeps the key
 const waitKey = (name) => `Getting your ${name} key…`;
 // the company's sign-in step (note 821): perch.companySignIn is out, its page opened `where` when the Agents part says
 const waitSignIn = (name, where) => `Signing in to ${name}…${where ? ` The page opened in ${where}.` : ''}`;
-// perch.companySignIn's answers, by the profile's name, as the step's line: these, a refusal's own text, or
-// SIGN_IN_FAILED
+// perch.companySignIn's answers, by the profile's name, as the step's line: an answer's own text (a refusal's; in a
+// browser window, where another one waits), these, or SIGN_IN_FAILED; none for a sign-in its person cancelled
 const SIGN_IN_LINES = {
   noEmail: (name) => `Save your email in the step above first: ${name} signs in with it.`,
   closed: () => 'The sign-in window was closed. Press Sign In to try again.',
@@ -132,13 +133,12 @@ const errorMessage = (e) => (e && e.message) || String(e);
 const str = (v) => (typeof v === 'string' ? v : '');
 
 class GetStarted {
-  // `agenticWorks`: Agentic Works (src/extension.js); `store`: its globalState; `ghLogins`: the accounts gh is signed in to;
-  // `gitAddress`: src/gitIdentity.js's setCompanyGitAddress (a fake in tests)
-  constructor({ agenticWorks, vscode, store, ghLogins, log, gitAddress }) {
+  // `agenticWorks`: Agentic Works (src/extension.js); `store`: its globalState; `gitAddress`: src/gitIdentity.js's
+  // setCompanyGitAddress (a fake in tests)
+  constructor({ agenticWorks, vscode, store, log, gitAddress }) {
     this.agenticWorks = agenticWorks;
     this.vscode = vscode;
     this.store = store;
-    this.ghLogins = ghLogins;
     this.gitAddress = gitAddress;
     this.log = log;
     this.panel = null;
@@ -146,8 +146,11 @@ class GetStarted {
     this.finishedAt = finishedFile();
     this.finishedSeen = false;
     this.finishedTried = false;
-    // part switches on the page whose setting is still being written (partsChosen)
-    this.switching = 0;
+    // part switches on the page that are under way, each until its part has started or stopped (partsChosen,
+    // openChatIfNone)
+    this.switching = new Set();
+    // the side bar's view for the step last done, until it shows and the page has the keyboard back (showViewFor)
+    this.viewShown = Promise.resolve();
     // a first run's tab (gateway.openTabOnTalk): an open out, a retry's timer, how many tried, done for this window,
     // and whether a first run asks for one
     this.autoTab = { inFlight: false, timer: null, tries: 0, settled: false, firstRun: false };
@@ -158,8 +161,7 @@ class GetStarted {
     this.pageReady = false;
     this.stepAsked = '';
     // the GitHub, Claude, Teams and Jira controls' host half (src/signInActions.js)
-    this.signIn = new SignInActions({ agenticWorks, vscode, post: (m) => this.post(m), onChange: () => this.refresh(), log,
-      ghLogins: () => this.ghLogins() });
+    this.signIn = new SignInActions({ agenticWorks, vscode, post: (m) => this.post(m), onChange: () => this.refresh(), log });
     this.subs = [];
     // the parts' change signals are the Connections page's: each part's poll would draw this page again
     if (agenticWorks.contexts) this.subs.push(agenticWorks.contexts.onChange((key) => {
@@ -212,6 +214,10 @@ class GetStarted {
   }
 
   reveal() { if (this.panel) this.panel.reveal(); }
+
+  // At a click on the page that opens another tab. VS Code looks only every quarter of a second which page has the
+  // keyboard: just after a click that came from another editor group, the tab would open by that one, not by the page.
+  toFront() { if (this.panel && !this.panel.active) this.reveal(); }
 
   // ---- state
 
@@ -280,14 +286,15 @@ class GetStarted {
   markDone(...ids) { return this.mark(ids, true); }
 
   // `finish`: a step newly done or Not Now'd looks for the walkthrough's finish (noteFinished); not the page's part
-  // switch, whose part is about to show or hide its steps, or to be put back by a refused stop
-  mark(ids, finish) {
+  // switch, whose part is about to show or hide its steps, or to be put back by a refused stop. `show`: the side bar
+  // shows a done one's view (showViewFor)
+  mark(ids, finish, show = true) {
     const done = this.done();
     const fresh = ids.filter((id) => !done[id]);
     if (!fresh.length) return done;
     for (const id of fresh) done[id] = true;
     this.keepDone(done);
-    if (this.panel && this.watching) this.showViewFor(fresh, done);
+    if (show && this.panel && this.watching) this.showViewFor(fresh, done);
     if (finish) this.noteFinished(done);
     return done;
   }
@@ -305,7 +312,7 @@ class GetStarted {
     const view = !this.left(done).length && this.on(FINISHED_VIEW[0]) ? FINISHED_VIEW : id ? viewOf(id) : null;
     if (!view) return;
     const panel = this.panel;
-    Promise.resolve(this.vscode.commands.executeCommand(`workbench.view.extension.${view[1]}`))
+    this.viewShown = Promise.resolve(this.vscode.commands.executeCommand(`workbench.view.extension.${view[1]}`))
       .then(() => { if (this.panel === panel) panel.reveal(panel.viewColumn, false); })
       .catch((err) => this.log(`Get started: could not show the ${view[0]} view: ${errorMessage(err)}`));
   }
@@ -335,12 +342,14 @@ class GetStarted {
     this.keepDone(done);
   }
 
-  // Every step whose signal is true is recorded done; done is cleared only for Connect's gateway step, by a refused key
+  // Every step whose signal is true is recorded done; done is cleared only for Connect's gateway step, by a refused key.
+  // With another tab in front, as after a sign-in from the chat beside the page (openChatIfNone), it is only ticked:
+  // the page would take the keyboard from what is being typed there
   noteDone() {
     this.forgetGatewaySteps();
     this.splitToolsMark();
     const s = this.signals();
-    return this.markDone(...Object.keys(s).filter((id) => s[id]));
+    return this.mark(Object.keys(s).filter((id) => s[id]), true, !!this.panel && this.panel.active);
   }
 
   // the walkthrough finished on this machine, by this window or any other (finishedFile)
@@ -366,7 +375,21 @@ class GetStarted {
   // its steps
   partsChosen() {
     const done = this.mark(['parts'], false);
-    if (!this.switching) this.noteFinished(done);
+    if (!this.switching.size) this.noteFinished(done);
+  }
+
+  // After Done, or "I'm done for now", with no chat open in the window: one opens, empty, beside the page (Sean,
+  // 2026-12-29: "when one of those 2 links are clicked, if there's no chat tab at all, open one"). Whether one is open,
+  // and which kind opens, is the Agents part's to say (perch.openTabIfNone); that part off, none does. It waits for the
+  // view that Done shows, or the page would take the keyboard from the chat, and for the part switches under way.
+  async openChatIfNone() {
+    try {
+      await this.viewShown;
+      await Promise.allSettled(this.switching);
+      if (this.running('agents')) await this.vscode.commands.executeCommand(OPEN_TAB_IF_NONE);
+    } catch (err) {
+      this.log(`Get started: a chat could not be opened: ${errorMessage(err)}`);
+    }
   }
 
   // At a start (Agentic Works' firstStart): an earlier build's record looked at (carryOver), then the finish looked
@@ -479,9 +502,11 @@ class GetStarted {
     const gwName = (c && c.gateway && c.gateway.name) || '';
     const gh = this.agenticWorks.github ? this.agenticWorks.github.flow.state : null;
     const companySignIn = profile ? this.companySignInState() : null;
+    const takesCode = this.signIn.takesCode();
     const waiting = { github: gh ? WAIT_GITHUB[gh.phase] || '' : '', teams: this.signIn.waiting('teams') ? WAIT_BROWSER : '',
-      claude: this.signIn.waiting('claude') ? WAIT_CLAUDE : this.signIn.waiting('key') && gwName ? [waitKey(gwName), asSentence(this.signIn.keyProgress)].filter(Boolean).join(' ') : '',
-      companySignIn: companySignIn && companySignIn.waiting ? waitSignIn(profile, companySignIn.where) : '' };
+      claude: this.signIn.waiting('claude') ? (takesCode ? WAIT_CLAUDE_CODE : WAIT_CLAUDE) : this.signIn.waiting('key') && gwName ? [waitKey(gwName), asSentence(this.signIn.keyProgress)].filter(Boolean).join(' ') : '',
+      // while its code is asked for, the page's own words say what to do
+      companySignIn: companySignIn && companySignIn.waiting && !companySignIn.code ? waitSignIn(profile, companySignIn.where) : '' };
     // the details in the company file's words; the gateway step's are the company gateway's while one is named
     const words = { gateway: gwName, title: str(c && c.title), skillPack: (c && c.skillPack && SKILL_PACK_LABELS[c.skillPack.default]) || '',
       signIn: profile };
@@ -489,7 +514,7 @@ class GetStarted {
       const s = toolOf(id) ? c.mcpServers.find((x) => x.id === toolOf(id)) : null;
       if (s) return { id, tool: s.id, name: `Connect ${s.name || s.id}`, done: !!done[id], waiting: '', details: this.toolDetails(s, words) };
       return { id, name: names[id], done: !!done[id], waiting: waiting[id] || '',
-        details: stepDetails(id, { companyGateway: !!gwName, words, note: c && c.notes ? c.notes[id] : '' }) };
+        details: stepDetails(id, { companyGateway: !!gwName, words, when: takesCode ? ['code'] : [], note: c && c.notes ? c.notes[id] : '' }) };
     });
     return {
       title: `Get started with ${(c && c.title) || 'Agentic Works'}`,
@@ -513,12 +538,14 @@ class GetStarted {
 
   // The sign-in step's control: its Sign In out, where its page opened (the Agents part's word, while it waits), and
   // the last answer's line, with Sign In in a Private Window when the answer offered it. Signed in another way (a tab's
-  // Sign In), the line goes, as the Teams step's note does.
+  // Sign In), the line goes, as the Teams step's note does. While it waits for the code its page ends with, `code` too
+  // ('wanted', or 'checking' one given) and the `email` to sign in as.
   companySignInState() {
     const s = this.companySignInStep;
     const signedIn = this.ctx('perch.companySignedIn');
+    const code = s.waiting ? this.ctxText('perch.companySignInCode') : '';
     return { waiting: s.waiting, where: s.waiting ? this.ctxText('perch.companySignInOpened') : '',
-      text: signedIn ? '' : s.text, privateOffered: !signedIn && s.privateOffered };
+      text: signedIn ? '' : s.text, privateOffered: !signedIn && s.privateOffered, ...(code ? { code, email: this.email() } : {}) };
   }
 
   // ---- to the page: a post to a page that has closed (or been replaced) is dropped
@@ -574,6 +601,16 @@ class GetStarted {
           if (panel === this.panel && this.stepAsked) { this.post({ type: 'openStep', step: this.stepAsked }, panel); this.stepAsked = ''; }
           break;
         case 'companySignIn': await this.companySignIn(m.privateWindow === true, panel); break;
+        // while its code is asked for: a code, Copy the link or Cancel, for the Agents part, which says what is wrong with
+        // the code, or that the link is copied; no answer once nothing is asked for
+        case 'companySignInRequest': {
+          const { ok, text } = (await run('perch.companySignIn.request', m.request)) || {};
+          if (ok || text) this.post({ type: 'companySignIn', of: m.request.type, text: str(text) }, panel);
+          break;
+        }
+        // the browser keeps the keyboard from the page: VS Code gives it as it shows the tab, not taking it from an
+        // editor beside it
+        case 'focusPage': if (this.panel && this.panel.active) this.reveal(); break;
         // the packs, shown in the step (note 251): the Agents part's list; a pick installs one missing, then sets it, and
         // the step is ticked by the context that sets; a failed install is said, with the list again
         case 'skillPacks': await this.sendPacks(panel); break;
@@ -625,14 +662,16 @@ class GetStarted {
           this.refresh();
           await run('agenticWorks.codebaseSearchOn');
           break;
-        case 'partsDone': this.partsChosen(); this.refresh(); break;
+        case 'partsDone': this.toFront(); this.partsChosen(); this.refresh(); this.openChatIfNone(); break;
         // "I'm done for now. I'll do the rest later." (Sean, 2026-12-26): no start opens the page by itself again, as
         // once finished, though the steps left stay unticked; the Connections page, for the sign-ins left, takes its
         // place
         case 'doneForNow':
+          this.toFront();
           this.recordFinished({ asked: true });
           await run('agenticWorks.connections');
           if (panel) panel.dispose();
+          this.openChatIfNone();
           break;
         case 'openSettings':
           this.partsChosen();
@@ -644,13 +683,12 @@ class GetStarted {
           this.mark(['parts'], false);   // not the finish: the part is about to show or hide its steps
           const T = this.vscode.ConfigurationTarget;
           // the configuration change starts or stops the part (and refreshes the page); a refused stop puts it back
-          this.switching += 1;
-          try {
+          const through = (async () => {
             await this.vscode.workspace.getConfiguration('agenticWorks').update(`${m.id}.enabled`, m.on, T.Global);
             await this.agenticWorks.entry(m.id).queue;   // the start or stop it set off, a refused stop's putting back too
-          } finally {
-            this.switching -= 1;
-          }
+          })();
+          this.switching.add(through);
+          try { await through; } finally { this.switching.delete(through); }
           break;
         }
         case 'tool':
@@ -675,7 +713,8 @@ class GetStarted {
 
   // Sign In, or Sign In in a Private Window: the Agents part signs the company's sign-in profile in, quietly (the step
   // says the answer); a press while one is out does nothing. The command failing (the Agents part not running) is
-  // logged, and the line says the sign-in didn't finish; with no email saved, the page opens the email step.
+  // logged, and the line says the sign-in didn't finish; with no email saved, the page opens the email step. `inPlace`,
+  // where its page ends with a code: the step asks for it.
   async companySignIn(privateWindow, panel) {
     const s = this.companySignInStep;
     if (!this.hasSignIn() || s.waiting) return;
@@ -683,18 +722,18 @@ class GetStarted {
     this.refresh();
     let answer = null;
     try {
-      answer = await this.vscode.commands.executeCommand('perch.companySignIn', { quiet: true, privateWindow });
+      answer = await this.vscode.commands.executeCommand('perch.companySignIn', { quiet: true, privateWindow, ...(this.signIn.takesCode() ? { inPlace: true } : {}) });
     } catch (err) {
       this.log(`Get started: companySignIn: ${errorMessage(err)}`);
     }
     const a = answer && typeof answer === 'object' ? answer : {};
     const said = Object.keys(SIGN_IN_LINES).find((k) => a[k] === true);
-    const refusal = str(a.text).trim();
+    const own = str(a.text).trim();
     let text = SIGN_IN_FAILED;
     let privateOffered = false;   // after a refusal only, as the Agents part offers it
-    if (a.ok === true) text = '';
+    if (a.ok === true || a.cancelled === true) text = '';
+    else if (own) { text = own; privateOffered = a.privateOffered === true; }
     else if (said) text = SIGN_IN_LINES[said](this.hasSignIn() ? this.company().signIn.name : '');
-    else if (refusal) { text = refusal; privateOffered = a.privateOffered === true; }
     Object.assign(s, { waiting: false, text, privateOffered });
     this.refresh();
     if (said === 'noEmail') this.post({ type: 'openStep', step: 'email' }, panel);

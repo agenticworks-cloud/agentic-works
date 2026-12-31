@@ -3,6 +3,7 @@
 // Get started's own tests (test/getStarted.test.js) cover what it does through the page.
 const assert = require('node:assert');
 const { SignInActions } = require('../src/signInActions');
+const { GIT_NOT_SET_UP } = require('../src/githubSignIn');
 
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
@@ -24,7 +25,9 @@ function fakes({ company = null, answers = {}, contexts = {} } = {}) {
     contexts: { get: (k) => ctxKeys[k], onChange: () => ({ dispose() {} }) },
     hasTools: () => false,
     base: { globalState: { get: () => undefined } },
-    ghLogins: async () => [],
+    github: null,
+    ghChange: null,
+    ghAccounts: async () => [],
   };
   const vscode = {
     commands: {
@@ -35,7 +38,8 @@ function fakes({ company = null, answers = {}, contexts = {} } = {}) {
       },
     },
     workspace: { getConfiguration: () => ({ get: (k, d) => d, inspect: () => ({}) }) },
-    env: { clipboard: { writeText: async () => {} } },
+    env: { clipboard: { writeText: async () => {} }, uiKind: 1 },
+    UIKind: { Desktop: 1, Web: 2 },
   };
   return { agenticWorks, vscode, calls, ctxKeys };
 }
@@ -83,6 +87,25 @@ test('dispose stops a running Teams code helper', async () => {
   assert.strictEqual(stops.length, 1);
 });
 
+test("a Claude sign-in's page ends with a code with VS Code in a browser, on Linux or a Mac; in the app the controls' state has nothing of it (note 230)", () => {
+  const f = fakes();
+  const { a } = actions(f);
+  const was = Object.getOwnPropertyDescriptor(process, 'platform');
+  const seen = {};
+  try {
+    for (const kind of ['Desktop', 'Web']) {
+      f.vscode.env.uiKind = f.vscode.UIKind[kind];
+      for (const platform of ['linux', 'darwin', 'win32']) {
+        Object.defineProperty(process, 'platform', { ...was, value: platform });
+        seen[`${kind}, ${platform}`] = [a.takesCode(), a.state().claude];
+      }
+    }
+  } finally { Object.defineProperty(process, 'platform', was); }
+  const claude = { companyGateway: '', keyCommand: false, keyRunning: false, refused: null };
+  const app = [false, claude], browser = [true, { ...claude, takesCode: true }];
+  assert.deepStrictEqual(seen, { 'Desktop, linux': app, 'Desktop, darwin': app, 'Desktop, win32': app, 'Web, linux': browser, 'Web, darwin': browser, 'Web, win32': app });
+});
+
 test("with again (the Connections page), a tools row keeping Teams' and Jira's token files isn't in their controls: their own Sign In shows, and runs the part's refresh, then the tool's sign-in", async () => {
   const TOKEN_FILE = '/home/lee/.acme-365-token.json';
   const f = fakes();
@@ -112,6 +135,54 @@ test("with again (the Connections page), a tools row keeping Teams' and Jira's t
   await gs.handle({ type: 'teamsSignIn' });
   await gs.handle({ type: 'jiraSignIn' });
   assert.deepStrictEqual([f.calls.filter((c) => c[0].endsWith('.refresh')), signIns], [[], [['teams', 'chirp.signIn', undefined], ['jira', 'jay.signIn', undefined]]]);
+});
+
+test("GitHub's state: the accounts gh is signed in to, and in Get started the one it uses, once there are several; on the Connections page also what a sign-in there waits on (note 110)", async () => {
+  const f = fakes();
+  const own = actions(f).a, page = actions(f, { again: true }).a;
+  const quiet = { logins: [], running: false, phase: '', code: null, note: '' }, more = { wait: '', adding: false, addNote: '', changing: false };
+  const read = async (ghAccounts) => {
+    f.agenticWorks.ghAccounts = ghAccounts;
+    await Promise.all([own.readLogins(), page.readLogins()]);
+    return [own.state().github, page.state().github];
+  };
+  const lee = { login: 'lee', signedIn: true, active: true }, sam = { login: 'sam', signedIn: true, active: false };
+  assert.deepStrictEqual(await read(async () => []), [quiet, { ...quiet, ...more }]);
+  assert.deepStrictEqual((await read(async () => [lee, { ...sam, signedIn: false }])).map((g) => [g.logins, g.uses]), [[['lee'], undefined], [['lee'], undefined]], "one gh couldn't check isn't counted");
+  assert.deepStrictEqual((await read(async () => [lee, sam])).map((g) => [g.logins, g.uses]), [[['lee', 'sam'], 'lee'], [['lee', 'sam'], undefined]], 'the page marks it on its line');
+  assert.deepStrictEqual((await read(async () => [sam, lee])).map((g) => [g.logins, g.uses]), [[['sam', 'lee'], 'lee'], [['sam', 'lee'], undefined]], 'wherever gh lists it');
+  assert.deepStrictEqual((await read(async () => [sam, { ...lee, active: false }])).map((g) => [g.logins, g.uses]), [[['sam', 'lee'], undefined], [['sam', 'lee'], undefined]], "gh doesn't say");
+  for (const none of [async () => null, async () => { throw new Error('gh went away'); }, () => { throw new Error('no gh'); }]) {
+    assert.deepStrictEqual((await read(none)).map((g) => [g.logins, g.uses]), [[[], undefined], [[], undefined]]);
+  }
+  // a sign-in, by its phase; and a change of one of the accounts
+  const code = { userCode: 'AB12-CD34', verificationUri: 'https://github.com/login/device' };
+  f.agenticWorks.github = { flow: { state: { phase: 'code', code } }, add: true };
+  f.agenticWorks.ghChange = Promise.resolve();
+  const running = { ...quiet, running: true, phase: 'code', code };
+  assert.deepStrictEqual([own.state().github, page.state().github],
+    [running, { ...running, wait: 'Copy the code, then enter it on GitHub in your browser.', adding: true, addNote: '', changing: true }]);
+  f.agenticWorks.github = { flow: { state: { phase: 'starting', code: null } }, add: false };
+  assert.deepStrictEqual([page.state().github.adding, page.state().github.wait], [false, "Starting GitHub's sign-in…"]);
+  f.agenticWorks.github.flow.state.phase = 'finishing';
+  assert.strictEqual(page.state().github.wait, 'Setting up git to use your sign-in…');
+});
+
+test("how a sign-in went, on each page: of an account added, Get started also says how to have gh use it; the Connections page speaks of all that went through where one is added", () => {
+  const f = fakes();
+  const said = (r) => [actions(f).a, actions(f, { again: true }).a].map((a) => { a.githubDone(r); const g = a.state().github; return [g.note, g.addNote]; });
+  const added = { ok: true, gitSetUp: true, add: true, want: '', login: 'sam', known: false, before: 'lee', kept: true };
+  const first = { ...added, add: false, login: 'lee', before: '' };
+  const words = 'Added sam. gh and git keep using lee.', other = 'GitHub signed in sam, not lee. Switch accounts on github.com first, then try again.';
+  assert.deepStrictEqual(said(added), [[`${words} To have them use sam, press Make Default beside it on the Connections page.`, undefined], ['', words]]);
+  assert.deepStrictEqual(said({ ...added, add: false, want: 'lee', known: true }), [[other, undefined], ['', other]]);
+  assert.deepStrictEqual(said({ ...first, gitSetUp: false }), [[GIT_NOT_SET_UP, undefined], ['', GIT_NOT_SET_UP]]);
+  assert.deepStrictEqual(said(first), [['', undefined], ['', '']]);
+  // one that failed is spoken of where it was asked for, and one that was cancelled not at all
+  const failed = { ok: false, add: false, want: '', error: 'The code expired.' };
+  assert.deepStrictEqual(said(failed), [[failed.error, undefined], [failed.error, '']]);
+  assert.deepStrictEqual(said({ ...failed, add: true }), [[failed.error, undefined], ['', failed.error]]);
+  for (const add of [true, false]) assert.deepStrictEqual(said({ ok: false, add, want: '', cancelled: true }), [['', undefined], ['', '']]);
 });
 
 (async () => {

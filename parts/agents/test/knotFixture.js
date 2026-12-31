@@ -22,7 +22,8 @@ function meet(j, a, k, b) {
   return [(oa * t.n[1] - ob * s.n[1]) / det, (s.n[0] * ob - t.n[0] * oa) / det];
 }
 const corner = (j) => meet(j - 1, 0, j, 0);   // the hexagon's corner where side j starts
-const petal = (j) => add(add(MID, side(j).n, APOTHEM + D - RH), side(j).dir, T);   // the centre of petal j's end
+/** The centre of petal j's end, a circle of radius rh, t on along the side from its middle. */
+const petal = (j, { rh = RH, t = T } = {}) => add(add(MID, side(j).n, APOTHEM + D - rh), side(j).dir, t);
 const r3 = (v) => +v.toFixed(3);
 const P = (p) => `${r3(p[0])} ${r3(p[1])}`;
 
@@ -30,25 +31,26 @@ const P = (p) => `${r3(p[0])} ${r3(p[1])}`;
  * Petal j's outline: along side j 1.5 out, from the line of the side before it on to the next side's outer band; along
  * that band's outer edge to the end's circle; round the end; back along side j 3.5 out; and up the side before's line.
  * `curved`: its end drawn as four curves, and a corner rounded, as the Codex extension's are; `w`: the band inside it
- * this wide instead; `turn`: turned this many degrees round the middle; `mirror`: seen in a mirror (left for right).
+ * this wide instead; `turn`: turned this many degrees round the middle; `mirror`: seen in a mirror (left for right);
+ * `rh`, `t`: its end's radius, and how far along the side its end is.
  */
-function petalPath(j, { curved = false, w = W, turn = 0, mirror = false } = {}) {
-  const s = side(j), next = side(j + 1), c = petal(j);
+function petalPath(j, { curved = false, w = W, turn = 0, mirror = false, rh = RH, t = T } = {}) {
+  const s = side(j), next = side(j + 1), c = petal(j, { rh, t });
   const p1 = meet(j, w, j - 1, 0), p2 = meet(j, w, j + 1, E);
-  const b = dot(next.dir, sub(p2, c)), q = dot(sub(p2, c), sub(p2, c)) - RH * RH;
+  const b = dot(next.dir, sub(p2, c)), q = dot(sub(p2, c), sub(p2, c)) - rh * rh;
   if (q >= 0) throw new Error('the corner is outside the end\'s circle');
-  const p3 = add(p2, next.dir, -b + Math.sqrt(b * b - q)), p4 = add(c, s.n, RH), p5 = meet(j, D, j - 1, 0);
+  const p3 = add(p2, next.dir, -b + Math.sqrt(b * b - q)), p4 = add(c, s.n, rh), p5 = meet(j, D, j - 1, 0);
   const a = turn * Math.PI / 180, x = mirror ? -1 : 1;
   const at = (p) => P([MID[0] + x * ((p[0] - MID[0]) * Math.cos(a) - (p[1] - MID[1]) * Math.sin(a)), MID[1] + (p[0] - MID[0]) * Math.sin(a) + (p[1] - MID[1]) * Math.cos(a)]);
   const sweep = mirror ? 1 : 0;
-  if (!curved) return `M${at(p1)} L${at(p2)} L${at(p3)} A${RH} ${RH} 0 0 ${sweep} ${at(p4)} L${at(p5)} Z`;
+  if (!curved) return `M${at(p1)} L${at(p2)} L${at(p3)} A${rh} ${rh} 0 0 ${sweep} ${at(p4)} L${at(p5)} Z`;
   const k = 0.8 * Math.tan(Math.PI / 6);   // the corner, rounded
   let d = `M${at(p1)} L${at(add(p2, s.dir, -k))} Q${at(p2)} ${at(add(p2, next.dir, k))} L${at(p3)}`;
   const from = Math.atan2(p3[1] - c[1], p3[0] - c[0]), to = Math.atan2(s.n[1], s.n[0]);
   const span = ((from - to) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI), step = span / 4;
   for (let i = 0; i < 4; i++) {   // each quarter of the end a curve whose control is where its ends' tangents meet
-    const m = from - (i + 0.5) * step, e = from - (i + 1) * step, far = RH / Math.cos(step / 2);
-    d += ` Q${at([c[0] + far * Math.cos(m), c[1] + far * Math.sin(m)])} ${at([c[0] + RH * Math.cos(e), c[1] + RH * Math.sin(e)])}`;
+    const m = from - (i + 0.5) * step, e = from - (i + 1) * step, far = rh / Math.cos(step / 2);
+    d += ` Q${at([c[0] + far * Math.cos(m), c[1] + far * Math.sin(m)])} ${at([c[0] + rh * Math.cos(e), c[1] + rh * Math.sin(e)])}`;
   }
   return `${d} L${at(p5)} Z`;
 }

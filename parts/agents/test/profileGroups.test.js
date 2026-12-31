@@ -28,6 +28,14 @@ assert.strictEqual(G.canLabel(null), false);
   assert.deepStrictEqual(G.groupsOf(list, { labels: {}, due: {} }), []);
 }
 
+// the same group as before: by its key, whoever is in it now, or by its accounts under another name
+{
+  const g = (key, ...ids) => ({ key, ids }), was = g('personal', 'a', 'b');
+  for (const now of [was, g('personal', 'b', 'c'), g('own', 'b', 'a')]) assert.strictEqual(G.sameGroup(was, now), true, JSON.stringify(now));
+  for (const now of [g('own', 'a', 'b', 'c'), g('own', 'a', 'c'), g('own', 'c', 'b'), g('own', 'a')]) assert.strictEqual(G.sameGroup(was, now), false, JSON.stringify(now));
+  assert.strictEqual(G.sameGroup(null, was), false);
+}
+
 // the order: the list's, but of neighbours with Due date on, by the next weekly reset; one past is moved on by whole
 // weeks, one not known comes last
 const WEEK = 7 * DAY;

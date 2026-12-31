@@ -21,6 +21,7 @@ function fakeWebview() {
 
 function install() {
   const ui = { providers: {}, serializers: {}, panels: [], commands: {}, executed: [], opened: [], focused: true, config: {}, workspaceConfig: {}, out: [], watchers: [], infos: [], copied: [], sessions: [], inputs: [], inputOptions: [], editors: {}, tab: null, closedTabs: [], infoItems: [], infoAnswer: null, extraCommands: [], treeViews: {} };
+  ui.allPanels = [];   // every panel made, also one a test has since taken out of ui.panels: for an afterEach to close
   const configChange = new Emitter();
   const extensionsChange = new Emitter();
   // the editor's Microsoft provider: ui.session(scopes, options) answers getSession; calls are recorded
@@ -48,7 +49,7 @@ function install() {
       onDidDispose: disposed.event, onDidChangeViewState: viewState.event,
       _setView(visible, active) { this.visible = visible; this.active = active; viewState.fire({ webviewPanel: this }); },
     };
-    ui.panels.push(panel);
+    ui.panels.push(panel); ui.allPanels.push(panel);
     if (ui.panelTabs) ui.panelTabs.made(panel, column);
     return panel;
   }

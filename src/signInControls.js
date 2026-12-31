@@ -5,10 +5,10 @@
 // can build the same. The host half is src/signInActions.js, which answers what a control sends and makes the state it
 // shows (the keys github, claude, teams and jira of that state).
 //
-// Page to host: github, githubCopyCode, githubOpenPage, githubCancel, teamsSignIn, teamsCopyCode, teamsCancel,
+// Page to host: github {add}, githubCopyCode, githubOpenPage, githubCancel, teamsSignIn, teamsCopyCode, teamsCancel,
 // jiraSignIn, jiraForm {site, email, token}, agents {request} (the Connect Claude form's messages), tool {message}
 // (a tools row's), notNow {step} (Connect Claude's Not Now, Get started's alone: a page built with { notNow: false }
-// has none). A token or key typed is emptied as it is sent.
+// has none). A token or key typed is emptied as it is sent. add: true when another account than gh's is asked for.
 // Host to page: agents {replies, of} or agents {error} and jira {error}: the page hands them to the control it built
 // (reply, replied, agentsError, jiraError of what build returns). No VS Code dependency.
 
@@ -87,52 +87,96 @@ function PageHelpers(post) {
 // Written as a real function (so it is linted and needs no escaping) and sent to the page as its source.
 // `post(m)`: a message to the host; `ToolsList` (src/toolsRows.js): a tools row's list; `JIRA_TOKEN_PAGE`: where to create a token.
 // `notNow`: Connect Claude's Not Now, which puts Get started's step aside; false on a page with no steps to put aside.
-// Returns { build(id, body), show(state) }: build puts the control `id` (github, claude, teams or jira) into the element
-// `body` and returns what the page calls on it ({ rows, onFirstOpen, reply, replied, agentsError, jiraError }, those it
-// has; null for another id); show gives every control built the state, and a control built later at once.
-function SignInControls(vscode, post, ToolsList, JIRA_TOKEN_PAGE, { notNow = true } = {}) {
+// `another`: GitHub's control says who is signed in, and has Add Another Account; false on a page that lists the accounts
+// itself, and adds one in a place of its own (the control githubAdd).
+// Returns { build(id, body), show(state) }: build puts the control `id` (github, githubAdd, claude, teams or jira) into the
+// element `body` and returns what the page calls on it ({ rows, onFirstOpen, reply, replied, agentsError, jiraError }, those
+// it has; null for another id); show gives every control built the state, and a control built later at once.
+function SignInControls(vscode, post, ToolsList, JIRA_TOKEN_PAGE, { notNow = true, another = true } = {}) {
   const agents = (request) => post({ type: 'agents', request });
   const { el, button, row, input, field, onEnter, toolPost } = PageHelpers(post);
 
   let state = null, rows = [];
   const built = new Map();   // id -> the control, kept to show it each state
 
+  // words under a control, there only while there are any: how a sign-in went
+  const says = (cls) => { const p = el('p', cls); return { p, say: (t) => { p.textContent = t || ''; p.hidden = !t; } }; };
+
+  // A device sign-in's code, in place, with Copy code & open and Cancel, which post `copy` and `cancel`. show(code): with
+  // { userCode, verificationUri }, or gone without one; whether it shows
+  function codeBox(copy, cancel) {
+    const root = el('div', 'signInCode'), code = el('p', 'userCode'), url = el('p', 'muted');
+    root.append(code, url, row(button('Copy code & open', '', () => post({ type: copy })), button('Cancel', 'secondary', () => post({ type: cancel }))));
+    const show = (c) => {
+      root.hidden = !c;
+      code.textContent = c ? c.userCode : '';
+      url.textContent = c ? 'Enter it at ' + c.verificationUri : '';
+      return !!c;
+    };
+    return { root, show };
+  }
+
+  // GitHub's own device sign-in, with no terminal, while it runs: its code. With none on the page, what it waits on (where
+  // the state says: Get started has that on its step), and Cancel while gh starts (1.1.14); once gh waits on a code the page
+  // couldn't read (phase nocode) GitHub's page too, to paste the code on if gh copied it. show(g): the state's github, or {}
+  // when the sign-in that runs shows elsewhere; whether gh waits on its code, read here or not
+  function githubRun() {
+    const wait = says('muted'), code = codeBox('githubCopyCode', 'githubCancel');
+    const openPage = button('Open GitHub', '', () => post({ type: 'githubOpenPage' }));
+    const buttons = row(openPage, button('Cancel', 'secondary', () => post({ type: 'githubCancel' })));
+    const show = (g) => {
+      const read = code.show(g.code), unread = g.phase === 'nocode';
+      wait.say(read ? '' : g.wait);
+      buttons.hidden = !unread && g.phase !== 'starting';
+      openPage.hidden = !unread;
+      return read || unread;
+    };
+    return { nodes: [wait.p, code.root, buttons], show };
+  }
+
   // ---- the controls
   const BUILD = {
-    // GitHub's own device sign-in, with no terminal: while it runs no Sign In but its code, in place, with Copy code &
-    // open and Cancel (as Teams'); a sign-in that didn't finish leaves its reason
+    // GitHub's sign-in: while it runs no Sign In but its code, in place (as Teams'); one that didn't finish leaves its
+    // reason. One for another account, where the page has a place for that (githubAdd), shows there and not here
     github(v) {
       v.signedIn = el('p', '');
       v.signIn = button('Sign In to GitHub', '', () => post({ type: 'github' }));
-      v.another = button('Add Another Account', 'secondary', () => post({ type: 'github' }));
+      v.another = button('Add Another Account', 'secondary', () => post({ type: 'github', add: true }));
       v.buttons = row(v.signIn, v.another);
-      v.code = el('div', 'signInCode'); v.code.hidden = true;
-      v.codeText = el('p', 'userCode');
-      v.codeUrl = el('p', 'muted');
-      v.code.append(v.codeText, v.codeUrl,
-        row(button('Copy code & open', '', () => post({ type: 'githubCopyCode' })), button('Cancel', 'secondary', () => post({ type: 'githubCancel' }))));
-      // no code on the page: Cancel while gh starts (1.1.14), and once gh waits on a code the page couldn't read
-      // (phase nocode) GitHub's page too, to paste the code on if gh copied it
-      v.openPage = button('Open GitHub', '', () => post({ type: 'githubOpenPage' }));
-      v.wait = row(v.openPage, button('Cancel', 'secondary', () => post({ type: 'githubCancel' }))); v.wait.hidden = true;
-      v.note = el('p', 'muted note'); v.note.hidden = true;
-      v.body.append(v.signedIn, v.buttons, v.code, v.wait, v.note);
+      v.run = githubRun();
+      v.note = says('muted note');
+      v.body.append(v.signedIn, v.buttons, ...v.run.nodes, v.note.p);
       v.update = (s) => {
         const g = s.github || {};
-        const logins = Array.isArray(g.logins) ? g.logins : [];
-        v.signedIn.textContent = logins.length ? 'Signed in as ' + logins.join(', ') + '.' : '';
-        v.signedIn.hidden = !logins.length;
+        const logins = g.logins || [], named = another && logins.length > 0;
+        // of several accounts, the one gh and git use, when the state says
+        const uses = g.uses ? ' gh and git use ' + g.uses + '.' : '';
+        v.signedIn.textContent = named ? 'Signed in as ' + logins.join(', ') + '.' + uses : '';
+        v.signedIn.hidden = !named;
         v.signIn.hidden = logins.length > 0;
-        v.another.hidden = !logins.length;
-        v.buttons.hidden = !!g.running;
-        const c = g.code && typeof g.code.userCode === 'string' && g.code.userCode ? g.code : null;
-        v.wait.hidden = !(g.running && !c && (g.phase === 'starting' || g.phase === 'nocode'));
-        v.openPage.hidden = g.phase !== 'nocode';
-        v.code.hidden = !c;
-        v.codeText.textContent = c ? c.userCode : '';
-        v.codeUrl.textContent = c && typeof c.verificationUri === 'string' ? 'Enter it at ' + c.verificationUri : '';
-        v.note.textContent = typeof g.note === 'string' ? g.note : '';
-        v.note.hidden = !v.note.textContent;
+        v.another.hidden = !named;
+        v.buttons.hidden = !!g.running || (v.signIn.hidden && v.another.hidden);
+        v.run.show(g.adding ? {} : g);
+        v.note.say(g.note);
+      };
+    },
+
+    // Another account than those gh has, for a page with a place for it: ＋ Add a GitHub account…, and while the sign-in it
+    // starts runs (adding), that in its place; then how it went. Another sign-in that waits makes way for it; off while an
+    // account is changed
+    githubAdd(v) {
+      v.add = button('＋ Add a GitHub account…', 'secondary', () => post({ type: 'github', add: true }));
+      v.add.title = 'Adds another account to Repos and the PRs tab. gh and git keep using the one they use now.';
+      v.first = el('p', '', 'First sign in to github.com as the account to add.');
+      v.run = githubRun();
+      v.note = says('muted note');
+      v.body.append(v.add, v.first, ...v.run.nodes, v.note.p);
+      v.update = (s) => {
+        const g = s.github || {}, adding = !!g.adding;
+        v.add.hidden = adding;
+        v.add.disabled = !!g.changing;
+        v.first.hidden = !v.run.show(adding ? g : {});
+        v.note.say(g.addNote);
       };
     },
 
@@ -141,25 +185,14 @@ function SignInControls(vscode, post, ToolsList, JIRA_TOKEN_PAGE, { notNow = tru
       v.tools = ToolsList(v.list, toolPost);
       v.signIn = button('Sign In to Teams', '', () => post({ type: 'teamsSignIn' }));
       v.signInRow = row(v.signIn);
-      v.note = el('p', 'muted note'); v.note.hidden = true;   // a sign-in that didn't finish
-      // the code of the page's own sign-in, in place: copied (and the page opened) by Teams' own Copy code
-      v.code = el('div', 'signInCode'); v.code.hidden = true;
-      v.codeText = el('p', 'userCode');
-      v.codeUrl = el('p', 'muted');
-      v.code.append(v.codeText, v.codeUrl,
-        row(button('Copy code & open', '', () => post({ type: 'teamsCopyCode' })), button('Cancel', 'secondary', () => post({ type: 'teamsCancel' }))));
-      v.body.append(v.list, v.signInRow, v.code, v.note);
+      v.note = says('muted note');   // a sign-in that didn't finish
+      v.code = codeBox('teamsCopyCode', 'teamsCancel');   // of the page's own sign-in: copied (and the page opened) by Teams' own Copy code
+      v.body.append(v.list, v.signInRow, v.code.root, v.note.p);
       v.rows = () => { const id = state && state.teams ? state.teams.rowId : ''; v.tools.show(id ? rows.filter((r) => r.id === id) : []); };
       v.update = (s) => {
         const t = s.teams || {};
-        v.signInRow.hidden = !!t.rowId;
-        v.note.textContent = typeof t.note === 'string' ? t.note : '';
-        v.note.hidden = !v.note.textContent;
-        const c = t.code && typeof t.code.userCode === 'string' && t.code.userCode ? t.code : null;
-        v.code.hidden = !c;
-        if (c) v.signInRow.hidden = true;   // signing in already: the code is what to use
-        v.codeText.textContent = c ? c.userCode : '';
-        v.codeUrl.textContent = c && typeof c.verificationUri === 'string' ? 'Enter it at ' + c.verificationUri : '';
+        v.note.say(t.note);
+        v.signInRow.hidden = v.code.show(t.code) || !!t.rowId;   // signing in already: the code is what to use
         v.rows();
       };
     },
@@ -280,7 +313,9 @@ function SignInControls(vscode, post, ToolsList, JIRA_TOKEN_PAGE, { notNow = tru
     gw.addEventListener('input', () => { v.gwForce.hidden = true; held = ''; });
     gw.append(field('Base URL', v.baseUrl), field('Token', v.gwToken), row(v.gwSave, v.gwForce), verdict('gateway'));
 
-    const sub = way('subscription', 'Claude subscription', 'Your Claude plan, with Claude Code\'s own sign-in in a terminal.');
+    // where its sign-in runs: with VS Code in a browser, that browser (state.claude.takesCode, note 230)
+    const planIn = (where) => 'Your Claude plan, with Claude Code\'s own sign-in in ' + where + '.';
+    const sub = way('subscription', 'Claude subscription', planIn('a terminal'));
     v.logIn = button('Log In', '', () => { clearVerdicts(); v.saved.hidden = true; agents({ type: 'subscription' }); });
     // offered by Agents with a refused login, where a private window can be opened (note 230): that sign-in again, its
     // page in a private window
@@ -355,6 +390,7 @@ function SignInControls(vscode, post, ToolsList, JIRA_TOKEN_PAGE, { notNow = tru
         s.classList.toggle('current', cur);
         s.querySelector('.inuse').hidden = !cur;
       }
+      sub.querySelector('p').textContent = planIn(state && state.claude && state.claude.takesCode ? 'your browser' : 'a terminal');
       v.logIn.textContent = connect.loggedIn ? 'Use the Subscription' : 'Log In';
       v.apiKeySet.hidden = !connect.apiKeySet;
       v.bdForm.hidden = !connect.bedrockOpen;

@@ -64,6 +64,26 @@ test('page file matches the format exactly', () => {
   assert.strictEqual(formatPage(view()), EXPECTED);
 });
 
+// a text can have its picture by an id alone; the page's list of files, where it could be read, has its name
+test('a picture without a name in the text has the one its file has, in the page and its comments', () => {
+  const media = (attrs) => ({ type: 'mediaSingle', attrs: { layout: 'center' }, content: [{ type: 'media', attrs: { type: 'file', id: 'f1', collection: 'contentId-1001', ...attrs } }] });
+  const chip = (id) => ({ type: 'paragraph', content: [{ type: 'mediaInline', attrs: { type: 'file', id, collection: 'contentId-1001' } }] });
+  const v = view({ fileNames: new Map([['f1', 'flow.png'], ['f2', 'plan.pdf']]) });
+  v.page.adf = doc(media(), { type: 'bulletList', content: [{ type: 'listItem', content: [chip('f2')] }] }, media({ alt: 'The flow' }), media({ id: 'f9' }));
+  v.footer[0].adf = doc(media()); v.footer[0].replies[0].adf = doc(chip('f2')); v.inline[0].adf = doc(media());
+  const before = JSON.stringify([v.page.adf, v.footer, v.inline]), out = formatPage(v);
+  assert.ok(out.includes('## Body\n[image: flow.png]\n\n- [file: plan.pdf]\n\n[image: The flow]\n\n[image]\n\n'), out);
+  assert.ok(out.includes('Ann Example:\n  [image: flow.png]\n') && out.includes('Bo Sample:\n      [file: plan.pdf]\n') && out.includes('Bo Sample: [image: flow.png]\n'), out);
+  assert.strictEqual(JSON.stringify([v.page.adf, v.footer, v.inline]), before, 'the texts themselves are as they were');
+  delete v.fileNames;
+  assert.ok(formatPage(v).includes('## Body\n[image]\n\n- [file]\n\n'));
+});
+test("the Jira keys are the text's: a file's name can look like one", () => {
+  const v = view();
+  v.page.adf = doc(p('Tracks DEMO-1.'), ...['SCR-20261218-klmn.png', 'IMG-1234.pdf'].map((alt) => ({ type: 'media', attrs: { type: 'file', id: 'f1', alt } })), p('Then DEMO-7.'));
+  assert.match(formatPage(v), /## Jira keys\nDEMO-1, DEMO-7\n$/);
+});
+
 test('comment heading says newest N of M when capped', () => {
   assert.ok(formatPage(view({ footerTotal: 73 })).includes('## Comments (newest 1 of 73)\n'));
 });
@@ -228,6 +248,15 @@ test('a page copy hides a key in its body and holds it under confluence:<SPACE>-
   assert.strictEqual(hold[1], 'confluence:DEMO-1001');
   assert.strictEqual(hold[2], 'Plan [secret ' + 'hidden: AWS access key, handle k7q2xm]');
   assert.strictEqual(hold[3].length, 1);
+});
+
+test("what is hidden in a page's comments is held with who wrote it, and when", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-pm-')), holder = holderOf(), v = view();
+  const keys = [7, 8, 9].map((n) => jn('AKIA', `IOSFODNN${n}`, 'EXAMPLE'));
+  [v.footer[0], v.footer[0].replies[0], v.inline[0]].forEach((c, i) => { c.adf = doc(p('It is ' + keys[i])); });
+  createPageMirror({ dir, holder }).write(v);
+  assert.deepStrictEqual(holder.calls.find((c) => c[0] === 'hold')[3].map((x) => [x.value, x.where]), [
+    [keys[0], { from: 'Ann Example', time: '2026-11-17 14:19' }], [keys[1], { from: 'Bo Sample', time: '2026-11-17 15:00' }], [keys[2], { from: 'Bo Sample', time: '2026-11-17 16:30' }]]);
 });
 
 test('closing a page releases it and deletes the copy only when no other window shows it', () => {

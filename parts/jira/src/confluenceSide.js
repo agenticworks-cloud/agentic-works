@@ -46,6 +46,7 @@ const isUnavailable = (e) => !!e && e.name === 'ConfluenceUnavailable';
  * @param o.s, o.me          extension.js's state and its `me` object
  * @param o.needSignIn(reason), o.signedOutElsewhere(), o.ensureSession(), o.replaced(auth)   extension.js's
  * @param o.searchUsers(q)   the Jira api's users(q), for @-mentions in page comments
+ * @param o.signInAgain()    has him sign in to Jira again, asked for from a page tab; ends once he has, or has given up
  * @param o.onWrote(pageId)  optional: a comment or reply was saved on the page (Needs you's answer)
  * @param o.onReady()        optional: the probe said whether Confluence is there for this sign-in
  * @param o.mentionOver(hit, found)   whether a mention is over in Needs you, so that Mentions leaves it out (mentions.js)
@@ -76,10 +77,16 @@ function createConfluenceSide(o) {
   }
   const pageLog = (e) => { if (!(e instanceof SignInNeeded && e.reason === WAIT)) log(e); };
 
+  // Whether this sign-in may read the files of pages. With none, or one being read again, it is as last known, so that a tab's
+  // pictures don't come and go with it.
+  let files = false;
+  const canReadFiles = () => { try { files = s.auth.confluenceFiles(); } catch (_) { /* signed out, or it can't be read now */ } return files; };
+
   const pageMirror = createPageMirror({ dir: o.copiesDir, currentFile: o.currentConfluence, enabled: () => cfg('agentFiles', true) !== false, holder: o.holder, open: o.copiesOpen, log: o.log });
   const pageTree = createPageTree({ confluence: confRef, cacheDir: path.join(o.copiesDir, 'cache'), now });
   const pages = createPages({ vscode, services: o.services, extensionUri: o.extensionUri, workspaceState: o.workspaceState, restoreGraceMs: o.restoreGraceMs, handOverMs: o.handOverMs, confluence: confRef, writer: writerRef, mirror: pageMirror, me, log: pageLog,
     isFocused: o.isFocused, frontChanged: o.frontChanged, hide: o.hide, siteUrl, linkRules: () => o.linkRules(), searchUsers: (q) => o.searchUsers(q),
+    canReadFiles, signInAgain: () => o.signInAgain(),
     access: () => (s.conf && s.conf.available !== false ? s.conf.access : 'none'),
     noConfluence: () => (s.running && s.conf ? s.conf.note : null), signedOut: o.signedOut, canRead: () => s.running && ready(),
     onShown: (pageId) => { if (s.conf && s.events) { s.conf.mentions.seenPage(pageId); saveEvents(); o.render(); } } });

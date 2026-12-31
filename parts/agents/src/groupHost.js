@@ -29,6 +29,9 @@ class GroupHost {
     this.labelsFile = perch.labelsFile(); this.limitsDir = M.marksDir();
     this.kept = Labels.readLabelsFile(this.labelsFile);
     this.unreadable = false;      // whether the output has said that the labels can't be read
+    // the groups as the tabs were last looked at by (tabsStay), `{ key, ids }` each: saved with the tabs, for what
+    // changes while the window is closed. null: not known, as in tabs that an older version saved
+    this.known = null;
     // by the sign-in's folder ('' for ~/.claude), as two profiles on one folder are one account: its marks as last
     // read; those that couldn't be written, which only this window knows; and when the reading last looked at came in
     this.marks = new Map(); this.unwritten = new Map(); this.looked = new Map();
@@ -42,7 +45,7 @@ class GroupHost {
     follow('the labels', () => Labels.watchLabels(this.labelsFile, labels));
     follow('the marks', () => M.watchMarks(this.limitsDir, marks));
     labels(); marks();     // once followed: nothing written in between is missed
-    this.forgetAlone();    // for the tabs that came back
+    this.tabsStay();       // the tabs that came back
     this.timer = setInterval(() => this.tick(), TICK_MS);
     if (this.timer.unref) this.timer.unref();
   }
@@ -66,17 +69,26 @@ class GroupHost {
   // The groups or the marks changed: a tab that waits for room looks again, and what shows them is drawn anew, the
   // Connections page too (sendTabs signals it)
   changed() {
-    this.forgetAlone();
+    this.tabsStay();
     for (const s of this.perch.sessions) if (s.onward && s.onward.look) s.onward.look();
     this.perch.sendTabs();
   }
-  // "This account only" is a choice within a group: kept past it, it would hold a tab back in the next group its
-  // account joins. While the labels or the list can't be read there is no group either, but only until they can be
-  forgetAlone() {
+  /**
+   * A tab follows a group by a pick in that tab and by nothing else, as the group's other accounts may lack an access
+   * that its work needs (Sean, 2026-12-28). So one whose account came into a group, or went from one into another, is
+   * set to that account. That is a choice within a group, and goes once the account is in none. A tab on Codex is
+   * looked at by the place that it left on Claude. While the labels or the list can't be read there is no group
+   * either, but only until they can be.
+   */
+  tabsStay() {
     if (!this.readable()) return;
-    const groups = this.listed(), left = this.perch.sessions.filter((s) => s.alone && !G.groupOf(groups, s.profile));
-    for (const s of left) s.alone = false;
-    if (left.length) this.perch.persist();
+    const was = this.known, now = this.known = this.listed().map(({ key, ids }) => ({ key, ids }));
+    for (const s of this.perch.sessions) {
+      const at = s.kind === 'claude' ? s : s.left.claude, group = at ? G.groupOf(now, at.profile) : null;
+      if (at) at.alone = !!group && (!!at.alone || (!!was && !G.sameGroup(G.groupOf(was, at.profile), group)));
+    }
+    // no tab is set anew unless the groups have changed
+    if (JSON.stringify(now) !== JSON.stringify(was) && this.perch.sessions.length) this.perch.persist();
   }
 
   // ---- the groups

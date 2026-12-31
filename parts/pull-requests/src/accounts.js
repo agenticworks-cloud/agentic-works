@@ -3,9 +3,11 @@
 const { execFile } = require('node:child_process');
 
 const HOST = 'github.com';
-// "Failed to log in" lines are known accounts too: gh checks tokens online, so offline every login may fail here.
-// GitHub's answer (a 401, or a network error) decides between an expired login and being offline.
-const KNOWN = /(?:Logged in to|Failed to log in to) github\.com account (\S+)/;
+// One gh failed to log in to, had no answer about in time, or couldn't renew is a known account too: gh checks tokens online,
+// so offline every login may fail here. GitHub's answer (a 401, or a network error) decides between an expired login and
+// being offline.
+const KNOWN = /(?:Logged in to|Failed to log in to|Timeout trying to log in to|Refresh token for) github\.com account (\S+)/;
+const COLORS = /\x1b\[[0-9;]*m/g;   // forced on by CLICOLOR_FORCE in the person's environment
 
 class NoGhError extends Error {
   constructor() { super('Sign in with `gh auth login`'); this.name = 'NoGhError'; }
@@ -14,7 +16,7 @@ class NoGhError extends Error {
 /** Logins from `gh auth status` text, in order, unique, including failed ("Failed to log in") ones. */
 function parseAuthStatus(text) {
   const out = [];
-  for (const line of String(text || '').split(/\r?\n/)) {
+  for (const line of String(text || '').replace(COLORS, '').split(/\r?\n/)) {
     const m = KNOWN.exec(line);
     if (m && !out.includes(m[1])) out.push(m[1]);
   }
@@ -36,13 +38,12 @@ function createAccounts({ run, allowed }) {
   const tokens = new Map();
   const only = () => (allowed && allowed()) || [];
   return {
-    /** False when pullRequests.accounts is set and leaves this login out. */
-    isAllowed: (login) => !only().length || only().includes(login),
     async list() {
       const r = await run(['auth', 'status', '--hostname', HOST]);
       if (r.code === 127) throw new NoGhError();
       let logins = parseAuthStatus(`${r.stdout}\n${r.stderr}`);
       if (only().length) logins = logins.filter((l) => only().includes(l));
+      for (const l of [...tokens.keys()]) if (!logins.includes(l)) tokens.delete(l);   // signed out of gh, or left out: not kept here
       if (!logins.length) throw new NoGhError();
       return logins;
     },

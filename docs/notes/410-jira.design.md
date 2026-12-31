@@ -970,10 +970,10 @@ can make the round trip without loss.
   carries its original ADF unchanged. It shows as a read-only block or
   chip, and Sean can move or delete it, but not change what's inside.
   jay always emits it back byte-for-byte. Since 2026-12-14 a table is
-  drawn as a table, still read-only (**Tables are drawn**, below), and
+  drawn as a table, still read-only (**Tables are drawn**, below),
   since 2026-12-17 a card with an `https:` address is a link in the
-  reading view (**Links to the Jira site**, above); the others show as
-  a label.
+  reading view (**Links to the Jira site**, above), and since 2026-12-29
+  a picture is shown (**Pictures**, below); the others show as a label.
 - Copy and paste inside the editor keep everything: each node and mark
   writes what it is into `data-*` attributes of its DOM (an atom its
   original ADF as JSON in `data-adf`, a mention its id and text), and
@@ -984,9 +984,10 @@ can make the round trip without loss.
   call; the rule "never lose content" holds either way)*.
 - Typing `@` in the editor opens a user picker and inserts a real ADF
   mention *(builder's call)*.
-- Images and other media can't be fetched without extra authentication
-  in a webview. They show as a labeled placeholder with "Open in Jira"
-  *(builder's call)*.
+- Until 2026-12-29 pictures and other files showed as a box reading
+  `[image]`, with "Open in Jira", as a webview can't fetch them with the
+  sign-in *(builder's call)*. Now the host fetches the pictures
+  (**Pictures**, below), and the box is for the other files.
 
 **Tables are drawn (2026-12-14).** *(Sean, on a page whose table showed
 as a box reading `[table]`: "confluence page, atm, we do not show table?
@@ -1000,8 +1001,8 @@ is drawn as a grid:
   text's own colour, and cell text wraps;
 - merged cells (colspan, rowspan) are drawn merged;
 - a cell is drawn by the same renderer as the rest, so code, links,
-  mentions, status and lists show in it, and what the tab can't draw (an
-  image, a macro) stays a label there;
+  mentions, status, lists and (since 2026-12-29) pictures show in it, and
+  what the tab can't draw (a macro) stays a label there;
 - a wide table scrolls sideways inside itself.
 
 It is still an atom: nothing in it can be typed in, and a save sends it
@@ -1019,13 +1020,114 @@ The builder's calls: the look; tickets as well as pages, as they share
 the renderer; selectable text; the dashed box while editing; the copy's
 rules above; a colspan capped at 1000 columns and a rowspan at the rows
 left. Column widths, cell colours and the number column aren't drawn.
-Not in this change: panels, expands, macros, layouts and images stay
-labels, and a table inside one of them stays hidden (in the copy a panel
-still shows its first line, which for one that starts with a table is
-its header line). Checked in the adf, ticket-page and page-page tests.
+Not in this change: panels, expands, macros, layouts and images (until
+**Pictures**, below) stay labels, and a table inside one of them stays
+hidden (in the copy a panel still shows its first line, which for one
+that starts with a table is its header line). Checked in the adf,
+ticket-page and page-page tests.
 Not yet seen in VS Code. Built on works3, from local main at `c1abbb4c`;
 merged locally into main in `c7fb895a` (2026-12-14) and included
 in 1.1.42.
+
+**Pictures (2026-12-29).** *(Sean: "confluence pages in the main window
+atm does not show pictures"; then "yes" to building the first list below
+for pages, tickets and their comments)* Wherever the part shows Jira or
+Confluence text (a ticket's description and comments, a page's body and
+comments), a picture is shown where it was a box reading `[image]`. What
+he said yes to:
+
+- **Its size** is the one the text gives it, but never more than the
+  tab's width.
+- **It loads as he scrolls to it.**
+- **A click shows it full size,** as in Teams.
+- **In an editor** it stays one block that he can move or delete, and a
+  save sends it back unchanged, as a table.
+- **Other files** (a PDF, a video) stay labels, now with their name:
+  `[file: Report.pdf]`. So do diagrams made with a Confluence app, such
+  as draw.io, which are macros: `[macro: …]`.
+- **The agents' copy** has the file's name, not the picture:
+  `[image: sign-in.png]`, and the words under a picture on the next line.
+
+The builder's calls, for the look:
+
+- An empty picture of its size keeps the place until it comes, so that
+  nothing moves. It is asked for 200 px before it comes into view.
+- It is drawn on white, as most pictures are made for a white page.
+- It stands left, right or in the middle, as its author has it, and the
+  words under it stand with it. In a list it is at the left, under its
+  step, as Confluence has it.
+- In a row of files each is 160 px high. One in a line of text is as
+  high as the line.
+- Full size, it may go on to the tab's right edge from where its text
+  begins, also in a list, a quote or a reply. A wider one scrolls
+  sideways in its own frame; in a table, with the table. Another click
+  has it fit again.
+- In an editor a click selects its block, and nothing is shown full size.
+- A label says the file's own name. Until that is known it says the words
+  the author gave the picture. "Open in Jira" (or "in Confluence") stands
+  beside a label only.
+- What a label calls a file goes by the ending of its name. One with no
+  ending, or one that isn't known, is taken for a picture, as the words
+  an author gave it have none. A link to a file in a line is `[file]`
+  unless its name says picture, and stays a label, as on the site.
+
+And for what is shown:
+
+- **png, jpeg, gif and webp,** 8 MB each at most, as in Teams. The file's
+  first bytes have to say so too. An svg, a bigger file and a picture on
+  another web site stay labels.
+- **One that can't be read for now** is a label, and is asked for again
+  when it next comes into view.
+- **After a refused sign-in** nothing is asked for in five minutes, or
+  until there is another sign-in, as each refusal has the sign-in renewed.
+- **Nothing is kept on disk.** The tab holds the pictures while it is
+  open.
+
+**How a picture's file is found.** A text has a picture by an id of
+Atlassian's media service, mostly with the file's name beside it. The
+bytes are in one of the ticket's own attachments, but Jira's list of them
+doesn't have that id. So:
+
+- the one attachment with the picture's name is it;
+- when several have the name (each pasted picture is `image.png`), or
+  none has, the id is looked for in the address Jira gives for a file's
+  bytes. That costs a request for each file, so 20 at most are looked at,
+  pictures first.
+
+The name goes first, as it mostly is enough and costs no more requests
+*(builder's call)*. So a picture whose own file was deleted from the
+ticket shows the one other file of the same name, where there is one.
+
+Atlassian doesn't document that the address has the id: others found it.
+Without it such a picture is a label. A page's list has the ids
+([420](420-confluence.design.md), "Pictures").
+
+On six real tickets (2026-12-29, reading only) all 15 pictures were
+found, ten by their name and five by the id. For 14 of them the address
+has the id the text has. For the other one, the only file with its name
+has another id, so it shows by its name alone. Whether it is the same
+picture hasn't been looked at yet.
+
+**How it is read.** Jira answers a request for a file with an address at
+another host, good for a short while and for whoever has it. The sign-in
+goes to Jira alone, never to that host; only an `https:` address is
+followed; and no error or log line names one. The page gets the picture
+as a `data:` URI, the only kind its security policy allows from outside
+the extension. Four are read at a time. The sign-in needs nothing new for
+tickets (`read:jira-work`); for pages it does (420, "Pictures"). The
+diagram is the last one under "Diagrams", below.
+
+**Known limits:**
+
+- What is in a panel, an expand or a column layout isn't drawn, so
+  neither are the pictures in it.
+- A link or a border the author gave a picture isn't there, and text
+  doesn't flow round one that stands left or right.
+
+Checked in the part's tests, in headless Chrome, and in a throwaway VS
+Code against a made-up site: reading, editing and saving a page and a
+ticket, in the dark and the light theme. Built on tab-pictures, from
+local main at `3da718467`; merged locally into main in `3c7e22ef`.
 
 **Before saving a title, description or comment,** jay re-reads that
 one field (or that one comment) and compares it with the value the tab
@@ -1377,9 +1479,11 @@ agreed)*:
 
 Plain text from ADF: headings as `#` lines, lists as `-`, code as
 indented blocks, mentions as `@Name`, tables as Markdown tables (since
-2026-12-14, **Tables are drawn** above), and other atom nodes as a short
-`[panel: …]` or `[image]`. What the secret check's rules find in the
-text (a key, a token, a password) is hidden in the file, not in the tab
+2026-12-14, **Tables are drawn** above), pictures and other files by
+their names, `[image: sign-in.png]` or `[file: Report.pdf]` (since
+2026-12-29, **Pictures** above; `[image]` before), and other atom nodes
+as a short `[panel: …]`. What the secret check's rules find in the text
+(a key, a token, a password) is hidden in the file, not in the tab
 (since 1.1.42: [note 721](721-secrets.copies.md)).
 
 The files are written atomically, with directories mode 700 and files
@@ -1712,6 +1816,33 @@ the login is gone:
 The 401 retry applies only to reads. A write that gets a 401 is shown
 as failed, with Retry, after the refresh.
 
+A picture in a ticket's or a page's text, as it comes into view
+(**Pictures**, above):
+
+```
+ tab's page              jay host                       Jira or Confluence         host with the files
+  | [an empty picture is in its place]                           |                          |
+  |-- picture(id, name) ->|                                      |                          |
+  |                       | [a sign-in refused in the last 5 min: "again"; stop]            |
+  |                       |-- GET the item's attachments (once) >|                          |
+  |                       |<-- name, type, size of each ---------|                          |
+  |                       | [a ticket, and the name is no one file's alone:                 |
+  |                       |  GET each file's address, match the id]                         |
+  |                       | [none is it, no picture, over 8 MB: null, its name; stop]       |
+  |                       |-- GET its bytes, with the sign-in -->|                          |
+  |                       |   [401: refresh once, retry once;    |                          |
+  |                       |    a second 401 is a refusal: "again"]                          |
+  |                       |<-- an address at another host -------|                          |
+  |                       |-- GET that address, without the sign-in ----------------------->|
+  |                       |<-- the bytes, 8 MB at most -------------------------------------|
+  |                       | [they don't begin as a png, jpeg, gif or webp: null, its name]  |
+  |                       | [offline, a timeout, another error: "again"]                    |
+  |<-- the answer --------|                                      |                          |
+  | [a data: URI: the picture is shown]                          |                          |
+  | [null: its label]     |                                      |                          |
+  | ["again": its label, and asked for anew when it is next in view]                        |
+```
+
 ## How it is built
 
 The model is chirp's design note ([310](310-teams.design.md)),
@@ -1767,8 +1898,9 @@ and `chatIcon.js` ([224](224-tab.open-chat.md)), `jiraLinks.js`
 time at Jira: "Polling", above), `counts.js`
 ([610](610-needs-you.rules.md)), `secretCheck.js`, `secretHide.js` and
 `copiesOpen.js` ([721](721-secrets.copies.md)), `settingsCarryOver.js`
-and `sideBarTell.js` ([101](101-agentic-works.md)), and Confluence's
-([420](420-confluence.design.md)).
+and `sideBarTell.js` ([101](101-agentic-works.md)), `pictures.js` and
+`mediaLabel.js`, with `media/pictures.js` ("Pictures", above), and
+Confluence's ([420](420-confluence.design.md)).
 
 **Facts checked during the build:**
 
@@ -1908,7 +2040,8 @@ an extension of its own:
   transitions only; transition screens send you to Jira.
 - Rich content jay can't edit (tables, panels, media) is kept intact
   as a block you can move or delete, but not edit inside.
-- @ in the editor inserts a real mention; images show as placeholders.
+- @ in the editor inserts a real mention; images show as placeholders
+  (until 2026-12-29: "Pictures", above).
 - Quarter settings and their defaults; only epics carry the quarter.
 - Sprint and version pickers: which ones are listed, the defaults, and
   the fall-back to quarters.

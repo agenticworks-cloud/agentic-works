@@ -8,8 +8,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const stub = require('./vscodeStub');
-const { fakeSpawn, CODE_TEXT, UNREAD_TEXT } = require('./fakeGh');
-const { LOGIN_ARGS, SETUP_GIT_ARGS } = require('../src/githubSignIn');
+const { fakeSpawn, ghWith, CODE_TEXT, UNREAD_TEXT } = require('./fakeGh');
+const { LOGIN_ARGS } = require('../src/githubSignIn');
 const { DRAG_MS } = require('../src/sideBar');
 
 const src = path.join(__dirname, '..', 'src');
@@ -526,6 +526,155 @@ test("the sign-in step: Sign In runs perch.companySignIn quietly; waiting and wh
   await s.extension.deactivate();
 });
 
+// ---- the sign-in step with VS Code in a browser (notes 230 and 821): its page ends with a code, which the step asks for
+// while the Agents part says so (perch.companySignInCode). The VS Code app's step is the one above
+const inBrowser = (s) => { s.ui.vscode.env.uiKind = s.ui.vscode.UIKind.Web; };
+async function onPlatform(platform, fn) {
+  const was = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...was, value: platform });
+  try { return await fn(); } finally { Object.defineProperty(process, 'platform', was); }
+}
+
+test('the sign-in step in a browser window: its code is asked for in place, and goes to the Agents part, as its link and Cancel do', async () => {
+  const s = await pageSetup(SIGN_IN, {}, { 'agenticWorks.email': 'ana.silva@example.com' });
+  inBrowser(s);
+  const calls = [], asked = [], revealed = s.page.revealed;
+  let finish, answer;
+  s.ui.commands['perch.companySignIn'] = (...a) => { calls.push(a); return new Promise((r) => { finish = r; }); };
+  s.ui.commands['perch.companySignIn.request'] = async (...a) => { asked.push(a); if (answer instanceof Error) throw answer; return answer; };
+  const now = async () => ({ state: (await s.stateOf()).companySignIn, waiting: (await s.step('companySignIn')).waiting });
+  const answers = () => s.page.posted.filter((m) => m.type === 'companySignIn');
+  const starting = { state: { waiting: true, where: '', text: '', privateOffered: false }, waiting: 'Signing in to Claude Enterprise…' };
+  const pending = s.page.receive({ type: 'companySignIn' });
+  await tick();
+  assert.deepStrictEqual(calls, [[{ quiet: true, privateWindow: false, inPlace: true }]], 'its code is to be asked for here');
+  assert.deepStrictEqual(await now(), starting, 'its page still to come: as in the app');
+  // asked for, with the email to sign in as; the step's words are then the page's
+  await s.run('setContext', 'perch.companySignInCode', 'wanted');
+  const wanted = { state: { ...starting.state, code: 'wanted', email: 'ana.silva@example.com' }, waiting: '' };
+  assert.deepStrictEqual(await now(), wanted);
+  // a code that isn't whole: why, back to the page it came from
+  answer = { text: "That isn't the whole code." };
+  await s.page.receive({ type: 'companySignInRequest', request: { type: 'code', code: 'half-a-code' } });
+  assert.deepStrictEqual(asked, [[{ type: 'code', code: 'half-a-code' }]]);
+  assert.deepStrictEqual(answers(), [{ type: 'companySignIn', of: 'code', text: "That isn't the whole code." }]);
+  // its page's link: copied, or why not
+  answer = { ok: true };
+  await s.page.receive({ type: 'companySignInRequest', request: { type: 'copyLink' } });
+  answer = { text: "The link couldn't be copied: no clipboard" };
+  await s.page.receive({ type: 'companySignInRequest', request: { type: 'copyLink' } });
+  assert.deepStrictEqual(asked.slice(1), [[{ type: 'copyLink' }], [{ type: 'copyLink' }]]);
+  assert.deepStrictEqual(answers().slice(1), [{ type: 'companySignIn', of: 'copyLink', text: '' }, { type: 'companySignIn', of: 'copyLink', text: "The link couldn't be copied: no clipboard" }]);
+  // nothing asked for by then, or an Agents part that doesn't know the command: nothing to say, and the log has no code
+  for (const none of [{}, undefined, new Error("command 'perch.companySignIn.request' not found")]) {
+    answer = none;
+    await s.page.receive({ type: 'companySignInRequest', request: { type: 'code', code: 'late#code' } });
+  }
+  assert.deepStrictEqual([answers().length, s.page.revealed], [3, revealed]);
+  assert.deepStrictEqual(s.ui.out.filter((l) => l.includes('companySignInRequest')), ["Get started: companySignInRequest: command 'perch.companySignIn.request' not found"]);
+  // checked: still the page's words; taken, the step waits as before for how it went
+  await s.run('setContext', 'perch.companySignInCode', 'checking');
+  assert.deepStrictEqual(await now(), { state: { ...wanted.state, code: 'checking' }, waiting: '' });
+  await s.run('setContext', 'perch.companySignInCode', '');
+  assert.deepStrictEqual(await now(), starting);
+  finish({ ok: true });
+  await pending;
+  assert.deepStrictEqual((await s.stateOf()).companySignIn, { waiting: false, where: '', text: '', privateOffered: false });
+  assert.ok(!/half-a-code|late#code/.test(s.ui.out.join('\n') + JSON.stringify(s.page.posted)), 'no code in the log, nor back in the page');
+  await s.extension.deactivate();
+});
+
+test("the sign-in step in a browser window: cancelled, no line; the Agents part's own words for another one waiting; a code no Sign In of the step waits for isn't asked for", async () => {
+  const s = await pageSetup(SIGN_IN, {}, { 'agenticWorks.email': 'ana.silva@example.com' });
+  inBrowser(s);
+  const OTHER = 'Another sign-in is waiting, in the box at the top of the window. Finish it or close it, then press Sign In again.';
+  const REFUSED = "Couldn't log in: That code wasn't accepted.";
+  for (const [answer, line] of [
+    [{ text: REFUSED, privateOffered: false }, REFUSED],
+    [{ text: `  ${REFUSED}\n` }, REFUSED],
+    [{ text: ' \n' }, "The sign-in didn't finish. Press Sign In to try again."],
+    [{ cancelled: true }, ''],
+    [{ busy: true, text: OTHER }, OTHER],
+  ]) {
+    s.ui.commands['perch.companySignIn'] = async () => answer;
+    await s.page.receive({ type: 'companySignIn' });
+    assert.deepStrictEqual((await s.stateOf()).companySignIn, { waiting: false, where: '', text: line, privateOffered: false }, JSON.stringify(answer));
+  }
+  await s.run('setContext', 'perch.companySignInCode', 'wanted');
+  assert.deepStrictEqual((await s.stateOf()).companySignIn, { waiting: false, where: '', text: OTHER, privateOffered: false });
+  await s.extension.deactivate();
+});
+
+test("the link copied, or a code not taken, once the step's page has closed: said on no other page", async () => {
+  const s = await pageSetup(SIGN_IN, {}, { 'agenticWorks.email': 'ana.silva@example.com' });
+  inBrowser(s);
+  let answer;
+  s.ui.commands['perch.companySignIn.request'] = () => new Promise((r) => { answer = r; });
+  const late = s.page.receive({ type: 'companySignInRequest', request: { type: 'copyLink' } });
+  await tick();
+  s.page.dispose();
+  await s.run('agenticWorks.getStarted');
+  answer({ ok: true });
+  await late;
+  const pages = s.ui.panels.filter((p) => p.viewType === 'agenticWorks.getStarted');
+  assert.deepStrictEqual(pages.map((p) => p.posted.filter((m) => m.type === 'companySignIn')), [[], []]);
+  await s.extension.deactivate();
+});
+
+test('the page asks for the keyboard, which its browser keeps from it: its tab is shown again, only while it is the editor in front', async () => {
+  const s = await pageSetup(SIGN_IN, {}, { 'agenticWorks.email': 'ana.silva@example.com' });
+  const shown = s.page.revealed;
+  s.page.posted.length = s.ui.out.length = 0;
+  await s.page.receive({ type: 'focusPage' });
+  assert.deepStrictEqual([s.page.revealed - shown, s.page.reveals.at(-1)], [1, []]);
+  s.page.active = false;   // in sight still, beside an editor being typed in
+  await s.page.receive({ type: 'focusPage' });
+  const late = s.page.receive({ type: 'focusPage' });
+  s.page.dispose();   // closed as it asked
+  await late;
+  assert.deepStrictEqual([s.page.revealed - shown, s.page.posted, s.ui.out], [1, [], []], 'and nothing else comes of it');
+  await s.extension.deactivate();
+});
+
+test("a sign-in's words and its call, by where the window is: only a browser's, on Linux or a Mac, are about a code", async () => {
+  const APP = {}, BROWSER = { uiKind: 'Web' }, SSH = { remoteName: 'ssh-remote' };
+  const CODE = 'and ends with a code', BOX = 'asks for the code it ends with';
+  for (const [name, platform, where, code] of [
+    ['the app', 'linux', APP, false], ['the app on a Mac', 'darwin', APP, false], ['the app on Windows', 'win32', APP, false], ['the app over ssh', 'linux', SSH, false],
+    ['a browser', 'linux', BROWSER, true], ["a browser, a Mac's", 'darwin', BROWSER, true], ["a browser, a Windows machine's", 'win32', BROWSER, false],
+  ]) {
+    await onPlatform(platform, async () => {
+      const setWhere = (s) => { if (where.uiKind) s.ui.vscode.env.uiKind = s.ui.vscode.UIKind[where.uiKind]; if (where.remoteName) s.ui.vscode.env.remoteName = where.remoteName; };
+      const details = async (s, id) => { await s.page.receive({ type: 'ready' }); return (await s.step(id)).details; };
+      let s = await pageSetup(SIGN_IN, {}, { 'agenticWorks.email': 'ana.silva@example.com' });
+      const said = await details(s, 'companySignIn');   // the app's, as this one still is
+      setWhere(s);
+      const calls = [];
+      s.ui.commands['perch.companySignIn'] = async (...a) => { calls.push(a); return { ok: true }; };
+      await s.page.receive({ type: 'companySignIn' });
+      assert.deepStrictEqual(calls, [[{ quiet: true, privateWindow: false, ...(code ? { inPlace: true } : {}) }]], name);
+      assert.ok(!said.includes(CODE), name);
+      const here = await details(s, 'companySignIn');
+      if (code) assert.ok(here.includes(CODE), `${name}: ${here}`); else assert.strictEqual(here, said, name);
+      await s.extension.deactivate();
+      // Connect Claude's own sign-in, with no company
+      s = await pageSetup(null);
+      const every = await details(s, 'claude');
+      setWhere(s);
+      let finish;
+      s.ui.commands['perch.connectClaude.request'] = (m) => (m.type === 'subscription' ? new Promise((r) => { finish = r; }) : Promise.resolve([]));
+      const pending = s.page.receive({ type: 'agents', request: { type: 'subscription' } });
+      assert.strictEqual((await s.step('claude')).waiting, code ? 'Signing in to Claude…' : 'Signing in to Claude in the terminal…', name);
+      finish([]);
+      await pending;
+      assert.ok(!every.includes(BOX), name);
+      const now = await details(s, 'claude');
+      if (code) assert.ok(now.includes(BOX), `${name}: ${now}`); else assert.strictEqual(now, every, name);
+      await s.extension.deactivate();
+    });
+  }
+});
+
 test('an email saved tells the Agents part (perch.companyEmailSaved)', async () => {
   const s = await pageSetup(SIGN_IN);
   const told = [];
@@ -648,6 +797,68 @@ test('a step done on the page shows its part in the side bar, the page keeping t
   await s.extension.deactivate();
 });
 
+// Done opens a chat with steps left too, and he may sign in from there: what he types next must not go to the page
+test('a step done while another tab is in front, such as the chat beside the page, is ticked and no more; with the page in front again, the next one shows its view', async () => {
+  const s = await pageSetup(null);
+  const views = [];
+  for (const id of ['perch', 'gannet', 'chirp', 'jay', 'kestrel']) s.ui.commands[`workbench.view.extension.${id}`] = () => { views.push(id); };
+  await s.stateOf();
+  const before = s.page.revealed;
+  s.page.active = false;   // in sight still, beside the chat being typed in
+  await s.run('setContext', 'perch.claudeConnected', true);
+  const { steps } = await s.stateOf(); await settle();
+  assert.deepStrictEqual([steps.find((x) => x.id === 'claude').done, views, s.page.revealed - before], [true, [], 0]);
+  s.page.active = true;
+  await s.run('setContext', 'jay.signedIn', true); await s.stateOf(); await settle();
+  assert.deepStrictEqual([views, s.page.revealed - before], [['jay'], 1]);
+  await s.extension.deactivate();
+});
+
+test('the last step done while another tab is in front: the walkthrough is finished, and the side bar stays; answered Not Now, a click on the page, it shows Repos', async () => {
+  await withFinishedFile('get-started-finished', async (file) => {
+    const views = [];
+    const allBut = async (left) => {
+      const s = await pageSetup(null, {}, { 'agenticWorks.getStarted.done': Object.fromEntries(['github', 'claude', 'skillPack', 'teams', 'jira', 'codebase', 'parts'].filter((id) => id !== left).map((id) => [id, true])) });
+      for (const id of ['gannet', 'jay', 'perch']) s.ui.commands[`workbench.view.extension.${id}`] = () => { views.push(id); };
+      await s.stateOf();
+      s.page.active = false;
+      return s;
+    };
+    let s = await allBut('jira');
+    assert.strictEqual(fs.existsSync(file), false);
+    await s.run('setContext', 'jay.signedIn', true); await s.stateOf(); await settle();
+    assert.deepStrictEqual([fs.existsSync(file), views], [true, []]);
+    await s.extension.deactivate();
+    s = await allBut('skillPack');
+    await s.page.receive({ type: 'notNow', step: 'skillPack' }); await settle();
+    assert.deepStrictEqual(views, ['gannet'], 'in front for VS Code a moment later: the click came from another editor');
+    await s.extension.deactivate();
+  });
+});
+
+test('a step done before the page has first shown, or once it has closed, leaves the side bar as it is', async () => {
+  const s = await pageSetup({ ...EXAMPLE, email: { domain: 'example.com' } });
+  const views = [];
+  for (const id of ['perch', 'gannet', 'chirp', 'jay', 'kestrel']) s.ui.commands[`workbench.view.extension.${id}`] = () => { views.push(id); };
+  s.page.dispose();
+  await s.run('agenticWorks.getStarted');   // not ready yet
+  const page = s.ui.panels.filter((p) => p.viewType === 'agenticWorks.getStarted').pop();
+  await s.run('setContext', 'jay.signedIn', true); await settle();
+  assert.deepStrictEqual(views, []);
+  await s.run('setContext', 'chirp.signedIn', true); await settle();
+  assert.deepStrictEqual(views, ['chirp'], 'its first state is there: from here on');
+  // the last step left, an email being saved as the page is closed
+  await s.store.update('agenticWorks.getStarted.done', Object.fromEntries(['claude', 'github', 'skillPack', ...TOOL_STEPS, 'teams', 'jira', 'codebase', 'parts'].map((id) => [id, true])));
+  let told;
+  s.ui.commands['perch.companyEmailSaved'] = () => new Promise((r) => { told = r; });
+  const saving = page.receive({ type: 'emailSave', email: 'ana.silva@example.com' }); await settle();
+  page.dispose();
+  told(); await saving; await settle();
+  assert.deepStrictEqual([s.store.get('agenticWorks.getStarted.done').email, views], [true, ['chirp']]);
+  assert.ok(!s.ui.out.some((l) => l.includes('could not show')), s.ui.out.join('\n'));
+  await s.extension.deactivate();
+});
+
 // The walkthrough finished on the page is recorded on this machine then, and not a step before: no later start opens
 // it by itself (Sean, 2026-12-13: "after installation is done with first walk though, the walkthrough page should not
 // show up ever")
@@ -739,11 +950,197 @@ test("I'm done for now with no Connections page to show: Get started stays, and 
   await withFinishedFile('get-started-finished', async (file) => {
     const s = await pageSetup(null);
     s.agenticWorks.connections.open = () => { throw new Error('no page'); };
-    await s.page.receive({ type: 'doneForNow' }); await tick();
+    const asks = chatAsks(s);
+    await s.page.receive({ type: 'doneForNow' }); await settle();
     assert.strictEqual(openPages(s.ui, 'agenticWorks.getStarted'), 1);
+    assert.deepStrictEqual(asks, [], 'nor does a chat open');
     assert.strictEqual(fs.existsSync(file), true, 'no later start opens it by itself');
     await s.extension.deactivate();
   });
+});
+
+// Done, and "I'm done for now. I'll do the rest later.", with no chat open: one opens (Sean, 2026-12-29: "when one of
+// those 2 links are clicked, if there's no chat tab at all, open one"). Whether one is open, and which kind opens, is
+// the Agents part's to say (perch.openTabIfNone, test/host.test.js there), faked here: each ask kept, with its
+// arguments and how many Get started and Connections pages were open then
+function chatAsks(s, answer = () => 'there') {
+  const asks = [];
+  s.ui.commands['perch.openTabIfNone'] = (...args) => {
+    asks.push({ args, pages: [openPages(s.ui, 'agenticWorks.getStarted'), openPages(s.ui, 'agenticWorks.connections')] });
+    return answer();
+  };
+  return asks;
+}
+const CHAT_STEPS_DONE = { 'agenticWorks.getStarted.done': Object.fromEntries(['github', 'claude', 'skillPack', 'teams', 'jira', 'codebase'].map((id) => [id, true])) };
+
+test("Done asks for a chat where none is open; so does I'm done for now, the Connections page by then in Get started's place; nothing else on the page does", async () => {
+  const s = await pageSetup(null);
+  const asks = chatAsks(s);
+  s.ui.commands['agenticWorks.openSettings'] = () => {};
+  await s.page.receive({ type: 'notNow', step: 'claude' });
+  await s.page.receive({ type: 'part', id: 'teams', on: false });
+  await s.page.receive({ type: 'openSettings' });
+  await settle();
+  assert.deepStrictEqual(asks, [], "Not Now, a part's switch, All settings");
+  await s.page.receive({ type: 'partsDone' }); await settle();
+  assert.deepStrictEqual(asks, [{ args: [], pages: [1, 0] }], 'Done, with steps left');
+  await s.page.receive({ type: 'partsDone' }); await settle();
+  assert.strictEqual(asks.length, 2, 'each time: the chat may have been closed since');
+  await s.page.receive({ type: 'doneForNow' }); await settle();
+  assert.deepStrictEqual(asks.slice(2), [{ args: [], pages: [0, 1] }]);
+  await s.extension.deactivate();
+});
+
+// at the first run's 70/30 it has 325 px in the app's own window size, and its Send button is out of sight
+test('the chat that opens has the width VS Code gives it', async () => {
+  const s = await pageSetup(null);
+  const all = [{}];
+  const layouts = [];
+  s.ui.vscode.window.tabGroups = { all };
+  s.ui.commands['vscode.setEditorLayout'] = (l) => { layouts.push(l); };
+  const asks = chatAsks(s, () => { all.push({}); return 'opened'; });
+  await s.page.receive({ type: 'partsDone' }); await settle();
+  assert.deepStrictEqual([asks.length, layouts], [1, []]);
+  await s.extension.deactivate();
+});
+
+test("the last step's Done: the chat comes once Repos shows and the page has taken the keyboard back, and so keeps it; Repos failing to show doesn't hold it up", async () => {
+  let s = await pageSetup(null, {}, CHAT_STEPS_DONE);
+  const order = [];
+  let shown;
+  s.ui.commands['workbench.view.extension.gannet'] = () => { order.push('Repos'); return new Promise((r) => { shown = r; }); };
+  const { reveal } = s.page;
+  s.page.reveal = (...a) => { order.push('the page'); return reveal(...a); };
+  chatAsks(s, () => { order.push('a chat'); return 'there'; });
+  await s.page.receive({ type: 'partsDone' }); await settle();
+  assert.deepStrictEqual(order, ['Repos'], 'Repos still opening');
+  shown(); await settle();
+  assert.deepStrictEqual(order, ['Repos', 'the page', 'a chat']);
+  await s.extension.deactivate();
+  s = await pageSetup(null, {}, CHAT_STEPS_DONE);
+  s.ui.commands['workbench.view.extension.gannet'] = () => { throw new Error('no view'); };
+  const asks = chatAsks(s);
+  await s.page.receive({ type: 'partsDone' }); await settle();
+  assert.strictEqual(asks.length, 1);
+  await s.extension.deactivate();
+});
+
+// VS Code looks every quarter of a second which page has the keyboard: right after a click on the page that came from
+// another editor group, that group is still the one in front, and a chat asked for then opened beside it
+test("Done, or I'm done for now, clicked while another editor has the keyboard: the page comes to the front before anything opens, and the last step's Done shows Repos all the same", async () => {
+  const click = async (type, steps, active) => {
+    const s = await pageSetup(null, {}, steps);
+    const order = [];
+    const { reveal } = s.page;
+    s.page.reveal = (...a) => { order.push('the page'); return reveal(...a); };
+    s.ui.commands['workbench.view.extension.gannet'] = () => { order.push('Repos'); };
+    const { connections } = s.agenticWorks;
+    const open = connections.open.bind(connections);
+    connections.open = (...a) => { order.push('Connections'); return open(...a); };
+    chatAsks(s, () => { order.push('a chat'); return 'opened'; });
+    s.page.active = active;
+    await s.page.receive({ type }); await settle();
+    await s.extension.deactivate();
+    return order;
+  };
+  assert.deepStrictEqual(await click('partsDone', {}, false), ['the page', 'a chat']);
+  assert.deepStrictEqual(await click('partsDone', CHAT_STEPS_DONE, false), ['the page', 'Repos', 'the page', 'a chat']);
+  assert.deepStrictEqual(await click('doneForNow', {}, false), ['the page', 'Connections', 'a chat']);
+  assert.deepStrictEqual(await click('partsDone', {}, true), ['a chat'], 'in front already');
+});
+
+test("Done, or I'm done for now, and the page closed as the click is handled: it counts all the same", async () => {
+  for (const type of ['partsDone', 'doneForNow']) {
+    await withFinishedFile('get-started-finished', async (file) => {
+      const s = await pageSetup(null, {}, CHAT_STEPS_DONE);
+      const asks = chatAsks(s);
+      const late = s.page.receive({ type });
+      s.page.dispose();
+      await late; await settle();
+      assert.deepStrictEqual([asks.length, fs.existsSync(file)], [1, true], type);
+      assert.deepStrictEqual(s.ui.out.filter((l) => l.includes(type)), [], 'nothing went wrong');
+      await s.extension.deactivate();
+    });
+  }
+});
+
+test('the Agents part off: no chat is asked for; switched on just before Done: one is, once it runs', async () => {
+  const s = await pageSetup(null, { 'agenticWorks.agents.enabled': false });
+  const asks = chatAsks(s);
+  await s.page.receive({ type: 'partsDone' }); await settle();
+  assert.deepStrictEqual([asks, s.ui.out.filter((l) => l.includes('a chat'))], [[], []], 'nor is anything logged');
+  const settings = s.ui.vscode.workspace.getConfiguration;
+  let written;
+  let started;
+  s.ui.vscode.workspace.getConfiguration = (section) => {
+    const c = settings(section);
+    return { ...c, update: async (...a) => { await new Promise((r) => { written = r; }); return c.update(...a); } };
+  };
+  fake.parts.agents = { activate: () => new Promise((r) => { started = r; }) };
+  const switching = s.page.receive({ type: 'part', id: 'agents', on: true });
+  await settle();
+  await s.page.receive({ type: 'partsDone' }); await settle();
+  assert.deepStrictEqual([asks, started], [[], undefined], 'its setting still being written');
+  written(); await settle();
+  assert.deepStrictEqual([asks, typeof started], [[], 'function'], 'the part starting');
+  started(); await switching; await settle();
+  assert.strictEqual(asks.length, 1);
+  await s.extension.deactivate();
+});
+
+test("a part's switch still being written at Done, then refused: logged once, as the switch's, and the chat is asked for", async () => {
+  const s = await pageSetup(null);
+  const asks = chatAsks(s);
+  const settings = s.ui.vscode.workspace.getConfiguration;
+  let refuse;
+  s.ui.vscode.workspace.getConfiguration = (section) => ({ ...settings(section), update: () => new Promise((_, no) => { refuse = no; }) });
+  const switching = s.page.receive({ type: 'part', id: 'teams', on: false });
+  await settle();
+  await s.page.receive({ type: 'partsDone' }); await settle();
+  assert.deepStrictEqual(asks, []);
+  refuse(new Error('settings.json has errors')); await switching; await settle();
+  assert.strictEqual(asks.length, 1);
+  assert.deepStrictEqual(s.ui.out.filter((l) => l.includes('has errors')), ['Get started: part: settings.json has errors']);
+  await s.extension.deactivate();
+});
+
+test("a part's switch refused before Done isn't under way any more: the last step's Done finishes the walkthrough", async () => {
+  await withFinishedFile('get-started-finished', async (file) => {
+    const s = await pageSetup(null, {}, CHAT_STEPS_DONE);
+    const settings = s.ui.vscode.workspace.getConfiguration;
+    s.ui.vscode.workspace.getConfiguration = (section) => ({ ...settings(section), update: async () => { throw new Error('settings.json has errors'); } });
+    await s.page.receive({ type: 'part', id: 'teams', on: false }); await settle();
+    assert.strictEqual(fs.existsSync(file), false, 'the switch itself: not yet');
+    await s.page.receive({ type: 'partsDone' }); await settle();
+    assert.strictEqual(fs.existsSync(file), true);
+    await s.extension.deactivate();
+  });
+});
+
+test('two part switches under way, and one is through at Done: the chat waits for the other too', async () => {
+  const s = await pageSetup(null);
+  const asks = chatAsks(s);
+  const settings = s.ui.vscode.workspace.getConfiguration;
+  const writing = [];
+  s.ui.vscode.workspace.getConfiguration = (section) => ({ ...settings(section), update: () => new Promise((r) => { writing.push(r); }) });
+  const switches = ['teams', 'jira'].map((id) => s.page.receive({ type: 'part', id, on: false }));
+  await settle();
+  writing[0](); await switches[0]; await settle();
+  await s.page.receive({ type: 'partsDone' }); await settle();
+  assert.deepStrictEqual([writing.length, asks], [2, []], 'the other still being written');
+  writing[1](); await switches[1]; await settle();
+  assert.strictEqual(asks.length, 1);
+  await s.extension.deactivate();
+});
+
+test("a chat that can't be opened is logged, and the pages are as they would be", async () => {
+  const s = await pageSetup(null);
+  const asks = chatAsks(s, () => { throw new Error('no room'); });
+  await s.page.receive({ type: 'partsDone' }); await settle();
+  await s.page.receive({ type: 'doneForNow' }); await settle();
+  assert.deepStrictEqual([asks.length, s.ui.out.filter((l) => l.includes('no room'))], [2, Array(2).fill('Get started: a chat could not be opened: no room')]);
+  assert.deepStrictEqual([openPages(s.ui, 'agenticWorks.getStarted'), openPages(s.ui, 'agenticWorks.connections')], [0, 1]);
+  await s.extension.deactivate();
 });
 
 // The company's short list (note 822): a step in agenticWorks.getStarted.stepsOff isn't shown and doesn't count toward
@@ -1397,7 +1794,9 @@ test('the gh guard reads AGENTIC_WORKS_TEST_HARNESS_STRICT_GH only: a AGENTIC_WO
     assert.doesNotThrow(() => new AgenticWorks(env.base, [], output));
     process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH = '1';
     assert.throws(() => new AgenticWorks(env.base, [], output), /tests must stub ghLogins/);
-    assert.doesNotThrow(() => new AgenticWorks(env.base, [], output, { ghLogins: async () => [] }));
+    for (const own of [{ ghLogins: async () => [] }, { ghAccounts: async () => [] }, { spawnGh: fakeSpawn().spawn }]) {
+      assert.doesNotThrow(() => new AgenticWorks(env.base, [], output, own), Object.keys(own)[0]);
+    }
   } finally {
     delete process.env.AGENTIC_WORKS_TEST;
     process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH = '1';
@@ -2221,61 +2620,61 @@ test('part {id, on} writes agenticWorks.<id>.enabled for the user; a stop that i
   await s.extension.deactivate();
 });
 
+// The page with a gh that has these accounts (test/fakeGh.js), which Agentic Works then reads as ever. begin(message):
+// a sign-in begun on the page, as far as gh's own, whose child it gives; did(): what gh was asked but for its accounts
+async function githubPage(users = []) {
+  const gh = ghWith(users);
+  const s = await pageSetup(null, {}, {}, { ghLogins: undefined, spawnGh: gh.spawn });
+  await settle();
+  const begin = async (m = { type: 'github' }) => { await s.page.receive(m); await settle(); return gh.login(); };
+  const waiting = async () => (await s.step('github')).waiting;
+  return { ...s, gh, begin, waiting, did: () => gh.did().filter((d) => d !== 'auth status') };
+}
+
 test('github signs in on the page: gh with no terminal, its code shown with Copy code & open, then git set up and the logins read', async () => {
-  const gh = fakeSpawn();
-  const s = await pageSetup(null, {}, {}, { spawnGh: gh.spawn });
-  let logins = [];
-  s.agenticWorks.getStarted.ghLogins = async () => logins;
+  const s = await githubPage(), { gh } = s;
   const refreshed = [];
   s.ui.commands['kestrel.refresh'] = () => { refreshed.push(1); };
-  await s.page.receive({ type: 'github' });
-  assert.deepStrictEqual(gh.calls.map((c) => c.args), [LOGIN_ARGS], 'gh auth login, once');
+  const login = await s.begin();
+  assert.deepStrictEqual([s.did(), gh.calls.at(-1).args], [['auth login'], LOGIN_ARGS], 'gh auth login, once');
   assert.deepStrictEqual(s.ui.terminals || [], [], 'no terminal');
   let st = await s.stateOf();
-  assert.strictEqual(st.steps.find((x) => x.id === 'github').waiting, "Starting GitHub's sign-in…");
+  assert.strictEqual(await s.waiting(), "Starting GitHub's sign-in…");
   assert.deepStrictEqual([st.github.running, st.github.code], [true, null]);
-  await s.page.receive({ type: 'github' });
-  assert.strictEqual(gh.calls.length, 1, 'pressed again while it runs: the same sign-in');
-  gh.calls[0].child.err(CODE_TEXT);
+  assert.deepStrictEqual([await s.begin(), s.did()], [login, ['auth login']], 'pressed again while it runs: the same sign-in');
+  login.err(CODE_TEXT);
   st = await s.stateOf();
   assert.deepStrictEqual(st.github.code, { userCode: 'AB12-CD34', verificationUri: 'https://github.com/login/device' });
-  assert.strictEqual(st.steps.find((x) => x.id === 'github').waiting, 'Copy the code, then enter it on GitHub in your browser.');
+  assert.strictEqual(await s.waiting(), 'Copy the code, then enter it on GitHub in your browser.');
   await s.page.receive({ type: 'githubCopyCode' });
   assert.deepStrictEqual(s.ui.clipboard, ['AB12-CD34']);
   assert.deepStrictEqual(s.ui.opened, ['https://github.com/login/device']);
-  logins = ['octocat'];
-  gh.calls[0].child.exit(0);
-  await tick();
-  assert.deepStrictEqual(gh.calls[1].args, SETUP_GIT_ARGS, 'then git is set up to use it');
-  gh.calls[1].child.exit(0);
-  for (let i = 0; i < 5; i++) await tick();
+  gh.signsIn('octocat');
+  await settle();
   st = await s.stateOf();
-  assert.deepStrictEqual([st.steps.find((x) => x.id === 'github').waiting, st.github.logins, st.github.code, st.github.running, st.github.note],
-    ['', ['octocat'], null, false, '']);
+  assert.deepStrictEqual([await s.waiting(), st.github.logins, st.github.code, st.github.running, st.github.note], ['', ['octocat'], null, false, '']);
+  assert.deepStrictEqual([s.did(), gh.git], [['auth login', 'config get', 'auth setup-git'], 1], 'then git is set up to use it');
   assert.deepStrictEqual(refreshed, [1], 'the PRs look for the new login');
   assert.deepStrictEqual(s.ui.infos || [], [], 'the page says it all: no notifications');
   await s.extension.deactivate();
 });
 
 test('github: a failed sign-in leaves its reason on the step; Cancel stops gh and leaves none', async () => {
-  const gh = fakeSpawn();
-  const s = await pageSetup(null, {}, {}, { spawnGh: gh.spawn });
-  await s.page.receive({ type: 'github' });
-  gh.calls[0].child.err('error: failed to authenticate via web browser: access_denied\n');
-  gh.calls[0].child.exit(1);
-  for (let i = 0; i < 5; i++) await tick();
-  let st = await s.stateOf();
-  assert.strictEqual(st.github.note, "GitHub's sign-in didn't finish: error: failed to authenticate via web browser: access_denied");
-  assert.strictEqual(st.github.running, false);
-  await s.page.receive({ type: 'github' });
-  st = await s.stateOf();
-  assert.strictEqual(st.github.note, '', 'tried again: the old reason goes');
-  gh.calls[1].child.err(CODE_TEXT);
+  const s = await githubPage();
+  const first = await s.begin();
+  first.err('error: failed to authenticate via web browser: access_denied\n');
+  first.exit(1);
+  await settle();
+  let { github } = await s.stateOf();
+  assert.deepStrictEqual([github.note, github.running], ["GitHub's sign-in didn't finish: error: failed to authenticate via web browser: access_denied", false]);
+  const again = await s.begin();
+  assert.strictEqual((await s.stateOf()).github.note, '', 'tried again: the old reason goes');
+  again.err(CODE_TEXT);
   await s.page.receive({ type: 'githubCancel' });
-  assert.strictEqual(gh.calls[1].child.killed, true);
-  for (let i = 0; i < 5; i++) await tick();
-  st = await s.stateOf();
-  assert.deepStrictEqual([st.github.note, st.github.code, st.github.running, st.steps.find((x) => x.id === 'github').waiting], ['', null, false, '']);
+  assert.strictEqual(again.killed, true);
+  await settle();
+  ({ github } = await s.stateOf());
+  assert.deepStrictEqual([github.note, github.code, github.running, await s.waiting()], ['', null, false, '']);
   await s.page.receive({ type: 'githubCopyCode' });
   assert.deepStrictEqual(s.ui.clipboard, [], 'no code: nothing copied');
   await s.extension.deactivate();
@@ -2283,32 +2682,30 @@ test('github: a failed sign-in leaves its reason on the step; Cancel stops gh an
 
 // To 1.1.13 a sign-in that stayed on "Starting…" could only be waited out, 16 minutes (2026-11-28, gh 2.106.0 on a Mac)
 test('github: Cancel while gh is still starting stops it, and the step is as before', async () => {
-  const gh = fakeSpawn();
-  const s = await pageSetup(null, {}, {}, { spawnGh: gh.spawn });
+  const s = await githubPage();
   assert.strictEqual((await s.stateOf()).github.phase, '', 'no sign-in: no phase');
-  await s.page.receive({ type: 'github' });
+  const login = await s.begin();
   assert.strictEqual((await s.stateOf()).github.phase, 'starting');
   await s.page.receive({ type: 'githubCancel' });
-  assert.strictEqual(gh.calls[0].child.killed, true);
-  for (let i = 0; i < 5; i++) await tick();
-  const st = await s.stateOf();
-  assert.deepStrictEqual([st.github.running, st.github.phase, st.github.note, st.steps.find((x) => x.id === 'github').waiting], [false, '', '', '']);
+  assert.strictEqual(login.killed, true);
+  await settle();
+  const { github } = await s.stateOf();
+  assert.deepStrictEqual([github.running, github.phase, github.note, await s.waiting()], [false, '', '', '']);
   await s.extension.deactivate();
 });
 
 // gh words the code's line in a way not known here (as 2.101's was to 1.1.13): gh waits on a code the page can't show
 test('github: gh shows GitHub\'s page but no code the page can read: the step says what to do; Open GitHub opens GitHub\'s page and leaves the clipboard to gh', async () => {
-  const gh = fakeSpawn();
-  const s = await pageSetup(null, {}, {}, { spawnGh: gh.spawn });
+  const s = await githubPage(), { gh } = s;
   await s.page.receive({ type: 'githubOpenPage' });
-  await s.page.receive({ type: 'github' });
+  const login = await s.begin();
   await s.page.receive({ type: 'githubOpenPage' });
   assert.deepStrictEqual(s.ui.opened, [], 'no sign-in, or one still starting: nothing to open');
-  gh.calls[0].child.err(UNREAD_TEXT);
-  gh.calls[0].child.err('still waiting\n');
-  let st = await s.stateOf();
-  assert.deepStrictEqual([st.github.running, st.github.phase, st.github.code], [true, 'nocode', null]);
-  assert.strictEqual(st.steps.find((x) => x.id === 'github').waiting,
+  login.err(UNREAD_TEXT);
+  login.err('still waiting\n');
+  let { github } = await s.stateOf();
+  assert.deepStrictEqual([github.running, github.phase, github.code], [true, 'nocode', null]);
+  assert.strictEqual(await s.waiting(),
     "This page couldn't read the code gh printed. gh may have copied it for you: open GitHub and paste it there. If that doesn't work, cancel and run gh auth login in a terminal.");
   await s.page.receive({ type: 'githubOpenPage' });
   assert.deepStrictEqual(s.ui.opened, ['https://github.com/login/device'], "GitHub's own page");
@@ -2316,50 +2713,63 @@ test('github: gh shows GitHub\'s page but no code the page can read: the step sa
   assert.deepStrictEqual(s.ui.clipboard, [], 'the clipboard is left alone: gh may have put the code there');
   assert.strictEqual(s.ui.out.filter((l) => l.includes('no code that could be read')).length, 1, 'in the log, once');
   // the person pastes the code gh copied: gh ends and git is set up, as ever
-  gh.calls[0].child.exit(0);
-  await tick();
-  assert.deepStrictEqual(gh.calls[1].args, SETUP_GIT_ARGS);
+  gh.holds = ['auth setup-git'];
+  gh.signsIn('octocat');
+  await settle();
   await s.page.receive({ type: 'githubOpenPage' });
-  assert.strictEqual(s.ui.opened.length, 1, 'git being set up: nothing to open any more');
-  gh.calls[1].child.exit(0);
-  for (let i = 0; i < 5; i++) await tick();
-  st = await s.stateOf();
-  assert.deepStrictEqual([st.github.running, st.github.phase, st.github.note], [false, '', '']);
+  assert.deepStrictEqual([(await s.stateOf()).github.phase, s.ui.opened.length], ['finishing', 1], 'git being set up: nothing to open any more');
+  gh.answers();
+  await settle();
+  ({ github } = await s.stateOf());
+  assert.deepStrictEqual([github.running, github.phase, github.note, gh.git], [false, '', '', 1]);
   assert.ok(!s.ui.out.join('\n').includes('AB12-CD34') && !JSON.stringify(s.page.posted).includes('AB12-CD34'), 'the code is in neither the log nor the page');
   await s.extension.deactivate();
 });
 
 test('github: a sign-in that fails after a code the page couldn\'t read leaves a reason with none of gh\'s lines', async () => {
-  const gh = fakeSpawn();
-  const s = await pageSetup(null, {}, {}, { spawnGh: gh.spawn });
-  await s.page.receive({ type: 'github' });
-  gh.calls[0].child.err(UNREAD_TEXT);
-  gh.calls[0].child.exit(1);
-  for (let i = 0; i < 5; i++) await tick();
-  const st = await s.stateOf();
-  assert.deepStrictEqual([st.github.running, st.github.note], [false, "GitHub's sign-in didn't finish (gh exited with 1)."]);
+  const s = await githubPage();
+  const login = await s.begin();
+  login.err(UNREAD_TEXT);
+  login.exit(1);
+  await settle();
+  const { github } = await s.stateOf();
+  assert.deepStrictEqual([github.running, github.note], [false, "GitHub's sign-in didn't finish (gh exited with 1)."]);
   assert.ok(!s.ui.out.join('\n').includes('AB12-CD34'), 'nor is the code in the log');
   await s.extension.deactivate();
 });
 
 test('github: signed in but git not set up: the step says how to set it up', async () => {
-  const gh = fakeSpawn();
-  const s = await pageSetup(null, {}, {}, { spawnGh: gh.spawn });
-  await s.page.receive({ type: 'github' });
-  gh.calls[0].child.exit(0);
-  await tick();
-  gh.calls[1].child.exit(1);
-  for (let i = 0; i < 5; i++) await tick();
-  assert.strictEqual((await s.stateOf()).github.note, "Signed in, but git isn't set up to use it: run gh auth setup-git in a terminal.");
+  const s = await githubPage(), { gh } = s;
+  gh.fails['auth setup-git'] = [1, 'no git\n'];
+  await s.begin();
+  gh.signsIn('octocat');
+  await settle();
+  assert.strictEqual((await s.stateOf()).github.note, "Signed in to GitHub, but git isn't set up to use it: run gh auth setup-git in a terminal.");
   await s.extension.deactivate();
 });
 
 test('github: the window closing stops a sign-in that is waiting', async () => {
-  const gh = fakeSpawn();
-  const s = await pageSetup(null, {}, {}, { spawnGh: gh.spawn });
-  await s.page.receive({ type: 'github' });
+  const s = await githubPage();
+  const login = await s.begin();
   await s.extension.deactivate();
-  assert.strictEqual(gh.calls[0].child.killed, true);
+  assert.strictEqual(login.killed, true);
+});
+
+// gh by itself would use the one signed in last. The step has nothing to change that with, so its words say where that is
+test('github: Add Another Account leaves gh and git on the one they used, and says how to change that; of several, the step\'s state names the one gh uses', async () => {
+  const s = await githubPage(['lee-acme']), { gh } = s;
+  const quiet = { logins: ['lee-acme'], running: false, phase: '', code: null, note: '' };
+  assert.deepStrictEqual((await s.stateOf()).github, quiet);
+  await s.begin({ type: 'github', add: true });
+  gh.signsIn('lee');
+  await settle();
+  const both = { ...quiet, logins: ['lee-acme', 'lee'] };
+  assert.deepStrictEqual([(await s.stateOf()).github, gh.used, gh.git], [{ ...both, uses: 'lee-acme',
+    note: 'Added lee. gh and git keep using lee-acme. To have them use lee, press Make Default beside it on the Connections page.' }, 'lee-acme', 0]);
+  // done as it says: the words go
+  await s.agenticWorks.changeGithubAccount('default', 'lee');
+  assert.deepStrictEqual([(await s.stateOf()).github, gh.used], [{ ...both, uses: 'lee' }, 'lee']);
+  await s.extension.deactivate();
 });
 
 test('Agentic Works: Sign In to GitHub still asks first when signed in', async () => {
@@ -2374,6 +2784,7 @@ test('Agentic Works: Sign In to GitHub still asks first when signed in', async (
 });
 
 test('each step carries its details, in the company file\'s words; the gateway step\'s follow the company gateway', async () => {
+  const { stepDetails } = require('../src/stepDetails');
   let s = await pageSetup({ ...EXAMPLE, title: 'Example Works' });
   let st = await s.stateOf();
   assert.ok(st.steps.every((x) => typeof x.details === 'string' && x.details.startsWith('<')), 'every step has details');
@@ -2384,6 +2795,13 @@ test('each step carries its details, in the company file\'s words; the gateway s
   st = await s.stateOf();
   assert.ok(st.steps.every((x) => x.details.startsWith('<')));
   assert.ok(st.steps.find((x) => x.id === 'claude').details.includes('Claude subscription'), 'no company gateway: every way');
+  assert.strictEqual(st.steps.find((x) => x.id === 'github').details, stepDetails('github'), "and nobody's note");
+  await s.extension.deactivate();
+  // a company file without a gateway
+  s = await pageSetup({ ...EXAMPLE, gateway: undefined });
+  st = await s.stateOf();
+  assert.deepStrictEqual([st.claude.companyGateway, st.claude.keyCommand], ['', false]);
+  assert.ok(st.steps.find((x) => x.id === 'claude').details.includes('Claude subscription'));
   await s.extension.deactivate();
   // a company file's note heads its step's details
   s = await pageSetup({ ...EXAMPLE, notes: { github: 'Create your own GitHub account first.' } });

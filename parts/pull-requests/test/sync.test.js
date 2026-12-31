@@ -13,7 +13,7 @@ const item = (n, o = {}) => ({
 const full = (it) => ({
   state: 'OPEN', author: 'octo-dev',
   ...it, number: Number(it.id.slice(3)), title: `Change ${it.id}`, repo: 'acme/widgets', account: '',
-  checks: [{ name: 'test', state: 'success' }], reviews: [], unresolvedThreads: 0, mergeMethods: { squash: true, merge: true, rebase: true },
+  checks: it.checks || [{ name: 'test', state: 'success' }], reviews: [], unresolvedThreads: 0, mergeMethods: { squash: true, merge: true, rebase: true },
 });
 const RATE_OK = { remaining: 4000, resetAt: '2026-03-01T01:00:00Z', cost: 1 };
 const T0 = Date.parse('2026-03-01T00:00:00Z');
@@ -21,15 +21,15 @@ const T0 = Date.parse('2026-03-01T00:00:00Z');
 function setup({ logins = ['octo-dev'], lists = {}, byUrl = {}, tokenFails = {}, rate = () => RATE_OK, onRound, onSignedIn } = {}) {
   const calls = { list: [], detail: [], tokens: [], byUrl: [], accounts: 0 };
   const clock = { t: T0 };
-  const state = { lists: { ...lists }, auth: {}, logins: [...logins], allowed: null };
+  const state = { lists: { ...lists }, auth: {}, logins: [...logins], allowed: null, withheld: new Set() };   // withheld: ids GitHub lists but gives no details of
   const accounts = {
     list: async () => {
       calls.accounts++;
       const out = state.logins.filter((l) => !state.allowed || state.allowed.includes(l));
+      if (state.asGhLists) state.asGhLists();   // gh has read its accounts, and now asks GitHub about each
       if (!out.length) throw new NoGhError();
       return out;
     },
-    isAllowed: (l) => !state.allowed || state.allowed.includes(l),
     token: async (login, o) => {
       calls.tokens.push([login, !!(o && o.fresh)]);
       if (tokenFails[login] && (o && o.fresh ? tokenFails[login].fresh : tokenFails[login].first)) throw new Error(`${login}: gh login expired, run \`gh auth login\``);
@@ -48,7 +48,7 @@ function setup({ logins = ['octo-dev'], lists = {}, byUrl = {}, tokenFails = {},
       calls.detail.push(ids);
       if (state.detailError) throw state.detailError;
       const all = [...Object.values(state.lists).flatMap((s) => (Array.isArray(s) ? s : [])), ...Object.values(byUrl), item(1)];
-      return { prs: ids.map((id) => full(all.find((i) => i.id === id))), rateLimit: rate() };
+      return { prs: ids.filter((id) => !state.withheld.has(id)).map((id) => full(all.find((i) => i.id === id))), rateLimit: rate() };
     },
     prByUrl: async (token, url) => { calls.byUrl.push([token, url]); if (state.byUrlError) throw state.byUrlError; return byUrl[url] ? full(byUrl[url]) : null; },
   };
@@ -86,6 +86,32 @@ test('pending rollup always refreshed', async () => {
   await sync.run();
   await sync.run();
   assert.deepStrictEqual(calls.detail, [['PR_1', 'PR_2', 'PR_3'], ['PR_1', 'PR_2']]);
+});
+
+test('a PR is read again while one of its checks runs, though the rollup says FAILURE, and then no more', async () => {
+  // GitHub's rollup is FAILURE from the first check that fails or is cancelled, and stays so once that one has run again
+  const lists = (test) => [
+    item(1, { rollup: 'FAILURE', checks: [{ name: 'review', state: 'success' }, { name: 'test', state: test }] }),
+    item(2, { rollup: 'FAILURE', checks: [{ name: 'test', state: 'failure' }] }),
+  ];
+  const { sync, calls, state, tracker } = setup({ lists: { 'octo-dev': lists('pending') } });
+  const text = () => tracker.rows().find((r) => r.pr.number === 1).state.text;
+  await sync.run();
+  await sync.run();
+  assert.strictEqual(text(), 'checks 1/2');
+  state.lists['octo-dev'] = lists('success');
+  await sync.run();
+  assert.strictEqual(text(), 'merge');
+  await sync.run();
+  assert.deepStrictEqual(calls.detail, [['PR_1', 'PR_2'], ['PR_1'], ['PR_1']]);
+});
+
+test('a PR is read again for checks that GitHub did not give, and not for more of them than are ever read', async () => {
+  const more = { name: 'more checks', state: 'pending' };
+  const { sync, calls } = setup({ lists: { 'octo-dev': [item(1, { checks: [more] }), item(2, { checks: [{ ...more, tooMany: true }] })] } });
+  await sync.run();
+  await sync.run();
+  assert.deepStrictEqual(calls.detail, [['PR_1', 'PR_2'], ['PR_1']]);
 });
 
 test('401 then fresh token succeeds', async () => {
@@ -302,7 +328,9 @@ test('after a round that dropped an account, or had no gh, accounts are listed a
   assert.strictEqual(calls.accounts, 4, 'relisted after no gh');
 });
 
-test('a login gh no longer reports is dropped with the expired note; one excluded by settings without a note', async () => {
+// gh lists an account whose token has expired too, so one it lists no more was signed out of it, by the Connections page's
+// Remove or by hand (note 110, "GitHub accounts")
+test('a login no longer listed is dropped without a note: gh has it no more, or the settings leave it out', async () => {
   const { sync, tracker, state } = setup({ logins: ['octo-dev', 'octo-work'], lists: { 'octo-dev': [item(1)], 'octo-work': [item(3, { url: 'https://github.com/acme/api/pull/3' })] } });
   await sync.run();
   assert.deepStrictEqual(nums(tracker), [1, 3]);
@@ -310,7 +338,16 @@ test('a login gh no longer reports is dropped with the expired note; one exclude
   sync.relist();
   await sync.run();
   assert.deepStrictEqual(nums(tracker), [1]);
+  assert.deepStrictEqual(tracker.notes(), []);
+  // and one that had expired takes its note with it
+  state.logins = ['octo-dev', 'octo-work'];
+  state.lists['octo-work'] = () => { throw new GitHubError('auth', 'bad credentials', { status: 401 }); };
+  sync.relist();
+  await sync.run();
   assert.deepStrictEqual(tracker.notes(), ['octo-work: gh login expired, run `gh auth login`']);
+  state.logins = ['octo-dev'];
+  await sync.run();
+  assert.deepStrictEqual([nums(tracker), tracker.notes()], [[1], []]);
 
   const b = setup({ logins: ['octo-dev', 'octo-work'], lists: { 'octo-dev': [item(1)], 'octo-work': [item(3, { url: 'https://github.com/acme/api/pull/3' })] } });
   await b.sync.run();
@@ -319,6 +356,31 @@ test('a login gh no longer reports is dropped with the expired note; one exclude
   await b.sync.run();
   assert.deepStrictEqual(nums(b.tracker), [1]);
   assert.deepStrictEqual(b.tracker.notes(), []);
+});
+
+test('a listing asked for while gh is at one comes after it: an account removed or added meanwhile isn\'t missed', async () => {
+  const widgets = [item(1)], api = [item(3, { url: 'https://github.com/acme/api/pull/3' })], docs = [item(4, { url: 'https://github.com/acme/docs/pull/4' })];
+  const { sync, tracker, state, calls } = setup({ logins: ['octo-dev', 'octo-work'], lists: { 'octo-dev': widgets, 'octo-work': api, 'octo-new': docs } });
+  await sync.run();
+  assert.deepStrictEqual([nums(tracker), calls.accounts], [[1, 3], 1]);
+  state.asGhLists = () => { state.asGhLists = null; state.logins = ['octo-dev', 'octo-new']; sync.relist(); };
+  sync.relist();
+  await sync.run();
+  assert.deepStrictEqual([sync.status().logins, nums(tracker), calls.accounts], [['octo-dev', 'octo-new'], [1, 4], 3]);
+  await sync.run();
+  assert.strictEqual(calls.accounts, 3, 'once more, not at each round');
+});
+
+test('listing the accounts again leaves the rows of one that is still there as they are, with what is new in them', async () => {
+  const { sync, tracker, state } = setup({ lists: { 'octo-dev': [item(1)] } });
+  await sync.run();
+  state.lists['octo-dev'] = [item(1), item(2)];
+  await sync.run();
+  const marks = () => tracker.rows().map((r) => [r.pr.number, r.highlight]).sort();
+  assert.deepStrictEqual(marks(), [[1, false], [2, true]]);
+  sync.relist();
+  await sync.run();
+  assert.deepStrictEqual(marks(), [[1, false], [2, true]]);
 });
 
 test('a watched PR that is not open is unwatched and never shown', async () => {
@@ -379,6 +441,91 @@ test('a rate error from GitHub is rethrown to the poller, rows kept', async () =
   state.lists['octo-dev'] = () => { throw new GitHubError('rate', 'GitHub rate limit, resuming at 09:05', { retryAfterMs: 9000 }); };
   await assert.rejects(sync.run(), (e) => e.kind === 'rate' && e.retryAfterMs === 9000 && !e.local);
   assert.deepStrictEqual(nums(tracker), [1]);
+});
+
+const MINA = [{ kind: 'user', id: 'mina-dev', name: 'Mina Park' }], LEE = [{ kind: 'user', id: 'lee', name: null }];
+const asks = (tracker, n = 1) => tracker.rows().find((r) => r.pr.number === n).pr.asked;
+
+test('who is asked, as GitHub answered, stands until a reading begun five seconds later has come', async () => {
+  const { sync, tracker, calls, clock, state } = setup({ lists: { 'octo-dev': [item(1, { asked: [] }), item(2, { asked: [] })] } });
+  await sync.run();
+  clock.t += 60000;
+  sync.setAsked(item(1).url, MINA);
+  clock.t += 4999;
+  await sync.run();
+  assert.deepStrictEqual(calls.detail[1], ['PR_1'], 'read again, though its list says nothing new');
+  assert.deepStrictEqual([asks(tracker), asks(tracker, 2)], [MINA, []], 'GitHub may not have it yet: its answer stands');
+  clock.t += 1;
+  state.lists['octo-dev'] = [item(1, { asked: LEE }), item(2, { asked: [] })];
+  await sync.run();
+  assert.deepStrictEqual(calls.detail[2], ['PR_1']);
+  assert.deepStrictEqual(asks(tracker), LEE, 'what GitHub says now');
+  await sync.run();
+  assert.strictEqual(calls.detail.length, 3, 'and that is all');
+});
+
+test('each PR asked on is settled for itself, and not by a round that did not read it', async () => {
+  const { sync, tracker, clock, state } = setup({ lists: { 'octo-dev': [item(1, { asked: [] }), item(2, { asked: [] })] } });
+  await sync.run();
+  for (const n of [1, 2]) sync.setAsked(item(n).url, MINA);
+  clock.t += 5000;
+  state.withheld.add('PR_1').add('PR_2');
+  await sync.run();
+  assert.deepStrictEqual([asks(tracker), asks(tracker, 2)], [MINA, MINA], 'the rows kept are of before the ask');
+  state.withheld.clear();
+  await sync.run();
+  assert.deepStrictEqual([asks(tracker), asks(tracker, 2)], [[], []]);
+});
+
+test('an ask answered while a round runs is not undone by what that round read before it', async () => {
+  const { sync, tracker, clock, state } = setup({ lists: { 'octo-dev': [item(1, { asked: [] })] } });
+  await sync.run();
+  clock.t += 60000;
+  state.lists['octo-dev'] = () => {
+    clock.t += 9000;   // a slow round: the answer comes long after it began
+    sync.setAsked(item(1).url, MINA);
+    return { items: [item(1, { updatedAt: '2026-02-02T00:00:00Z' })], rateLimit: RATE_OK };
+  };
+  await sync.run();
+  assert.deepStrictEqual(asks(tracker), MINA);
+});
+
+test('nor by a round begun before the answer that ends long after it', async () => {
+  const { sync, tracker, clock, state } = setup({ lists: { 'octo-dev': [item(1, { asked: [] })] } });
+  await sync.run();
+  clock.t += 60000;
+  state.lists['octo-dev'] = () => {
+    sync.setAsked(item(1).url, MINA);
+    clock.t += 9000;   // what it reads may be of before the ask all the same
+    return { items: [item(1, { updatedAt: '2026-02-02T00:00:00Z' })], rateLimit: RATE_OK };
+  };
+  await sync.run();
+  assert.deepStrictEqual(asks(tracker), MINA);
+});
+
+test('an ask with no answer: the PR is read again, and what GitHub says stands at once', async () => {
+  const { sync, tracker, calls, clock, state } = setup({ lists: { 'octo-dev': [item(1, { asked: [] })] } });
+  await sync.run();
+  sync.setAsked(item(1).url, null);
+  state.lists['octo-dev'] = [item(1, { asked: LEE })];
+  await sync.run();
+  assert.deepStrictEqual([calls.detail.length, asks(tracker)], [2, LEE]);
+  clock.t += 5000;
+  await sync.run(); await sync.run();
+  assert.strictEqual(calls.detail.length, 3, 'once more when GitHub has surely got it, then no more');
+});
+
+test('a watched PR keeps the answer too, though it is read at every round', async () => {
+  const other = item(9, { url: 'https://github.com/acme/api/pull/9', asked: [] });
+  const { sync, tracker, clock } = setup({ lists: { 'octo-dev': [item(1)] }, byUrl: { [other.url]: other } });
+  sync.watch(other.url);
+  await sync.run();
+  sync.setAsked(other.url, MINA);
+  await sync.run();
+  assert.deepStrictEqual(asks(tracker, 9), MINA);
+  clock.t += 5000;
+  await sync.run();
+  assert.deepStrictEqual(asks(tracker, 9), []);
 });
 
 const H = 3600000;

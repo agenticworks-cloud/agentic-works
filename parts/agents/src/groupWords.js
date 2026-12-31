@@ -89,6 +89,7 @@ function movedLine({ why, from, to, words, model, now }) {
     case 'limit': return line(`${from.name} hit its ${limitName(mark)} and is out until ${timeOf(endOf(mark), now)}.${on}`);
     case 'out': return line(`${from.name} is out until ${timeOf(endOf(mark), now)}.${on}`);
     case 'room': return line(`${to.name} has room again, so this tab is back on it.`);
+    case 'before': return line(`${to.name} has room and comes before ${from.name} in the group, so this tab is on it now.`);
     case 'week': return line(`${to.name}'s week resets sooner, so this tab is on it now.`);
     case 'signedOut': return line(`${from.name} is signed out.${on}`, [signIn(from)]);
     case 'noModel': return line(`${from.name} doesn't have ${model}.${on}`);

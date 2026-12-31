@@ -12,6 +12,7 @@ const { createAccounts, runProcess } = require('../src/accounts.js');
 
 const STATUS = 'github.com\n  ✓ Logged in to github.com account contoso-sean (/home/x/.config/gh/hosts.yml)\n  - Active account: true\n\n  ✓ Logged in to github.com account seanahn (keyring)\n  - Active account: false\n';
 async function rejects(p) { try { await p; } catch (e) { return e; } throw new Error('expected a rejection'); }
+process.exitCode = 1;   // cleared at the end: a promise never kept would end the process quietly, as if all had passed
 
 (async () => {
   // both sources merged, a login in both listed once as gh, hidden ones left out, sorted
@@ -51,6 +52,52 @@ async function rejects(p) { try { await p; } catch (e) { return e; } throw new E
     assert.strictEqual(e.kind, 'auth');
     assert.ok(/contoso-sean/.test(e.message), e.message);
   }
+  // a token GitHub refused isn't given again when gh has another, which is read once for all who say so, together or later;
+  // when gh has no other it is, and the refusal stands
+  {
+    let now = 'first';
+    const run = fakeRun({ 'gh auth status --hostname github.com': { stdout: STATUS }, 'gh auth token --hostname github.com --user seanahn': () => ({ stdout: now + '\n' }) });
+    const accounts = createAccounts({ vscode: fakeVscode(), run, hidden: () => [] });
+    const token = (refused) => accounts.token('seanahn', refused), read = () => run.calls.filter((c) => c.startsWith('gh auth token')).length;
+    assert.deepStrictEqual([await Promise.all([token(), token()]), read()], [['first', 'first'], 1], 'asked for by two at once');
+    now = 'second';
+    assert.deepStrictEqual([await token(), read()], ['first', 1], 'kept until it is refused');
+    assert.deepStrictEqual([await Promise.all([token('first'), token(), token('first')]), read()], [['second', 'second', 'second'], 2]);
+    assert.deepStrictEqual([await token('first'), read()], ['second', 2]);
+    assert.deepStrictEqual([await token('second'), read()], ['second', 3]);
+    assert.deepStrictEqual([await token(), read()], ['second', 3]);
+  }
+  // one that can't be read: all who wait are told, and the next one to ask has gh asked again
+  {
+    let answer = { code: 1, stderr: 'no oauth token found' };
+    const run = fakeRun({ 'gh auth status --hostname github.com': { stdout: STATUS }, 'gh auth token --hostname github.com --user seanahn': () => answer });
+    const accounts = createAccounts({ vscode: fakeVscode(), run, hidden: () => [] });
+    const token = () => accounts.token('seanahn');
+    assert.deepStrictEqual((await Promise.all([rejects(token()), rejects(token())])).map((e) => e.kind), ['auth', 'auth']);
+    answer = { stdout: 'back\n' };
+    assert.strictEqual(await token(), 'back');
+    assert.strictEqual(run.calls.filter((c) => c.startsWith('gh auth token')).length, 2);
+  }
+  // forgotten while it is being read: whoever asks from then on has it read anew, and what the older reading gives is not
+  // kept, whichever of the two ends first
+  for (const forget of ['forget', 'forgetAll']) {
+    for (const last of ['older', 'newer']) {
+      const gives = [];
+      const run = fakeRun({ 'gh auth status --hostname github.com': { stdout: STATUS }, 'gh auth token --hostname github.com --user seanahn': () => new Promise((r) => gives.push((t) => r({ stdout: t + '\n' }))) });
+      const accounts = createAccounts({ vscode: fakeVscode(), run, hidden: () => [] });
+      const token = () => accounts.token('seanahn'), ticks = () => new Promise((r) => setTimeout(r, 5));
+      await accounts.list();
+      const older = token(); await ticks();
+      accounts[forget]('seanahn');
+      const newer = token(); await ticks();
+      assert.strictEqual(gives.length, 2, forget);
+      const ends = [() => gives[0]('before'), () => gives[1]('after')];
+      for (const end of last === 'older' ? ends.reverse() : ends) { end(); await ticks(); }
+      const kept = token(); await ticks();
+      assert.strictEqual(gives.length, 2, `${forget}, the ${last} one last: not read a third time`);
+      assert.deepStrictEqual([await older, await newer, await kept], ['before', 'after', 'after'], `${forget}, the ${last} one last`);
+    }
+  }
   // a VS Code token comes from that account's own session, silently
   {
     const vscode = fakeVscode({ accounts: [{ id: '1', label: 'bob' }, { id: '2', label: 'alice' }], tokens: { bob: 'vs-bob', alice: 'vs-alice' } });
@@ -61,9 +108,25 @@ async function rejects(p) { try { await p; } catch (e) { return e; } throw new E
     assert.strictEqual(call.opts.account.label, 'alice');
     assert.strictEqual(call.opts.silent, true);
     assert.deepStrictEqual(call.scopes, ['repo']);
+    vscode.tokens.alice = 'vs-alice-2';
+    assert.deepStrictEqual([await accounts.token('alice', 'vs-alice'), await accounts.token('alice')], ['vs-alice-2', 'vs-alice-2']);
     delete vscode.tokens.alice;   // signed out in VS Code
     accounts.forget('alice');
     assert.strictEqual((await rejects(accounts.token('alice'))).kind, 'auth');
+  }
+  // VS Code's GitHub sign-ins changed: the tokens of its accounts are read anew, gh's is kept. Another provider's say nothing
+  {
+    const vscode = fakeVscode({ accounts: [{ id: '1', label: 'alice' }, { id: '2', label: 'bob' }], tokens: { alice: 'vs-alice', bob: 'vs-bob' } });
+    let gho = 'gho_first';
+    const run = fakeRun({ 'gh auth status --hostname github.com': { stdout: STATUS }, 'gh auth token --hostname github.com --user seanahn': () => ({ stdout: gho + '\n' }) });
+    const accounts = createAccounts({ vscode, run, hidden: () => [] });
+    const tokens = () => Promise.all(['alice', 'bob', 'seanahn'].map((l) => accounts.token(l)));
+    assert.deepStrictEqual(await tokens(), ['vs-alice', 'vs-bob', 'gho_first']);
+    Object.assign(vscode.tokens, { alice: 'vs-alice-2', bob: 'vs-bob-2' }); gho = 'gho_second';
+    vscode._sessionsChanged.fire({ provider: { id: 'microsoft' } });
+    assert.deepStrictEqual(await tokens(), ['vs-alice', 'vs-bob', 'gho_first']);
+    vscode._sessionsChanged.fire({ provider: { id: 'github' } });
+    assert.deepStrictEqual(await tokens(), ['vs-alice-2', 'vs-bob-2', 'gho_first']);
   }
   // adding an account runs VS Code's sign-in with the account picker, and the change is announced
   {
@@ -90,6 +153,30 @@ async function rejects(p) { try { await p; } catch (e) { return e; } throw new E
     accounts.forgetAll();
     await accounts.token('seanahn');
     assert.strictEqual(run.calls.filter((c) => c.startsWith('gh auth token')).length, 2);
+  }
+  // an account gh had no answer about in time is one it has too, and one whose token 2.108 couldn't renew; and in color,
+  // which CLICOLOR_FORCE puts into what a program reads, each has its own name still
+  {
+    const status = '\x1b[0;1;39mgithub.com\x1b[0m\n  \x1b[0;32m✓\x1b[0m Logged in to github.com account \x1b[0;1;39mlee-acme\x1b[0m (keyring)\n'
+      + '  \x1b[0;31mX\x1b[0m Timeout trying to log in to github.com account \x1b[0;1;39mlee\x1b[0m (keyring)\n'
+      + '  \x1b[0;31mX\x1b[0m Refresh token for github.com account \x1b[0;1;39msam\x1b[0m was rejected\n';
+    const accounts = createAccounts({ vscode: fakeVscode(), run: fakeRun({ 'gh auth status --hostname github.com': { stdout: status } }), hidden: () => [] });
+    assert.deepStrictEqual(await accounts.list(), [{ login: 'lee', source: 'gh' }, { login: 'lee-acme', source: 'gh' }, { login: 'sam', source: 'gh' }]);
+  }
+  // whether gh can have another account added: from 2.40 on it holds several, and this part reads them. Asked each time,
+  // as it may be installed meanwhile; one that names no version is taken for a new one
+  {
+    const enoent = Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' });
+    let answer = enoent;
+    const run = fakeRun({ 'gh --version': () => answer });
+    const accounts = createAccounts({ vscode: fakeVscode(), run, hidden: () => [] });
+    assert.strictEqual(await accounts.canAddToGh(), false);
+    const versions = { '1.14.0': false, '1.40.0': false, '2.4.0': false, '2.39.2': false, '2.40.0': true, '2.108.0': true, '3.0.1': true, DEV: true };
+    for (const [version, can] of Object.entries(versions)) {
+      answer = { stdout: `gh version ${version} (2026-12-16)\nhttps://github.com/cli/cli/releases/tag/v${version}\n` };
+      assert.strictEqual(await accounts.canAddToGh(), can, version);
+    }
+    assert.deepStrictEqual(new Set(run.calls), new Set(['gh --version']));
   }
   // running a program: it is given what it is to read, and with nothing given its input ends at once; what it prints can
   // be dropped as it comes, its errors kept; one that ends without reading it all just ends
@@ -149,4 +236,5 @@ async function rejects(p) { try { await p; } catch (e) { return e; } throw new E
     } finally { fs.rmSync(path.dirname(on), { recursive: true, force: true }); }
   }
   console.log('ACCOUNTS OK');
+  process.exitCode = 0;   // it got here: the 1 set at the top is cleared
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -12,6 +12,20 @@ const pr = (n, o = {}) => ({
   mergeMethods: { squash: true, merge: true, rebase: true }, ...o,
 });
 const blocked = { mergeState: 'BLOCKED' };
+const MINA = { kind: 'user', id: 'mina-dev', name: 'Mina Park' }, PLATFORM = { kind: 'team', id: 'platform', name: 'Platform' };
+
+/** Asking for a review, faked: what the page asked of it is in `asks`; `busy` is what a row says meanwhile, by url. */
+function fakeReviewers() {
+  const asks = [], busy = {};
+  return {
+    asks, busy,
+    offers: async (url) => { asks.push(['offers', url]); return [MINA, PLATFORM]; },
+    find: async (url, text) => { asks.push(['find', url, text]); return { list: [MINA], more: 3, error: null }; },
+    ask: async (url, key) => { asks.push(['ask', url, key]); return 'done'; },
+    takeBack: async (url, key) => { asks.push(['takeBack', url, key]); return 'done'; },
+    busyText: (url) => busy[url] || null,
+  };
+}
 
 function setup(prs) {
   const { vscode, ui } = install();
@@ -26,12 +40,13 @@ function setup(prs) {
     busy: (u) => busySet.has(u), busyKind: (u) => (busySet.has(u) ? kinds.get(u) || 'merge' : null),
     updateFailed: (u) => failedSet.has(u),
   };
-  const panel = new PanelProvider({ vscode, extensionUri: vscode.Uri.file('/ext'), tracker, handoff, merger });
+  const reviewers = fakeReviewers();
+  const panel = new PanelProvider({ vscode, extensionUri: vscode.Uri.file('/ext'), tracker, handoff, merger, reviewers });
   ui.providers['kestrel.prs'] = panel;
   const view = ui.resolveView();
   view.webview._receive({ type: 'ready' });
   const last = () => view.webview.posted[view.webview.posted.length - 1];
-  return { ui, tracker, view, sent, merged, updated, busySet, failedSet, kinds, panel, last };
+  return { ui, tracker, view, sent, merged, updated, busySet, failedSet, kinds, panel, last, reviewers };
 }
 const U = (n) => `https://github.com/acme/widgets/pull/${n}`;
 
@@ -52,7 +67,7 @@ test('ready posts render with rows, in tracker order, and no prompt text', () =>
   assert.deepStrictEqual(m.notes, []);
   assert.strictEqual(m.rows.length, 2);
   const r = m.rows.find((x) => x.url === U(1));
-  assert.deepStrictEqual(Object.keys(r).sort(), ['account', 'actionKind', 'busy', 'busyText', 'dot', 'error', 'extraText', 'hidden', 'highlight', 'origin', 'ready', 'ref', 'text', 'title', 'url'].sort());
+  assert.deepStrictEqual(Object.keys(r).sort(), ['account', 'actionKind', 'askText', 'asked', 'busy', 'busyText', 'canAsk', 'dot', 'error', 'extraText', 'hidden', 'highlight', 'origin', 'ready', 'ref', 'text', 'title', 'url', 'waits']);
   assert.strictEqual(r.ref, 'acme/widgets#1');
   assert.strictEqual(r.actionKind, 'prompt');
   assert.strictEqual(r.text, 'conflicts');
@@ -238,7 +253,7 @@ test('rows carry ready and where the PR was made; with no repo tab a click opens
   let answer = { result: 'opened' };
   const handoff = { send: async () => {}, openItemChat: async (spec) => { opened.push(spec); return answer; } };
   const merger = { merge: async () => {}, update: async () => {}, busy: () => false, busyKind: () => null, updateFailed: () => false };
-  const panel = new PanelProvider({ vscode, extensionUri: vscode.Uri.file('/ext'), tracker, handoff, merger, origins });
+  const panel = new PanelProvider({ vscode, extensionUri: vscode.Uri.file('/ext'), tracker, handoff, merger, origins, reviewers: fakeReviewers() });
   ui.providers['kestrel.prs'] = panel;
   const view = ui.resolveView();
   view.webview._receive({ type: 'ready' });
@@ -304,7 +319,7 @@ function chatSetup(rows, { openAnswer = 'tab', perch = true } = {}) {
   };
   const merger = { merge: async () => {}, update: async () => {}, busy: () => false, busyKind: () => null, updateFailed: () => false };
   const origins = { want: () => Promise.resolve(), get: () => null };
-  const panel = new PanelProvider({ vscode, extensionUri: vscode.Uri.file('/ext'), tracker, handoff, merger, origins });
+  const panel = new PanelProvider({ vscode, extensionUri: vscode.Uri.file('/ext'), tracker, handoff, merger, origins, reviewers: fakeReviewers() });
   ui.providers['kestrel.prs'] = panel;
   const view = ui.resolveView();
   view.webview._receive({ type: 'ready' });
@@ -328,6 +343,11 @@ test('no chat here: the last tab, with a note saying where the chat is', async (
   a.view.webview._receive({ type: 'action', url: U(1) });
   await flush3();
   assert.deepStrictEqual(a.sent, [`This PR was made on desktop (Claude session sess-rec); its chat isn't on this machine. ${CR(U(1))}`]);
+  // a public repository's record has no machine
+  const open = chatSetup([pr(1, { reviewDecision: 'CHANGES_REQUESTED', origin: { ...record, host: null, cwd: null, transcript: null } })], { openAnswer: 'none' });
+  open.view.webview._receive({ type: 'action', url: U(1) });
+  await flush3();
+  assert.deepStrictEqual(open.sent, [`This PR was made on an unnamed machine (Claude session sess-rec); its chat isn't on this machine. ${CR(U(1))}`]);
   const b = chatSetup([pr(1, { reviewDecision: 'CHANGES_REQUESTED' })], { openAnswer: 'none' });
   b.view.webview._receive({ type: 'action', url: U(1) });
   await flush3();
@@ -389,4 +409,105 @@ test('a Repos part switched off after the window started', async () => {
   view.webview._receive({ type: 'pull', url: U(1) });
   await flush3();
   assert.deepStrictEqual(items.map((i) => i.pr), [{ url: U(1) }], 'asked at the click, not from a list read once');
+});
+
+// Asking for a review (design 530, "Asking for a review").
+const needsReview = { mergeState: 'BLOCKED', reviewDecision: 'REVIEW_REQUIRED', canAsk: true, asked: [] };
+const FOCUS = 'kestrel.prs.focus';
+/** What the page was sent of one type, in order. */
+const got = (view, type) => view.webview.posted.filter((m) => m.type === type);
+
+test('a row says who is asked, whether he may ask, and what is being asked now', () => {
+  const { last, reviewers, panel } = setup([pr(1, { ...needsReview, asked: [MINA, PLATFORM] }), pr(2, { canAsk: true }), pr(3)]);
+  const by = (n) => last().rows.find((x) => x.url === U(n));
+  const part = (n) => { const { canAsk, asked, waits, askText } = by(n); return { canAsk, asked, waits, askText }; };
+  assert.deepStrictEqual(part(1), {
+    canAsk: true, waits: true, askText: null,
+    asked: [{ key: 'user:mina-dev', label: 'Mina Park', title: 'mina-dev' }, { key: 'team:platform', label: 'Platform', title: 'The team platform' }],
+  });
+  assert.deepStrictEqual([by(1).text, by(1).actionKind], ['waiting for Mina Park and Platform', 'ask']);
+  assert.deepStrictEqual(part(2), { canAsk: true, waits: false, askText: null, asked: [] });
+  assert.deepStrictEqual(part(3), { canAsk: false, waits: false, askText: null, asked: [] });
+  reviewers.busy[U(2)] = 'asking Mina Park…';
+  panel.render();
+  assert.deepStrictEqual([by(1).askText, by(2).askText], [null, 'asking Mina Park…']);
+});
+
+test('the page asks whom to offer, searches, asks and takes back; each answer says for which PR', async () => {
+  const { view, reviewers } = setup([pr(1, needsReview)]);
+  view.webview._receive({ type: 'askOffer', url: U(1) });
+  view.webview._receive({ type: 'askFind', url: U(1), text: 'mi', n: 4 });
+  view.webview._receive({ type: 'ask', url: U(1), key: 'user:mina-dev' });
+  view.webview._receive({ type: 'takeBack', url: U(1), key: 'team:platform' });
+  await flush3();
+  assert.deepStrictEqual(reviewers.asks, [['offers', U(1)], ['find', U(1), 'mi'], ['ask', U(1), 'user:mina-dev'], ['takeBack', U(1), 'team:platform']]);
+  const mina = { key: 'user:mina-dev', label: 'Mina Park', title: 'mina-dev' };
+  const platform = { key: 'team:platform', label: 'Platform (team)', title: 'The team platform: everyone in it may be told' };
+  assert.deepStrictEqual(got(view, 'askOffers'), [{ type: 'askOffers', url: U(1), list: [mina, platform] }]);
+  assert.deepStrictEqual(got(view, 'askFound'), [{ type: 'askFound', url: U(1), n: 4, list: [mina], more: 3, error: null }]);
+});
+
+test('a message the host does not know does nothing', async () => {
+  const { view, reviewers } = setup([pr(1, needsReview)]);
+  view.webview._receive({ type: 'askAll', url: U(1), key: 'user:mina-dev' });
+  await flush3();
+  assert.deepStrictEqual(reviewers.asks, []);
+});
+
+test('an answer that comes once the view is gone goes nowhere', async () => {
+  const { view, panel } = setup([pr(1, needsReview)]);
+  view.webview._receive({ type: 'askOffer', url: U(1) });
+  panel.view = null;
+  await flush3();
+  assert.deepStrictEqual(got(view, 'askOffers'), []);
+});
+
+test('"needs human review" clicked on the PR\'s page opens the line to ask on in the panel, not GitHub', async () => {
+  const { view, panel, ui } = setup([pr(1, needsReview)]);
+  assert.strictEqual(await panel.act(U(1), 'action'), true);
+  assert.strictEqual(ui.executed.filter((c) => c[0] === FOCUS).length, 1);
+  assert.deepStrictEqual([got(view, 'askOpen'), ui.opened], [[{ type: 'askOpen', url: U(1) }], []]);
+});
+
+test('with the panel behind another, the line opens when its page is there again, once', async () => {
+  const { view, panel, ui } = setup([pr(1, needsReview)]);
+  view._setVisible(false);   // VS Code throws a hidden view's page away
+  ui.extraHandlers[FOCUS] = async () => { view._setVisible(true); };
+  await panel.act(U(1), 'action');
+  assert.deepStrictEqual(got(view, 'askOpen'), [], 'no page yet to hear it');
+  view.webview.posted.length = 0;
+  view.webview._receive({ type: 'ready' });
+  assert.deepStrictEqual(view.webview.posted.map((m) => m.type), ['render', 'askOpen'], 'after the rows');
+  view.webview._receive({ type: 'ready' });
+  assert.strictEqual(got(view, 'askOpen').length, 1);
+});
+
+test('a view made anew, as when it is moved, and one never shown before: the line waits for the page', async () => {
+  const { panel, ui } = setup([pr(1, needsReview)]);
+  const moved = ui.resolveView();
+  await panel.act(U(1), 'action');
+  assert.deepStrictEqual(got(moved, 'askOpen'), [], 'the page that was ready is another one');
+  moved.webview._receive({ type: 'ready' });
+  assert.deepStrictEqual(got(moved, 'askOpen'), [{ type: 'askOpen', url: U(1) }]);
+  const { vscode, tracker, handoff, merger, reviewers } = panel;
+  const first = new panel.constructor({ vscode, extensionUri: vscode.Uri.file('/ext'), tracker, handoff, merger, reviewers });
+  ui.providers['kestrel.prs'] = first;
+  await first.act(U(1), 'action');
+  const view = ui.resolveView();
+  view.webview._receive({ type: 'ready' });
+  assert.deepStrictEqual(got(view, 'askOpen'), [{ type: 'askOpen', url: U(1) }]);
+});
+
+test('a line that did not come to open does not open later by itself', async () => {
+  const { view, panel, ui } = setup([pr(1, needsReview)]);
+  view._setVisible(false);
+  ui.extraHandlers[FOCUS] = async () => { throw new Error('no such command'); };
+  await assert.rejects(panel.act(U(1), 'action'));
+  view._setVisible(true); view.webview._receive({ type: 'ready' });
+  assert.deepStrictEqual(got(view, 'askOpen'), [], 'the panel could not be shown then');
+  view._setVisible(false);
+  ui.extraHandlers[FOCUS] = async () => { view._setVisible(true); };
+  await panel.act(U(1), 'action');
+  view._setVisible(false); view._setVisible(true); view.webview._receive({ type: 'ready' });
+  assert.deepStrictEqual(got(view, 'askOpen'), [], 'he hid it before its page was there');
 });

@@ -4,7 +4,9 @@
 // on the right, its line with the time it is as of, dimmed. A row not connected is open, a connected one closed, and a click
 // on a name opens or closes it; what was toggled by hand stands across states. An open row shows its reason and notes
 // as text, and its controls: GitHub, Claude, Teams and Jira build the sign-in controls of src/signInControls.js, the tools
-// row its list (src/toolsRows.js), Codex its Log In and Device Code, and GitHub its accounts, a line each with its Sign In.
+// row its list (src/toolsRows.js), Codex its Log In and Device Code, and GitHub its accounts, a line each with its Sign In;
+// of several of gh's, the one it uses is marked default, and those added to it have Make Default and Remove. ＋ Add a GitHub
+// account… is under GitHub's row, in sight with the row closed too, and the sign-in it starts runs in its place (note 110).
 // A profile's row (note 230) has its way's own buttons, and Rename and Remove when the user added it; the one row marked
 // connectClaude (the walkthrough's profile, or today's claude row) has Connect Claude's control in place of its way's
 // buttons; ＋ Add a profile… follows the profile rows. The rows of a group of profiles (note 232) stand in a box, with
@@ -23,11 +25,11 @@
 // Page to host: ready; checkAll; publish (Publish Company File…, note 822); select {row}; codexLogin {device};
 //   profile {action, id} (a profile row's button, id the profile's own; Add's with no id); groupAction {action, group,
 //   id, on} (a group box's button, or the Due date of an account in it, group its key; id, the profile's own, and on
-//   with due only); githubAccount {login,
-//   via}; the sign-in controls' messages (src/signInControls.js); tool {message} (a tools row's). No VS Code
-//   dependency. Its one link, the Jira form's Create one, VS Code opens itself, as it does any link clicked in a
-//   webview, and in a trusted workspace without asking; the host opening it too, with openExternal, opened it twice
-//   and asked first (2026-12-05).
+//   with due only); githubAccount {login, via, action} (a button of an account's line: Sign In with no action, Make
+//   Default with default, Remove with remove); the sign-in controls' messages (src/signInControls.js); tool {message} (a
+//   tools row's). No VS Code dependency. Its one link, the Jira form's Create one, VS Code opens itself, as it does any
+//   link clicked in a webview, and in a trusted workspace without asking; the host opening it too, with openExternal,
+//   opened it twice and asked first (2026-12-05).
 
 const { TOOLS_ROWS_CSS, toolsRowsScript } = require('./toolsRows');
 const { STEP_PAGE_CSS, pageHelpersScript, signInControlsScript, JIRA_TOKEN_PAGE } = require('./signInControls');
@@ -57,7 +59,7 @@ const PAGE_CSS = `  .top { display: flex; flex-wrap: wrap; gap: 4px 14px; align-
   .due label { cursor: pointer; }
   .groupRows .step { margin: 8px 0; }
   .groupRows .row { flex-wrap: wrap; }
-  .addProfile { margin: 10px 0; }
+  .addProfile, .addAccount { margin: 10px 0; }
   .accounts { margin-top: 8px; }
   .account { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; margin-top: 6px; }
   .details h3 { margin: 12px 0 2px; }
@@ -83,7 +85,8 @@ const PAGE_CSS = `  .top { display: flex; flex-wrap: wrap; gap: 4px 14px; align-
 function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT_DOES, LINES, PROFILE) {
   const post = (m) => vscode.postMessage(m);
   const { el, button, row, toolPost } = PageHelpers(post);
-  const signIn = SignInControls(vscode, post, ToolsList, JIRA_TOKEN_PAGE, { notNow: false });   // no steps to put aside (call 50)
+  // no steps to put aside (call 50); and GitHub's accounts are listed here, and added in a place of their own
+  const signIn = SignInControls(vscode, post, ToolsList, JIRA_TOKEN_PAGE, { notNow: false, another: false });
   const CONTROLS = ['github', 'teams', 'jira'];   // the rows built from SignInControls; Claude's is built once (claudeControl)
   // the details, by their key in a row's: a Change… row says what Change… does (change), the others what Sign In does;
   // and one whose sign-in is in VS Code's storage says so (kept, note 140)
@@ -102,6 +105,10 @@ function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT
   // ＋ Add a profile…, after the profile rows, or in Claude's place while there are none (state.addAt)
   const addProfile = el('div', 'addProfile');
   addProfile.append(button('＋ Add a profile…', 'secondary', () => post({ type: 'profile', action: 'add' })));
+  // ＋ Add a GitHub account…, under GitHub's row; and how far its sign-in was when last drawn
+  const addAccount = el('div', 'addAccount');
+  signIn.build('githubAdd', addAccount);
+  let addingPhase;
 
   // ---- the header
   const title = document.querySelector('h1');
@@ -204,6 +211,30 @@ function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT
     return b;
   }
 
+  // One of GitHub's accounts: who, how it is, which of several gh uses, and its buttons, each with its own action. `used`:
+  // the one gh uses, of several. Those that gh runs are kept in v.ghButtons, to turn off while it is busy
+  function accountLine(v, a, used) {
+    const line = el('div', 'account'), gh = a.via === 'gh';
+    line.append(el('span', 'who', [text(a.login) + ' · ' + (gh ? 'gh' : 'VS Code'), LINES[a.state], text(a.reason)].filter(Boolean).join(' · ')));
+    if (a.role === 'default') {
+      const mark = el('span', 'inuse', 'default');
+      mark.title = "gh's commands use this account, and git does in a repo that names none of its own.";
+      line.append(mark);
+    }
+    const add = (words, title, more) => {
+      const b = button(words, 'secondary', () => post({ type: 'githubAccount', login: a.login, via: a.via, ...more }));
+      b.title = title;
+      line.append(b);
+      if (gh) v.ghButtons.push(b);
+    };
+    add('Sign In', ACCOUNT_DOES[a.via]);
+    if (a.role === 'added') {
+      add('Make Default', 'gh and git use ' + a.login + ' from then on, in place of ' + used.login + '.', { action: 'default' });
+      add('Remove', 'Signs ' + a.login + ' out of gh on this computer. Nothing is deleted on GitHub.', { action: 'remove' });
+    }
+    return line;
+  }
+
   // `nodes` in `parent`, in order, each moved only when out of place: a move takes the focus out of what is typed in.
   // So the one with the focus, if it is there already, stays, and the others are put round it
   function place(parent, nodes) {
@@ -289,20 +320,14 @@ function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT
       v.notes.replaceChildren(...notes.map((n) => el('p', 'muted', n)));
     }
     const accounts = r.id === 'github' && Array.isArray(r.accounts) ? r.accounts.filter((a) => a && typeof a === 'object') : [];
-    if (JSON.stringify([accounts, running]) !== v.accountsKey) {
-      v.accountsKey = JSON.stringify([accounts, running]);
-      v.accounts.replaceChildren(...accounts.map((a) => {
-        const line = el('div', 'account');
-        line.append(el('span', 'who', [text(a.login) + ' · ' + (a.via === 'gh' ? 'gh' : 'VS Code'), LINES[a.state] || '', text(a.reason)].filter(Boolean).join(' · ')));
-        if (running) {
-          const b = button('Sign In', 'secondary', () => post({ type: 'githubAccount', login: a.login, via: a.via }));
-          b.title = ACCOUNT_DOES[a.via] || '';
-          line.append(b);
-        }
-        return line;
-      }));
+    if (JSON.stringify(accounts) !== v.accountsKey) {
+      v.accountsKey = JSON.stringify(accounts);
+      v.ghButtons = [];
+      const used = accounts.find((a) => a.role === 'default');
+      v.accounts.replaceChildren(...accounts.map((a) => accountLine(v, a, used)));
     }
-    // what the body holds, in its order: a row that isn't running has no control and no Sign In
+    for (const b of v.ghButtons) b.disabled = !!github().running || !!github().changing;
+    // what the body holds, in its order: a row that isn't running has no control and no Sign In (nor any account)
     const withControl = running && !!v.control;
     const shape = `${withControl}/${accounts.length > 0}`;
     if (shape !== v.shape) {
@@ -320,6 +345,13 @@ function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT
       if (open && v.row.state !== 'notRunning' && !v.asked) { v.asked = true; if (v.ctl && v.ctl.onFirstOpen) v.ctl.onFirstOpen(); }
     }
   }
+
+  // GitHub's control, as the state has it; and whether ＋ Add a GitHub account… has its place: beside an account, on a row
+  // that runs. Without one the row's own Sign In to GitHub is it, but what a sign-in for another says is shown all the same
+  const github = () => (state.controls || {}).github || {};
+  const adds = (r) => !!github().adding || (r.state !== 'notRunning' && (views.get(r.id).accounts.childElementCount > 0 || !!text(github().addNote)));
+  // into view, with the least scrolling (jsdom has no scrolling)
+  const reveal = (node) => { if (node.scrollIntoView) node.scrollIntoView({ block: 'nearest' }); };
 
   // ---- the details of the row last selected; else the one picked; else the first open; else the first
   const details = document.getElementById('details');
@@ -353,7 +385,8 @@ function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT
     const ids = new Set(rows.map((r) => r.id));
     for (const [id, v] of views) if (!ids.has(id)) { v.root.remove(); views.delete(id); toggled.delete(id); if (selected === id) selected = null; }
     // a new open at a row (the host's pickSeq goes up) selects it, and opens it even if the user closed it
-    if (typeof s.pickSeq === 'number' && s.pickSeq !== pickSeq && typeof s.pick === 'string') { selected = s.pick; toggled.delete(s.pick); }
+    const opened = typeof s.pickSeq === 'number' && s.pickSeq !== pickSeq && typeof s.pick === 'string';
+    if (opened) { selected = s.pick; toggled.delete(s.pick); }
     if (typeof s.pickSeq === 'number') pickSeq = s.pickSeq;
     const list = document.getElementById('rows');
     const tools = Array.isArray(s.tools) ? s.tools : [];
@@ -376,13 +409,13 @@ function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT
     rows.forEach((r, at) => {
       if (at === s.addAt) nodes.push(addProfile);
       const root = views.get(r.id).root, g = groupOf.get(r.id);
-      if (!g) { nodes.push(root); return; }
+      if (!g) { nodes.push(root, ...(r.id === 'github' && adds(r) ? [addAccount] : [])); return; }
       const b = boxFor(g, keys);
       if (!boxed.has(b)) { boxed.set(b, []); nodes.push(b.root); paintBox(b, g); }
       boxed.get(b).push(root);
     });
     if (s.addAt === rows.length) nodes.push(addProfile);
-    if (!nodes.includes(addProfile)) addProfile.remove();
+    for (const node of [addProfile, addAccount]) if (!nodes.includes(node)) node.remove();
     // a box whose group went goes first, so that no other row has to move; its rows are put back in the list below
     for (const [key, b] of boxes) if (!boxed.has(b)) { b.root.remove(); boxes.delete(key); }
     for (const [b, own] of boxed) {
@@ -393,6 +426,11 @@ function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT
     place(list, nodes);
     paintOpen();
     paintDetails();
+    // the row the page was opened at, which may be out of sight; then a sign-in for another account, as its code comes
+    if (opened && views.has(s.pick)) reveal(views.get(s.pick).root);
+    const phase = github().adding ? text(github().phase) : '';
+    if (phase && phase !== addingPhase) reveal(addAccount);
+    addingPhase = phase;
   }
 
   window.addEventListener('message', (e) => {

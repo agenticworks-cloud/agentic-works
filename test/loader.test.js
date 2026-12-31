@@ -8,8 +8,9 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const stub = require('./vscodeStub');
-const { fakeSpawn, CODE_TEXT, UNREAD_TEXT } = require('./fakeGh');
-const { LOGIN_ARGS, SETUP_GIT_ARGS } = require('../src/githubSignIn');
+const { fakeSpawn, ghWith, settle, CODE_TEXT, UNREAD_TEXT, statusText } = require('./fakeGh');
+const { LOGIN_ARGS } = require('../src/githubSignIn');
+const { STATUS_ARGS } = require('../src/ghAccounts');
 const { sharedFiles, readChoices, writeChoices, writeLock } = require('../src/companyChoices');
 
 const src = path.join(__dirname, '..', 'src');
@@ -1356,7 +1357,7 @@ test('first start: a Get started page that fails to open is logged and still rec
 
 test('Agentic Works: Get Started opens the Get started page; Agentic Works: Sign In to GitHub signs in without a terminal, the code in a notification', async () => {
   const { ui, extension, base } = setup({});
-  const gh = fakeSpawn();
+  const gh = ghWith();
   await (await activate(extension, base, { ghLogins: async () => [], spawnGh: gh.spawn })).firstStarted;   // its own page opened first
   ui.panels.forEach((p) => p.dispose());
   const opened = [];
@@ -1369,68 +1370,84 @@ test('Agentic Works: Get Started opens the Get started page; Agentic Works: Sign
   ui.infos = [];
   ui.infoChoice = (m, items) => (items.includes('Copy Code & Open GitHub') ? 'Copy Code & Open GitHub' : undefined);
   const command = ui.vscode.commands.executeCommand('agenticWorks.githubSignIn');
-  await tick();
-  assert.deepStrictEqual(gh.calls.map((c) => c.args), [LOGIN_ARGS]);
+  await settle();
+  assert.deepStrictEqual(gh.calls.map((c) => c.args), [STATUS_ARGS, LOGIN_ARGS]);
   assert.deepStrictEqual(ui.terminals || [], [], 'no terminal');
-  gh.calls[0].child.err(CODE_TEXT);
-  await tick();
+  gh.login().err(CODE_TEXT);
+  await settle();
   assert.ok(ui.infos.some((m) => m.includes('AB12-CD34')), 'the code in a notification');
   assert.deepStrictEqual([ui.clipboard, ui.opened], [['AB12-CD34'], ['https://github.com/login/device']], 'Copy Code & Open GitHub');
-  gh.calls[0].child.exit(0);
-  await tick();
-  assert.deepStrictEqual(gh.calls[1].args, SETUP_GIT_ARGS);
-  gh.calls[1].child.exit(0);
+  gh.signsIn('lee');
   await within(command);
+  assert.deepStrictEqual([gh.used, gh.git], ['lee', 1], 'gh and git use it');
   assert.deepStrictEqual(refreshed, [1], 'the PRs look for the new login');
-  assert.ok(ui.infos.includes('Signed in to GitHub.'));
+  assert.strictEqual(ui.infos.at(-1), 'Signed in to GitHub.');
   // the PRs part off: kestrel.refresh is not found, and that is ignored; a failure is said as an error
   delete ui.commands['kestrel.refresh'];
   const again = ui.vscode.commands.executeCommand('agenticWorks.githubSignIn');
-  await tick();
-  gh.calls[2].child.err('error: access_denied\n');
-  gh.calls[2].child.exit(1);
+  await settle();
+  gh.login().err('error: access_denied\n');
+  gh.login().exit(1);
   await within(again);
   assert.ok(ui.errors.some((e) => e.message === "GitHub's sign-in didn't finish: error: access_denied"));
   // Cancel in the notification stops gh, and nothing more is said
   ui.infoChoice = (m, items) => (items.includes('Cancel') ? 'Cancel' : undefined);
   const errors = ui.errors.length, infos = ui.infos.length;
   const cancelled = ui.vscode.commands.executeCommand('agenticWorks.githubSignIn');
-  await tick();
-  gh.calls[3].child.err(CODE_TEXT);
+  await settle();
+  gh.login().err(CODE_TEXT);
   await within(cancelled);
-  assert.strictEqual(gh.calls[3].child.killed, true);
+  assert.strictEqual(gh.login().killed, true);
   assert.deepStrictEqual([ui.errors.length, ui.infos.length], [errors, infos + 1], 'only the code\'s notification');
   await extension.deactivate();
+});
+
+// here it said "Signed in to GitHub." and no more, whoever had signed in and whatever git did (2026-12-29)
+test('Agentic Works: Sign In to GitHub says what there is to say of a sign-in: git not set up, or another account than the one gh uses', async () => {
+  const run = async (gh, text) => {
+    const { ui, extension, base } = setup({});
+    await (await activate(extension, base, { spawnGh: gh.spawn })).firstStarted;
+    const command = ui.vscode.commands.executeCommand('agenticWorks.githubSignIn');
+    await settle();
+    assert.ok(gh.did().includes('auth login'), 'begun at once: gh is signed in to nobody, so there is nobody to name first');
+    gh.login().err(text);   // its notification is closed with no button pressed: the sign-in goes on
+    await settle();
+    gh.signsIn('lee');
+    await within(command);
+    await extension.deactivate();
+    return [ui.infos.at(-1), gh.used];
+  };
+  const none = ghWith();
+  none.fails['auth setup-git'] = [1, 'no git\n'];
+  assert.deepStrictEqual(await run(none, CODE_TEXT), ["Signed in to GitHub, but git isn't set up to use it: run gh auth setup-git in a terminal.", 'lee']);
+  assert.deepStrictEqual(await run(ghWith(['lee-acme'], { refused: ['lee-acme'] }), UNREAD_TEXT), ['GitHub signed in lee, not lee-acme. Switch accounts on github.com first, then try again.', 'lee-acme']);
 });
 
 // gh words the code's line in a way not known here (as 2.101's was to 1.1.13): to 1.1.13 the command then said nothing
 // at all, for the code's 15 minutes
 test('Agentic Works: Sign In to GitHub, gh\'s code not readable: the notification says so and offers GitHub\'s page, the clipboard left to gh', async () => {
   const { ui, extension, base } = setup({});
-  const gh = fakeSpawn();
+  const gh = ghWith();
   await (await activate(extension, base, { ghLogins: async () => [], spawnGh: gh.spawn })).firstStarted;
   ui.infos = [];
   ui.infoChoice = (m, items) => (items.includes('Open GitHub') ? 'Open GitHub' : undefined);
   const command = ui.vscode.commands.executeCommand('agenticWorks.githubSignIn');
-  await tick();
-  gh.calls[0].child.err(UNREAD_TEXT);
-  await tick();
+  await settle();
+  gh.login().err(UNREAD_TEXT);
+  await settle();
   assert.deepStrictEqual(ui.infos, ["Agentic Works couldn't read the sign-in code gh printed. gh may have copied it for you: open GitHub and paste it there. If that doesn't work, cancel and run gh auth login in a terminal."]);
   assert.deepStrictEqual([ui.clipboard, ui.opened], [[], ['https://github.com/login/device']], 'Open GitHub: its page, nothing copied');
-  gh.calls[0].child.exit(0);
-  await tick();
-  assert.deepStrictEqual(gh.calls[1].args, SETUP_GIT_ARGS);
-  gh.calls[1].child.exit(0);
+  gh.signsIn('lee');
   await within(command);
-  assert.ok(ui.infos.includes('Signed in to GitHub.'));
+  assert.deepStrictEqual([gh.git, ui.infos.at(-1)], [1, 'Signed in to GitHub.']);
   // Cancel in that notification stops gh, and nothing more is said
   ui.infoChoice = (m, items) => (items.includes('Cancel') ? 'Cancel' : undefined);
   const errors = ui.errors.length, infos = ui.infos.length;
   const cancelled = ui.vscode.commands.executeCommand('agenticWorks.githubSignIn');
-  await tick();
-  gh.calls[2].child.err(UNREAD_TEXT);
+  await settle();
+  gh.login().err(UNREAD_TEXT);
   await within(cancelled);
-  assert.strictEqual(gh.calls[2].child.killed, true);
+  assert.strictEqual(gh.login().killed, true);
   assert.deepStrictEqual([ui.errors.length, ui.infos.length], [errors, infos + 1], 'only that notification');
   assert.ok(!ui.infos.concat(ui.out).join('\n').includes('AB12-CD34'), 'the code is in no notification and not in the log');
   await extension.deactivate();
@@ -1438,31 +1455,131 @@ test('Agentic Works: Sign In to GitHub, gh\'s code not readable: the notificatio
 
 test('Agentic Works: Sign In to GitHub: the code comes after that notification is up: Open GitHub still opens GitHub\'s page', async () => {
   const { ui, extension, base } = setup({});
-  const gh = fakeSpawn();
+  const gh = ghWith();
   await (await activate(extension, base, { ghLogins: async () => [], spawnGh: gh.spawn })).firstStarted;
   let pick;
   ui.infoChoice = () => new Promise((resolve) => { pick = resolve; });
   const command = ui.vscode.commands.executeCommand('agenticWorks.githubSignIn');
-  await tick();
-  gh.calls[0].child.err('Open this URL to continue in your web browser: https://github.com/login/device\n');
-  await tick();
-  gh.calls[0].child.err('! First copy your one-time code: AB12-CD34\n');
+  await settle();
+  gh.login().err('Open this URL to continue in your web browser: https://github.com/login/device\n');
+  await settle();
+  gh.login().err('! First copy your one-time code: AB12-CD34\n');
   pick('Open GitHub');
-  await tick();
+  await settle();
   assert.deepStrictEqual([ui.clipboard, ui.opened], [[], ['https://github.com/login/device']]);
-  gh.calls[0].child.exit(1);
+  gh.login().exit(1);
   await within(command);
   await extension.deactivate();
 });
 
+// VS Code leaves a notification up until it is answered, whatever has become of what it was about
+test("Agentic Works: Sign In to GitHub: Cancel in the notification of a sign-in that another has taken the place of leaves the other alone", async () => {
+  for (const text of [CODE_TEXT, UNREAD_TEXT]) {
+    const { ui, extension, base } = setup({});
+    const gh = ghWith();
+    const agenticWorks = await activate(extension, base, { ghLogins: async () => [], spawnGh: gh.spawn });
+    await agenticWorks.firstStarted;
+    let pick;
+    ui.infoChoice = () => new Promise((resolve) => { pick = resolve; });
+    const command = ui.vscode.commands.executeCommand('agenticWorks.githubSignIn');
+    await settle();
+    const first = gh.login();
+    first.err(text);
+    await settle();
+    const added = agenticWorks.startGithubSignIn({ add: true });
+    await settle();
+    pick('Cancel');
+    await within(command);
+    await settle();
+    assert.deepStrictEqual([first.killed, gh.login() === first, gh.login().killed, agenticWorks.github === added], [true, false, false, true]);
+    await extension.deactivate();
+  }
+});
+
 test('Agentic Works: Sign In to GitHub, already signed in: says who, opens no terminal unless another account is asked for', async () => {
   const { ui, extension, base } = setup({});
-  await (await activate(extension, base, { ghLogins: async () => ['octocat'] })).firstStarted;
+  const agenticWorks = await activate(extension, base, { ghLogins: async () => ['octocat', 'lee'] });
+  await agenticWorks.firstStarted;
+  assert.deepStrictEqual(await agenticWorks.ghAccounts(), [{ login: 'octocat', signedIn: true, active: true }, { login: 'lee', signedIn: true, active: false }]);
   ui.infos = [];
   await ui.vscode.commands.executeCommand('agenticWorks.githubSignIn');
-  assert.ok(ui.infos.some((m) => m.includes('signed in as octocat')), 'says who is signed in');
+  assert.ok(ui.infos.some((m) => m.includes('signed in as octocat, lee.')), 'says who is signed in');
   assert.strictEqual((ui.terminals || []).length, 0, 'no sign-in terminal');
   assert.ok(!ui.infos.some((m) => m.includes('code')), 'and no sign-in');
+  await extension.deactivate();
+});
+
+// it took the place of the account in use without a word (2026-12-29)
+test("Agentic Works: Sign In to GitHub's Add Another Account opens the Connections page with the sign-in begun; where that page has no GitHub row the code is in a notification, and what came of it", async () => {
+  const run = async (config) => {
+    const { ui, extension, base } = setup(config);
+    const gh = ghWith(['lee-acme']);
+    await (await activate(extension, base, { spawnGh: gh.spawn })).firstStarted;
+    ui.infoChoice = (m, items) => (items.includes('Add Another Account') ? 'Add Another Account' : undefined);
+    const command = ui.vscode.commands.executeCommand('agenticWorks.githubSignIn');
+    await settle();
+    return { ui, extension, gh, command, pages: ui.panels.filter((p) => p.viewType === 'agenticWorks.connections') };
+  };
+  const on = await run({});
+  await within(on.command);
+  on.gh.login().err(CODE_TEXT);
+  await settle();
+  assert.deepStrictEqual([on.pages.length, on.pages[0].posted.at(-1).state.controls.github.adding], [1, true]);
+  assert.ok(!on.ui.infos.some((m) => m.includes('code')), 'the page shows the code');
+  await on.extension.deactivate();
+  const off = await run({ 'agenticWorks.pullRequests.enabled': false });
+  assert.strictEqual(off.pages.length, 0);
+  off.gh.login().err(CODE_TEXT);
+  await settle();
+  assert.ok(off.ui.infos.at(-1).includes('AB12-CD34'));
+  off.gh.signsIn('lee');
+  await within(off.command);
+  assert.deepStrictEqual([off.gh.used, off.ui.infos.at(-1)], ['lee-acme', 'Added lee. gh and git keep using lee-acme.']);
+  await off.extension.deactivate();
+});
+
+// gh stayed on the account just signed in, and nothing said so, then or at the next start (2026-12-29)
+test('the window closing waits until a sign-in that finishes has set gh back to the account it used; also when gh got the account just then', async () => {
+  for (const finishing of [true, false]) {
+    const { extension, base } = setup({});
+    const gh = ghWith(['lee-acme']);
+    const agenticWorks = await activate(extension, base, { spawnGh: gh.spawn });
+    await agenticWorks.firstStarted;
+    agenticWorks.startGithubSignIn({ add: true });
+    await settle();
+    gh.login().err(CODE_TEXT);
+    gh.holds = ['auth switch'];
+    if (finishing) gh.signsIn('lee');
+    else gh.gets('lee');
+    let closed = false;
+    const closing = extension.deactivate().then(() => { closed = true; });
+    await settle();
+    assert.deepStrictEqual([closed, gh.used, gh.held.length], [false, 'lee', 1]);
+    gh.answers();
+    await within(closing);
+    assert.deepStrictEqual([closed, gh.used], [true, 'lee-acme']);
+  }
+});
+
+test("gh's accounts, where none are given, are gh auth status's: the logins, whether each is signed in, and the one gh uses", async () => {
+  const { extension, base } = setup({});
+  const gh = fakeSpawn();
+  const agenticWorks = await activate(extension, base, { spawnGh: gh.spawn });
+  const read = agenticWorks.ghAccounts();
+  const { cmd, args, child } = gh.calls.at(-1);
+  assert.deepStrictEqual([cmd, args], ['gh', STATUS_ARGS]);
+  child.out(statusText(['lee-acme', { active: true }], ['sam', { says: 'Failed to log in to' }]));
+  child.exit(0);
+  assert.deepStrictEqual(await read, [{ login: 'lee-acme', signedIn: true, active: true }, { login: 'sam', signedIn: false, active: false }]);
+  const none = agenticWorks.ghAccounts();
+  gh.calls.at(-1).child.fail('ENOENT');
+  gh.calls.at(-1).child.exit(null);
+  assert.deepStrictEqual(await none, [], 'no gh: no accounts');
+  // an older gh, which holds one account and words it otherwise: the PRs tab and Repos can't use it, and it is marked so
+  const older = agenticWorks.ghAccounts();
+  gh.calls.at(-1).child.err('github.com\n  ✓ Logged in to github.com as lee-acme (/home/lee/.config/gh/hosts.yml)\n');
+  gh.calls.at(-1).child.exit(0);
+  assert.deepStrictEqual(await older, [{ login: 'lee-acme', signedIn: true, active: true, old: true }]);
   await extension.deactivate();
 });
 
@@ -1664,7 +1781,7 @@ function fakeTools() {
   };
   return { made, makeTools };
 }
-async function toolsSetup(company = EXAMPLE, config = {}, saved = {}, gh = fakeSpawn(), place = () => {}) {
+async function toolsSetup(company = EXAMPLE, config = {}, saved = {}, gh = ghWith(), place = () => {}) {
   const env = company ? withCompanyFile(company) : setup();
   Object.assign(env.ui.config, config);
   place(env.ui.vscode);
@@ -1753,8 +1870,8 @@ test('the page\'s messages: connect by kind, the token, the page, Copy code and 
   assert.strictEqual(s.gh.calls.length, 0, 'no action on the row: nothing');
   t.set('mail', { state: 'notConnected', reason: 'Sign in to GitHub first.', action: 'githubSignIn' });
   assert.notStrictEqual(await within(panel.receive({ type: 'githubSignIn', id: 'mail' }), 200), 'timed out', 'the page is not held while GitHub waits');
-  await tick();
-  assert.deepStrictEqual(s.gh.calls.map((c) => c.args), [LOGIN_ARGS], 'GitHub\'s sign-in, with no terminal');
+  await settle();
+  assert.deepStrictEqual(s.gh.calls.map((c) => c.args), [STATUS_ARGS, LOGIN_ARGS], 'GitHub\'s sign-in, with no terminal');
   assert.deepStrictEqual(s.ui.terminals || [], []);
   await s.extension.deactivate();
 });
@@ -1939,17 +2056,13 @@ test('the GitHub sign-in refreshes Repos as well as Pull Requests', async () => 
       fs.writeFileSync(path.join(dir, 'part.json'), JSON.stringify({ id: 'repos', title: 'Repos', entry: 'src/extension.js', needs: [] }));
       fs.writeFileSync(path.join(dir, 'src', 'extension.js'), 'module.exports = { activate() {}, deactivate() {} };\n');
     }
-    const gh = fakeSpawn();
+    const gh = ghWith();
     await (await activate(extension, base, { ghLogins: async () => [], spawnGh: gh.spawn })).firstStarted;
     const executed = [];
     for (const id of ['kestrel.refresh', 'gannet.refresh']) ui.commands[id] = () => { executed.push(id); };
     const command = ui.vscode.commands.executeCommand('agenticWorks.githubSignIn');
-    await tick();
-    gh.calls[0].child.err(CODE_TEXT);
-    await tick();
-    gh.calls[0].child.exit(0);
-    await tick();
-    gh.calls[1].child.exit(0);
+    await settle();
+    gh.signsIn('lee');
     await within(command);
     assert.deepStrictEqual(executed, reposRuns ? ['kestrel.refresh', 'gannet.refresh'] : ['kestrel.refresh'], `Repos ${reposRuns ? 'runs' : 'is off'}`);
     await extension.deactivate();

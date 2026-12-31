@@ -27,8 +27,8 @@ holds the changes since 2026-11-28 that have no note of their own.
 
 ## How a tab connects
 
-- [230](230-profiles.how-a-tab-connects.md) — the design: profiles, named ways to connect, picked in the footer; and
-  where a sign-in opens
+- [230](230-profiles.how-a-tab-connects.md) — the design: profiles, named ways to connect, picked in the footer; where a
+  sign-in opens; and the sign-in that ends with a code, with VS Code in a browser
 - [231](231-profiles.gateway-budget.md) — the budget of a company's gateway, in the footer
 - [232](232-profiles.groups.md) — groups of profiles: Claude accounts with one label, whose tabs go on with the next
   account when one hits its limit

@@ -232,21 +232,20 @@ function createBehind({ run, clientFor, accounts, now = Date.now, log = () => {}
 
   /**
    * `get`, which has git get something from GitHub, given git's sign-in as the account the copy is listed under, over HTTPS
-   * whatever address origin has, and what stops it with the part. git goes by its own settings when there is no token to be
-   * had, or origin is not on GitHub. Returns { ok } or { ok: false, error }, as `get` does.
+   * whatever address origin has, and what stops it with the part. The token is read anew, as one kept from before may have
+   * run out. git goes by its own settings when there is none to be had, or origin is not on GitHub. Returns { ok } or
+   * { ok: false, error }, as `get` does.
    */
   async function signedIn(dir, login, get) {
     const url = await addressOf(dir), repo = parseOrigin(url);
     let token = '';
-    if (repo) { try { token = await accounts.token(login); } catch { /* git's own, then */ } }
+    if (repo) { accounts.forget(login); try { token = await accounts.token(login); } catch { /* git's own, then */ } }
     if (disposed) return { ok: false, error: 'stopped' };
     const stop = new AbortController();
     fetches.add(stop);
     const r = await get({ as: token ? signIn(token, { repo, url }) : null, signal: stop.signal });
     fetches.delete(stop);
-    if (r.ok || !token) return r;
-    accounts.forget(login);   // refused, perhaps: read afresh next time
-    return PASSWORD.test(r.error) ? { ok: false, error: `GitHub refused the sign-in of ${login}.` } : r;
+    return !r.ok && token && PASSWORD.test(r.error) ? { ok: false, error: `GitHub refused the sign-in of ${login}.` } : r;
   }
   const fetchAs = (dir, login, branch) => signedIn(dir, login, (o) => fetchOrigin(run, dir, { ...o, branch }));
 

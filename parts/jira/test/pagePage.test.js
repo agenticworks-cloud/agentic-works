@@ -5,9 +5,10 @@ const fs = require('fs'); const path = require('path');
 const { JSDOM } = require('jsdom');
 const { SPLASH, CUBE } = require('../../../test/chatIconOffer');
 const { keptDrafts, shown, sendTo } = require('./keptDrafts');
+const { drawnPictures, FLOW, PNG } = require('./drawnPictures');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'media', f), 'utf8');
-const SCRIPTS = [...['jiraLinks.js', 'chatIcon.js'].map((f) => fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8')), ...['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'keptPage.js', 'page.js'].map(read)];
+const SCRIPTS = [...['jiraLinks.js', 'chatIcon.js', 'mediaLabel.js'].map((f) => fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8')), ...['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'pictures.js', 'keptPage.js', 'page.js'].map(read)];
 const SITE = 'https://example.atlassian.net';
 const RULES = { site: SITE, pages: true, projects: ['PLAT'] };
 
@@ -48,10 +49,11 @@ function vscodeOpens(w) {
 
 /** The page as the host makes it, its Confluence page, its tab's title and its workspace's word (`here`) on the body.
  *  `state`: what VS Code kept for it over a reload; `storage` and `shared`: what the window, and every window, keeps for
- *  its pages, refused without. */
-function page({ state, tab = 'Confluence', here = 'w1', storage, shared } = {}) {
+ *  its pages, refused without. `IntersectionObserver`: a browser's, which jsdom has none of. */
+function page({ state, tab = 'Confluence', here = 'w1', storage, shared, IntersectionObserver } = {}) {
   const dom = new JSDOM(`<!doctype html><body data-kind="jay.page" data-tab="${tab}" data-here="${here}" data-page="1001"></body>`, { runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window; const posted = []; const scrolled = []; let saved = state;
+  if (IntersectionObserver) w.IntersectionObserver = IntersectionObserver;
   if (storage) Object.defineProperty(w, 'sessionStorage', { configurable: true, value: storage });
   if (shared) Object.defineProperty(w, 'localStorage', { configurable: true, value: shared });
   w.HTMLElement.prototype.scrollIntoView = function () { scrolled.push(this); };   // jsdom has no layout, nor this
@@ -295,10 +297,64 @@ test('no Confluence text through innerHTML: an <img onerror> title and names sta
   assert.match(x.q('.body').textContent, /<script>/);
   x.click(x.q('.page-edit'));
   assert.strictEqual(x.q('.title-input').value, evil);
-  assert.ok(!SCRIPTS.slice(3).some((s) => /innerHTML|outerHTML|insertAdjacentHTML/.test(s)), 'the page scripts never use innerHTML');
+  assert.ok(!SCRIPTS.slice(4).some((s) => /innerHTML|outerHTML|insertAdjacentHTML/.test(s)), 'the page scripts never use innerHTML');
 });
 
 const cm = (id, who, text, o = {}) => ({ id, kind: 'footer', authorId: who, createdAt: '2026-11-02T10:00:00.000Z', version: 1, adf: doc(p(t(text))), replies: [], ...o });
+
+// Sean, 2026-12-29: "confluence pages in the main window atm does not show pictures"
+const withPictures = (o, more) => ({ ...render(o), pictures: true, ...more });
+const at = (x, sel) => ({ x, at: x.q(sel) });
+/** A page drawn with `o`; `open`: what it comes back with. */
+const drawnWith = (o, open) => { const x = page(open && { state: { pageId: '1001', ...open } }); x.send(withPictures(o)); return x; };
+drawnPictures({
+  page, site: 'Confluence', render: (adf, more) => withPictures({ page: { adf } }, more), text: '.page-body .body', editor: '.page-body .ProseMirror',
+  edit: (x) => x.click(x.q('.page-edit')), saved: (x) => { x.click(x.q('.page-body .save')); return x.of('save').at(-1).adf; },
+  places: {
+    'a comment': (adf) => at(drawnWith({ footer: [cm('c1', 'acc-bo', '', { adf })] }), '.comment-body'),
+    'a reply to an inline comment': (adf) => at(drawnWith({ inline: [cm('i1', 'acc-bo', 'Typo?', { kind: 'inline', quote: 'Hi', replies: [cm('i2', 'acc-bo', '', { adf })] })] }), '.reply .comment-body'),
+    'a comment being edited': (adf) => { const x = drawnWith({ footer: [cm('c1', 'acc-ann', '', { adf })] }); x.click(x.q('.comment .edit')); return at(x, '.comment-edit .ProseMirror'); },
+    'a reply that is open again': (adf) => at(drawnWith({ footer: [cm('c1', 'acc-bo', 'Looks good')] }, { replies: { c1: { adf, kind: 'footer' } } }), '.comment-reply .ProseMirror'),
+    'a new comment that is open again': (adf) => at(drawnWith({}, { comment: { adf } }), '.new-comment .ProseMirror'),
+    'what Confluence has by now, beside a draft': (adf) => at(drawnWith({ page: { adf } }, { page: { title: 'Demo Home', adf: doc(p(t('Mine'))), base: 11 } }), '.theirs-body'),
+    'what Confluence has of a comment by now, beside a draft': (adf) => at(drawnWith({ footer: [cm('c1', 'acc-ann', '', { adf })] }, { edits: { c1: { adf: doc(p(t('Mine'))), base: 1, loaded: null, kind: 'footer' } } }), '.comment-edit .confluence-now'),
+  },
+});
+
+// To read a page's files takes a permission the sign-ins before this didn't ask for (note 420, "Pictures")
+test("a page with a picture its sign-in can't read says how to see it, until it can be read", () => {
+  const line = (x) => { const e = x.q('.sign-in'); return e.hidden ? null : e.querySelector('.text').textContent; };
+  const file = (attrs, type = 'media') => ({ type, attrs: { id: 'm9', type: 'file', collection: 'c', ...attrs } });
+  const WORDS = "This sign-in can't read Confluence's pictures yet. Sign in to Jira again to see them.";
+  const says = (o, pictures = false) => { const x = page(); x.send({ ...render(o), pictures }); return line(x); };
+  assert.deepStrictEqual([says({ page: { adf: doc(FLOW) } }), says({ footer: [cm('c1', 'acc-bo', '', { adf: doc(FLOW) })] })], [WORDS, WORDS], 'in the page or a comment');
+  const single = (...content) => ({ type: 'mediaSingle', content }), pdf = single(file({ alt: 'Report.pdf' }));
+  assert.strictEqual(says({ page: { adf: doc(pdf, FLOW) } }), WORDS, 'whatever other file stands before it');
+  for (const adf of [doc(FLOW), doc(single(file({})))]) assert.strictEqual(says({ page: { adf } }, true), null, 'a sign-in that can: ' + JSON.stringify(adf));
+  for (const adf of [doc(p(t('x'))), doc(p(file({}, 'mediaInline'))), doc(p(file({ alt: 'flow.png' }, 'mediaInline'))), doc(pdf), doc(single({ type: 'media', attrs: { type: 'external', url: 'https://example.com/x.png' } }))]) {
+    assert.strictEqual(says({ page: { adf } }), null, 'no picture it could show then: ' + JSON.stringify(adf));
+  }
+  const x = page(); assert.strictEqual(line(x), null, 'nor before the page is there');
+  x.send({ ...render({ page: { adf: doc(FLOW) } }), pictures: false });
+  assert.strictEqual(x.q('.sign-in .text').title, "Reading a page's files takes the permission read:attachment:confluence");
+  assert.deepStrictEqual([...x.q('.page-body').children].slice(0, 3).map((e) => e.className), ['page-edit', 'sign-in', 'body'], 'above the text');
+  x.click(x.q('.sign-in .sign-in-again'));
+  assert.deepStrictEqual([x.of('signIn'), x.of('picture')], [[{ type: 'signIn' }], []]);
+  assert.strictEqual(line(x), WORDS, 'until he has');
+  // he has, and it changed nothing: what has to change is the tool he does it with
+  const STILL = "This sign-in still can't read Confluence's pictures. The tool that signs you in to Jira has to ask for one more permission first: read:attachment:confluence.";
+  assert.strictEqual(says({ page: { adf: doc(FLOW) } }, 'still not'), STILL);
+  x.send({ type: 'pictures', on: 'still not' });
+  assert.deepStrictEqual([line(x), x.q('.sign-in button').textContent, x.of('picture')], [STILL, 'Sign in again', []]);
+  assert.match(read('page.css'), /^\.sign-in \.text \{ overflow-wrap: anywhere; \}/m, "in a narrow tab the permission's name breaks, or it pushes the button under Edit");
+  assert.match(read('page.css'), /^\.sign-in button \{ flex: none; \}/m, "and the button's words stay in one line beside a long one");
+  x.send({ type: 'pictures', on: true });
+  assert.deepStrictEqual([line(x), x.of('picture').map((m) => m.id)], [null, ['m1']]);
+  x.send({ type: 'picture', key: x.of('picture')[0].key, uri: PNG });
+  x.send({ type: 'pictures', on: false });
+  assert.deepStrictEqual([line(x), x.q('.body img').src], [null, PNG], 'what is there stays, with nothing more to see');
+  assert.deepStrictEqual([...new Set(x.posted.map((m) => m.type))], ['ready', 'signIn', 'picture'], 'nothing else is said of it');
+});
 
 test('footer comments are listed oldest first with replies nested under each; scrollTo marks one', () => {
   const x = page();
@@ -453,6 +509,22 @@ test('Confluence now has: beside a kept comment draft, its keys are links', () =
   assert.strictEqual((now.querySelector('a.jira-key') || {}).textContent, 'PLAT-7', 'a key in the comment Confluence has now');
 });
 
+test("keys in a page's editors: Ctrl+Enter saves or sends, and Escape closes one, but not while it is being saved", () => {
+  const x = page(); x.send(render({ footer: [cm('c1', 'acc-ann', 'Mine')] }));
+  const press = (box, key, ctrlKey) => { const view = viewIn(x.q(box)); view.someProp('handleKeyDown', (f) => f(view, new x.w.KeyboardEvent('keydown', { key, ctrlKey }))); };
+  for (const [box, open, type] of [['.page-body', '.page-edit', 'save'], ['.comment-edit', '.comment .edit', 'editComment']]) {
+    const isOpen = () => !!x.q(`${box} .jay-editor`);
+    x.click(x.q(open)); press(box, 'Escape');
+    assert.strictEqual(isOpen(), false, box);
+    x.click(x.q(open)); retype(viewIn(x.q(box)), 'Now this'); press(box, 'Enter', true);
+    assert.deepStrictEqual(x.of(type).map((m) => m.adf), [doc(p(t('Now this')))], box);
+    press(box, 'Escape');
+    assert.strictEqual(isOpen(), true, `${box}: it is on its way`);
+  }
+  retype(viewIn(x.q('.new-comment')), 'Fine'); press('.new-comment', 'Enter', true);
+  assert.deepStrictEqual(x.of('comment').map((m) => m.adf), [doc(p(t('Fine')))]);
+});
+
 test('Cancel discards an edit; an open reply survives a re-render', () => {
   const x = page();
   const f = [cm('c1', 'acc-ann', 'Mine')];
@@ -498,6 +570,24 @@ test('searchUsers answers reach the mention list through requestId', () => {
   assert.strictEqual(s.query, 'bo');
   x.send({ type: 'users', requestId: s.requestId, users: [{ accountId: 'acc-bo', displayName: 'Bo Sample' }] });
   assert.strictEqual(x.q('.mention-list button').textContent, 'Bo Sample');
+});
+
+test("@ searches users in a comment's other editors too: its own, and a reply's", () => {
+  const x = page(); x.send(render({ footer: [cm('c1', 'acc-ann', 'Mine')] }));
+  for (const [open, box] of [['.comment .edit', '.comment-edit'], ['.reply-btn', '.comment-reply']]) {
+    x.click(x.q(open)); typeInto(viewIn(x.q(box)), ' @bo');
+    const s = x.of('searchUsers').pop();
+    x.send({ type: 'users', requestId: s.requestId, users: [{ accountId: 'acc-bo', displayName: 'Bo Sample' }] });
+    assert.strictEqual(x.q(`${box} .mention-list button`).textContent, 'Bo Sample', box);
+    x.click(x.q(`${box} .cancel`));
+  }
+  assert.deepStrictEqual(x.of('searchUsers').map((s) => s.query), ['bo', 'bo']);
+});
+
+test('a mention of him stands out from others, in the page and in a comment', () => {
+  const x = page(), named = (id) => ({ type: 'mention', attrs: { id, text: `@${id}` } }), adf = doc(p(named('acc-bo'), named('acc-ann')));
+  x.send(render({ page: { adf }, footer: [cm('c1', 'acc-bo', '', { adf })] }));
+  for (const text of ['.page-body .body', '.comment-body']) assert.deepStrictEqual([...x.q(text).querySelectorAll('.jay-mention.me')].map((m) => m.textContent), ['@acc-ann'], text);
 });
 
 test('before its content arrives, the tab says Loading…; the render clears it', () => {

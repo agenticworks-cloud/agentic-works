@@ -10,6 +10,7 @@ const { createPoller, pickInterval, THROTTLE_NOTE, OFFLINE_NOTE, IDLE_MS } = req
 const { createHandoff } = require('./handoff');
 const { hideText, holderFor } = require('./secretHide');
 const { createMerger } = require('./merge');
+const { createReviewers } = require('./reviewers');
 const { createLocalOrigins } = require('./origins');
 const { createMergeWatch } = require('./mergedElsewhere');
 const { PanelProvider } = require('./panel');
@@ -168,13 +169,18 @@ function activate(context, deps = {}) {
     },
     onUpdated: () => sync.fast(),
   });
+  const reviewers = createReviewers({
+    client, tokenFor: sync.tokenFor, tracker, sync, pollNow: () => poller.kick(), onBusyChange: () => panel.render(), now,
+    // a repo's tab that shows the PR reads it again (note 520)
+    onAsked: ({ repo, number }) => { Promise.resolve(vscode.commands.executeCommand('gannet.pullChanged', { repo, number })).catch(() => { /* no Repos part */ }); },
+  });
   const mergeWatch = createMergeWatch({
     prByUrl: (token, url) => client.prByUrl(token, url), tokenFor: sync.tokenFor, noteMerged: handoff.noteMerged,
     log: (line) => log(`${new Date(now()).toISOString()} ${line}`),
   });
   tracker.onLeft((rows) => { mergeWatch.handle(rows); });
   const origins = createLocalOrigins({ find: handoff.findSession, onChange: () => panel.render() });
-  panel = new PanelProvider({ vscode, extensionUri: context.extensionUri, tracker, handoff, merger, origins, hide });
+  panel = new PanelProvider({ vscode, extensionUri: context.extensionUri, tracker, handoff, merger, reviewers, origins, hide });
   const repoView = createRepoView({ client, tokenFor: sync.tokenFor, tracker, panel, handoff, origins, logins: () => sync.status().logins, now, hide });
 
   context.subscriptions.push(

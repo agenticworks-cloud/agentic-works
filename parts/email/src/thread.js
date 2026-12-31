@@ -25,7 +25,7 @@ const { cleanSubject, fromHim } = require('./rules');
 const { dayClock } = require('./time');
 const { rowsOf } = require('./list');
 const { segments } = require('./text');
-const { replyTarget, recipients, replyLine, createReplier, LOOK_FOR_MS, COULD_NOT_CHECK } = require('./reply');
+const { replyTarget, recipients, replyLine, createReplier, missedLine, LOOK_FOR_MS, COULD_NOT_CHECK } = require('./reply');
 const { sameText } = require('./html');
 const { dataUri, webPicturesOf, cidsOf, fetchWebPicture, createLimit } = require('./pictures');
 const { HTML_MOST } = require('./mail');
@@ -734,6 +734,7 @@ class Threads {
       } finally { tab.asks.delete(x); }
       if (result === 'found') { this._found(store, tab.id, r); tab.reply = null; this._tell(tab, this._word('sent', r, x)); return undefined; }
       if (next) return this._postRun(tab, store, sign, next, x);
+      this._bg(this._missed(tab, store, r, result === 'failed' ? COULD_NOT_CHECK : 'Not sent'));
       return this._fromRecord(tab, { answers: x, looked: result, look: true });
     }
     // its record is gone (its 10 minutes are over), or is another reply's: looked for since it began (R28)
@@ -809,21 +810,42 @@ class Threads {
       return undefined;
     }
     if (!outcome.lost && !outcome.retry) {
-      // refused: Microsoft took nothing. Settled by this try alone, while the attempt is still its own. With its tab
-      // closed, and none here that follows it, nobody would hear of it, and his words would go: it stays out instead,
-      // its 2 minutes over, so its thread offers Retry with them when it is opened again
-      const { reply } = this.tabs.get(tab.id) || {};   // the one its thread's tab here is on: this, as long as its own is open
-      const heard = !!reply && reply.pendingId === own.pendingId;
+      // refused: Microsoft took nothing. Settled by this try alone, while the attempt is still its own. Once it is marked
+      // refused, his words are in its tab's box alone, so it is only while he sees that tab, on it. Else it stays out, its
+      // 2 minutes over: its thread offers Retry with them, and a notice says so (_missed)
+      const here = this.tabs.get(tab.id);   // its thread's tab here: this, as long as its own is open
+      const heard = !!here && here.panel.visible && !!here.reply && here.reply.pendingId === own.pendingId;
       const settled = this._own(store, tab.id, own, () => (heard ? { settled: 'refused', settledAt: this.siteNow(), error: outcome.error }
         : { triedAt: this.siteNow() - LOOK_FOR_MS }));
       if (settled) {
-        if (tab.reply && tab.reply.pendingId === own.pendingId) tab.reply = null;
-        this._tell(tab, this._word('failed', own, answers, { error: outcome.error, retry: false }));
+        if (tab.reply && tab.reply.pendingId === own.pendingId) tab.reply = heard ? null : settled;
+        this._tell(tab, this._word('failed', settled, answers, { error: outcome.error, retry: !heard }));
+        this._bg(this._missed(tab, store, settled, outcome.error));
         return undefined;
       }
     }
     const looked = outcome.retry ? (outcome.error === COULD_NOT_CHECK ? 'failed' : 'notFound') : null;
-    return this._fromRecord(tab, { answers, looked });
+    // its tab, while it is open, looks on when a new sign-in ended this look: that one's end is told then, as its page has it
+    await this._fromRecord(tab, { answers, looked });
+    const error = outcome.error || (this._showsRetry(tab, own) ? tab.status.error : COULD_NOT_CHECK);
+    this._bg(this._missed(tab, store, own, error));
+    return undefined;
+  }
+
+  /** A try for a reply came to nothing. Its tab says so while he sees it; closed, or out of view, where the next email he
+   *  opens closes it, a notice does, in the window he sent it in. An error's notice stays until he answers it, and Open
+   *  shows the email, whose box offers Retry with his words. None when the reply is no longer on record as this try left
+   *  it (`own`): it ended, or another window is on it, and has given it a time of its own; or when Email is off. */
+  async _missed(tab, store, own, error) {
+    const here = this.tabs.get(tab.id);
+    if ((here && here.panel.visible) || this.store() !== store) return;
+    const r = this._record(store, tab.id);
+    if (!r || r.settled || r.triedAt !== own.triedAt) return;
+    const account = this._account();
+    // its subject is known: a page offers Send and Retry only once it shows its thread
+    const pressed = await vscode.window.showErrorMessage(missedLine(tab.view.subject, error), 'Open');
+    // the store stays as he signs out or in as somebody else, so the mailbox is told by its account
+    if (pressed === 'Open' && this.store() === store && this._account() === account) this.open(tab.id);
   }
 
   // ---- Ask: the thread's Claude chat, through the Agents part's perch.openItemChat (note 320) ----

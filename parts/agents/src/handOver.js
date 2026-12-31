@@ -242,7 +242,7 @@ class HandOver {
     const { tab, ended, leaves } = this;
     this.trace(`${tab.profile} → ${to.id}`);
     this.onward.say(leaves ? movedLine({ ...leaves, to, now: tab.view.now() }) : ended.line);
-    if (to.id !== tab.profile) tab.moveTo(to.id);
+    if (to.id !== tab.profile) { this.onward.away.add(tab.profile); tab.moveTo(to.id); }
   }
 
   // The tab's process ends. What Session.letGo empties is read first, and what the turn's end would have done for that

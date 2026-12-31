@@ -15,6 +15,10 @@ class ConfluenceUnavailable extends Error { constructor(status = 401) { super("C
 class Replaced extends Error { constructor() { super('You signed in again meanwhile; try again'); this.name = 'Replaced'; } }
 class Offline extends Error { constructor(msg = 'offline') { super(msg); this.name = 'Offline'; } }
 class Timeout extends Error { constructor(msg = 'request timed out') { super(msg); this.name = 'Timeout'; } }
+// A file has more bytes than were asked for at most.
+class TooBig extends Error { constructor() { super('the file is too big'); this.name = 'TooBig'; } }
+// How often a file's address may send one on to another.
+const FILE_HOPS = 5;
 
 function queryString(query) {
   const parts = Object.entries(query || {}).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`);
@@ -38,6 +42,18 @@ function retryAfter(res) {
   const s = Number(res.headers.get('retry-after'));
   return res.headers.get('retry-after') !== null && Number.isFinite(s) ? s * 1000 : null;
 }
+// An answer whose body isn't wanted: the connection goes back, or closes, instead of waiting for it to be read.
+const letGo = (res) => { if (res.body) res.body.cancel().catch(() => {}); };
+async function bytesOf(res, max) {
+  if (Number(res.headers.get('content-length')) > max) { letGo(res); throw new TooBig(); }
+  const parts = []; let size = 0;
+  for await (const part of res.body || []) {   // leaving the loop lets go of the rest
+    size += part.length;
+    if (size > max) throw new TooBig();
+    parts.push(part);
+  }
+  return Buffer.concat(parts);
+}
 
 /**
  * @param o.replaced () → whether another sign-in has taken this one's place. What this one is refused from then on is Replaced:
@@ -48,20 +64,51 @@ function retryAfter(res) {
  */
 function createHttp({ auth, fetch, timeoutMs = 30000, base = () => auth.baseUrl(), product = 'Jira', unavailableOn401 = false, replaced = () => false,
   now = Date.now, clock = createServerClock({ now }) }) {
+  // `ask(signal)` within the time there is. What it fails with is Timeout or Offline, unless it is an answer's own error.
+  async function timed(ask) {
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), timeoutMs);
+    try { return await ask(ctl.signal); } catch (e) {
+      if (e instanceof JiraError || e instanceof TooBig) throw e;
+      throw ctl.signal.aborted || e.name === 'AbortError' ? new Timeout() : new Offline(e && e.message);
+    } finally { clearTimeout(timer); }
+  }
   async function once(method, path, query, body) {
     const headers = { Authorization: await auth.header(), Accept: 'application/json' };
     const init = { method, headers };
     if (body !== undefined) { headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(body); }
-    const ctl = new AbortController(); init.signal = ctl.signal;
-    const timer = setTimeout(() => ctl.abort(), timeoutMs);
-    try {
-      const askedAt = now(), res = await fetch(base() + path + queryString(query), init);
+    return timed(async (signal) => {
+      const askedAt = now(), res = await fetch(base() + path + queryString(query), { ...init, signal });
       clock.heard(res.headers.get('date'), askedAt);
       const text = await res.text();
       return { res, text, sent: headers.Authorization };   // sent: what a refusal is about (onUnauthorized)
-    } catch (e) {
-      throw ctl.signal.aborted || e.name === 'AbortError' ? new Timeout() : new Offline(e && e.message);
-    } finally { clearTimeout(timer); }
+    });
+  }
+  /**
+   * A file. The site mostly doesn't give it itself: it answers with an address at another host, good for a while and for
+   * whoever has it. So the sign-in goes to the site alone, and never again once a file has left it; an address is followed
+   * only when it is https; and no error names one.
+   * @param max the most bytes to read; none: only the address at another host where the file is (null: the site gives it itself)
+   */
+  async function fileOnce(path, max) {
+    const sent = await auth.header();
+    return timed(async (signal) => {
+      let url = new URL(base() + path), own = true;
+      const site = url.origin;
+      for (let hops = 0; ; hops++) {
+        const askedAt = now();
+        const res = await fetch(url.href, { headers: own ? { Authorization: sent } : {}, redirect: 'manual', signal });
+        if (own) clock.heard(res.headers.get('date'), askedAt);
+        if (res.ok && max !== undefined) return { res, file: await bytesOf(res, max) };
+        letGo(res);
+        if (res.ok) return { res, at: null };
+        if (own && res.status === 401) return { res, sent };
+        if (res.status > 399) throw new JiraError(res.status, [], retryAfter(res), product);
+        const to = res.headers.get('location'), next = to && URL.canParse(to, url) ? new URL(to, url) : null;
+        if (!next || next.protocol !== 'https:' || hops === FILE_HOPS) throw new JiraError(res.status, [`${product} didn't say where the file is`]);
+        own = own && next.origin === site; url = next;
+        if (!own && max === undefined) return { res, at: url.href };
+      }
+    });
   }
   const parse = (text) => { if (!text) return null; try { return JSON.parse(text); } catch { return null; } };
   function result({ res, text }) {
@@ -71,16 +118,17 @@ function createHttp({ auth, fetch, timeoutMs = 30000, base = () => auth.baseUrl(
   }
 
   // Reads (GET, or a POST that only reads, like search) retry once after a refresh; writes never do.
-  async function read(method, path, query, body) {
+  async function retried(ask) {
     const rejected = () => (unavailableOn401 ? new ConfluenceUnavailable(401) : new SignInNeeded('rejected'));
-    let r = await once(method, path, query, body);
+    let r = await ask();
     if (r.res.status === 401) {
       if (!(await auth.onUnauthorized(r.sent))) throw rejected();
-      r = await once(method, path, query, body);
+      r = await ask();
       if (r.res.status === 401) throw rejected();
     }
-    return result(r);
+    return r;
   }
+  const read = async (...a) => result(await retried(() => once(...a)));
 
   const told = (ask, reads = () => true) => async (...a) => {
     try { return await ask(...a); } catch (e) {
@@ -97,7 +145,10 @@ function createHttp({ auth, fetch, timeoutMs = 30000, base = () => auth.baseUrl(
       if (r.res.status === 401) await auth.onUnauthorized(r.sent);
       return result(r);
     }, (method, path, body, o) => !!(o && o.read)),
+    // a file's bytes, `max` at most (else TooBig), and only where they are: the address at another host, or null
+    file: told(async (path, { max }) => (await retried(() => fileOnce(path, max))).file),
+    fileAt: told(async (path) => (await retried(() => fileOnce(path))).at),
   };
 }
 
-module.exports = { JiraError, ConfluenceUnavailable, Replaced, Offline, Timeout, createHttp };
+module.exports = { JiraError, ConfluenceUnavailable, Replaced, Offline, Timeout, TooBig, createHttp };

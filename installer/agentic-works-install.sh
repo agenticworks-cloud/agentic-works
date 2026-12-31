@@ -6,9 +6,10 @@
 # macOS (arm64, x86_64); Ubuntu 22.04+ and Debian-based Linux; RHEL/Rocky 8 and 9; Fedora. Installs VS Code if it
 # is missing and puts `code` on the PATH; uninstalls the standalone Perch, chirp, jay, kestrel and Gannet (after asking),
 # which Agentic Works replaces; installs this release's Agentic Works .vsix (SHA-256 checked), its companion extensions and the
-# GitHub CLI (signed in from Agentic Works' walkthrough, not here); sets VS Code's look and its activity-bar icons (on a
-# VS Code never started), then opens VS Code. On Linux it does this in a VS Code of its own (its own folders, a launcher
-# command and an app-launcher icon; no profile or standalone step): the user's own VS Code is not touched (note 811).
+# GitHub CLI (signed in from Agentic Works' walkthrough, not here); sets VS Code's look and its activity-bar icons
+# (once, never over the user's own), then opens VS Code. On Linux it does this in a VS Code of its own (its own folders,
+# a launcher command and an app-launcher icon; no profile or standalone step): the user's own VS Code is not touched
+# (note 811).
 # It prints a checklist, one line per step. Each step checks first, so
 # a rerun only fills in what is missing. A failed step is reported and the run goes on; the exit status is 1 when
 # any step failed. Design: docs/notes/810-install.installer.md.
@@ -358,6 +359,7 @@ is_cursor() {  # true when $1, or what it links to, lives in a Cursor folder: Cu
 }
 
 CURSOR_CODE=""  # a `code` on the PATH that opens Cursor, passed over
+APP_ITSELF=""  # a `code` on the PATH that is VS Code's app itself: the command inside that app is taken instead
 OWN_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/agentic-works"  # every name's own VS Code is in a folder in it (note 811)
 
 is_own_code() {  # $1 = a `code`: true when it is an Agentic Works VS Code's <root>/bin/code, never VS Code itself
@@ -368,13 +370,29 @@ is_own_code() {  # $1 = a `code`: true when it is an Agentic Works VS Code's <ro
   return 1
 }
 
-find_code() {  # sets CODE to VS Code's CLI; false when VS Code isn't installed. A Cursor `code` is never taken for it.
-  local c found=""
-  CURSOR_CODE=""
+app_command() {  # $1 = a `code`: where it is a Mac app's own program, prints that app's command; else false
+  # With VS Code's Contents/MacOS on the PATH a Mac, to which Code and code are one name, finds VS Code's own program
+  # as `code`. Whatever it is asked, that one opens a window and ends when VS Code quits: this script waited at its
+  # first question (a user's Mac, 2026-12-28)
+  local r
+  r=$(readlink -f "$1" 2> /dev/null) || r=$1
+  case "$(printf '%s' "$r" | tr '[:upper:]' '[:lower:]')" in *.app/contents/macos/*) ;; *) return 1 ;; esac
+  printf '%s' "${r%/*/*/*}/Contents/Resources/app/bin/code"
+}
+
+find_code() {  # sets CODE to VS Code's CLI; false when VS Code isn't installed. A Cursor `code` is never taken for it,
+  # nor is VS Code's app itself: the command inside that app is
+  local c cli found=""
+  CURSOR_CODE="" APP_ITSELF=""
   while IFS= read -r c; do
     [ -n "$c" ] || continue
     if is_cursor "$c"; then [ -n "$CURSOR_CODE" ] || CURSOR_CODE=$c; continue; fi
     is_own_code "$c" && continue  # an Agentic Works VS Code's own terminal: its bin/code runs a launcher, not VS Code
+    if cli=$(app_command "$c"); then
+      [ -n "$APP_ITSELF" ] || APP_ITSELF=$c
+      [ -x "$cli" ] || continue
+      c=$cli
+    fi
     found=$c; break
   done <<EOF_CODE
 $(type -ap code 2> /dev/null)
@@ -606,6 +624,27 @@ shell_profile() {  # the login shell's profile file
   esac
 }
 
+code_before_the_app() {  # `code` is VS Code's app itself: its command goes first, for this run and for new terminals
+  local profile=$1 short=$2 dir=${CODE%/*} line
+  # What runs after the login profile, such as ~/.zshrc, can still put the app first again: the last line is for that
+  step_say "Your code command is VS Code's app itself: $APP_ITSELF"
+  step_say "In a terminal it doesn't come back until VS Code quits. New terminals get VS Code's real command;"
+  step_say "where one still doesn't, take that code off your PATH."
+  PATH="$dir:$PATH"
+  line="export PATH=\"$dir:\$PATH\""  # also where that folder is on the PATH already, after the app's
+  if [ -f "$profile" ] && grep -qxF "$line" "$profile"; then
+    step_end already "$short"
+  elif [ "$DRY_RUN" = 1 ]; then
+    step_say "\$ add to $profile, inside Agentic Works' block:"
+    step_say "$line"
+    step_end done "dry run"
+  elif profile_block_add "$profile" "$line" 2>> "$LOG"; then
+    step_end done "$short"
+  else
+    step_end failed "couldn't write $profile"
+  fi
+}
+
 ensure_path() {  # `code` on PATH for this run and, through one marked block in the login profile, new terminals
   local label="code on the PATH" profile short dir brew lines
   skipped path "$label" && return 0
@@ -619,6 +658,7 @@ ensure_path() {  # `code` on PATH for this run and, through one marked block in 
   fi
   profile=$(shell_profile)
   short=${profile#"$HOME"/}
+  if [ -n "$APP_ITSELF" ] && find_code; then code_before_the_app "$profile" "$short"; return 0; fi
   if [ -f "$profile" ] && grep -qxF "$PATH_MARK" "$profile"; then
     step_end already "$short"
     return 0
@@ -1957,7 +1997,9 @@ apply_settings() {  # the look's keys, and codebase search when asked for, each 
   esac
 }
 
-apply_icons() {  # the activity bar's icons, the editor title bar's buttons but Agents' two and the panel's Debug Console, only on a VS Code never started (its state.vscdb has no layout yet)
+apply_icons() {  # the activity bar's icons, the editor title bar's buttons but Agents' two and the panel's Debug Console,
+  # once: on a VS Code never started (its state.vscdb has no layout yet), or a company's icons over VS Code's own in a
+  # place of Agentic Works' own that was opened before (note 810, step 6)
   look_step icons "Icons" vscode-layout "activity bar, editor title bar and panel trimmed" "couldn't write the icon layout; see $LOG"
   case $STEP_RESULT:$HELPER_OUT in
     skipped:*"already has an icon layout"*) step_say "to hide an icon, a title-bar button or a panel tab yourself, right-click it" ;;

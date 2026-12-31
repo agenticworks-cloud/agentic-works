@@ -22,14 +22,14 @@ account, two folders come first, for the pull requests that wait on you:
 A click opens the pull request's page in its repo's tab ([note 512](../../docs/notes/512-repos.review-requests.md)).
 
 ```
-REPOS                                [+ account] [⟳]
+REPOS                                           [⟳]
  WORKSPACES
   (unpin) ▸ (folder) /git               [📁+] [⚙]  (the unpin shows on hover; always, on a touch screen)
   (unpin) ▾ (folder) ~/isec             [📁+] [⚙]
             ▸ (cat) research      acme/research · 5 changed
               (file) notes.txt          [🗑]
           + Add Workspace…
- GITHUB
+ GITHUB                              ＋ Add Account…
  ▾ (org) contoso             via contoso-sean
    ▸ (cat) atlas           main ▾ ↓              (checked out once: its branch; ↓ pulls GitHub's newer commits)
    ▸ ...                     312           (contoso's other repos, not in Recent)
@@ -45,7 +45,10 @@ REPOS                                [+ account] [⟳]
 
 - **Owners.** Each account you are signed in to, each organization it belongs to, and every other owner it can
   reach repos of (shown `via <account>`) is a top-level row. Organizations start expanded; an account that belongs
-  to organizations starts collapsed. **+** adds a VS Code account; **Hide Account** (right-click an account) keeps
+  to organizations starts collapsed. **＋ Add Account…**, on the GITHUB line, adds another account, a personal one say:
+  the Connections page opens with GitHub's sign-in begun, and `gh` holds the account, so the PRs tab has it too. `gh`
+  and git keep using the account they used, and the page's **Remove** takes an added one away again. Without `gh`
+  2.40 or later, VS Code signs the account in, for Repos alone. **Hide Account** (right-click an account) keeps
   one out of the list and never signs anything out; **Hide Owner** (the open eye on hover, or right-click, on an organization or a `via` owner)
   keeps that owner out. Whatever you hid is listed under **Hidden**, the last row (only when something is
   hidden); the closed eye on one shows it again. The eye says what the row is, as on the PRs panel's rows.

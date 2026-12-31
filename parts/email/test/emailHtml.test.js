@@ -11,7 +11,14 @@ test.before(() => loadParser());   // parse5, which treeOf needs, as the worker 
 
 const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'emailHtml.js'), 'utf8');
 
-const page = () => new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only' }).window;
+/** A page in jsdom. Its clock stands still, so which of an email's styles apply is their budget's choice, however long
+ *  jsdom takes to match them: by a running clock the page stops matching after 300 ms, too soon on a busy computer. A
+ *  test of the page's times sets a clock of its own. */
+function page() {
+  const w = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only' }).window;
+  w.performance.now = () => 0;
+  return w;
+}
 
 /** The email's HTML as the page is given it, the host's tree of it, built by the page in window w. */
 function rendered(w, html, links = []) {
@@ -373,10 +380,9 @@ test("an email's style blocks are applied within a budget: past it their rules a
 
 /** The selectors the page asks the document of the email's elements to match, rendering html. jsdom's engine isn't
  *  Chromium's (it reads no CSS escape, and what is slow in one may not be in the other), so the page's own question is
- *  what's looked at; the page's clock stands still, so what is asked is its budget's choice, however long jsdom takes. */
+ *  what's looked at. */
 function askedOf(html, onAsk = () => {}) {
   const w = page();
-  w.performance.now = () => 0;
   const asked = [];
   const match = w.Document.prototype.querySelectorAll;
   w.Document.prototype.querySelectorAll = function (sel) { asked.push(sel); onAsk(this, sel, w); return match.call(this, sel); };
@@ -503,7 +509,6 @@ test("a selector with an :nth-child() or :nth-last-child() costs the page the si
   const asked = (html) => {
     const w = page();
     w.eval(SCRIPT);
-    w.performance.now = () => 0;
     const a = [];
     w.Document.prototype.querySelectorAll = function (sel) { a.push(sel); return []; };   // jsdom's matching isn't Chromium's
     w.pigeonEmailHtml.render(treeOf(html).tree, {});
@@ -582,9 +587,10 @@ test("a selector isn't begun when what it counts may take the build past its tim
 });
 
 test("matching an email's selectors stops once it has taken 300 ms: the rules after are left out, and its style attributes stay", () => {
-  // the page's clock goes on 100 ms with each selector matched: three are matched, and the fourth is past the time
+  // the page's clock goes on 100 ms with each selector matched: three are matched, and the fourth is past the time. The
+  // page has been open for five seconds: the time counts from the first selector
   const w = page();
-  let now = 0;
+  let now = 5000;
   w.performance.now = () => now;
   const asked = [];
   const match = w.Document.prototype.querySelectorAll;
@@ -622,6 +628,9 @@ test("a selector that looks up through an element's parents costs the page each 
   const n = asked(deep);
   assert.ok(n > 0 && n < 200, `${n} of the 200 looked up through 250 parents`);
   assert.strictEqual(show(deep).q('b').style.color, 'red');
+  // 200 rules that look at each element once cost no more for its depth: all of them are matched
+  const once = Array.from({ length: 200 }, (_, i) => `b.none-of-these-words-${i} { color: blue }`).join('\n');
+  assert.strictEqual(askedOf(`<style>${once}</style>${'<div>'.repeat(250)}${words}`).length, 200);
 });
 
 test("each selector of a list in brackets counts against the budget, as each of a rule's own does", () => {

@@ -18,8 +18,9 @@ process.env.HOME = home;   // before anything reads os.homedir(): the company's 
 
 const { JSDOM, VirtualConsole } = require(require.resolve('jsdom', { paths: [path.join(__dirname, '..', 'parts', 'agents')] }));
 const stub = require('./vscodeStub');
-const { fakeSpawn, CODE_TEXT } = require('./fakeGh');
-const { LOGIN_ARGS } = require('../src/githubSignIn');
+const { ghWith, CODE_TEXT } = require('./fakeGh');
+const { LOGIN_ARGS, ADD_ARGS } = require('../src/githubSignIn');
+const { STATUS_ARGS } = require('../src/ghAccounts');
 const { STEP_IDS } = require('../src/getStarted');
 const { CONNECTION_KEYS, stepsOff } = require('../src/connections');
 const { HANDLED } = require('../src/signInActions');
@@ -231,7 +232,7 @@ function livePage(panel) {
     row: (id) => d.querySelector(`.step[data-id="${id}"]`),
     button: (el, text) => [...el.querySelectorAll('button')].find((b) => b.textContent === text && shown(b)),
     details: () => d.querySelector('#details .detailsTitle').textContent,
-    list: () => [...d.getElementById('rows').children].map((e) => e.dataset.id || e.textContent),   // the rows, and Add, in order
+    list: () => [...d.getElementById('rows').children].map((e) => e.dataset.id || e.className),   // the rows, and the places to add, in order
   };
 }
 
@@ -239,8 +240,9 @@ function livePage(panel) {
 // anything), the parts' answers, Tools, gh and the clock faked; the page not opened yet. open(...a) runs Agentic Works:
 // Connections, and a page made by it sends its ready; stateOf(), once settled, the last state the page was sent.
 // moveErrors: what the fake Tools' window-start pass answers (fakeTools); keepSignIns: a stand-in for the keeper of the
-// company's sign-ins (note 140), with none otherwise.
-async function pageSetup({ company = ACME, config = {}, moveErrors, keepSignIns } = {}) {
+// company's sign-ins (note 140), with none otherwise; gh: one with accounts (test/fakeGh.js), which the page then reads,
+// or ghAccounts: the reading alone (a function). With neither gh has lee, and the page isn't told.
+async function pageSetup({ company = ACME, config = {}, moveErrors, keepSignIns, gh, ghAccounts = gh ? undefined : async () => null } = {}) {
   const env = setup(config);
   if (company) {
     const file = path.join(env.root, 'company.json');
@@ -250,8 +252,8 @@ async function pageSetup({ company = ACME, config = {}, moveErrors, keepSignIns 
   env.base.globalState = memento({ 'agenticWorks.firstStart.done': true, 'agenticWorks.getStarted.done': Object.fromEntries(STEP_IDS.map((id) => [id, true])) });
   const time = fakeTime();
   const fakes = fakeTools({ moveErrors });
-  const gh = fakeSpawn();
-  const agenticWorks = await env.extension.start(env.base, { makeTools: fakes.makeTools, ghLogins: async () => [], spawnGh: gh.spawn, now: () => time.now, timers: time, keepSignIns });
+  const ran = gh || ghWith(['lee']);
+  const agenticWorks = await env.extension.start(env.base, { makeTools: fakes.makeTools, ghAccounts, spawnGh: ran.spawn, now: () => time.now, timers: time, keepSignIns });
   await agenticWorks.ready;
   await agenticWorks.firstStarted;
   const parts = fakeParts(env.ui);
@@ -273,7 +275,7 @@ async function pageSetup({ company = ACME, config = {}, moveErrors, keepSignIns 
   };
   const row = async (id, p) => (await stateOf(p)).rows.find((r) => r.id === id);
   const toolCalls = (kind) => fakes.made[0].calls.filter((c) => c[0].startsWith(kind));
-  return { ...env, agenticWorks, time, fakes, tools: () => fakes.made[0], gh, parts, run, pages, page, open, stateOf, row, toolCalls };
+  return { ...env, agenticWorks, time, fakes, tools: () => fakes.made[0], gh: ran, parts, run, pages, page, open, stateOf, row, toolCalls };
 }
 
 test('the command opens one page; a second open brings it forward, at the new row', async () => {
@@ -383,7 +385,7 @@ test('the window closing before its parts have started: no pass', async () => {
   env.base.globalState = memento({ 'agenticWorks.firstStart.done': true, 'agenticWorks.getStarted.done': Object.fromEntries(STEP_IDS.map((id) => [id, true])) });
   const time = fakeTime();
   const fakes = fakeTools();
-  const agenticWorks = env.extension.start(env.base, { makeTools: fakes.makeTools, ghLogins: async () => [], spawnGh: fakeSpawn().spawn, now: () => time.now, timers: time });
+  const agenticWorks = env.extension.start(env.base, { makeTools: fakes.makeTools, ghLogins: async () => [], spawnGh: ghWith().spawn, now: () => time.now, timers: time });
   await env.extension.deactivate();
   await agenticWorks.toolsMoved;
   assert.deepStrictEqual(fakes.made.length, 0);
@@ -831,6 +833,17 @@ test('a group action runs only for a group the page drew, and the state is sent 
   await s.extension.deactivate();
 });
 
+test('where a Claude sign-in runs, in the words of its row and of the controls: a terminal, or with VS Code in a browser that browser (note 230)', async () => {
+  for (const [kind, where, control] of [['Desktop', 'a terminal', undefined], ['Web', 'your browser', true]]) {
+    const s = await pageSetup();
+    s.ui.vscode.env.uiKind = s.ui.vscode.UIKind[kind];
+    s.parts.answers.agents = profilesNow();
+    await s.open();
+    assert.deepStrictEqual([(await s.row('profile:p-1')).details.does, (await s.stateOf()).controls.claude.takesCode], [`Runs Claude Code's sign-in for this profile, in ${where}.`, control], kind);
+    await s.extension.deactivate();
+  }
+});
+
 test("a view's link to a profile's row opens the page at it, once Agents' answer draws it (R62)", async () => {
   const s = await pageSetup();
   const late = deferred();
@@ -911,18 +924,26 @@ test("Agents running with no profile yet: ＋ Add a profile… stands alone in C
   await page.sync();
   let st = await s.stateOf();
   assert.deepStrictEqual([st.rows.map((r) => r.id), st.addAt, page.list()], [['claude', 'github', 'tools', 'teams', 'jira', 'codex'], null,
-    ['claude', 'github', 'tools', 'teams', 'jira', 'codex']], "not answered yet: today's rows, and no Add");
+    ['claude', 'github', 'addAccount', 'tools', 'teams', 'jira', 'codex']], "not answered yet: today's rows, and no profile to add");
   // Agents answers: it has no profile
   late.resolve({ rows: [] });
   await page.sync();
   st = await s.stateOf();
   assert.deepStrictEqual([st.rows.map((r) => r.id), st.addAt], [['github', 'tools', 'teams', 'jira'], 0], "no row in Claude's place or Codex's");
-  assert.deepStrictEqual(page.list(), ['＋ Add a profile…', 'github', 'tools', 'teams', 'jira'], "Add in Claude's place, first");
+  assert.deepStrictEqual(page.list(), ['addProfile', 'github', 'addAccount', 'tools', 'teams', 'jira'], "Add in Claude's place, first");
   page.button(page.d.body, '＋ Add a profile…').click();
   await settle();
   assert.deepStrictEqual(ran, [[{ action: 'add' }]]);
   await s.extension.deactivate();
 });
+
+// what gh was asked, and what it was asked to change; and GitHub's control and its accounts, as the page was sent them
+const ghArgs = (s) => s.gh.calls.map((c) => c.args);
+const switchArgs = (login) => ['auth', 'switch', '--hostname', 'github.com', '--user', login];
+const logoutArgs = (login) => ['auth', 'logout', '--hostname', 'github.com', '--user', login];
+const ghChanges = (s) => ghArgs(s).filter((a) => ['switch', 'logout'].includes(a[1]));
+const githubOf = async (s) => (await s.stateOf()).controls.github;
+const accountsOf = async (s) => (await s.row('github')).accounts.map((a) => (a.role ? `${a.login} (${a.role})` : a.login));
 
 test("a select or githubAccount for something it didn't draw, or a link, does nothing", async () => {
   const s = await pageSetup();
@@ -947,14 +968,13 @@ test("a select or githubAccount for something it didn't draw, or a link, does no
   await p.receive({ type: 'githubAccount', login: 'mina', via: 'vscode' });
   assert.deepStrictEqual(ran, [['gannet.signIn']], "a VS Code account: Repos' sign-in");
   await p.receive({ type: 'githubAccount', login: 'lee', via: 'gh' });
-  await settle();
-  assert.deepStrictEqual(s.gh.calls.map((c) => c.args), [LOGIN_ARGS], "a gh account: Agentic Works' GitHub sign-in");
-  assert.strictEqual((await s.stateOf()).controls.github.running, true, 'its control shows it running');
-  s.gh.calls[0].child.err('error: failed to authenticate via web browser: access_denied\n');
-  s.gh.calls[0].child.exit(1);
-  await settle();
-  assert.deepStrictEqual([(await s.stateOf()).controls.github.running, (await s.stateOf()).controls.github.note],
-    [false, "GitHub's sign-in didn't finish: error: failed to authenticate via web browser: access_denied"], 'and how it went');
+  let g = await githubOf(s);
+  assert.deepStrictEqual([g.running, g.adding], [true, false], 'its control shows it running');
+  assert.deepStrictEqual(ghArgs(s), [STATUS_ARGS, LOGIN_ARGS], "a gh account: Agentic Works' GitHub sign-in, once it is known which one gh uses");
+  s.gh.login().err('error: failed to authenticate via web browser: access_denied\n');
+  s.gh.login().exit(1);
+  g = await githubOf(s);
+  assert.deepStrictEqual([g.running, g.note, g.addNote], [false, "GitHub's sign-in didn't finish: error: failed to authenticate via web browser: access_denied", ''], 'and how it went');
   // a link on the page is VS Code's to open (2026-12-05): the host opens none the page names, https or not
   await p.receive({ type: 'openLink', url: 'https://acme.atlassian.net' });
   assert.deepStrictEqual(s.ui.opened, []);
@@ -991,14 +1011,14 @@ test("a sign-in control's message is taken only while its row is drawn, and one 
   // a flow that runs, its row not drawn: its code and its Cancel are taken, so it can always be stopped
   s.agenticWorks.startGithubSignIn();
   await settle();
-  const gh = s.gh.calls[0].child;
-  gh.out(CODE_TEXT);
+  const login = s.gh.login();
+  login.out(CODE_TEXT);
   await settle();
   await p.receive({ type: 'githubCopyCode' });
   assert.deepStrictEqual([s.ui.clipboard, s.ui.opened], [['AB12-CD34'], ['https://github.com/login/device']], "GitHub's Copy code & open");
   await p.receive({ type: 'githubCancel' });
   await settle();
-  assert.strictEqual(gh.killed, true, "GitHub's Cancel");
+  assert.strictEqual(login.killed, true, "GitHub's Cancel");
   s.ui.commands['chirp.signInCode'] = async () => ({ userCode: 'K7Q4-M2XP', verificationUri: 'https://microsoft.com/devicelogin' });
   await s.run('setContext', 'chirp.signInCodeWaiting', true);
   await settle();
@@ -1013,8 +1033,445 @@ test("a sign-in control's message is taken only while its row is drawn, and one 
   assert.ok((await d.row('github')).state === 'connected');
   await q.receive({ type: 'github' });
   await settle();
-  assert.deepStrictEqual(d.gh.calls.map((c) => c.args), [LOGIN_ARGS], "GitHub's row drawn: its Sign In runs gh");
+  assert.deepStrictEqual(ghArgs(d), [STATUS_ARGS, LOGIN_ARGS], "GitHub's row drawn: its Sign In runs gh");
   await d.extension.deactivate();
+});
+
+// ---- GitHub's accounts (note 110, "GitHub accounts"): gh has lee and more, and VS Code is signed in to mina
+const QUIET = { logins: ['lee'], running: false, phase: '', code: null, note: '', wait: '', adding: false, addNote: '', changing: false };
+const ACCOUNT = { active: false, signedIn: true };
+
+test("＋ Add a GitHub account… signs another in and leaves gh on the one it used, with its code and its words in its own place", async () => {
+  const gh = ghWith(['lee']), s = await pageSetup({ gh });
+  const refreshed = [];
+  for (const id of ['kestrel.refresh', 'gannet.refresh']) s.ui.commands[id] = () => { refreshed.push(id); };
+  const p = await s.open();
+  assert.deepStrictEqual(await githubOf(s), QUIET);
+  gh.holds = ['auth status'];
+  await p.receive({ type: 'github', add: true });
+  assert.deepStrictEqual(await githubOf(s), { ...QUIET, running: true, phase: 'starting', wait: "Starting GitHub's sign-in…", adding: true });
+  gh.answers();
+  await settle();
+  assert.deepStrictEqual(ghArgs(s).at(-1), ADD_ARGS, "lee's git isn't set up anew for it");
+  gh.login().out(CODE_TEXT);
+  let g = await githubOf(s);
+  assert.deepStrictEqual([g.adding, g.code, g.wait], [true, { userCode: 'AB12-CD34', verificationUri: 'https://github.com/login/device' }, 'Copy the code, then enter it on GitHub in your browser.']);
+  await p.receive({ type: 'githubCopyCode' });
+  assert.deepStrictEqual([s.ui.clipboard, s.ui.opened], [['AB12-CD34'], ['https://github.com/login/device']]);
+  // entered on GitHub, by sam: gh uses sam now, and is set back
+  gh.signsIn('sam');
+  assert.deepStrictEqual(await githubOf(s), { ...QUIET, logins: ['lee', 'sam'], addNote: 'Added sam. gh and git keep using lee.' });
+  assert.deepStrictEqual([gh.used, gh.git, ghChanges(s)], ['lee', 0, [switchArgs('lee')]]);
+  assert.deepStrictEqual(refreshed, ['kestrel.refresh', 'gannet.refresh'], 'Pull Requests and Repos look for it');
+  // no part has named sam yet: gh's own word stands meanwhile
+  assert.deepStrictEqual((await s.row('github')).accounts.map((a) => [a.login, a.via, a.state, a.role]),
+    [['lee', 'gh', 'connected', 'default'], ['sam', 'gh', 'connected', 'added'], ['mina', 'vscode', 'connected', undefined]]);
+  // another: the last one's words go, and one that fails says why, there; cancelled, nothing
+  await p.receive({ type: 'github', add: true });
+  assert.strictEqual((await githubOf(s)).addNote, '');
+  gh.login().err('error: access_denied\n');
+  gh.login().exit(1);
+  g = await githubOf(s);
+  assert.deepStrictEqual([g.note, g.addNote], ['', "GitHub's sign-in didn't finish: error: access_denied"]);
+  await p.receive({ type: 'github', add: true });
+  await settle();
+  await p.receive({ type: 'githubCancel' });
+  assert.deepStrictEqual(await githubOf(s), { ...QUIET, logins: ['lee', 'sam'] });
+  await s.extension.deactivate();
+});
+
+test("on the page itself: ＋ Add a GitHub account… gives way to the code, and the account added has its line, until it is removed", async () => {
+  const gh = ghWith(['lee']), s = await pageSetup({ gh });
+  s.ui.warningChoice = 'Remove';
+  const page = livePage(await s.open({ row: 'github' }));
+  await page.sync();
+  const ADD = '＋ Add a GitHub account…', place = () => page.d.querySelector('.addAccount');
+  const lines = () => [...page.row('github').querySelectorAll('.account .who')].map((e) => e.textContent.split(' · ')[0]);
+  const click = async (el, words) => { page.button(el, words).click(); await page.sync(); };
+  assert.deepStrictEqual(lines(), ['lee', 'mina']);
+  await click(place(), ADD);
+  gh.login().out(CODE_TEXT);
+  await page.sync();
+  assert.ok(!page.button(place(), ADD) && place().textContent.includes('AB12-CD34'));
+  await click(place(), 'Copy code & open');
+  assert.deepStrictEqual(s.ui.clipboard, ['AB12-CD34']);
+  gh.signsIn('sam');
+  await page.sync();
+  assert.ok(page.button(place(), ADD) && place().textContent.includes('Added sam. gh and git keep using lee.'));
+  assert.deepStrictEqual(lines(), ['lee', 'sam', 'mina']);
+  gh.holds = ['auth logout'];
+  await click(page.row('github'), 'Remove');
+  assert.ok(page.button(place(), ADD).disabled && page.button(page.row('github'), 'Remove').disabled, 'until gh has done it');
+  gh.answers();
+  await page.sync();
+  assert.deepStrictEqual([gh.users, lines(), page.button(page.row('github'), 'Remove'), page.button(place(), ADD).disabled], [['lee'], ['lee', 'mina'], undefined, false]);
+  await s.extension.deactivate();
+});
+
+// the row closes by itself once GitHub is connected again, and took the words with it (2026-12-29)
+test("an account's own Sign In runs in the row; what is to be said once GitHub has signed someone in is under the row, in sight with the row closed", async () => {
+  const gh = ghWith(['lee', 'sam'], { used: 'lee', refused: ['lee'] }), s = await pageSetup({ gh });
+  const p = await s.open();
+  const signIn = async (login) => {
+    await p.receive({ type: 'githubAccount', login, via: 'gh' });
+    const g = await githubOf(s);
+    assert.deepStrictEqual([g.running, g.adding], [true, false]);
+  };
+  const said = async () => { const g = await githubOf(s); return [gh.used, g.running, g.note, g.addNote]; };
+  await signIn('lee');
+  gh.signsIn('kim');
+  assert.deepStrictEqual(await said(), ['lee', false, '', 'GitHub signed in kim, not lee. Switch accounts on github.com first, then try again.']);
+  for (const login of ['lee', 'sam']) {
+    await signIn(login);
+    gh.signsIn(login);
+    assert.deepStrictEqual(await said(), ['lee', false, '', ''], 'the account it was for: its line says it');
+  }
+  await signIn('sam');
+  gh.fails['auth switch'] = [1, 'X no\n'];
+  gh.signsIn('sam');
+  assert.deepStrictEqual(await said(), ['sam', false, '', "gh and git couldn't be set back to lee: press Make Default beside lee on the Connections page."]);
+  await s.extension.deactivate();
+});
+
+test("a sign-in begun on Get started or by the command shows in GitHub's row here too, and leaves gh on the account it used", async () => {
+  const gh = ghWith(['lee']), s = await pageSetup({ gh });
+  await s.open();
+  s.agenticWorks.startGithubSignIn();
+  await settle();
+  let g = await githubOf(s);
+  assert.deepStrictEqual([g.running, g.adding], [true, false]);
+  gh.signsIn('sam');
+  g = await githubOf(s);
+  assert.deepStrictEqual([gh.used, g.running, g.note, g.addNote], ['lee', false, '', 'GitHub signed in sam, not lee. Switch accounts on github.com first, then try again.']);
+  await s.extension.deactivate();
+});
+
+// the code that waited was the other sign-in's: whoever used it to add an account was told to switch accounts (2026-12-29)
+test("adding an account takes the place of another sign-in that waits, and only then is begun; one that adds an account stays", async () => {
+  const gh = ghWith(['lee']), s = await pageSetup({ gh });
+  const p = await s.open();
+  const first = s.agenticWorks.startGithubSignIn();
+  await settle();
+  const other = gh.login();
+  other.out(CODE_TEXT);
+  assert.deepStrictEqual([(await githubOf(s)).adding, (await githubOf(s)).phase], [false, 'code']);
+  other.kill = () => { other.killed = true; };   // it takes its time
+  await p.receive({ type: 'github', add: true });
+  let g = await githubOf(s);
+  assert.deepStrictEqual([other.killed, g.adding, g.phase, g.code, gh.login() === other], [true, true, 'starting', null, true]);
+  other.emit('close', null, 'SIGTERM');
+  assert.deepStrictEqual((({ cancelled, error }) => [cancelled, error])(await first.done), [true, undefined]);
+  await settle();
+  const own = gh.login();
+  own.out(CODE_TEXT);
+  g = await githubOf(s);
+  assert.deepStrictEqual([own === other, g.adding, g.phase, g.note, g.addNote], [false, true, 'code', '', '']);
+  // asked for again, or a sign-in for no account in particular: the same one
+  const adding = s.agenticWorks.github;
+  await s.open({ row: 'github', add: true });
+  assert.deepStrictEqual([s.agenticWorks.startGithubSignIn() === adding, s.agenticWorks.startGithubSignIn({ add: true }) === adding, gh.login() === own, own.killed], [true, true, true, false]);
+  gh.signsIn('sam');
+  assert.deepStrictEqual([(await githubOf(s)).addNote, gh.used], ['Added sam. gh and git keep using lee.', 'lee']);
+  await s.extension.deactivate();
+});
+
+test("a view's Add Account… opens the page at GitHub's row, with the sign-in begun", async () => {
+  const s = await pageSetup({ ghAccounts: async () => [{ ...ACCOUNT, login: 'lee', active: true }] });
+  const logins = () => s.gh.did().filter((c) => c === 'auth login').length;
+  await s.open({ row: 'github', add: true });
+  let st = await s.stateOf();
+  assert.deepStrictEqual([st.pick, st.pickSeq, st.controls.github.adding, logins()], ['github', 1, true, 1]);
+  // clicked again while it runs: the page forward, and the same sign-in
+  await s.open({ row: 'github', add: true });
+  st = await s.stateOf();
+  assert.deepStrictEqual([s.pages().length, s.page().revealed, st.pickSeq, logins()], [1, 1, 2, 1]);
+  await s.page().receive({ type: 'githubCancel' });
+  await settle();
+  // on a page that is open; and only for a true `add`, at GitHub's own row
+  for (const opts of [{ row: 'github' }, { row: 'github', add: 'yes' }, { row: 'teams', add: true }, { add: true }]) await s.open(opts);
+  assert.strictEqual(logins(), 1);
+  await s.open({ row: 'github', add: true });
+  assert.deepStrictEqual([logins(), (await githubOf(s)).adding], [2, true]);
+  await s.extension.deactivate();
+  // a page that draws no such row begins none
+  const off = await pageSetup({ config: { 'agenticWorks.pullRequests.enabled': false, 'agenticWorks.repos.enabled': false } });
+  await off.open({ row: 'github', add: true });
+  assert.strictEqual(off.gh.calls.length, 0);
+  await off.extension.deactivate();
+});
+
+test("Make Default and Remove run gh for an account added to it, Remove once it is confirmed; gh's one default has neither", async () => {
+  const gh = ghWith(['lee', 'sam', 'kim']), s = await pageSetup({ gh });
+  const refreshed = [];
+  for (const id of ['kestrel.refresh', 'gannet.refresh']) s.ui.commands[id] = () => { refreshed.push(id); };
+  const p = await s.open();
+  const press = (login, action, via = 'gh') => p.receive({ type: 'githubAccount', login, via, action });
+  // the default, one of VS Code's, one not drawn, and what is no action
+  for (const [login, action, via] of [['lee', 'remove'], ['lee', 'default'], ['mina', 'remove', 'vscode'], ['eve', 'remove'], ['sam', 'logout'], ['sam', 7]]) await press(login, action, via);
+  assert.deepStrictEqual([ghChanges(s), s.ui.warnings], [[], undefined]);
+  // asked first: declined, nothing goes
+  await press('sam', 'remove');
+  assert.deepStrictEqual(ghChanges(s), []);
+  assert.deepStrictEqual(s.ui.warnings, [{ message: 'Remove sam from gh on this computer?', items: [{ modal: true,
+    detail: "Its repos and pull requests go from Repos and the PRs tab, and repos checked out as sam can't pull or push until you add it again. Nothing is deleted on GitHub." }, 'Remove'] }]);
+  s.ui.warningChoice = 'Remove';
+  gh.holds = ['auth logout'];
+  const removing = press('sam', 'remove');
+  await settle();
+  assert.deepStrictEqual(ghChanges(s), [logoutArgs('sam')]);
+  assert.strictEqual((await githubOf(s)).changing, true);
+  // no sign-in beside it: it waits
+  s.agenticWorks.startGithubSignIn({ add: true });
+  await settle();
+  assert.ok(!gh.did().includes('auth login'));
+  gh.answers();
+  await removing;
+  await settle();
+  assert.deepStrictEqual([gh.users, gh.did().at(-1), refreshed], [['lee', 'kim'], 'auth login', ['kestrel.refresh', 'gannet.refresh']], 'the sign-in begins then; and Pull Requests and Repos look again');
+  s.agenticWorks.cancelGithubSignIn();
+  const g = await githubOf(s);
+  assert.deepStrictEqual([g.changing, g.addNote, g.logins], [false, '', ['lee', 'kim']]);
+  assert.deepStrictEqual(await accountsOf(s), ['lee (default)', 'kim (added)', 'mina']);
+  // Make Default asks nothing: nothing is lost by it
+  s.ui.warnings = undefined;
+  await press('kim', 'default');
+  assert.deepStrictEqual([gh.used, ghChanges(s).at(-1)], ['kim', switchArgs('kim')]);
+  assert.deepStrictEqual(await accountsOf(s), ['lee (added)', 'kim (default)', 'mina']);
+  const step = s.agenticWorks.getStarted.signIn.state().github;
+  assert.deepStrictEqual([step.logins, step.uses], [['lee', 'kim'], 'kim'], 'and Get started, whose step names the default, has it too');
+  assert.strictEqual((await githubOf(s)).addNote, '', 'the lines say it');
+  assert.deepStrictEqual([s.ui.warnings, refreshed.length], [undefined, 4], "the sign-in's end refreshed too; a default changes no list");
+  await s.extension.deactivate();
+});
+
+test("a removal gh refuses says why beside the button; none is begun while a sign-in runs", async () => {
+  const gh = ghWith(['lee', 'sam']), s = await pageSetup({ gh });
+  const refreshed = [];
+  s.ui.commands['kestrel.refresh'] = () => { refreshed.push(1); };
+  s.ui.warningChoice = 'Remove';
+  const p = await s.open();
+  const press = (action) => p.receive({ type: 'githubAccount', login: 'sam', via: 'gh', action });
+  gh.fails['auth logout'] = [1, 'not logged in to github.com account sam\n'];
+  await press('remove');
+  assert.deepStrictEqual([(await githubOf(s)).addNote, refreshed], ["sam couldn't be removed: not logged in to github.com account sam.", []]);
+  gh.holds = ['auth switch'];
+  gh.fails['auth switch'] = ['ENOENT'];   // gh was uninstalled meanwhile
+  const making = press('default');
+  assert.deepStrictEqual((({ changing, addNote }) => [changing, addNote])(await githubOf(s)), [true, ''], "the last one's words go as it begins");
+  gh.answers();
+  await making;
+  const noGh = "gh isn't installed. Install it from https://cli.github.com, or let the Agentic Works installer install it.";
+  assert.strictEqual((await githubOf(s)).addNote, `gh couldn't be set to sam: ${noGh}`);
+  assert.deepStrictEqual(s.ui.out.filter((l) => l.includes('sam')).map((l) => l.slice(l.indexOf('GitHub: '))),
+    ["GitHub: sam couldn't be removed from gh: not logged in to github.com account sam", `GitHub: sam couldn't be made gh's default: ${noGh}`]);
+  await p.receive({ type: 'github', add: true });
+  assert.strictEqual((await githubOf(s)).addNote, '', 'its words go with the next thing done');
+  s.ui.warnings = [];
+  await press('remove');
+  assert.deepStrictEqual([s.ui.warnings, ghChanges(s).length], [[], 2], 'not even asked');
+  await p.receive({ type: 'githubCancel' });
+  await settle();
+  // one begun elsewhere while Remove asks
+  const answer = deferred();
+  s.ui.warningChoice = () => answer.promise;
+  const asking = press('remove');
+  await settle();
+  s.agenticWorks.startGithubSignIn();
+  answer.resolve('Remove');
+  await asking;
+  assert.deepStrictEqual([(await githubOf(s)).addNote, ghChanges(s).length], ["sam couldn't be removed: gh is busy with another account.", 2]);
+  s.agenticWorks.cancelGithubSignIn();
+  await s.extension.deactivate();
+});
+
+// gh would have taken another of its accounts by itself, and every gh and git command with it (2026-12-29)
+test("Remove leaves an account alone that gh has come to use since the page last looked, and says so for as long as it does", async () => {
+  const gh = ghWith(['lee', 'sam', 'kim']), s = await pageSetup({ gh });
+  const p = await s.open();
+  s.ui.warningChoice = 'Remove';
+  gh.used = 'sam';   // in a terminal
+  await p.receive({ type: 'githubAccount', login: 'sam', via: 'gh', action: 'remove' });
+  assert.deepStrictEqual([gh.users, ghChanges(s), (await githubOf(s)).addNote], [['lee', 'sam', 'kim'], [], "sam couldn't be removed: it is gh's default now."]);
+  assert.deepStrictEqual(await accountsOf(s), ['lee (added)', 'sam (default)', 'kim (added)', 'mina'], 'the page has looked again');
+  const look = async () => { p.setActive(false); p.setActive(true); return (await githubOf(s)).addNote; };
+  assert.strictEqual(await look(), "sam couldn't be removed: it is gh's default now.");
+  gh.used = 'lee';
+  assert.strictEqual(await look(), '');
+  await s.extension.deactivate();
+});
+
+test("a button of an account pressed again, before its question is answered or gh has done it, does nothing more", async () => {
+  const gh = ghWith(['lee', 'sam', 'kim']), s = await pageSetup({ gh });
+  const p = await s.open();
+  const press = (login, action) => p.receive({ type: 'githubAccount', login, via: 'gh', action });
+  const answer = deferred();
+  s.ui.warningChoice = () => answer.promise;
+  const presses = [press('sam', 'remove'), press('sam', 'remove'), press('kim', 'default')];
+  await settle();
+  assert.deepStrictEqual([s.ui.warnings.length, ghChanges(s)], [1, []]);
+  gh.holds = ['auth logout'];
+  answer.resolve('Remove');
+  await settle();
+  presses.push(press('sam', 'remove'), press('kim', 'default'));
+  await settle();
+  gh.answers();
+  await Promise.all(presses);
+  assert.deepStrictEqual([ghChanges(s), s.ui.warnings.length, (await githubOf(s)).addNote], [[logoutArgs('sam')], 1, '']);
+  // over, declined or failed: the next is taken
+  s.ui.warningChoice = undefined;
+  await press('kim', 'remove');
+  s.ui.warningChoice = () => { throw new Error('no dialog'); };
+  await press('kim', 'remove');
+  await press('kim', 'default');
+  assert.deepStrictEqual([s.ui.warnings.length, gh.used], [3, 'kim']);
+  // nor is one taken beside another that this page didn't begin; it hears when that one is over
+  const change = (what) => s.agenticWorks.changeGithubAccount(what, 'lee');
+  assert.deepStrictEqual(await Promise.all([change('default'), change('remove')]), ['', 'gh is busy with another account']);
+  assert.deepStrictEqual([gh.users, gh.used, (await githubOf(s)).changing], [['lee', 'kim'], 'lee', false]);
+  await s.extension.deactivate();
+});
+
+test("Remove, for an account VS Code is signed in to as well, says that its repos stay in Repos", async () => {
+  const gh = ghWith(['lee', 'sam', 'kim']), s = await pageSetup({ gh });
+  const p = await s.open();
+  const asked = async (login) => { s.ui.warnings = []; await p.receive({ type: 'githubAccount', login, via: 'gh', action: 'remove' }); return s.ui.warnings[0].items[0].detail; };
+  const both = "Its pull requests go from the PRs tab. Its repos stay in Repos, as VS Code is signed in to sam too; its Accounts menu signs it out there. Repos checked out as sam can't pull or push until you add it again. Nothing is deleted on GitHub.";
+  const own = (login) => `Its repos and pull requests go from Repos and the PRs tab, and repos checked out as ${login} can't pull or push until you add it again. Nothing is deleted on GitHub.`;
+  s.ui.vscode.authentication = { getAccounts: async (provider) => (provider === 'github' ? [{ id: '1', label: 'mina' }, { id: '2', label: 'sam' }] : []) };
+  assert.deepStrictEqual([await asked('sam'), await asked('kim')], [both, own('kim')]);
+  for (const getAccounts of [async () => { throw new Error('no provider'); }, () => { throw new Error('no provider'); }, undefined]) {
+    s.ui.vscode.authentication = { getAccounts };
+    assert.strictEqual(await asked('sam'), own('sam'), "VS Code doesn't say");
+  }
+  await s.extension.deactivate();
+});
+
+// its buttons came back on with the account gone, when Check all had another reading begin meanwhile (2026-12-29)
+test("a removal is over only once the page has the list from after it, whatever else has gh's accounts read meanwhile", async () => {
+  const gh = ghWith(['lee', 'sam']), s = await pageSetup({ gh });
+  const p = await s.open();
+  s.ui.warningChoice = 'Remove';
+  gh.holds = ['auth status'];
+  const removing = p.receive({ type: 'githubAccount', login: 'sam', via: 'gh', action: 'remove' });
+  await settle();
+  await p.receive({ type: 'checkAll' });
+  await settle();
+  const last = gh.held.pop();
+  for (const answer of gh.held.splice(0)) answer();
+  assert.deepStrictEqual([gh.users, (await githubOf(s)).changing, await accountsOf(s)], [['lee'], true, ['lee (default)', 'sam (added)', 'mina']]);
+  last();
+  await removing;
+  assert.deepStrictEqual([(await githubOf(s)).changing, await accountsOf(s)], [false, ['lee', 'mina']]);
+  await s.extension.deactivate();
+});
+
+// it wasn't shown, though a part had it, until the page was next brought to the front (2026-12-29)
+test("an account added to gh in a terminal shows once a part names it; gh is asked only for one its list lacks, and not while an account is changed", async () => {
+  const gh = ghWith(['lee', 'sam']), s = await pageSetup({ gh });
+  const p = await s.open();
+  const reads = () => gh.did().filter((c) => c === 'auth status').length;
+  const names = async (...accounts) => {
+    s.parts.answers.pullRequests = { rows: [{ id: 'github', state: 'connected', accounts: accounts.map(([login, via]) => ({ login, via, state: 'connected' })) }] };
+    await s.run('setContext', 'kestrel.connection', Math.random());
+    await settle();
+  };
+  const before = reads();
+  await names(['lee', 'gh'], ['sam', 'gh'], ['ben', 'vscode']);
+  assert.strictEqual(reads(), before, "gh's list has both, and ben is VS Code's");
+  gh.users.push('kim');
+  await names(['lee', 'gh'], ['kim', 'gh']);
+  assert.deepStrictEqual([reads(), await accountsOf(s)], [before + 1, ['lee (default)', 'sam (added)', 'kim (added)', 'mina']]);
+  // Agents has a row of its own, and names no account there
+  await s.run('setContext', 'perch.connection', 7);
+  await settle();
+  assert.strictEqual(reads(), before + 1);
+  s.ui.warningChoice = 'Remove';
+  gh.holds = ['auth logout'];
+  const removing = p.receive({ type: 'githubAccount', login: 'kim', via: 'gh', action: 'remove' });
+  await settle();
+  await names(['lee', 'gh'], ['ben', 'gh']);
+  assert.strictEqual(reads(), before + 1, 'the change has the list read at its end');
+  gh.answers();
+  await removing;
+  await s.extension.deactivate();
+  // gh's list isn't known: the part's word stands, and it isn't asked for over and over
+  let asked = 0;
+  const unknown = await pageSetup({ ghAccounts: async () => { asked += 1; return null; } });
+  await unknown.open();
+  await unknown.run('setContext', 'kestrel.connection', 2);
+  await settle();
+  assert.strictEqual(asked, 1);
+  await unknown.extension.deactivate();
+});
+
+test("what is said of gh's accounts goes once gh uses another than it did, and with the page; what comes of a sign-in after that shows when the page is next opened", async () => {
+  const gh = ghWith(['lee']), s = await pageSetup({ gh });
+  let p = await s.open();
+  const add = async (login) => { await p.receive({ type: 'github', add: true }); await settle(); gh.signsIn(login); return (await githubOf(s)).addNote; };
+  const look = async () => { p.setActive(false); p.setActive(true); return (await githubOf(s)).addNote; };
+  const added = 'Added sam. gh and git keep using lee.';
+  assert.deepStrictEqual([await add('sam'), await look()], [added, added]);
+  gh.fails['auth status'] = ['EAGAIN'];
+  assert.strictEqual(await look(), added, "gh doesn't say now which it uses");
+  delete gh.fails['auth status'];
+  gh.used = 'sam';   // in a terminal
+  assert.strictEqual(await look(), '');
+  gh.used = 'lee';
+  assert.strictEqual(await look(), '', 'and stays gone');
+  // gh couldn't be set back: until it uses that account again, by a terminal or by the page's button
+  gh.fails['auth switch'] = [1, 'X no\n'];
+  const back = (login) => `Added ${login}, but gh and git couldn't be set back to lee: press Make Default beside lee on the Connections page.`;
+  assert.deepStrictEqual([await add('kim'), await look()], [back('kim'), back('kim')]);
+  gh.used = 'lee';
+  assert.strictEqual(await look(), '');
+  assert.strictEqual(await add('ana'), back('ana'));
+  delete gh.fails['auth switch'];
+  await p.receive({ type: 'githubAccount', login: 'lee', via: 'gh', action: 'default' });
+  assert.deepStrictEqual([gh.used, (await githubOf(s)).addNote], ['lee', '']);
+  // with the page
+  assert.strictEqual(await add('ben'), 'Added ben. gh and git keep using lee.');
+  p.dispose();
+  p = await s.open();
+  assert.strictEqual((await githubOf(s)).addNote, '');
+  await p.receive({ type: 'githubAccount', login: 'lee', via: 'gh' });
+  await settle();
+  gh.login().exit(1);
+  assert.strictEqual((await githubOf(s)).note, "GitHub's sign-in didn't finish (gh exited with 1).");
+  assert.strictEqual(await look(), '', 'nothing beside the button');
+  assert.strictEqual((await githubOf(s)).note, "GitHub's sign-in didn't finish (gh exited with 1).", 'one that failed says nothing of which account gh uses');
+  p.dispose();
+  p = await s.open();
+  assert.strictEqual((await githubOf(s)).note, '');
+  await p.receive({ type: 'github', add: true });
+  await settle();
+  p.dispose();
+  gh.signsIn('eve');
+  await settle();
+  p = await s.open();
+  assert.strictEqual((await githubOf(s)).addNote, 'Added eve. gh and git keep using lee.');
+  await s.extension.deactivate();
+});
+
+test("gh's accounts are read again when the page comes to the front and on Check all, and only the last read counts", async () => {
+  const reads = [];
+  const s = await pageSetup({ ghAccounts: () => { const d = deferred(); reads.push(d); return d.promise; } });
+  const p = await s.open();
+  assert.strictEqual(reads.length, 1);
+  p.setActive(false);
+  p.setActive(true);
+  await settle();
+  assert.strictEqual(reads.length, 2);
+  const lee = { ...ACCOUNT, login: 'lee', active: true };
+  reads[1].resolve([lee]);
+  await settle();
+  reads[0].resolve([lee, { ...ACCOUNT, login: 'sam' }]);
+  assert.deepStrictEqual((await githubOf(s)).logins, ['lee'], 'what the first one says late is older');
+  await p.receive({ type: 'checkAll' });
+  await settle();
+  assert.strictEqual(reads.length, 3);
+  reads[2].resolve(null);
+  assert.deepStrictEqual((await s.row('github')).accounts.map((a) => a.login), ['lee', 'mina'], "gh didn't answer: the parts' word stands");
+  await s.extension.deactivate();
 });
 
 test("Get a key's Cancel is taken while a key is being fetched, though Claude's row no longer is drawn", async () => {

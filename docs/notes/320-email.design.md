@@ -614,8 +614,25 @@ Outlook** *(my call)*.
     So a reply that met a 503 and didn't go is sent 2 minutes later; before, it took its Retry-After, or 5 seconds.
   - **It goes on though its tab closes** *(2026-12-27, my call)*. Opening another email closes this one's tab, and the
     look ended with it: after a 503 the reply would have stayed unsent, with nobody told. Now the window goes on to
-    the end, the second post too. One that Microsoft refuses after its tab closed isn't marked refused, as nobody
-    would hear why: it stays out, and its thread, opened again, offers Retry with its words at once.
+    the end, the second post too. One that Microsoft refuses after its tab closed isn't marked refused, as no tab
+    would be offered its words then: it stays out, and its thread, opened again, offers Retry with them at once.
+    Since 2026-12-29 that goes for one refused while its tab is out of view too.
+  - **One that fails out of his sight is told in a notice** *(2026-12-29; Sean agreed to a notice with an Open
+    button, the rest is my call; built on the branch `quiet-failures`, from local main at `2a811ba6a`, merged
+    locally into main in `1f6f2112`)*. Until then
+    nothing said so. "Your reply to the email "Nightly job failed" wasn't sent: Microsoft is busy. Try again in a
+    minute. Its text is kept.", or "Couldn't check whether your reply to the email "Nightly job failed" went out. Its
+    text is kept." **Open** shows the email, whose box offers Retry with the words.
+    - Its tab is closed, or out of view behind another, where the next email he opens closes it. A tab in view says it
+      itself, and no notice shows.
+    - It is an error's notice, which stays until he answers it: VS Code takes the others away after 10 to 15 seconds.
+    - It shows in the window he sent the reply in, once nothing more is done for it there: Microsoft refused it, its 2
+      minutes are over, or a sign-in lost or made anew called the look off. A tab out of view looks on with the new
+      sign-in, so the notice waits for how that goes.
+    - None shows when another window has taken the reply on since.
+    - Open does nothing once he has signed out, or in as somebody else: the email is another mailbox's then.
+    - VS Code makes a link of `[words](address)` in a notice, one that runs a command too, and a subject is other
+      people's words: a sign that doesn't show parts the brackets.
 - **A Send of other words while a reply on the thread is still out** (another window's, say) looks for that reply
   first: found, it went, and these are sent; not found within its 2 minutes, "Not sent: an earlier reply on this
   thread is still unclear.", with his text kept; not found after them, that reply counts as not sent, and these go
@@ -1270,7 +1287,12 @@ Found on 2026-12-26, as Teams' own were fixed on the branch `sent-once`
   - A reply that met a 503 and didn't go is sent 2 minutes later than it was before.
   - Those 2 minutes are the window's: closed or reloaded meanwhile, it sends nothing more by itself. The record keeps
     the reply, so its thread, opened again, looks for it and then offers Retry.
-  - One that fails after its tab closed says so only in its thread, opened again: nothing else tells him.
+  - One that failed after its tab closed said so only in its thread, opened again. **Since 2026-12-29 a notice tells
+    him** (*The reply box*). Still told there alone: a reply whose window was closed or reloaded within its 2 minutes,
+    or whose window had Email switched off. Told nowhere, its words gone with its tab: a Send held up while another
+    reply on the thread is looked for, and a Retry of a reply no longer on record, when the tab closes in the second or
+    so that look takes and nothing comes of it. Out of view, that tab says so, and no notice does.
+  - The notice stays when he has sent the reply another way since. Its Open shows the email all the same.
   - Another window's tab on the thread can say "Not sent", with Retry, for a moment at the end of the 2 minutes, just
     before the second post. A Retry pressed then posts nothing twice: only one of the two can take the next attempt.
 - **A computer clock that is off is taken for Microsoft's.** More than 5 seconds ahead, the look for an unclear reply

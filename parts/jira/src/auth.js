@@ -39,6 +39,7 @@ function createApiTokenAuth({ site, email, token }) {
     siteUrl: () => base,
     wikiBaseUrl: () => base + '/wiki',
     confluenceAccess: () => 'full',
+    confluenceFiles: () => true,
     header: async () => 'Basic ' + Buffer.from(`${email}:${token}`).toString('base64'),
     onUnauthorized: async () => false,
     describe: () => 'API token',
@@ -202,15 +203,19 @@ function createTokenFileAuth({ file, refreshCommand, lockDir, oldLockDir = null,
     return (typeof by.app === 'string' && by.app.replace(/[\s\p{Cc}]+/gu, ' ').slice(0, APP_MAX).trim()) || 'Agentic Works';
   }
 
+  const scopes = () => String(read().creds.scope || '').split(/\s+/);
+
   return {
     kind: 'tokenFile',
     baseUrl: () => `https://api.atlassian.com/ex/jira/${read().creds.cloud_id}`,
     siteUrl: () => stripSlash(read().creds.jira_url),
     wikiBaseUrl: () => `https://api.atlassian.com/ex/confluence/${read().creds.cloud_id}/wiki`,
     confluenceAccess() {
-      const scopes = String(read().creds.scope || '').split(/\s+/);
-      return scopes.includes('write:page:confluence') ? 'full' : scopes.includes('read:page:confluence') ? 'read' : 'none';
+      const has = scopes();
+      return has.includes('write:page:confluence') ? 'full' : has.includes('read:page:confluence') ? 'read' : 'none';
     },
+    // whether the files attached to pages may be read: the pictures in a page are among them
+    confluenceFiles: () => scopes().includes('read:attachment:confluence'),
     async header() {
       let c = read();
       if (!c.kept) c = await ownToken(c);
@@ -279,6 +284,7 @@ function createEnvFileAuth({ file }) {
     siteUrl: () => read().base,
     wikiBaseUrl: () => read().base + '/wiki',
     confluenceAccess: () => 'full',
+    confluenceFiles: () => true,
     async header() { const c = read(); used = c.token; return 'Basic ' + Buffer.from(`${c.user}:${c.token}`).toString('base64'); },
     async onUnauthorized() { return read().token !== used; },
     describe: () => 'token file',
@@ -305,6 +311,7 @@ function createFileAuth(opts) {
     siteUrl: () => pick().siteUrl(),
     wikiBaseUrl: () => pick().wikiBaseUrl(),
     confluenceAccess: () => pick().confluenceAccess(),
+    confluenceFiles: () => pick().confluenceFiles(),
     header: () => pick().header(),
     onUnauthorized: (sent) => pick().onUnauthorized(sent),
     renewNow: () => oauth.renewNow(),   // an env file is never kept

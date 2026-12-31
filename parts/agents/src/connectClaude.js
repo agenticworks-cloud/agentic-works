@@ -7,7 +7,8 @@
 // way's work (the gateway form, the login, the checks, the saves) and answers; the page never holds a saved key, only
 // whether there is one. The terminal box asks for terminal claude's settings too.
 // Messages, page to host: ready; gateway; subscription {privateWindow?}; apiKey {key}; bedrockPick; bedrock {profile,
-// region, force}; terminal {on}; replace {keys}; keep; newTab. Host to page: state {state}; verdict {way, text, ok,
+// region, force}; terminal {on}; replace {keys}; keep; newTab. Host to page: state {state} (its takesCode: with VS Code
+// in a browser, whose Claude sign-in opens there and not in a terminal, in the page's words); verdict {way, text, ok,
 // canForce, privateRetry?}: a refused Log In's offers Log In in a Private Window (note 230, "Where a sign-in opens");
 // conflicts {way, list: [{key, from, to}]} (masked); saved {way, terminalNote}. No VS Code dependency. (Sean, 2026-11-24)
 // Add a Profile (note 230) is the same panel in add mode (state.add): a name first, then Claude's ways, then Codex's,
@@ -89,7 +90,7 @@ function getConnectClaudeHtml({ nonce, cspSource, newTab = true }) {
 
   <section class="way" data-way="subscription">
     <h2><span class="name">Claude subscription</span><span class="inuse" hidden>in use</span></h2>
-    <p class="muted">Your Claude plan, with Claude Code's own sign-in in a terminal.</p>
+    <p class="muted" id="subscriptionAbout">Your Claude plan, with Claude Code's own sign-in in a terminal.</p>
     <div class="row"><button type="button" id="subscriptionBtn">Log In</button><button type="button" class="secondary" id="subscriptionPrivate" hidden>Log In in a Private Window</button></div>
     <div class="verdict" id="verdict-subscription"></div>
   </section>
@@ -262,6 +263,8 @@ function getConnectClaudeHtml({ nonce, cspSource, newTab = true }) {
     $('normal').hidden = adding; $('add').hidden = !adding;
     if (adding) showAdd(st); else showNormal(st);
   }
+  /** Where a Claude sign-in runs: in a terminal or, with VS Code in a browser, in that browser (note 230). */
+  const signInIn = (st) => (st.takesCode ? 'your browser' : 'a terminal');
   /** A Bedrock form's AWS profile list: default credentials, then each profile; the one chosen picked when it is listed. */
   function fillAws(sel, list, chosen) {
     sel.textContent = '';
@@ -282,8 +285,8 @@ function getConnectClaudeHtml({ nonce, cspSource, newTab = true }) {
     $('addAccountBox').hidden = $('addSignIn').hidden;   // Sign In…'s alone: Use This Login takes ~/.claude's account
     const SHARES = 'a folder of the profile\\'s own, which shares ~/.claude\\'s settings, skills and conversations';
     $('addSignInAbout').textContent = login ? '~/.claude is signed in as ' + login + '. Use This Login' + (a.ownFolders ? ', or sign in another account in ' + SHARES + '.' : '.')
-      : !own ? 'Your Claude plan, or your company\\'s: Claude Code\\'s own sign-in, in a terminal, into ~/.claude.'
-        : a.ownFolders ? 'Your Claude plan, or your company\\'s: Claude Code\\'s own sign-in, in a terminal, into ' + SHARES + '.'
+      : !own ? 'Your Claude plan, or your company\\'s: Claude Code\\'s own sign-in, in ' + signInIn(st) + ', into ~/.claude.'
+        : a.ownFolders ? 'Your Claude plan, or your company\\'s: Claude Code\\'s own sign-in, in ' + signInIn(st) + ', into ' + SHARES + '.'
           : '~/.claude is another profile\\'s, and a sign-in in a folder of its own isn\\'t offered on Windows.';
     // ChatGPT's sign-in, while no profile has it: ~/.codex's login, or Log In
     $('addChatgptBtn').textContent = a.codexLogin ? 'Use This Login' : 'Log In…';
@@ -393,6 +396,7 @@ function getConnectClaudeHtml({ nonce, cspSource, newTab = true }) {
       sec.querySelector('.inuse').hidden = !cur;
     }
     $('connected').hidden = !st.connected;
+    $('subscriptionAbout').textContent = 'Your Claude plan, with Claude Code\\'s own sign-in in ' + signInIn(st) + '.';
     $('subscriptionBtn').textContent = st.loggedIn ? 'Use the Subscription' : 'Log In';
     $('apiKeySet').hidden = !st.apiKeySet;
     $('apiKey').value = '';

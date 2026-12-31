@@ -204,10 +204,11 @@ async function openOn({ labels, due, beside, again, past, clock: starts }) {
       /**
        * Add a Profile's Sign In…, for account `account` (with `useLogin`, Use This Login). Back once the profile is in
        * the list and the panel has said how its sign-in stands, not waiting for the login itself; with what it said.
+       * `from`: the tab whose footer it was asked from.
        */
-      async add({ name, account = name, ...more }) {
+      async add({ name, account = name, from, ...more }) {
         g.m.changeConfig({ 'claude.executable': '/opt/claude' });   // what the sign-in's terminal is asked to run
-        return saved(panelFor({}), { vendor: 'claude', name, ...(more.useLogin ? {} : { account }), ...more });
+        return saved(panelFor({ from }), { vendor: 'claude', name, ...(more.useLogin ? {} : { account }), ...more });
       },
     },
     /** The labels as their file has them: { [id]: label }. */

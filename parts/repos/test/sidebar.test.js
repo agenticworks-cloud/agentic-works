@@ -926,6 +926,10 @@ function fakeWatch() {
       assert.strictEqual(v._posted.length, n, 'nothing changed: nothing posted');
       await v._send({ type: 'connections' });
       assert.deepStrictEqual(ran, [{ row: 'github' }], 'the page opens the GitHub row');
+      // GitHub's line adds an account, by the command the palette has too
+      const before = vscode._rec.executed.length;
+      await v._send({ type: 'addAccount' });
+      assert.deepStrictEqual(vscode._rec.executed.slice(before), [{ id: 'gannet.addAccount', args: [] }]);
       isLost = false;
       await sb.update();
       assert.strictEqual(link(), false, 'connected again: the link goes');

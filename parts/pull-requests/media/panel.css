@@ -34,5 +34,30 @@ body { padding: 0; margin: 0; font-family: var(--vscode-font-family); font-size:
 /* a finger can't hover (Sean, 2026-12-13, on a tablet): faded out, the eye still took a tap there, unseen, so on a screen
    that can't hover it is always there (note 101, Buttons a finger can reach) */
 @media (hover: none) { .row .hide { opacity: 1; } }
+/* Asking for a review: who is asked, on the row. A long name is cut short, never its ✕. */
+.asked { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: 0 8px; min-width: 0; }
+.asked-label, .ask-text, .ask-label, .said { flex: none; color: var(--vscode-descriptionForeground); }
+.who { display: flex; align-items: baseline; gap: 4px; min-width: 0; }
+.who .name { max-width: 18ch; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.more, .row .extra, .row .open { flex: none; }
+/* Beside the rest there's no room for them in a side bar: they go under it. */
+@media (max-width: 600px) { .row .line { flex-wrap: wrap; justify-content: flex-end; row-gap: 0; } .asked { order: 1; flex-basis: 100%; } }
+.row .back { flex: none; color: var(--vscode-descriptionForeground); }
+.row .askfor { flex: none; align-self: center; display: inline-flex; color: var(--vscode-descriptionForeground); }
+.row .askfor svg { display: block; }
+.row .askfor[aria-expanded="true"] { color: var(--vscode-textLink-foreground); }
+.row.selected .asked-label, .row.selected .ask-text, .row.selected .back, .row.selected .askfor { color: inherit; }
+/* The line that opens under it, set in to where the row's words begin. */
+.ask { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 4px 12px 6px 50px; line-height: 1.5; }
+.ask .names { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-width: 0; }
+.ask .names:empty { display: none; }
+.ask .name { text-align: left; }
+.ask .said { flex: 0 1 auto; }
+.ask .bad { color: var(--vscode-errorForeground); }
+.ask input { font: inherit; width: 22ch; max-width: 100%; box-sizing: border-box; padding: 1px 6px; border-radius: 2px; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--vscode-widget-border, transparent)); }
+.ask input::placeholder { color: var(--vscode-input-placeholderForeground); }
+.ask input:focus { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+/* a finger needs more room than a pointer; the rows stay as high as they are */
+@media (hover: none) { .askfor, .back, .more, .ask .link { padding: 4px; margin: -4px; } }
 .toggle-hidden { display: block; margin: 4px 12px; font-size: 12px; }
 .conn-link { display: block; margin: 4px 8px; font-size: 11px; text-decoration: underline; }

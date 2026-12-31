@@ -40,6 +40,8 @@ const CONTROL_ROW = {
 };
 // what a profile row's buttons ask of Agents' perch.profileAction (R56), with the profile's id; Add a profile… asks 'add'
 const PROFILE_ACTIONS = ['signIn', 'deviceCode', 'change', 'rename', 'remove'];
+// what an account's line asks for beside its Sign In, for one added to gh (note 110, "GitHub accounts")
+const GITHUB_CHANGES = ['default', 'remove'];
 // what a group box's buttons and choice ask of Agents' perch.groupAction (note 232), with the group's key
 const GROUP_ACTIONS = ['rename', 'remove', 'due'];
 /** The parts' change signals: context keys Agentic Works watches (src/extension.js) for this page alone. */
@@ -91,14 +93,16 @@ class Connections {
   }
 
   /** Opens the page, or brings it forward. `opts.row`, a row it draws (canPick), is picked: the page selects it and
-   *  opens it. */
+   *  opens it. With `opts.add`, at GitHub's row, the sign-in of another account is begun too: Repos' Add Account… */
   open(opts) {
     if (this.disposed) return null;
     const row = isObject(opts) && this.canPick(opts.row) ? opts.row : null;
+    const add = row === 'github' && opts.add === true;
     if (row) { this.pick = row; this.pickSeq += 1; }
     if (this.panel) {
       this.panel.reveal();
       if (row) this.send();
+      if (add) this.signIn.githubSignIn({ add });
       return this.panel;
     }
     if (!row) this.pick = null;   // a page made with no row picks none
@@ -115,12 +119,14 @@ class Connections {
     ];
     panel.onDidDispose(() => {
       for (const d of subs) d.dispose();
-      if (this.panel === panel) { this.panel = null; this.active = false; this.drawn = []; this.drawnGroups = []; }
+      if (this.panel !== panel) return;
+      this.panel = null; this.active = false; this.drawn = []; this.drawnGroups = [];
+      this.signIn.forgetGithubNotes();   // they are of what was just done, not for a page opened later
     });
     panel.webview.html = connectionsHtml({ nonce: randomBytes(16).toString('hex'), cspSource: panel.webview.cspSource });
     this.askAll();
     this.checkNeverChecked();
-    this.signIn.readLogins();
+    if (add) this.signIn.githubSignIn({ add });
     return panel;
   }
 
@@ -158,10 +164,12 @@ class Connections {
 
   // ---- the asks
 
-  // every part that is on, plainly (one on but not running reads so, unasked)
+  // every part that is on, plainly (one on but not running reads so, unasked), and gh, whose accounts another window or a
+  // terminal may have changed
   askAll() {
     this.checkedAt = this.now();
     for (const id of PART_IDS) this.ask(id);
+    this.signIn.readLogins();
     this.send();
   }
 
@@ -225,7 +233,17 @@ class Connections {
     if (this.disposed || !this.running(id) || seq < (this.since.get(id) || 0)) return false;
     this.since.set(id, seq);
     this.answers[id] = answer;
+    this.readUnlisted(answer);
     return true;
+  }
+
+  // An account a part has from gh and gh's list as the page last read it lacks was added elsewhere, as in a terminal: the
+  // list is read again. Not while an account is changed: the part may name one just gone, and the list is read at its end
+  readUnlisted(answer) {
+    const held = this.signIn.accounts;
+    if (!held || this.agenticWorks.ghChange) return;
+    const told = (answer.rows || []).flatMap((r) => r.accounts || []).filter((a) => a.via === 'gh');
+    if (told.some((a) => !held.some((h) => h.login === a.login))) this.signIn.readLogins();
   }
 
   // A part's answer read anew once a group's command is over, ahead of the queue: an ask that is out may take 10 s, and
@@ -261,6 +279,7 @@ class Connections {
     if (this.checking || !this.panel) return;
     this.checking = true;
     this.checkedAt = this.now();
+    this.signIn.readLogins();
     this.send();
     try {
       const asks = PART_IDS.map((id) => this.ask(id, { fresh: true }));
@@ -359,7 +378,7 @@ class Connections {
     // the files whose sign-in is in VS Code's storage (note 140), as its keeper has it now
     const { signIns } = this.agenticWorks;
     const keptFiles = signIns ? tools.filter((t) => t.doneWhen && signIns.service.keptHere(t.doneWhen.file)).map((t) => t.doneWhen.file) : [];
-    return pageRows({ company: this.company(), shown: this.shown(), titles, answers, tools, tokenFiles: { teams: fileOf('teams'), jira: fileOf('jira') }, keptFiles, companyFile: { source: this.companySource(), sync: this.agenticWorks.companySync }, now: this.now() });
+    return pageRows({ company: this.company(), shown: this.shown(), titles, answers, tools, tokenFiles: { teams: fileOf('teams'), jira: fileOf('jira') }, keptFiles, companyFile: { source: this.companySource(), sync: this.agenticWorks.companySync }, takesCode: this.signIn.takesCode(), ghAccounts: this.signIn.accounts, now: this.now() });
   }
 
   state() {
@@ -476,13 +495,17 @@ class Connections {
     }
   }
 
-  // An account's Sign In, for an account of the GitHub row the page was sent: gh's is Agentic Works' own sign-in, a VS
-  // Code account's Repos' (gannet.signIn)
+  // A button of an account's line, for an account of the GitHub row the page was sent: with no action its Sign In, gh's
+  // Agentic Works' own sign-in, a VS Code account's Repos' (gannet.signIn); and Make Default ('default') or Remove
+  // ('remove'), for one added to gh, while neither a sign-in nor another change of gh's accounts runs
   async githubAccount(m) {
     const row = this.drawn.find((r) => r.id === 'github');
     const account = row && row.state !== 'notRunning' ? row.accounts.find((a) => a.login === m.login && a.via === m.via) : null;
     if (!account) return;
-    if (account.via === 'gh') this.signIn.githubSignIn();
+    if (GITHUB_CHANGES.includes(m.action)) {
+      if (account.role === 'added' && !this.agenticWorks.github) await this.signIn.changeGithub(m.action, account.login);
+    } else if (m.action !== undefined) return;
+    else if (account.via === 'gh') this.signIn.githubSignIn({ want: account.login });
     else if (this.running('repos')) await this.vscode.commands.executeCommand('gannet.signIn');
   }
 

@@ -164,11 +164,12 @@ breathing, each ray pulling in and out at its own time while the whole
 splash fades to a quarter and back, made from the installed Claude
 Code's icon (`src/splashIcon.js`). A tab showing Codex's shows the Codex
 extension's knot drawn: over a faint copy of the knot, one triangle a
-side at a time, each side's two lines together, then the other, then a
-fade, made from the installed Codex extension's knots
-(`src/knotIcon.js`). Without the extension, or when its icon isn't a
-splash of rays or a knot, the tab spins. A tab showing the cube shows it
-turning, its lines pulsing orange. The working line above the message
+side at a time, whole, in two unbroken lines, then the other, each
+crossing turning into the knot's as it passes, then a fade, made from
+the installed Codex extension's knots (`src/knotIcon.js`). Without the
+extension, or when its icon isn't a splash of rays or a knot, the tab
+spins. A tab showing the cube shows it turning, its lines pulsing
+orange. The working line above the message
 box starts with the same moving icon in place of its spinner, or, in the
 sidebar, which has no editor tab to keep in step with, the drawing
 itself: the company's for a tab showing its mark, the knot's for one
@@ -665,7 +666,7 @@ Profile**: a name (at most 200 characters, as for Rename and Change…), then th
   that `claude` in a terminal is signed in to. Sign In… runs `claude auth login` for the folder in a terminal; the
   browser does the rest, a company's SSO included. On Linux and macOS the line it types names the folder itself (through
   `/usr/bin/env`), as the profile's process gets it, so what your shell's startup files export, or a tmux server holds,
-  can't sign another folder in.
+  can't sign another folder in. With VS Code in a browser it needs no terminal: see **With VS Code in a browser** below.
 - Such a folder shares everything in `~/.claude` through links (`CLAUDE.md`, settings, skills, agents, commands,
   plugins, conversations and history), except what belongs to the account. Its `.claude.json` is its own, with your
   MCP servers and each project's trust copied in at each start; MCP servers that sign in with OAuth sign in again
@@ -696,10 +697,18 @@ signed in to that account (Chrome, Chromium, Edge or Brave, matched by the accou
 to), else in a private window, where no account is signed in to claude.ai (Firefox too, on Linux). A notice says
 where it opened and which account to sign in as. Claude Code hands the page over through `BROWSER`, set on the
 sign-in's typed line to a script in a folder of its own under the extension's storage, gone with the sign-in. Elsewhere
-(Windows, a remote window, VS Code on the web, Safari and other browsers) the sign-in opens as before, and the notice
-names the account. A refused sign-in, where a private window can be opened, offers **Sign In in a Private Window**
-(**Log In in a Private Window** in Connect Claude), which runs it again there. See
+(Windows, a remote window, Safari and other browsers) the sign-in opens as before, and the notice names the account. A
+refused sign-in, where a private window can be opened, offers **Sign In in a Private Window** (**Log In in a Private
+Window** in Connect Claude), which runs it again there. See
 [note 230](../../docs/notes/230-profiles.how-a-tab-connects.md#where-a-sign-in-opens).
+
+**With VS Code in a browser,** on a server with Linux or macOS, a Claude sign-in needs no terminal. Its page opens in a
+new tab, once you let VS Code open the site, and ends with a code. Paste it where Agentic Works asks: in Get started's
+sign-in step when you pressed Sign In there, else in a box at the top of the window. **Copy the link** gives the page's
+address, to open in a private window when your browser is signed in to claude.ai with another account. Cancel, or
+closing the box, ends the sign-in; so does reloading the page. If Claude Code gives no such page, the sign-in opens in
+a terminal, as elsewhere. See
+[note 230](../../docs/notes/230-profiles.how-a-tab-connects.md#a-sign-in-in-a-browser-window).
 
 **The Connections page** shows the profiles where Claude's row was, in the list's order, each with its state
 (`Signed in as <email>`, `Connected with …`) and its controls: **Sign In** for a Claude sign-in, **Log In** and
@@ -756,10 +765,13 @@ Claude accounts with the same **Label** make a group, in the list's order. A tab
 first account that has room. Only Claude sign-ins you added can be in one.
 
 - **Making one.** **＋ New group…** in the footer's list: a name, and the accounts, ticked in the order to use them. Or
-  type the same Label in **Add a Profile** or **Change…**. The tabs on those accounts follow the group from then on.
+  type the same Label in **Add a Profile** or **Change…**.
+- **Following it.** The tab you made the group in follows it, if it is on one of the accounts. Every other open tab
+  stays on its account, also at its limit, until you pick the group's row there. A new tab follows the group when the
+  account used last is in it.
 - **At a 5-hour or weekly limit** the tab says so in a line and goes on by itself with the next account: the same
-  conversation, model and effort. Commands and agents in its background end, and Claude is told. Every tab on the
-  machine leaves that account alone until the limit ends; then a tab goes back to it with its next message.
+  conversation, model and effort. Commands and agents in its background end, and Claude is told. Every tab that follows
+  the group, in any window, leaves that account alone until the limit ends; then it goes back with its next message.
 - **Waiting.** With every account out, the tab says which is back first and when, and carries on by itself then. What
   you send meanwhile is queued, and **Cancel** puts it back in the box. The Sessions list says "waits until 4:00 PM". If
   the time came while the window was closed, the tab offers **Continue** and sends nothing by itself.
@@ -794,7 +806,9 @@ fresh remote has neither. Each tab runs on its profile
   In brings its terminal back, and closing that terminal ends the wait.
   On Windows the terminal runs `claude` itself, with no shell in between,
   and closes when it ends. The footer's "log in" does the same at any
-  time, for the tab's profile.
+  time, for the tab's profile. With VS Code in a browser there is no
+  terminal: the page ends with a code, and a box asks for it
+  ([profiles](#profiles-in-the-footer), "With VS Code in a browser").
 - **Claude, on Bedrock or an API key**: a Bedrock profile runs on the
   AWS credentials or a profile on the workspace machine (`~/.aws`, or
   `AWS_*` variables), with the AWS profile and region it was added with.

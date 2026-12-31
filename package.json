@@ -476,8 +476,7 @@
       {
         "command": "gannet.addAccount",
         "title": "Add GitHub Account",
-        "category": "Repos",
-        "icon": "$(add)"
+        "category": "Repos"
       },
       {
         "command": "gannet.refresh",
@@ -1451,11 +1450,6 @@
         {
           "command": "kestrel.refresh",
           "when": "config.agenticWorks.pullRequests.enabled && !agenticWorks.pullRequests.failed && !agenticWorks.off && (view == kestrel.prs)",
-          "group": "navigation@1"
-        },
-        {
-          "command": "gannet.addAccount",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (view == gannet.main)",
           "group": "navigation@1"
         },
         {

@@ -40,6 +40,9 @@ function groupsOf(profiles, { labels, due }) {
 
 const groupOf = (groups, id) => groups.find((g) => g.ids.includes(id)) || null;
 
+/** Whether group `was`, null for none, is the one that is `now`: by its key or, with another name, by its accounts. */
+const sameGroup = (was, now) => !!was && (was.key === now.key || (was.ids.length === now.ids.length && was.ids.every((id) => now.ids.includes(id))));
+
 /** The next weekly reset after `now`, from one that may be past; 0: not known. */
 function nextReset(ms, now) {
   if (!ms || ms > now) return ms || 0;
@@ -139,4 +142,4 @@ function choose(accounts, now) {
   return ready.length ? to('try', ready[0]) : to('hold', accounts[0]);
 }
 
-module.exports = { LABEL_MAX, cleanLabel, labelKey, canLabel, groupsOf, groupOf, nextReset, orderOf, sooner: usedSooner, stateOf, otherMark, forNoTab, choose };
+module.exports = { LABEL_MAX, cleanLabel, labelKey, canLabel, groupsOf, groupOf, sameGroup, nextReset, orderOf, sooner: usedSooner, stateOf, otherMark, forNoTab, choose };

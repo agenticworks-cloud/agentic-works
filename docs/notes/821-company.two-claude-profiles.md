@@ -12,7 +12,9 @@ are under [The plan's calls](#the-plans-calls); the build's are in place below, 
 build)*, and what it leaves open is under [Known limits](#known-limits). A reviewer read the design as its builder
 would; what it asked is settled below, one point by Sean and the rest marked as my calls. How it reads for a company:
 the README's [For a company's installer](../../README.md#for-a-companys-installer) (`signIn`) and
-[First start](../../README.md#first-start).
+[First start](../../README.md#first-start). The step in a browser window, whose page ends with a code, was added on
+2026-12-28 on branch `web-sign-in`, merged locally into main in `6d368bad` (note 230, [A sign-in in a browser
+window](230-profiles.how-a-tab-connects.md#a-sign-in-in-a-browser-window)).
 
 ## Why
 
@@ -77,6 +79,8 @@ profiles as default?")*
   place of `perch.gatewayReady`; for a sign-in profile it reads false while a sign-in of its folder waits or the
   account it landed on is being checked, and is set once the verdict is in, so no tab opens on a login then refused *(a
   call from the build)*. The rest is as today: beside the page, one a first run, the retries. The field keeps its name.
+  *(Since 2026-12-29 Get started's Done and its I'm done for now open a chat too, for anybody whose window has none:
+  note 101, A chat at the end.)*
 - **Locked, as the gateway's is:** the sign-in profile can't be renamed, changed or removed. Its name is the company
   file's; the gateway's keeps the company's name.
 - **The check is the email.** The profile's account is the company email saved in Get started's email step. Rule 1
@@ -176,6 +180,15 @@ profiles as default?")*
   company program's window ends the sign-in *(my call, from the builder check)*. Its details
   (`media/getstarted/companySignIn.md`) say what the profile is, where the sign-in opens, that new tabs start on it, how
   it is ticked, and, first, the company's `notes.signIn`.
+- **The step in a browser window** *(Sean, 2026-12-28; [note
+  230](230-profiles.how-a-tab-connects.md#a-sign-in-in-a-browser-window))*. With VS Code in a browser, Sign In opens the
+  page that ends with a code, and the step asks for it in its buttons' place: "Sign in on the page that opened, as
+  <email>. / It ends with a code: copy it and paste it here.", the box, Continue, and under them Copy the link · Cancel.
+  - A code pasted goes by itself, and "Checking the code…" shows meanwhile. What is wrong with one shows under the box,
+    which stays; a refused one ends the sign-in, and its line is Claude Code's own, with Sign In back.
+  - Cancel brings the buttons back, with no line. Then, and after a refused code, the keyboard is on Sign In. After a
+    refused account there is no Sign In in a Private Window: Copy the link is for that.
+  - In the VS Code app the step is as above.
 - **The step and the Agents part** *(calls from the build)*:
   - Sign In runs `perch.companySignIn` quietly: the Agents part shows no notice of how it ended, its success line
     included, and the step says its own; where its page opened is still said, as for every sign-in: in the company's
@@ -197,6 +210,13 @@ profiles as default?")*
   - Where its page opened is `perch.companySignInOpened`, set only for a sign-in in the profile's folder: where its
     page opened (your company's sign-in window, once its program runs; a browser's window; or your browser), and `''`
     once that sign-in ends.
+  - In a browser window only, Sign In also passes `inPlace: true`, for the step to ask for the code.
+    `perch.companySignInCode` says when: `wanted`, `checking` while one is checked, `''` once the sign-in is over. What
+    is done in the step goes to `perch.companySignIn.request`, a command only the page uses: `{ type: 'code', code }`,
+    `{ type: 'copyLink' }` or `{ type: 'cancel' }`. It answers `{ ok: true }`, or `{ text }`, what the step says. A code
+    given is never logged *(2026-12-28)*.
+  - There, `perch.companySignIn` has two more answers: `{ cancelled: true }`, with no line, and a `text` with `busy`,
+    where the other sign-in waits. In the VS Code app the call and its answers are as they were.
   - A pass makes the profile the last used, as *Where new tabs start* says.
 - **The gateway's step** is as today, except that a key saved, here or on the Connections page's row, makes the gateway
   the last used only while no Claude profile is, when the company names a sign-in profile; without one, exactly as
@@ -215,6 +235,8 @@ profiles as default?")*
     you, beside its gateway's.", and its email is "the one you save in Get started's email step". The walkthrough has
     no email step, and its sign-in step is its first, so a word-for-word copy would name a step that isn't there, and
     call the profile a Claude profile twice *(a call from the build)*.
+  - In a browser window its Sign In asks for the code in the box at the top of the window (note 230). Its page is one
+    text for every window, the app's too, so it doesn't speak of the code *(2026-12-28)*.
   - The GitHub step's description no longer says first: "Sign in to GitHub before your company's tools: they may
     download through it, and the PRs tab shows the PRs waiting on you.", as its page says it comes before **Connect
     your tools**. Its id stays `githubFirst`, since VS Code keeps a step's tick by its id *(the final review)*.
@@ -266,8 +288,10 @@ profiles as default?")*
   sign-in's own wait. One at a time, as sign-ins are. One that ends after its sign-in is over is ignored: no fallback,
   no request. Why a folder's last sign-in ended (its window closed, or not) is kept for that folder until a new sign-in
   starts there (`meter.endedWhy`) *(calls from the build)*.
-- **Where nothing is steered** (Windows, VS Code for the web, a remote window and, with no company program, Linux with
-  no display), there is no page to hand over, so it opens as before: Claude Code opens it.
+- **Where nothing is steered** (Windows, a remote window and, with no company program, Linux with no display), there is
+  no page to hand over, so it opens as before: Claude Code opens it.
+- **VS Code in a browser** was one of those until 2026-12-28. Its sign-in now opens the page that ends with a code (note
+  230), never in the company's program: that program's window would open on the server.
 - A refused sign-in still offers **Sign In in a Private Window** (note 230), in the system's browser, never in the
   company's program.
 - **The company's program** already takes a page and the address to catch, for another sign-in of the company's, so
@@ -383,7 +407,9 @@ An install from before, whose user added the same account by hand as "Mine":
   `company-sign-in`; `companySignIn`; `perch.companySignedIn`, `perch.newTabReady` and `perch.companySignInOpened`,
   with the commands `perch.companySignIn` and `perch.companyEmailSaved`, hidden from the palette;
   `media/getstarted/companySignIn.md`. The step's control is the page's own (`src/getStartedPage.js`), and the
-  profile's Connections row keeps a sign-in row's Sign In, so they share nothing.
+  profile's Connections row keeps a sign-in row's Sign In, so they share nothing. Since 2026-12-28 also
+  `perch.companySignInCode` and `perch.companySignIn.request`, for a browser window's code; the command isn't in
+  `package.json`, as `perch.skillPacks.request` isn't.
 - Whether `ensureCompany` keeps both company profiles or gets a sibling for the second, and where the folder is chosen:
   it needs the disk, which the list's pure functions don't read. **Chosen:** a sibling, `P.ensureCompanySignIn`, pure;
   the Agents part's view chooses the folder (`companySignInEntry`).

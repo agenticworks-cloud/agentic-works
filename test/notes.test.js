@@ -150,6 +150,22 @@ test('the index lists the areas, and each area\'s overview its notes', () => {
   assert.deepStrictEqual(missing, [], 'a note its area\'s overview doesn\'t list');
 });
 
+test('no new note has a number that was another note\'s before 2026-12-22', () => {
+  // the four that kept theirs that day, and the two given to new notes before this was checked
+  const AGAIN = ['101', '105', '110', '131', '115', '116'];
+  const old = new Set();
+  const table = TEXT.get('docs/notes/000-notes.md').split('\n## Numbers before 2026-12-22\n')[1] || '';
+  // "101 to 103, 117 and 118 → 210, 201 → 240": the numbers before each arrow
+  for (const [, was] of table.matchAll(/([^→|]*)→ \d{3}/g)) {
+    for (const [, from, to] of was.matchAll(/(\d{3})(?: to (\d{3}))?/g)) {
+      for (let n = +from; n <= +(to || from); n++) old.add(String(n));
+    }
+  }
+  assert.strictEqual(old.size, 49, 'the table in note 000 was read');
+  assert.deepStrictEqual([...NUMBERS].filter((n) => old.has(n) && !AGAIN.includes(n)), [],
+    'an old number, by the table in note 000: take one that no note has had');
+});
+
 test('every note a tracked file names is there', () => {
   const found = [];
   for (const [f, text] of TEXT) {

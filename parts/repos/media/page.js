@@ -1171,6 +1171,7 @@
   });
   $tree.addEventListener('dragend', () => { dragId = null; clearDrop(); });
 
+  document.getElementById('add-account').addEventListener('click', () => vscode.postMessage({ type: 'addAccount' }));
   $conn.addEventListener('click', () => vscode.postMessage({ type: 'connections' }));
   $conn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); vscode.postMessage({ type: 'connections' }); } });
 

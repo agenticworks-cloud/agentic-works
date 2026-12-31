@@ -15,14 +15,18 @@
 // jay.refresh, with { signIn: true }: the part first clears a Sign Out made in its view and heeds its file again, as its
 // view's Sign In does); then, if the part is still signed out (chirp.signedIn, jay.signedIn) AGAIN_MS after the press,
 // the tool's sign-in, even when the tool's check passes. Without such a row, the Sign In is Get started's. And the Teams
-// code shows whenever one waits (chirp.signInCodeWaiting), whoever started the sign-in.
+// code shows whenever one waits (chirp.signInCodeWaiting), whoever started the sign-in. And gh's accounts are listed there,
+// added in a place of their own, and changed (note 110, "GitHub accounts"): the state also says what a sign-in waits on
+// (wait), whether it is for another account (adding), what is said where one is added (addNote), and whether one of them is
+// being changed (changing).
 const { httpsUrl } = require('./stepDetails');
 const { companyEmail, companyEmailEnv, EMAIL_KEY } = require('./company');
 const { startCodeCommand, DEVICE_CODE_ENV } = require('./codeCommand');
+const { signedInText, WAIT_GITHUB } = require('./githubSignIn');
+const { signedInTo } = require('./ghAccounts');
 
 // chirp.signIn resolved but chirp.signedIn isn't true: cancelled, failed, offline, or the admin-approval wall
 const TEAMS_NOT_SIGNED_IN = "Teams isn't signed in. Try again, or see the Teams view for why.";
-const GIT_NOT_SET_UP = "Signed in, but git isn't set up to use it: run gh auth setup-git in a terminal.";
 const HANDLED = ['agents', 'jiraForm', 'github', 'githubCopyCode', 'githubOpenPage', 'githubCancel', 'teamsSignIn',
   'teamsCopyCode', 'teamsCancel', 'jiraSignIn'];
 const AGAIN_MS = 5000;
@@ -35,20 +39,24 @@ const TIMERS = { set: (fn, ms) => { const t = setTimeout(fn, ms); if (t.unref) t
 
 const errorMessage = (e) => (e && e.message) || String(e);
 const str = (v) => (typeof v === 'string' ? v : '');
+const REMOVE = 'Remove';
+// what Remove does, as its question says; `both`: VS Code is signed in to the account too
+const removeDetail = (login, both) => (both
+  ? `Its pull requests go from the PRs tab. Its repos stay in Repos, as VS Code is signed in to ${login} too; its Accounts menu signs it out there. Repos checked out as ${login}`
+  : `Its repos and pull requests go from Repos and the PRs tab, and repos checked out as ${login}`)
+  + " can't pull or push until you add it again. Nothing is deleted on GitHub.";
 
 class SignInActions {
   // `agenticWorks`: Agentic Works (src/extension.js); `post(m)`: to the page; `onChange()`: the state changed
-  // `ghLogins()`: the accounts gh is signed in to (Agentic Works' own unless given)
   // `label`: the page, in the log; `again`: Teams' and Jira's Sign In as on the Connections page (above); `reveal()`:
   // the page a tool's sign-in prompt brings forward (else Agentic Works' choice); `timers`: { set(fn, ms), clear(id) }
-  constructor({ agenticWorks, vscode, post, onChange, log, deps = { startCodeCommand }, ghLogins, label = 'Get started', again = false, reveal, timers = TIMERS }) {
+  constructor({ agenticWorks, vscode, post, onChange, log, deps = { startCodeCommand }, label = 'Get started', again = false, reveal, timers = TIMERS }) {
     this.agenticWorks = agenticWorks;
     this.vscode = vscode;
     this.post = post;
     this.onChange = onChange;
     this.log = log;
     this.deps = deps;
-    this.ghLogins = ghLogins || (() => agenticWorks.ghLogins());
     this.label = label;
     this.again = again;
     this.reveal = reveal;
@@ -56,7 +64,11 @@ class SignInActions {
     // again: the wait before a tool's sign-in, by section, while one runs
     this.againWaits = { teams: null, jira: null };
     this.disposed = false;
-    this.logins = [];
+    // gh's accounts as last read ([{ login, signedIn, active }], src/ghAccounts.js), null while not known; reads: numbers
+    // each read as it begins; lastRead: the end of the one begun last
+    this.accounts = null;
+    this.reads = 0;
+    this.lastRead = null;
     // claude: how many subscription logins are out (perch.connectClaude.request answers only once one ends)
     // key: how many Get a key requests with the company's key helper are out
     this.waits = { teams: false, claude: 0, key: 0 };
@@ -64,7 +76,9 @@ class SignInActions {
     this.keyProgress = '';
     this.keyPollMs = 1000;
     this.keyPollTimer = null;
-    this.notes = { teams: '', github: '' };
+    this.notes = { teams: '', github: '', githubAdd: '' };
+    this.notedUse = '';     // GitHub's notes hold while gh uses this account; '' when they don't go by that
+    this.changingGithub = false;   // a change of one of gh's accounts was asked for, and isn't over
     // Teams' device code while the page's sign-in waits on it (chirp.signInCode); gen drops an answer that is stale
     this.teamsCode = null;
     this.teamsCodeGen = 0;
@@ -96,6 +110,10 @@ class SignInActions {
     return this.waits[id] > 0;
   }
 
+  // Whether a Claude sign-in's page ends with a code here, as the Agents part has it (its takesCode, note 230): with VS
+  // Code in a browser, on Linux or a Mac; never in the VS Code app
+  takesCode() { return this.vscode.env.uiKind === this.vscode.UIKind.Web && (process.platform === 'linux' || process.platform === 'darwin'); }
+
   // ---- state
 
   /** The four controls' state, as the page shows it. */
@@ -106,7 +124,8 @@ class SignInActions {
     const gwName = (c && c.gateway && c.gateway.name) || '';
     // the code shows while the page's own sign-in waits on it (with `again`, any sign-in), and goes once signed in or cancelled
     const teamsCode = !teamsSigned && (this.waits.teams || this.again) && this.ctx('chirp.signInCodeWaiting') ? this.teamsCode : null;
-    const gh = this.agenticWorks.github ? this.agenticWorks.github.flow.state : null;
+    const signingIn = this.agenticWorks.github, gh = signingIn ? signingIn.flow.state : null;
+    const logins = signedInTo(this.accounts), uses = this.ghUses();
     const jira = this.vscode.workspace.getConfiguration('jira');
     const jiraFile = jira.get('signIn.tokenFile', '');
     // the site the user set (user scope only, as the Jira part reads it: never a workspace's), else the company file's;
@@ -119,8 +138,11 @@ class SignInActions {
     // with `again`, none: the control's own Sign In shows (signInAgain), and the tool's Connect stays in the tools row
     const rowId = (section) => (this.again ? '' : this.rowFor(section));
     return {
-      claude: { companyGateway: gwName, keyCommand: !!(c && c.gateway && c.gateway.keyCommand), keyRunning: this.waits.key > 0, refused: this.refusal() },
-      github: { logins: [...this.logins], running: !!gh, phase: gh ? gh.phase : '', code: gh && gh.code ? { ...gh.code } : null, note: this.notes.github },
+      claude: { companyGateway: gwName, keyCommand: !!(c && c.gateway && c.gateway.keyCommand), keyRunning: this.waits.key > 0, refused: this.refusal(), ...(this.takesCode() && { takesCode: true }) },
+      github: { logins, running: !!gh, phase: gh ? gh.phase : '', code: gh && gh.code ? { ...gh.code } : null, note: this.notes.github,
+        // of several, the one gh uses; the Connections page marks it on its line
+        ...(!this.again && logins.length > 1 && uses && { uses }),
+        ...(this.again && { wait: gh ? WAIT_GITHUB[gh.phase] : '', adding: !!(signingIn && signingIn.add), addNote: this.notes.githubAdd, changing: !!this.agenticWorks.ghChange }) },
       teams: { rowId: rowId('teams'), note: teamsSigned ? '' : this.notes.teams, code: teamsCode ? { ...teamsCode } : null },
       jira: { rowId: rowId('jira'), site: jiraSite, email: saved || str(c && c.jira && c.jira.email), form: !(typeof jiraFile === 'string' && jiraFile) },
     };
@@ -139,12 +161,21 @@ class SignInActions {
     if (key === 'chirp.signInCodeWaiting') this.readTeamsCode();
   }
 
+  /** gh's accounts, read again. Of two reads at once the one begun last counts: the other's list may be from before a
+   *  change. Resolves once that one has ended. */
   readLogins() {
-    Promise.resolve().then(() => this.ghLogins()).catch(() => []).then((logins) => {
-      this.logins = Array.isArray(logins) ? logins : [];
+    const n = ++this.reads;
+    this.lastRead = Promise.resolve().then(() => this.agenticWorks.ghAccounts()).catch(() => null).then((accounts) => {
+      if (n !== this.reads) return this.lastRead;
+      this.accounts = accounts;
+      if (this.notedUse && ![this.notedUse, ''].includes(this.ghUses())) this.forgetGithubNotes();
       this.onChange();
+      return undefined;
     });
+    return this.lastRead;
   }
+  /** The account gh uses, by its list as last read; '' when that doesn't say. */
+  ghUses() { return ((this.accounts || []).find((a) => a.active) || { login: '' }).login; }
 
   // ---- from the page
 
@@ -170,7 +201,7 @@ class SignInActions {
           post(reply);
           break;
         }
-        case 'github': this.githubSignIn(); break;
+        case 'github': this.githubSignIn({ add: m.add === true }); break;
         case 'githubCopyCode': await this.agenticWorks.copyGithubCode(); break;
         case 'githubOpenPage': await this.agenticWorks.openGithubPage(); break;
         case 'githubCancel': this.agenticWorks.cancelGithubSignIn(); break;
@@ -259,18 +290,52 @@ class SignInActions {
 
   // ---- GitHub
 
-  // GitHub's sign-in on the page (Agentic Works' startGithubSignIn): the step shows its phase and code while it runs
-  githubSignIn() {
-    if (!this.agenticWorks.github) this.notes.github = '';
-    this.agenticWorks.startGithubSignIn();
+  // GitHub's sign-in on the page (Agentic Works' startGithubSignIn): the step shows its phase and code while it runs.
+  // `add`: for another account than those gh has; `want`: for one of these
+  githubSignIn({ add, want }) {
+    this.forgetGithubNotes();
+    this.agenticWorks.startGithubSignIn({ add, want });
     this.onChange();
   }
 
-  /** How it went, from Agentic Works, whoever started it: a reason left on the step, unless cancelled; the logins read again. */
+  /** How it went, from Agentic Works, whoever started it: what there is to say of it (signedInText), or why it didn't go
+   *  through, unless cancelled; the logins read again. With `again`, one that went through is spoken of where an account is
+   *  added too, in sight: the row closes once GitHub is connected. */
   githubDone(r) {
-    this.notes.github = r.ok ? (r.gitSetUp ? '' : GIT_NOT_SET_UP) : r.cancelled ? '' : r.error || '';
+    this.forgetGithubNotes();
+    this.notes[this.again && (r.add || r.ok) ? 'githubAdd' : 'github'] = r.ok ? signedInText(r, { change: !this.again }) : r.error || '';
+    if (r.ok) this.notedUse = (r.kept && r.before) || r.login;
     this.onChange();
     this.readLogins();
+  }
+
+  forgetGithubNotes() { this.notes.github = this.notes.githubAdd = this.notedUse = ''; }
+
+  /** One of the accounts added to gh made its default (`what`: 'default'), or out of gh on this computer ('remove'), which is
+   *  asked first. Why it couldn't be is said where one is added: in sight, whatever became of the account's line. Pressed
+   *  again meanwhile, by a page that hasn't its buttons off yet, it does nothing. */
+  async changeGithub(what, login) {
+    if (this.changingGithub) return;
+    this.changingGithub = true;
+    try {
+      if (what === 'remove') {
+        const detail = removeDetail(login, await this.vscodeHas(login));
+        const picked = await this.vscode.window.showWarningMessage(`Remove ${login} from gh on this computer?`, { modal: true, detail }, REMOVE);
+        if (picked !== REMOVE) return;
+      }
+      this.forgetGithubNotes();
+      const why = (await this.agenticWorks.changeGithubAccount(what, login)).replace(/\.$/, '');
+      if (why) {
+        this.notes.githubAdd = what === 'remove' ? `${login} couldn't be removed: ${why}.` : `gh couldn't be set to ${login}: ${why}.`;
+        this.notedUse = this.ghUses();
+      }
+      this.onChange();
+    } finally { this.changingGithub = false; }
+  }
+
+  // Whether VS Code has a GitHub account of its own by that login, which Repos lists too; no when it doesn't say
+  async vscodeHas(login) {
+    try { return (await this.vscode.authentication.getAccounts('github')).some((a) => a.label === login); } catch { return false; }
   }
 
   // ---- Teams

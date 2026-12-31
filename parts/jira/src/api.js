@@ -29,9 +29,12 @@ const AGILE = '/rest/agile/1.0';
 const NOT_A_SIGN_IN = { refresh: false };   // the Agile API: a refusal means "no Jira Software scopes", never "sign in again"
 const SPRINT_FIELD = 'com.pyxis.greenhopper.jira:gh-sprint';   // Jira Software's Sprint field; others may have its name
 const SPRINT_SEARCHES = 10;   // at most, for one project's open sprints
+const UUID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i;
 
 function createApi(http, auth) {
   const issuePath = (key) => `${R}/issue/${encodeURIComponent(key)}`;
+  const filePath = (id) => `${R}/attachment/content/${encodeURIComponent(id)}`;
+  const field = async (key, name) => ((await http.get(issuePath(key), { fields: name })).fields || {})[name];
   // every page of an Agile API list (startAt / isLast)
   // from: the first startAt; a page that says it is last, or an empty one, ends it
   async function agilePages(path, query, from = 0) {
@@ -76,7 +79,17 @@ function createApi(http, auth) {
       return max ? out.slice(0, max) : out;
     },
     async issue(key) { return issueOf(await http.get(issuePath(key), { fields: FIELDS + ',description' })); },
-    async field(key, name) { return ((await http.get(issuePath(key), { fields: name })).fields || {})[name]; },
+    field,
+    /** A ticket's files: { id, name, type, size } of each. */
+    async attachments(key) {
+      return (await field(key, 'attachment') || []).map((a) => ({ id: a.id, name: a.filename, type: a.mimeType, size: a.size }));
+    },
+    attachment: (id, max) => http.file(filePath(id), { max }),
+    /** The id a text has this file by, or null. Jira's own list doesn't tell it: only the address of the file's bytes does. */
+    async attachmentMedia(id) {
+      const at = await http.fileAt(filePath(id)), m = at && UUID.exec(new URL(at).pathname);
+      return m ? m[0].toLowerCase() : null;
+    },
     async comments(key, { newest = 50 } = {}) {
       const r = await http.get(`${issuePath(key)}/comment`, { orderBy: '-created', maxResults: newest });
       return { comments: (r.comments || []).map(commentOf).reverse(), total: r.total };

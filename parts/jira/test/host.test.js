@@ -2132,6 +2132,114 @@ test('a ticket or page tab he closed as it loaded, refused late for a sign-in th
   }
 });
 
+// ---- the pictures of a ticket's and a page's texts (notes 410 and 420, "Pictures")
+const FILE_ID = '1b2d4f6a-0000-4000-8000-00000000000a', AT = `https://media.example.net/file/${FILE_ID}/binary?token=z`, PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]);
+/** A ticket and a page with a picture each, whose bytes are at another host, as Atlassian's are. */
+function picturesWorld() {
+  const adf = { type: 'doc', version: 1, content: [{ type: 'mediaSingle', content: [{ type: 'media', attrs: { type: 'file', id: FILE_ID, collection: 'contentId-1001' } }] }] };
+  const sentOn = (status) => new Response(null, { status, headers: { location: AT } }), ticket = raw('DEMO-1', { epic: true, description: adf });
+  ticket.fields.attachment = [{ id: '71', filename: 'flow.png', mimeType: 'image/png', size: 9 }];
+  return {
+    epics: { DEMO: [ticket] }, fail: (p) => (p === '/rest/api/3/attachment/content/71' ? sentOn(303) : p === new URL(AT).pathname ? new Response(PNG) : null),
+    wikiPages: { ...WIKI_PAGE.wikiPages, '/api/v2/pages/1001': { ...WIKI_PAGE.wikiPages['/api/v2/pages/1001'], body: { atlas_doc_format: { value: JSON.stringify(adf) } } },
+      '/api/v2/pages/1001/attachments': { results: [{ id: 'att1', fileId: FILE_ID, title: 'flow.png', mediaType: 'image/png', fileSize: 9 }], _links: {} } },
+    wikiFail: (p) => (p === '/rest/api/content/1001/child/attachment/att1/download' ? sentOn(302) : null),
+  };
+}
+const PICTURE = { type: 'picture', key: 'k1', uri: `data:image/png;base64,${PNG.toString('base64')}`, name: 'flow.png' };
+const askPicture = async (tab) => { tab._receive({ type: 'picture', key: 'k1', id: FILE_ID, collection: 'contentId-1001' }); await settle(80); return tab.posted.at(-1); };
+/** The page's tab, loaded, and the ticket's. */
+const pageTab = async () => { assert.strictEqual(await ui.commands['jay.openPage'](PAGE_URL), true); const tab = ui.panels.at(-1).webview; tab._receive({ type: 'ready' }); await settle(80); return tab; };
+const ticketTab = async (h) => { h.view.webview._receive({ type: 'open', key: 'DEMO-1' }); const tab = ui.panels.at(-1).webview; tab._receive({ type: 'ready' }); await settle(80); return tab; };
+
+test("a picture's bytes come from where Atlassian says they are, and the sign-in never goes there", async () => {
+  const h = start({ confluence: true, world: picturesWorld() }); await settle(80);
+  const ticket = await ticketTab(h);
+  assert.deepStrictEqual(await askPicture(ticket), PICTURE);
+  const page = await pageTab();
+  assert.strictEqual(page.posted.find((m) => m.type === 'render').pictures, true, 'an API token reads what its user can');
+  assert.deepStrictEqual(await askPicture(page), PICTURE);
+  assert.deepStrictEqual(h.fetch.calls.filter((c) => c.url.startsWith('https://media.example.net/')).map((c) => [c.url, c.auth]), [[AT, undefined], [AT, undefined]]);
+});
+test("a sign-in without the permission for a page's files: none is asked for, and signing in again from the tab brings the pictures", async (tt) => {
+  const scope = 'read:jira-work read:page:confluence', home = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-pic-')), file = scopedTokenFile(home, scope);
+  const signsIn = () => scopedTokenFile(home, `${scope} read:attachment:confluence`);
+  for (const root of [true, false]) {
+    scopedTokenFile(home, scope);
+    if (root) withTool(tt, signsIn); else delete ui.commands[TOOL];
+    const h = start({ confluence: true, world: picturesWorld(), config: { 'jira.signIn.tokenFile': file } }); await settle(80);
+    const tab = await pageTab();
+    assert.strictEqual(tab.posted.at(-1).pictures, false);
+    assert.ok(!h.fetch.calls.some((c) => /attachment/.test(c.url)));
+    if (!root) signsIn();   // elsewhere, as the part alone knows no tool for it: its own Sign In reads the file again
+    tab._receive({ type: 'signIn' }); await settle(80);
+    assert.deepStrictEqual([toolRuns(), ui.executed.filter((c) => c[0] === 'jay.signIn').length], root ? [[[TOOL, { force: true }]], 0] : [[], 1]);
+    assert.deepStrictEqual(tab.posted.filter((m) => m.type === 'pictures'), [{ type: 'pictures', on: true }]);
+    assert.deepStrictEqual(await askPicture(tab), PICTURE);
+    ext.deactivate(); running.length = 0;
+  }
+});
+test('signed in again from the tab, its pictures are spoken of once Confluence has answered the new sign-in, as they would be asked for in vain before', async () => {
+  const scope = 'read:jira-work read:page:confluence', home = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-pic-')), file = scopedTokenFile(home, scope), probe = gate(), hold = {};
+  start({ confluence: true, world: { ...picturesWorld(), wikiHold: hold }, config: { 'jira.signIn.tokenFile': file } }); await settle(80);
+  const tab = await pageTab(), n = tab.posted.length;
+  hold['/api/v2/spaces'] = probe.p; scopedTokenFile(home, `${scope} read:attachment:confluence`);   // the part's own Sign In reads it again, and starts anew
+  tab._receive({ type: 'signIn' }); await settle(80);
+  assert.deepStrictEqual([ui.executed.filter((c) => c[0] === 'jay.signIn').length, tab.posted.slice(n)], [1, []]);
+  probe.release(); await settle(80);
+  assert.deepStrictEqual(tab.posted.slice(n), [{ type: 'pictures', on: true }]);
+  assert.deepStrictEqual(await askPicture(tab), PICTURE);
+});
+test("a sign-in that is refused the bytes of a picture isn't asked for more of them, however often the tab loads anew, until he signs in again", async () => {
+  const BYTES = /\/attachment\//, no = (p) => (BYTES.test(p) ? new Response('{}', { status: 401 }) : null), { fail, wikiFail, ...world } = picturesWorld();
+  const h = start({ confluence: true, world: { ...world, fail: no, wikiFail: no } }); await settle(80);
+  const asked = () => h.fetch.calls.filter((c) => BYTES.test(c.url)).length;
+  for (const tab of [await ticketTab(h), await pageTab()]) {
+    const n = asked(), again = async () => { const { uri, again: a } = await askPicture(tab); return [uri, a, asked() - n]; };
+    assert.deepStrictEqual(await again(), [null, true, 1]);
+    tab._receive({ type: 'reload' }); await settle(80);
+    assert.deepStrictEqual(await again(), [null, true, 1]);
+  }
+  Object.assign(h.world, { fail, wikiFail });
+  ui.setConfig('jira.site', SITE); await settle(80);   // signs in again
+  for (const { webview } of ui.panels) assert.deepStrictEqual(await askPicture(webview), PICTURE);
+});
+test("signing in again with a tool that doesn't ask for the permission: the tab says that the pictures still can't be read", async (tt) => {
+  const scope = 'read:jira-work read:page:confluence', home = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-pic-')), file = scopedTokenFile(home, scope);
+  withTool(tt, () => { scopedTokenFile(home, `${scope} offline_access`); });
+  const h = start({ confluence: true, world: picturesWorld(), config: { 'jira.signIn.tokenFile': file } }); await settle(80);
+  const tab = await pageTab(); tab._receive({ type: 'signIn' }); await settle(80);
+  assert.deepStrictEqual([toolRuns().length, tab.posted.at(-1)], [1, { type: 'pictures', on: 'still not' }]);
+  assert.ok(!h.fetch.calls.some((c) => /attachment/.test(c.url)));
+});
+test("a moment in which the sign-in's file can't be read doesn't take a page's pictures away", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-pic-')), file = scopedTokenFile(home, 'read:jira-work read:page:confluence read:attachment:confluence');
+  const h = start({ confluence: true, world: picturesWorld(), config: { 'jira.signIn.tokenFile': file } }); await settle(80);
+  const tab = await pageTab(), n = tab.posted.length;
+  assert.strictEqual(tab.posted.at(-1).pictures, true);
+  fs.writeFileSync(file, '{');   // as a tool writes it anew
+  h.timers.fire(); await settle(80);
+  assert.deepStrictEqual(tab.posted.slice(n).filter((m) => m.type === 'pictures'), []);
+});
+test('a sign-in that fails as he asks for it from the tab is logged, and the tab stays as it is', async (tt) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-pic-')), file = scopedTokenFile(home, 'read:jira-work read:page:confluence');
+  withTool(tt, async () => { throw new Error('no terminal'); });
+  const h = start({ confluence: true, world: picturesWorld(), config: { 'jira.signIn.tokenFile': file } }); await settle(80);
+  const tab = await pageTab(), n = tab.posted.length;
+  tab._receive({ type: 'signIn' }); await settle(80);
+  assert.deepStrictEqual([tab.posted.length, lastState(h.view).signedIn], [n, true]);
+  assert.ok(ui.out.some((l) => /no terminal/.test(l)), ui.out.join('\n'));
+});
+
+test("the people for a mention in a page's tab are Jira's, by what he has typed of the name", async () => {
+  const PEOPLE = '/rest/api/3/user/search';
+  const h = start({ confluence: true, world: { ...WIKI_PAGE, fail: (p) => (p === PEOPLE ? new Response(JSON.stringify([OTHER])) : null) } }); await settle(80);
+  const tab = await pageTab();
+  tab._receive({ type: 'searchUsers', query: 'bo', requestId: 4 }); await settle();
+  assert.deepStrictEqual(tab.posted.at(-1), { type: 'users', requestId: 4, users: [OTHER] });
+  assert.deepStrictEqual(h.fetch.calls.map((c) => new URL(c.url)).filter((u) => u.pathname === PEOPLE).map((u) => u.searchParams.get('query')), ['bo']);
+});
+
 test("the sprints asked for before another sign-in aren't taken for its own, and none are shown once jay is off", async () => {
   const held = gate(), h = start({ world: openWorld([cur(42)], { hold: { [FIELDS_PATH]: held.p } }) });
   await settle();

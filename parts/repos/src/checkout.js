@@ -84,6 +84,7 @@ function createCheckout({ run, spawn = childProcess.spawn, local, accounts, help
     // resuming: the clone may already be in place (the restart came after the rename); then only set it up
     if (target && holds(target, repo)) { await setUp(target, repo, account); return { path: target, cloned: false }; }
     if (!target || isDir(target)) target = chooseTarget(dir, repo);
+    accounts.forget(account.login);   // read anew, as one kept from before may have run out
     const token = await accounts.token(account.login);   // no usable token: stop before git runs
     if (onTarget) await onTarget(target);
     fs.mkdirSync(path.dirname(target), { recursive: true });

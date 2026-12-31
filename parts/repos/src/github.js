@@ -63,9 +63,8 @@ const typeOf = (e) => (e.type === 'file' && e.download_url === null ? 'submodule
 const mapEntry = (e) => ({ name: e.name, path: e.path, type: typeOf(e), size: e.size || 0, htmlUrl: e.html_url || '' });
 
 function createClient({ fetch, token }) {
-  /** One GET. With `etag`, GitHub is asked for something other than that, and its 304 comes back as an answer. */
-  async function get(url, accept = 'application/vnd.github+json', etag = '') {
-    const t = await token();
+  /** One GET, with the token `t`. With `etag`, GitHub is asked for anything but that, and its 304 is an answer too. */
+  async function ask(t, url, accept, etag) {
     let res;
     try {
       res = await fetch(url, { headers: { Authorization: 'Bearer ' + t, Accept: accept, 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'gannet', ...(etag ? { 'If-None-Match': etag } : {}) } });
@@ -74,6 +73,16 @@ function createClient({ fetch, token }) {
     }
     if (!res.ok && !(etag && res.status === 304)) throw await toError(res, t);
     return res;
+  }
+
+  /** ask() with the account's token. If GitHub refuses it, once more with the one there is now, if that is another. */
+  async function get(url, accept = 'application/vnd.github+json', etag = '') {
+    const t = await token();
+    try { return await ask(t, url, accept, etag); } catch (e) {
+      const another = e.kind === 'auth' ? await token(t) : t;
+      if (another === t) throw e;
+      return ask(another, url, accept, etag);
+    }
   }
 
   const repoUrl = (owner, repo) => `${API}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;

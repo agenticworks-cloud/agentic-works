@@ -1243,7 +1243,7 @@ class Session {
     this.post(divider);
     this.post({ kind: 'note', text: `Mode: ${MODE_NAMES[this.mode] || this.mode}, ${VENDOR[kind]}'s own${back ? ', as this tab had it' : ''}. ` + (this.agentSessionId ? `Its earlier conversation is read from the prompt cache if that is still warm.` : `The prompt cache starts cold.`) + (this.handoff ? ' The conversation above goes with your next message.' : '') });
     this.packCheck(true);                // its pack, kept: said where the other program lacks it
-    if (this.alone) this.view.profileGroups.forgetAlone();   // its account may have left the group meanwhile
+    if (this.alone) this.view.profileGroups.tabsStay();   // its account may have left the group meanwhile
     this.view.persist();
     this.view.vendorChanged(this);
     return true;
@@ -3602,6 +3602,7 @@ class PerchView {
     this.settled = new Promise((resolve) => { this.settle = resolve; });
     this.sessionOpenShown = undefined;   // what perch.sessionOpen was last set to
     this.companySignInOpenedShown = '';  // what perch.companySignInOpened was last set to (syncCompanySignInOpened)
+    this.codeAsked = null;               // the sign-in Get started's step asks for a code for, while it does (startedPlace)
     this.claudeShown = new Map();        // what each context syncClaudeConnected sets was last set to, by its key
     // a skill, a rule, an agent or a command, opened from the side bar's lists (note 105)
     this.listedMarkdown = new ListedMarkdown({ store: context.globalState, groups: () => vscode.window.tabGroups.all,
@@ -4073,18 +4074,18 @@ class PerchView {
    * pass; undefined, at once, when there is no wait of this press's (none could open, or a press before this one waits
    * for it already). `o` as landedSaid takes it: `quiet` (said by the caller), `unlisted` (`p` not made yet); and
    * `privateWindow`, its page opened in a private window (meter.login); `passSaid` false, its pass not said either
-   * (profileSignIn's). The company's sign-in profile's page goes to the company's program (signInProgramFor), whose
-   * window closed is said (closedSaid).
+   * (profileSignIn's); `codePlace`, what asks for its code in a browser window (meter.login). The company's sign-in
+   * profile's page goes to the company's program (signInProgramFor), whose window closed is said (closedSaid).
    */
   async claudeSignIn(email, p, o = {}) {
-    const opened = await this.meter.login({ email, privateWindow: !!o.privateWindow, program: this.signInProgramFor(p, o.privateWindow) });
+    const opened = await this.meter.login({ email, privateWindow: !!o.privateWindow, program: this.signInProgramFor(p, o.privateWindow), codePlace: o.codePlace });
     if (opened && p) this.signInStarted(p);
     if (!opened && !this.meter.signingIn()) return undefined;   // no way in was found, or the sign-in waiting is a profile folder's: the user has been told
     if (this.claudeSignInWatched) return undefined;             // a press before this one waits for it already, and will say
     this.claudeSignInWatched = true;
     try {
       let ok = await this.meter.waitForLogin();
-      if (!ok && p) this.closedSaid(p, undefined, o.quiet);
+      if (!ok) this.closedSaid(p, undefined, o.quiet);
       // a sign-in profile's: the account it landed on, checked; refused, the same sign-in again in a private window, offered
       if (ok && p) ok = (await this.landedSaid(p, o, () => this.claudeSignIn(email, p, Object.assign({}, o, { privateWindow: true })))).ok;
       if (ok && o.passSaid !== false) vscode.window.showInformationMessage('Perch: Claude is logged in. Send your message again.');
@@ -4297,8 +4298,9 @@ class PerchView {
    * `privateWindow`: its page opened in a private window (meter.login). The company's sign-in profile's page goes to
    * the company's program (signInProgramFor), whose window closed is said (closedSaid). It signs in with the company
    * email kept as its account: with none, false, and no sign-in opens (noCompanyEmailSaid, unless `quiet`).
+   * `codePlace`: what asks for its code in a browser window, a box at the top of the window by itself (meter.login).
    */
-  async profileSignIn(id, { quiet = false, privateWindow = false, passSaid = true } = {}) {
+  async profileSignIn(id, { quiet = false, privateWindow = false, passSaid = true, codePlace = null } = {}) {
     const p = this.profileOf(id);
     if (!p || p.vendor !== 'claude' || p.way !== 'signIn') return undefined;
     const home = require('os').homedir(), folder = p.folder || '~/.claude';
@@ -4308,11 +4310,11 @@ class PerchView {
       if (!quiet) this.noCompanyEmailSaid(p);
       return false;
     }
-    if (isDefaultFolder(folder, home)) return this.claudeSignIn(email, p, { quiet, privateWindow, passSaid });
+    if (isDefaultFolder(folder, home)) return this.claudeSignIn(email, p, { quiet, privateWindow, passSaid, codePlace });
     const why = this.prepareProfile(p);
     if (why) { vscode.window.showErrorMessage('Perch: ' + why); return undefined; }
     const claudeDir = Gateway.expandHome(folder, home);
-    const opened = await this.meter.login({ claudeDir, email, privateWindow, program: this.signInProgramFor(p, privateWindow) });
+    const opened = await this.meter.login({ claudeDir, email, privateWindow, program: this.signInProgramFor(p, privateWindow), codePlace });
     if (opened) this.signInStarted(p);
     if (!opened && !this.meter.signingIn(claudeDir)) return undefined;   // none opened, and the one waiting is another folder's: the user has been told
     if (this.claudeSignInWatched) return undefined;                      // a press before this one waits for it already, and will say
@@ -4342,10 +4344,48 @@ class PerchView {
 
   /**
    * A sign-in of profile `p`, in `claudeDir` (none given: ~/.claude), that its company's sign-in window ended as it was
-   * closed (meter.endedWhy, note 821), said unless `quiet` (the caller says it).
+   * closed (meter.endedWhy, note 821), said unless `quiet` (the caller says it). So is why Claude Code refused the code
+   * of one in a browser window, in its own words (meter.endedText, note 230), or that one there is over with nothing to
+   * show for it, its box gone: a terminal would show what became of it.
    */
   closedSaid(p, claudeDir, quiet) {
-    if (!quiet && this.meter.endedWhy(claudeDir) === 'closed') vscode.window.showInformationMessage(`Perch: the sign-in window was closed, so ${p.name} stays signed out.`);
+    if (quiet) return;
+    if (p && this.meter.endedWhy(claudeDir) === 'closed') vscode.window.showInformationMessage(`Perch: the sign-in window was closed, so ${p.name} stays signed out.`);
+    if (this.meter.endedWhy(claudeDir) === 'unfinished') vscode.window.showInformationMessage('Perch: the sign-in didn\'t finish. Sign in again.');
+    const refused = this.meter.endedText(claudeDir);
+    if (refused) vscode.window.showWarningMessage(`Perch: ${refused}`);
+  }
+
+  /**
+   * Get started's sign-in step as what asks for a sign-in's code in a browser window (meter.login's `codePlace`, note
+   * 821): perch.companySignInCode is 'wanted' while the step is to ask for it, 'checking' while one is checked, ''
+   * once the sign-in is over. What the user does there comes back by companySignInRequest.
+   */
+  startedPlace() {
+    const tell = (state) => { Promise.resolve(vscode.commands.executeCommand('setContext', 'perch.companySignInCode', state)).catch(() => { /* an older VS Code */ }); };
+    return {
+      where: 'in Get started',
+      finish: 'Finish it or cancel it',
+      open: (ask) => { this.codeAsked = ask; tell('wanted'); },
+      state: tell,
+      show: () => { Promise.resolve(vscode.commands.executeCommand(GET_STARTED_COMMAND, { step: 'companySignIn' })).catch((e) => this.trace(`sign-in: Get started couldn't be opened: ${(e && e.message) || e}`)); },
+      close: () => { this.codeAsked = null; tell(''); },
+    };
+  }
+  /**
+   * perch.companySignIn.request: what the user did in Get started's step while it asks for a code (startedPlace).
+   * `{ type: 'code', code }`, given to Claude Code: `{ ok: true }` once taken, the sign-in's own answer then saying how
+   * it went, or `{ text }`, why another is asked for. `{ type: 'copyLink' }`, the page's address copied: `{ ok: true }`,
+   * or `{ text }`, why not. `{ type: 'cancel' }`: `{ ok: true }`. `{}` for anything else: no code asked for, or one being
+   * checked already.
+   */
+  async companySignInRequest(msg) {
+    const ask = this.codeAsked, type = ask && msg ? msg.type : '';
+    if (type === 'code') return ask.give(msg.code);
+    if (type === 'copyLink') return ask.copyLink().then(() => ({ ok: true }), (e) => ({ text: `The link couldn't be copied: ${(e && e.message) || e}` }));
+    if (type !== 'cancel') return {};
+    ask.cancel();
+    return { ok: true };
   }
 
   /**
@@ -4355,15 +4395,18 @@ class PerchView {
    * at a time: another waiting has its terminal shown, and none opens. `quiet` (Get started's step, which says its own
    * line): its outcome not said, its pass included (where its page opened still is: meter.login); else said as a tab's
    * Sign In says it, a refusal's Sign In in a Private Window being this again. `privateWindow`: its page opened in a
-   * private window.
-   * @returns {Promise<{ ok: true } | { noEmail: true } | { closed: true } | { busy: true } |
-   *   { text: string, privateOffered: boolean } | { ok: false } | { gone: true }>} gone: the profile isn't listed (no
-   *   company file names it, or it couldn't be added here); noEmail: no company email kept as its account; closed: the
-   *   company's sign-in window was closed; text: its account refused, or not confirmed in time; privateOffered: whether
-   *   Sign In in a Private Window can be offered, after a refusal only, where a private window can be opened here, and
-   *   never after an account not confirmed in time (note 230); ok false: the sign-in didn't finish, or none could open
+   * private window. `inPlace` (Get started's step): its code, in a browser window, asked for there (startedPlace), not
+   * by the box at the top of the window; nothing in the VS Code app, where no code is asked for.
+   * @returns {Promise<{ ok: true } | { noEmail: true } | { closed: true } | { cancelled: true } |
+   *   { busy: true, text?: string } | { text: string, privateOffered: boolean } | { ok: false } | { gone: true }>} gone:
+   *   the profile isn't listed (no company file names it, or it couldn't be added here); noEmail: no company email kept
+   *   as its account; closed: the company's sign-in window was closed; cancelled: its code was asked for, and the box
+   *   closed or Cancel pressed; busy's text: where the other one waits, in a browser window; text: its account refused,
+   *   or not confirmed in time, or its code refused; privateOffered: whether Sign In in a Private Window can be offered,
+   *   after a refusal only, where a private window can be opened here, and never after an account not confirmed in time
+   *   (note 230); ok false: the sign-in didn't finish, or none could open
    */
-  async companyProfileSignIn({ quiet = false, privateWindow = false } = {}) {
+  async companyProfileSignIn({ quiet = false, privateWindow = false, inPlace = false } = {}) {
     this.syncCompanyAccount();
     const p = this.profileOf(P.COMPANY_SIGN_IN_ID);
     if (!p) {
@@ -4373,16 +4416,16 @@ class PerchView {
     }
     if (!(this.accountOf(p.id) || {}).email) { if (!quiet) this.noCompanyEmailSaid(p); return { noEmail: true }; }
     if (this.meter.busy()) {
-      if (this.meter.signIn) this.meter.signIn.terminal.show();
-      if (!quiet) vscode.window.showInformationMessage('Perch: a Claude login is already waiting for you, in the Claude login terminal.');
-      return { busy: true };
+      this.meter.alreadyWaiting({ quiet });
+      return this.meter.takesCode() ? { busy: true, text: this.meter.otherWaiting('Sign In') } : { busy: true };
     }
-    const ok = await this.profileSignIn(p.id, { quiet: true, privateWindow, passSaid: !quiet });
+    const ok = await this.profileSignIn(p.id, { quiet: true, privateWindow, passSaid: !quiet, codePlace: inPlace ? this.startedPlace() : null });
     if (ok === true) { this.noteProfileUsed(p.id); this.syncClaudeConnected(); return { ok: true }; }
     const folder = this.signInFolder(p);
     if (ok === false && this.meter.endedWhy(folder) === 'closed') { this.closedSaid(p, folder, quiet); return { closed: true }; }
-    const text = ok === false ? this.signInVerdict(p.id) : '';
-    if (!text) return { ok: false };
+    if (ok === false && this.meter.endedWhy(folder) === 'cancelled') return { cancelled: true };
+    const text = ok === false ? this.meter.endedText(folder) || this.signInVerdict(p.id) : '';
+    if (!text) { if (ok === false) this.closedSaid(p, folder, quiet); return { ok: false }; }
     // a refusal's: an account not confirmed is no matter of the browser (note 230)
     const privateOffered = !this.signInUnconfirmed(p.id) && await this.meter.privateOffered();
     if (!quiet) this.verdictSaid(p, text, privateOffered ? () => this.companyProfileSignIn({ privateWindow: true }) : null);
@@ -4763,6 +4806,33 @@ class PerchView {
     if (open) { this.focusTab(open); return 'revealed'; }
     const s = this.addSession('claude', { profile: p.id, location: 'editor', ...tabFill(spec) });
     return s ? 'opened' : 'failed';
+  }
+
+  /**
+   * perch.openTabIfNone (Agentic Works' Get started, at its Done and its "I'm done for now"; Sean, 2026-12-29: "if
+   * there's no chat tab at all, open one"): once the wait for restored tabs is over, a new empty tab in an editor, of
+   * the kind kindToStart says, with the keyboard in its box ('opened'). With any tab in this window, Claude or Codex, in
+   * an editor or the side bar, nothing is opened or shown ('there'). 'failed' once the window is closing.
+   */
+  async openTabIfNone() {
+    await this.settled;
+    if (this.closing) return 'failed';
+    if (this.sessions.length) return 'there';
+    this.addSession(this.kindToStart(), { location: 'editor' }).focusBox = true;   // its page isn't ready yet: replay tells it
+    return 'opened';
+  }
+
+  /**
+   * The kind of tab openTabIfNone opens: Claude, unless the profile a new Claude tab starts on can't run now and Codex's
+   * can (as chooseFirstTab picks a first start's); where only one kind's New Tab entry shows (note 822), that one.
+   */
+  kindToStart() {
+    const offered = this.freshKinds();
+    if (offered.length === 1) return offered[0].kind;
+    const claude = this.nextProfile();
+    if (claude && this.claudeRuns(claude)) return 'claude';
+    const codex = this.profileOf(this.lastProfile('codex').profile);
+    return codex && profileReady(codex, this.profileCtx()).ok ? 'codex' : 'claude';
   }
 
   /**
@@ -6737,6 +6807,7 @@ class PerchView {
       bedrock: bedrockOpen ? this.bedrockFormFor(editing, profiles) : null,
       loggedIn,
     };
+    if (this.meter && this.meter.takesCode()) state.takesCode = true;   // only with VS Code in a browser: its words on a sign-in
     if (adding) state.add = ProfilePanel.addState(this, ctx);
     return state;
   }
@@ -6843,17 +6914,17 @@ class PerchView {
           const v = held ? judge({ want, landed: held, others: this.otherAccounts(w.p.id) }) : { ok: true };
           if (v.ok) { await this.connectSaved('subscription', {}, ctx, post); return; }
           const why = v.other ? `which ${v.other} already uses` : `not ${want.email}`;
-          taken = `~/.claude is signed in as ${held.email}, ${why}. Sign in as ${w.email || 'another account'} in the terminal that opened; this panel notes it when you are done.`;
+          taken = `~/.claude is signed in as ${held.email}, ${why}. Sign in as ${w.email || 'another account'} ${this.meter.signInWhere()}; this panel notes it when you are done.`;
         }
-        verdict('subscription', taken || 'Sign in in the terminal that opened; this panel notes it when you are done.', true);
+        verdict('subscription', taken || `Sign in ${this.meter.signInWhere()}; this panel notes it when you are done.`, true);
         // the company's sign-in profile, listed on ~/.claude (a company file with no gateway): its page goes to the
         // company's program, as every sign-in of that profile's does (signInProgramFor, note 821)
         const program = w.listed ? this.signInProgramFor(w.p, privateWindow) : null;
         const opened = await this.meter.login({ email: w.email, privateWindow, program });
         if (opened && w.listed) this.signInStarted(w.p);
         // none opened: none could be, or the one waiting is a profile folder's, which would never sign ~/.claude in
-        if (!opened && !this.meter.signingIn()) { verdict('subscription', this.meter.busy() ? 'Another sign-in is waiting, in the Claude login terminal. Finish it or close it, then press Log In again.' : 'No sign-in could be opened here.'); return; }
-        if (!(await this.meter.waitForLogin())) { verdict('subscription', "The sign-in didn't finish. Press Log In to try again."); return; }
+        if (!opened && !this.meter.signingIn()) { verdict('subscription', this.meter.busy() ? this.meter.otherWaiting('Log In') : 'No sign-in could be opened here.'); return; }
+        if (!(await this.meter.waitForLogin())) { verdict('subscription', this.meter.endedText() || "The sign-in didn't finish. Press Log In to try again."); return; }
         // refused, or not confirmed: said in the panel, and neither connected nor saved
         const landed = await this.checkLanded(w.p, this.loginSince(w.p), { unlisted: !w.listed });
         if (!landed.ok && landed.rule && landed.text && await this.meter.privateOffered()) {
@@ -7511,6 +7582,7 @@ class PerchView {
   restore() {
     const saved = this.context.workspaceState.get(STATE_KEY);
     if (!saved || !Array.isArray(saved.sessions) || !saved.sessions.length) return;
+    this.profileGroups.known = Array.isArray(saved.groups) ? saved.groups : null;
     for (const s of saved.sessions) {
       if (s.kind !== 'claude' && s.kind !== 'codex') continue;
       this.counters[s.kind]++;
@@ -7829,7 +7901,7 @@ class PerchView {
     this.timers.add(timer);
   }
   /** Returns a promise that settles once VS Code has it: a moment before the disk does. */
-  persist() { const stored = this.context.workspaceState.update(STATE_KEY, { active: this.activeId, counters: this.counters, sessions: this.sessions.map((s) => s.toState()) }); this.recordPacks(); this.publishOpen(); return stored; }
+  persist() { const stored = this.context.workspaceState.update(STATE_KEY, { active: this.activeId, counters: this.counters, sessions: this.sessions.map((s) => s.toState()), groups: this.profileGroups.known }); this.recordPacks(); this.publishOpen(); return stored; }
   /**
    * Each open chat's pack, kept by its session past its tab (note 251, A chat's pack): a pick waiting for the turn to end
    * counts, and what its conversation was last told of goes with it. Written only when one has changed.
@@ -8699,6 +8771,8 @@ class PerchView {
           : msg.type === 'renameGroup' ? [groups.rename(key, msg.name), { type: 'groupRenamed', key }, 'The name']
             : [groups.make({ name: msg.name, ids: Array.isArray(msg.ids) ? msg.ids : [], due: Array.isArray(msg.due) ? msg.due : [] }), { type: 'groupMade' }, 'The group'];
         if (kept) this.trace(`profile groups: ${msg.type}: nothing changed: ${kept.reason}`);
+        // New group… is a pick of the group in the tab it was made in, where that is on one of its accounts, and in no other
+        else if (msg.type === 'newGroup' && s && msg.ids.includes(s.profile)) s.follow(groups.groupOf(s.profile).key);
         this.answerList(from, answer, kept, what);
         return;
       }
@@ -9832,6 +9906,7 @@ function activate(context) {
     vscode.commands.registerCommand('perch.newCodex', (spec) => perch.addSession('codex', tabFill(spec))),
     vscode.commands.registerCommand('perch.sessionCount', () => perch.sessionCount()),
     vscode.commands.registerCommand('perch.openFirstTab', (spec) => perch.openFirstTab(spec)),
+    vscode.commands.registerCommand('perch.openTabIfNone', () => perch.openTabIfNone()),   // Get started's Done; internal, so not in package.json
     vscode.commands.registerCommand('perch.setUpGateway', () => { perch.setUpGateway(); }),
     vscode.commands.registerCommand('perch.connectClaude', () => { perch.connectClaude(); }),
     vscode.commands.registerCommand('perch.chooseSkillPack', () => perch.chooseSkillPack()),
@@ -9840,9 +9915,11 @@ function activate(context) {
     // Get started's email step saved the company email: the company's sign-in profile's account follows it (note 821),
     // and whether Claude can run is told again. Hidden from the palette
     vscode.commands.registerCommand('perch.companyEmailSaved', () => { perch.syncCompanyAccount({ saved: true }); perch.syncClaudeConnected(); }),
-    // Get started's sign-in step (quiet) and VS Code's walkthrough's: the company's sign-in profile signed in, and new
-    // tabs started on it once it passes (note 821). Hidden from the palette
-    vscode.commands.registerCommand('perch.companySignIn', (o) => perch.companyProfileSignIn({ quiet: !!o && o.quiet === true, privateWindow: !!o && o.privateWindow === true })),
+    // Get started's sign-in step (quiet, inPlace) and VS Code's walkthrough's: the company's sign-in profile signed in,
+    // and new tabs started on it once it passes (note 821). Hidden from the palette. The step's code, its link and its
+    // Cancel, while it asks for one: internal, so not in package.json
+    vscode.commands.registerCommand('perch.companySignIn', (o) => perch.companyProfileSignIn({ quiet: !!o && o.quiet === true, privateWindow: !!o && o.privateWindow === true, inPlace: !!o && o.inPlace === true })),
+    vscode.commands.registerCommand('perch.companySignIn.request', (msg) => perch.companySignInRequest(msg)),
     vscode.commands.registerCommand('perch.stop', () => { const s = perch.active(); if (s) s.interrupt(); }),
     vscode.commands.registerCommand('perch.closeTab', () => { const s = perch.active(); if (s) perch.closeSession(s.id); }),
     vscode.commands.registerCommand('perch.handoff', () => perch.handoff()),

@@ -1433,11 +1433,13 @@ async function until(what, ok) {
     gh.listCommits = async () => { at += takes; return COMMITS; };
     const list = { type: 'list' }, commits = { type: 'commits' }, commit = { type: 'commit', sha: SHA }, again = { type: 'refresh' };
     const asks = { list: 'repoPulls', commits: 'listCommits', act: 'pullPage', commit: 'getCommit' };   // what each reads
-    // `ms`, messages of the page's one after another, have the first's view read `many` times in all, and no more
+    // `ms`, messages of the page's one after another, have the first's view read `many` times in all, and no more; what
+    // the PRs part tells (told) has the list read
+    const told = { type: 'told', repo: 'acme/widgets', number: 45 };
     const readOn = async (ms, many, what) => {
-      const reads = () => [...calls, ...ghCalls].filter(([name]) => name === asks[ms[0].type]).length;
+      const reads = () => [...calls, ...ghCalls].filter(([name]) => name === (asks[ms[0].type] || asks.list)).length;
       calls.length = ghCalls.length = 0;
-      for (const m of ms) await send(p, m);
+      for (const m of ms) await (m === told ? inst.pullChanged(told) : send(p, m));
       await until(`${what}: ${many} readings`, () => reads() >= many);
       await wait(60);
       assert.strictEqual(reads(), many, what);
@@ -1478,8 +1480,61 @@ async function until(what, ok) {
     await acted(20);
     says = () => ({ ...PULLS, pulls: [{ ...GEARS, state: { text: 'waiting for GitHub', dot: 'running', settling: true } }] });
     await readOn([list], 6, 'waiting for GitHub: the half minute, then three times more');
+    // a PR changed in the PRs panel, as when a review is asked for there, is a moment late too
+    const quiet = async (...ms) => { at += 61000; takes = 0; says = () => PULLS; for (const m of [list, ...ms]) await send(p, m); takes = 20; };
+    await quiet();
+    await readOn([told], 3, 'the list in view when a PR on it changed');
+    await readOn([list], 0, 'then drawn from memory');
+    await quiet({ type: 'pull', number: 48 });
+    await readOn([told], 0, 'another PR\'s page is left as it is');
+    await readOn([list], 3, 'and the list read before it changed is not drawn from memory');
     Date.now = realNow;
     inst.dispose(); p.dispose();
+  }
+  // the PRs part tells of a PR changed in its panel, as when a review is asked for there (note 530): its page and the PR
+  // list are read again at once, what they say standing until the answer; other pages, and other repos' tabs, are not
+  {
+    const { inst, p } = await onDevelop();
+    const page = { type: 'pull', number: 45 };
+    const told = async (spec) => { calls.length = ghCalls.length = 0; inst.pullChanged(spec); await tick(); return [...calls, ...ghCalls].map(([name]) => name); };
+    const now = async (text) => { answers.pullPage = async (spec) => { const r = pageOf(spec); r.page.tracked.text = text; return r; }; };
+    for (const [m, reads] of [[{ type: 'list' }, ['repoPulls']], [{ type: 'pull', number: 48 }, []], [{ type: 'commits' }, []], [{ type: 'commit', sha: SHA }, []], [page, ['pullPage']]]) {
+      await send(p, m);
+      const drawn = posts(p).length;
+      await now('waiting for Mina Park');
+      assert.deepStrictEqual(await told({ repo: 'Acme/Widgets', number: 45 }), reads, JSON.stringify(m));
+      assert.ok(posts(p).slice(drawn).every((x) => x.view.body.kind !== 'reading'), 'no reading… in between');
+    }
+    assert.strictEqual(body(p).page.tracked.text, 'waiting for Mina Park');
+    for (const spec of [undefined, null, 'acme/widgets', {}, { repo: 'acme/widgets' }, { repo: 'acme/widgets', number: '45' }, { repo: 7, number: 45 }, { repo: 'acme/apis', number: 45 }]) {
+      assert.deepStrictEqual(await told(spec), [], JSON.stringify(spec));
+    }
+    // read before the change, an answer that comes after it isn't drawn
+    let late;
+    answers.pullPage = () => new Promise((r) => { late = r; });
+    const before = send(p, page);
+    await until('the page being read', () => late);
+    await now('waiting for Kim Doe');
+    assert.deepStrictEqual(await told({ repo: 'acme/widgets', number: 45 }), ['pullPage']);
+    late(pageOf({ number: 45 })); await before;
+    assert.strictEqual(body(p).page.tracked.text, 'waiting for Kim Doe');
+    // out of view, or while one of its links is under way: once it can be
+    p._setVisible(false);
+    assert.deepStrictEqual(await told({ repo: 'acme/widgets', number: 45 }), []);
+    p._setVisible(true); await tick();
+    assert.deepStrictEqual(calls.map(([name]) => name), ['pullPage']);
+    p._setVisible(false); p._setVisible(true); await tick();
+    assert.strictEqual(calls.length, 1, 'once');
+    let over;
+    answers.pullAct = () => new Promise((r) => { over = r; });
+    const link = send(p, { type: 'act', which: 'action' });
+    await until('the link', () => over);
+    assert.deepStrictEqual(await told({ repo: 'acme/widgets', number: 45 }), []);
+    over(true); await link; await tick();
+    assert.deepStrictEqual(calls.map(([name]) => name), ['pullPage']);
+    inst.dispose();
+    assert.deepStrictEqual(await told({ repo: 'acme/widgets', number: 45 }), [], 'the window closing');
+    p.dispose();
   }
   // old readings: a stale minute reads again
   {
