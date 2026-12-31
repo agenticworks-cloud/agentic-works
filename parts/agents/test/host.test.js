@@ -1494,7 +1494,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     p1.fire({ type: 'ready' }); await flush();
     assert.deepStrictEqual([p1.lastTabs().single, p1.lastTabs().active, p1.lastTabs().tabs.map((t) => t.id)], [true, c, [c]]);
     assert.strictEqual(p1.lastMeter().vendor, 'Claude'); assert.strictEqual(p1.commands('claude').length, 1, 'meter and slash commands reach every page');
-    assert.deepStrictEqual(p1.events(c).map((e) => e.kind), ['clear', 'busy', 'status']);
+    assert.deepStrictEqual(p1.events(c).map((e) => e.kind), ['clear', 'caret', 'busy', 'status'], 'and the keyboard in its box');
 
     // messages go to the page that shows the session, and nowhere else
     const n0 = side.got.filter((x) => x.type === 'event').length;
@@ -1557,6 +1557,10 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const ans2 = new Promise((res) => s1.pending.set('p2', res)); s1.post({ kind: 'permission', id: 'p2', tool: 'Write', input: {} });
     assert.strictEqual(p1.title, 'hold the line please', 'a prompt in a tab that is showing needs no mark');
     p1.fire({ type: 'permission', sid: c, id: 'p2', decision: 'allow' }); await ans2;
+    // a mark that waits for no answer goes as the tab is seen, and not as a group beside it closes, which moves it unseen
+    p1.show(false, false); s1.markTabs(); p1.viewColumn = 1; p1.told();
+    assert.strictEqual(p1.title, '● hold the line please', 'moved, and not seen: still marked');
+    p1.viewColumn = 2; p1.show(true, true); assert.strictEqual(p1.title, 'hold the line please', 'seen');
 
     // a card Claude Code takes back (its turn was stopped while the card was open, as by Stop) is settled: the wait gets
     // the tab's own refusal, the mark goes, and the card is kept as not answered
@@ -1643,7 +1647,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     // ---- tabs saved before editor tabs existed follow the setting
     const legacy = { 'perch.sessions.v1': { active: 'L1', counters: { claude: 1, codex: 1 }, sessions: [{ id: 'L1', kind: 'claude', title: 'hello', titled: true, mode: 'default', effort: '', model: '', resume: 'aa0af10b' }, { id: 'L2', kind: 'codex', title: 'hello', titled: true, mode: 'workspace-write', effort: '', model: '', ide: false, resume: '01a0ee91' }] } };
     const g = install(legacy, { config: { newTabs: 'editor' }, extensions });
-    assert.deepStrictEqual(g.ui.panels.map((p) => [p.title, p.active, p.askedIn]), [['hello', false, 3], ['hello', false, 3]], 'with newTabs editor they become editor tabs at once, in one column, the next after that of the file');
+    assert.deepStrictEqual(g.ui.panels.map((p) => [p.title, p.askedIn]), [['hello', 3], ['hello', 3]], 'with newTabs editor they become editor tabs at once, in one column, the next after that of the file');
+    await flush(); assert.deepStrictEqual(g.ui.panels.map((p) => p.active), [false, false], 'without taking the focus');
     g.ui.panels[1].fire({ type: 'ready' }); await flush();
     g.ui.panels[1].fire({ type: 'send', sid: 'L2', text: 'continue' }); await flush();
     assert.strictEqual(created[created.length - 1].o.resume, '01a0ee91', 'still the same conversation');
@@ -2390,16 +2395,77 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     v.fire({ type: 'new', kind: 'codex' }); v.fire({ type: 'send', sid: m.perch.sessions[0].id, text: 'hi' }); await flush();
     assert.deepStrictEqual([Topic.ruleDir(), NeedsRule.ruleDir()].map((d) => fs.statSync(d).isDirectory()), [true, true]);
     if (process.platform !== 'win32') assert.deepStrictEqual([Topic.ruleDir(), NeedsRule.ruleDir()].map((d) => fs.statSync(d).mode & 0o777), [0o700, 0o700], "the user's alone");
-    assert.deepStrictEqual([watches.length, [...m.perch.rulesWatch.values()].every((w, i) => w === watches[i])], [2, true]);
+    assert.deepStrictEqual([watches.length, [...m.perch.rulesWatch.values()].every((w, i) => w === watches[i])], [3, true], 'the third is the to-do list’s (note 290)');
     // one whose watch failed is followed again then (the page told of the rule's going first: that came late)
     await until(() => rows()[0][1] === NONE[1]);
     watches[1].emit('error', new Error('EPERM: operation not permitted, watch'));
     v.fire({ type: 'new', kind: 'codex' }); m.perch.sessions[1].ensureAgent(); await flush();
     fs.writeFileSync(file, LUNCH + '\n'); await until(() => rows()[0][1] === LUNCH);
     assert.deepStrictEqual(rows()[0], own(LUNCH), 'followed again');
+    // each tab's program gets a group of its own as it starts (ownGroup.test.js)
+    const starting = ['claude', 'codex'].map((kind) => m.perch.addSession(kind).ensureAgent());
+    assert.deepStrictEqual(starting.map((a) => [a.claude, typeof a.opts.spawned, a.opts.spawned === m.perch.ownGroups]), [[true, 'function', true], [false, 'function', true]]);
     let closed = 0; for (const w of m.perch.rulesWatch.values()) w.on('close', () => { closed++; });
-    m.perch.dispose(); await until(() => closed === 2);
-    assert.strictEqual(closed, 2);
+    m.perch.dispose(); await until(() => closed === 3);
+    assert.strictEqual(closed, 3);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  {
+    // the to-do list at the top of the side bar (note 290): in a file that every window of the user reads and follows
+    const fs = require('fs'), path = require('path'), TodoList = require('../src/todoList');
+    const m = install(), dir = TodoList.todoDir(), file = path.join(dir, TodoList.NAME); await flush();   // in the home install made
+    const A = { id: 'a', text: 'fix the bell', copied: false }, B = { id: 'b', text: 'ask Lee', copied: false };
+    const put = (items) => fs.writeFileSync(file, JSON.stringify({ items }));
+    put([A, B]); await wait(120);
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); await flush();
+    const told = (x = v) => x.got.filter((y) => y.type === 'todo'), last = () => told().at(-1), items = () => last().items, errors = () => m.ui.errors.splice(0);
+    await m.perch.sendTodo(); assert.deepStrictEqual(told(), [], 'not before the page is there');
+    v.fire({ type: 'ready' }); await flush();
+    assert.deepStrictEqual(told(), [{ type: 'todo', items: [A, B], error: '' }]);
+    const say = async (msg) => { const n = told().length; v.fire({ type: 'todo', ...msg }); await until(() => told().length > n); return told()[n]; };   // the answer; its file's change is told after it
+    // each change is kept, and the list as it is then is told
+    assert.deepStrictEqual((await say({ do: 'add', text: 'try the tablet' })).items.map((x) => x.text), ['fix the bell', 'ask Lee', 'try the tablet']);
+    assert.deepStrictEqual((await say({ do: 'edit', id: 'b', text: 'ask Kim' })).items[1], { ...B, text: 'ask Kim' });
+    assert.deepStrictEqual((await say({ do: 'remove', id: 'a' })).items.map((x) => x.text), ['ask Kim', 'try the tablet']);
+    assert.deepStrictEqual((await say({ do: 'put', ...A, before: 'b' })).items.map((x) => x.text), ['fix the bell', 'ask Kim', 'try the tablet']);
+    // copied: its words are on the clipboard, and it is marked
+    m.ui.copied.length = 0; let it = await say({ do: 'copy', id: 'b' });
+    assert.deepStrictEqual([it.items.map((x) => x.copied), it.copied, m.ui.copied.splice(0)], [[false, true, false], 'b', ['ask Kim']]);
+    // one that another window has removed meanwhile: nothing is copied, and the page hears of it
+    it = await say({ do: 'copy', id: 'gone' }); assert.deepStrictEqual([it.items.length, 'copied' in it, m.ui.copied, errors()], [3, false, [], []]);
+    // its new words, were it being edited here, come back to the box, and why is said
+    it = await say({ do: 'edit', id: 'gone', text: 'ask Bo' });
+    assert.deepStrictEqual([it.items.length, it.back, it.failed, errors()], [3, 'ask Bo', true, ['Perch: the to-do "ask Bo" could not be saved: it was removed in another window']]);
+    assert.deepStrictEqual(TodoList.read(dir), items(), 'as the file has it');
+    // a clipboard that refuses: said, and the line isn't marked
+    const clipboard = m.vscode.env.clipboard; m.vscode.env.clipboard = { writeText: async () => { throw new Error('not allowed'); } };
+    it = await say({ do: 'copy', id: 'a' });
+    assert.deepStrictEqual([it.items[0].copied, 'copied' in it, it.failed, errors()], [false, false, true, ['Perch: the to-do could not be copied: not allowed']]);
+    m.vscode.env.clipboard = clipboard;
+    // another window's change shows by itself, and a file beside the list tells nothing
+    await wait(120); put([B]); await until(() => items().length === 1); assert.deepStrictEqual(last(), { type: 'todo', items: [B], error: '' });
+    await wait(120); let n = told().length; fs.writeFileSync(file + '~', 'x'); await wait(120); assert.strictEqual(told().length, n); fs.rmSync(file + '~');
+    // a rule that changes in the same moment is told as well: neither keeps the other from it
+    const NeedsRule = require('../src/needsRule'), ruled = () => v.got.filter((y) => y.type === 'rules').length, had = [told().length, ruled()];
+    put([B]); fs.writeFileSync(NeedsRule.ruleFile(), 'Anything from Kim.\n'); await until(() => told().length > had[0] && ruled() > had[1]);
+    assert.deepStrictEqual([told().length > had[0], ruled() > had[1]], [true, true]);
+    fs.rmSync(NeedsRule.ruleFile()); await wait(120);
+    // and with the side bar in view again it is read anew; not as it goes out of view
+    v.view.visible = false; n = told().length; v.reveal(); assert.strictEqual(told().length, n);
+    v.view.visible = true; v.reveal(); assert.deepStrictEqual([told().length, items()], [n + 1, [B]]);
+    // no tab, nor its page, is sent the list or may change it
+    v.fire({ type: 'new', kind: 'claude' }); await flush(); const sid = m.perch.sessions[0].id;
+    n = told().length; m.perch.onMessage({ type: 'todo', do: 'remove', id: 'b' }, sid); await wait(80);
+    assert.deepStrictEqual([TodoList.read(dir), told().length], [[B], n]);
+    // a file that is no list: said in the list's place, and never written over; words to add come back to the box
+    fs.writeFileSync(file, '{ "items": 3 }'); await until(() => last().error);
+    const why = `${file}: it holds no list of to-dos`;
+    assert.deepStrictEqual(last(), { type: 'todo', items: [], error: `The to-do list could not be read. ${why}` });
+    const none = { type: 'todo', items: [], error: last().error, failed: true };
+    assert.deepStrictEqual([await say({ do: 'add', text: 'call Bo' }), errors()], [{ ...none, back: 'call Bo' }, [`Perch: the to-do "call Bo" could not be saved: ${why}`]]);
+    assert.deepStrictEqual([await say({ do: 'remove', id: 'b' }), errors(), fs.readFileSync(file, 'utf8')], [none, [`Perch: the to-do list could not be changed: ${why}`], '{ "items": 3 }']);
+    // the window closed: nothing more is told
+    put([A]); await wait(5); m.perch.dispose(); n = told().length; await wait(120); assert.strictEqual(told().length, n);
     fs.rmSync(dir, { recursive: true, force: true });
   }
   {
@@ -3532,6 +3598,120 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose(); w.perch.dispose();
   }
   {
+    // ---- a repo's skill for Cursor, checked (note 253): the run goes as a TL;DR's does, on the Claude profile last
+    // used, with its own count of 100 a day, apart from Needs you's runs, and whatever agents.needsYouTldr.enabled says
+    const fs = require('fs'), os = require('os'), path = require('path'), { EventEmitter } = require('events'), { Writable } = require('stream');
+    const { createAnswers, createChecks, CHECKS_USED } = require('../src/cursorSkills'), Gateway = require('../src/gateway');
+    const j = (...p) => p.join('');
+    const KEY = j('AKIA', 'IOSFODNN7', 'EXAMPLE'), HIDDEN = '[secret ' + 'hidden: AWS access key]';   // joined at run time
+    const NOT_SERVED = "There's an issue with the selected model (claude-haiku-4-5). It may not exist or you may not have access to it. Run --model to pick a different model.";
+    const WORK = { id: 'p-2', name: 'Work', vendor: 'claude', way: 'signIn', folder: '~/.config/agentic-works/profiles/p-2/claude' };
+    const m = install(undefined, { profiles: { version: 1, profiles: [WORK], last: { claude: 'p-2', codex: null } }, config: { 'claude.executable': '/opt/claude' } }); await flush();
+    const folder = path.join(m.home, WORK.folder.slice(2)), login = path.join(folder, '.credentials.json');
+    const logIn = () => { fs.mkdirSync(folder, { recursive: true, mode: 0o700 }); fs.writeFileSync(login, JSON.stringify({ claudeAiOauth: { accessToken: 'fake-login' } }), { mode: 0o600 }); };
+    logIn();
+    const spawns = [], replies = [];
+    m.perch.spawnClaude = (exe, args, o) => {
+      const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {};
+      const run = { exe, args, o, input: null };
+      spawns.push(run);
+      const r = replies.length ? replies.shift() : { out: `yes: it names ${KEY}\n` };
+      let read = '';
+      c.stdin = new Writable({ write(chunk, enc, cb) { read += chunk; cb(); }, final(cb) {
+        run.input = read; cb();
+        setImmediate(() => { if (r.out) c.stdout.emit('data', r.out); if (r.err) c.stderr.emit('data', r.err); c.emit('close', r.code || 0, null); });
+      } });
+      return c;
+    };
+    let clock = new Date(2026, 11, 17, 14).getTime();
+    m.perch.countsNow = () => clock;
+    const counts = () => Object.values(m.perch.runCounts().read())[0] || {};
+    const ask = (prompt = `Judge this skill: it has ${KEY}`) => m.perch.askAboutSkill(prompt);
+    // the same arguments, folder, sign-in and time as a TL;DR's; the text on stdin and in no argument, its secrets
+    // hidden, and those of the answer too. The TL;DRs' switch has no say
+    m.changeConfig({ 'needsYouTldr.enabled': false });
+    const delays = [], realSetTimeout = global.setTimeout;
+    global.setTimeout = (f, ms, ...r) => { delays.push(ms); return realSetTimeout(f, ms, ...r); };
+    let got; try { got = await ask(); } finally { global.setTimeout = realSetTimeout; }
+    assert.deepStrictEqual(got, { ok: true, out: `yes: it names ${HIDDEN}\n`, why: '' });
+    assert.deepStrictEqual([spawns.length, spawns[0].exe, spawns[0].args], [1, '/opt/claude',
+      ['-p', '--model', 'haiku', '--max-turns', '1', '--tools', '', '--strict-mcp-config', '--no-session-persistence', '--settings', JSON.stringify(Object.assign({ disableAllHooks: true }, Gateway.signInSettings()))]]);
+    assert.strictEqual(spawns[0].input, `Judge this skill: it has ${HIDDEN}`);
+    assert.deepStrictEqual([spawns[0].o.stdio[0], spawns[0].o.cwd, spawns[0].o.env.CLAUDE_CONFIG_DIR], ['pipe', path.join(m.home, '.cache', 'agentic-works', 'tldr'), folder]);
+    assert(delays.includes(60000), 'stopped after 60 s');
+    // counted apart: none of Needs you's runs, and those being used stops no check
+    assert.deepStrictEqual([counts(), m.perch.runsUsed()], [{ cursorSkills: 1 }, false]);
+    while (m.perch.runCounts().total('runs.') < 100) m.perch.runCounts().add('runs.teams.reason');
+    assert.deepStrictEqual([(await ask()).ok, m.perch.skillChecksLeft()], [true, true]);
+    // a run that fails, and one that throws: said, never thrown
+    replies.push({ out: 'yes', code: 1 });
+    assert.deepStrictEqual(await ask(), { ok: false, out: '', why: 'claude exited with code 1' });
+    const background = m.perch.backgroundClaude;
+    m.perch.backgroundClaude = () => { throw new Error('the profile list cannot be read'); };
+    assert.deepStrictEqual(await ask(), { ok: false, out: '', why: 'the profile list cannot be read' });
+    m.perch.backgroundClaude = background;
+    // no account that can sign in: nothing run or counted, and the skill says it isn't checked
+    fs.rmSync(login);
+    const before = [spawns.length, counts().cursorSkills];
+    const skill = { name: 'triage', sum: 'a'.repeat(64), texts: [{ name: 'SKILL.md', text: 'Words.' }] };
+    const checks = createChecks({ answers: createAnswers({ file: path.join(m.home, 'cursor-skills.json') }), run: (p) => m.perch.askAboutSkill(p), left: () => m.perch.skillChecksLeft(), log: () => {} });
+    checks.want([skill]);
+    await until(() => checks.saying(skill.sum) === 'not checked yet');
+    assert.deepStrictEqual([checks.why(skill.sum), spawns.length, counts().cursorSkills], ['Work: Signed out.', ...before]);
+    logIn();
+    // the 100th of a day is run, the 101st isn't
+    while (m.perch.runCounts().total('cursorSkills') < 99) m.perch.runCounts().add('cursorSkills');
+    let n = spawns.length;
+    assert.deepStrictEqual([m.perch.skillChecksLeft(), (await ask()).ok, m.perch.skillChecksLeft()], [true, true, false]);
+    assert.deepStrictEqual([await ask(), spawns.length], [{ ok: false, out: '', why: CHECKS_USED }, n + 1]);
+    // without Haiku the second run counts too, and is said once; with the 100th used by Haiku's, it doesn't go
+    clock += 86400000;
+    while (m.perch.runCounts().total('cursorSkills') < 99) m.perch.runCounts().add('cursorSkills');
+    n = spawns.length;
+    replies.push({ err: NOT_SERVED + '\n', code: 1 });
+    assert.deepStrictEqual([await ask(), spawns.length], [{ ok: false, out: '', why: CHECKS_USED }, n + 1]);
+    assert.deepStrictEqual(m.ui.traces.filter((l) => /no Haiku/.test(l)).map((l) => l.slice(l.indexOf(' ') + 1)),
+      [`Cursor's skills: no Haiku on its profile: ${NOT_SERVED}; their checks go on its default model, and its tabs ask their own models, until the window reloads`]);
+    clock += 86400000;
+    m.perch.topicNoHaiku.clear();
+    n = spawns.length;
+    replies.push({ err: NOT_SERVED + '\n', code: 1 });
+    assert.deepStrictEqual([(await ask()).ok, spawns.length, m.perch.runCounts().total('cursorSkills')], [true, n + 2, 2]);
+    assert.deepStrictEqual(spawns[n + 1].args, ['-p', ...spawns[n].args.slice(3)], 'without --model haiku');
+    assert.strictEqual(spawns[n + 1].input, spawns[n].input);
+    await ask();
+    assert.deepStrictEqual(spawns[n + 2].args.slice(0, 2), ['-p', '--max-turns'], 'the next one starts without it');
+    // two refused at once: said once; and an answer that only quotes the refusal is an answer
+    m.perch.topicNoHaiku.clear();
+    const saidSoFar = () => m.ui.traces.filter((l) => /no Haiku/.test(l)).length, said = saidSoFar();
+    replies.push({ err: NOT_SERVED + '\n', code: 1 }, { err: NOT_SERVED + '\n', code: 1 });
+    await Promise.all([ask(), ask()]);
+    assert.strictEqual(saidSoFar(), said + 1);
+    m.perch.topicNoHaiku.clear();
+    n = spawns.length;
+    replies.push({ out: NOT_SERVED + '\n' });
+    assert.deepStrictEqual([await ask(), spawns.length], [{ ok: true, out: NOT_SERVED + '\n', why: '' }, n + 1]);
+    // the repo is switched off while Haiku's run is out: the text doesn't go a second time, which is no used-up day.
+    // The queue keeps no failure of it: wanted again, the skill is asked about at once
+    m.perch.topicNoHaiku.clear();
+    n = spawns.length;
+    replies.push({ err: NOT_SERVED + '\n', code: 1 });
+    assert.deepStrictEqual([await m.perch.askAboutSkill('Judge.', () => false), spawns.length, saidSoFar()],
+      [{ ok: false, out: '', why: 'claude exited with code 1' }, n + 1, said + 1]);
+    const answers = createAnswers({ file: path.join(m.home, 'cursor-skills-2.json') });
+    let isOn = true;
+    const queue = createChecks({ answers, run: (p, isStill) => m.perch.askAboutSkill(p, isStill), left: () => m.perch.skillChecksLeft(), still: () => isOn, log: () => {} });
+    replies.push({ get err() { isOn = false; return NOT_SERVED + '\n'; }, code: 1 });      // read as the run ends
+    queue.want([skill]);
+    await until(() => !isOn && !queue.saying(skill.sum));
+    assert.deepStrictEqual([queue.saying(skill.sum), queue.why(skill.sum), spawns.length], ['', '', n + 2]);
+    isOn = true;
+    queue.want([skill]);
+    await until(() => answers.get(skill.sum));
+    assert.deepStrictEqual([answers.get(skill.sum)?.fits, spawns.length], [true, n + 3]);
+    m.perch.dispose();
+  }
+  {
     // ---- Needs you on Codex (note 631). A machine with no Claude (no Claude profile; Claude Code not signed in: no login
     // in ~/.claude, no Anthropic key file, no ANTHROPIC_API_KEY, CLAUDE_CODE_USE_BEDROCK or gateway; AWS credentials alone
     // don't count) runs its TL;DRs and verdicts on Codex: the Codex profile last used, else the machine's Codex login;
@@ -4079,7 +4259,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.strictEqual(e.perch.sessions.length, 1);
     const keyed = (p, sid) => p.events(sid).filter((x) => x.kind === 'caret' || x.kind === 'fill').map((x) => x.text || x.kind);   // what its box was given
     assert.deepStrictEqual(keyed(panel, 'tab-ed'), [], 'its page not ready yet');
-    panel.fire({ type: 'ready' }); await flush();
+    panel.fire({ type: 'ready' }); panel.fire({ type: 'frame', focused: 1 }); await flush();
     assert.deepStrictEqual(keyed(panel, 'tab-ed'), ['caret'], 'once it is');
     panel.show(false, false);   // another tab in front of it
     assert.strictEqual(await e.commands['perch.openPrSession']({ url: PR(31) }), 'tab');
@@ -4090,7 +4270,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const n = install(undefined, { meter: { claudeDir }, config: { newTabs: 'editor' } }); await flush();
       assert.strictEqual(await n.commands['perch.openPrSession']({ url: PR(32) }), 'resumed');
       const s = n.perch.sessions[0], p = n.ui.panels.filter((x) => !x.disposed).pop();
-      p.fire({ type: 'ready' }); await flush(); p.fire({ type: 'ready' }); await flush();
+      p.fire({ type: 'ready' }); p.fire({ type: 'frame', focused: 1 }); await flush(); p.fire({ type: 'ready' }); await flush();
       assert.deepStrictEqual(keyed(p, s.id), ['caret']);
       n.perch.dispose();
     }
@@ -4122,8 +4302,9 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         const s0 = created.length;
         assert.deepStrictEqual(await open({ key: 'jira:PROJ-1', name: 'PROJ-1', tooltip: 'PROJ-1 Fix it', about: 'About PROJ-1.' }), { result: 'created' });
         const t1 = last();
-        assert.deepStrictEqual([t1.kind, t1.title, t1.itemKey, t1.tip, t1.workdir(), t1.records, boxed(t1), carets(t1), created.length],
-          ['claude', 'PROJ-1', 'jira:PROJ-1', 'PROJ-1 Fix it', process.cwd(), ['About PROJ-1.'], [], 1, s0]);
+        assert.deepStrictEqual([t1.kind, t1.title, t1.itemKey, t1.tip, t1.workdir(), t1.records, boxed(t1), carets(t1) > 0, created.length],
+          ['claude', 'PROJ-1', 'jira:PROJ-1', 'PROJ-1 Fix it', process.cwd(), ['About PROJ-1.'], [], true, s0]);
+        const first = carets(t1);   // as a new tab, and as the one the Ask shows; each Ask after that gives it once more
         assert.ok(c.ui.traces.some((l) => l.endsWith(` openItemChat jira:PROJ-1: a new chat "PROJ-1" in ${process.cwd()}, its box empty`)), 'its line says so');
         assert.strictEqual(cv.lastTabs().tabs.find((x) => x.id === t1.id).tip, 'PROJ-1 Fix it', 'the page has the tooltip');
         assert.strictEqual(cv.lastTabs().active, t1.id);
@@ -4134,7 +4315,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         cv.fire({ type: 'new', kind: 'claude' }); assert.notStrictEqual(cv.lastTabs().active, t1.id);
         const k1 = cv.got.length;
         assert.deepStrictEqual(await open({ key: 'jira:PROJ-1', name: 'PROJ-1', about: 'About PROJ-1.' }), { result: 'opened' });
-        assert.deepStrictEqual([cv.lastTabs().active, count(), created.length, boxed(t1), carets(t1), t1.records], [t1.id, n1 + 1, s0, [], 2, ['About PROJ-1.']]);
+        assert.deepStrictEqual([cv.lastTabs().active, count(), created.length, boxed(t1), carets(t1), t1.records], [t1.id, n1 + 1, s0, [], first + 1, ['About PROJ-1.']]);
         // the page is told of the tab in front before it is given the keyboard, which it takes for no other tab
         const since = cv.got.slice(k1), front = since.findIndex((x) => x.type === 'tabs' && x.active === t1.id);
         assert.ok(front >= 0 && since.findIndex((x) => x.type === 'event' && x.sid === t1.id && x.ev.kind === 'caret') > front);
@@ -4167,14 +4348,14 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         // clicked again, its tab open and idle: shown, nothing sent or typed, no new tab
         cv.fire({ type: 'new', kind: 'claude' }); assert.notStrictEqual(cv.lastTabs().active, t1.id);   // another tab in front
         assert.deepStrictEqual(await open({ key: 'jira:PROJ-1', name: 'PROJ-1', about: 'About PROJ-1.' }), { result: 'opened' });
-        assert.deepStrictEqual([cv.lastTabs().active, a1.sent.length, count(), boxed(t1), carets(t1)], [t1.id, 1, n1 + 2, [], 3]);
+        assert.deepStrictEqual([cv.lastTabs().active, a1.sent.length, count(), boxed(t1), carets(t1)], [t1.id, 1, n1 + 2, [], first + 2]);
         const shownLine = `openItemChat jira:PROJ-1: shown tab ${t1.id.slice(0, 8)} "PROJ-1" for session sess-new`;
         assert.ok(c.ui.traces.some((l) => l.endsWith(' ' + shownLine)), 'its line says which tab was shown');
         // in the middle of a turn: shown all the same. In front already, it is said to be, by its name: showing it changes
         // little he can see (Sean, 2026-12-27: "clicking ask button does nothing")
         a1.emit({ kind: 'busy', busy: true });
         assert.deepStrictEqual(await open({ key: 'jira:PROJ-1', name: 'PROJ-1', about: 'About PROJ-1.' }), { result: 'opened', inFront: 'PROJ-1' });
-        assert.deepStrictEqual([a1.sent.length, count(), carets(t1)], [1, n1 + 2, 4]);
+        assert.deepStrictEqual([a1.sent.length, count(), carets(t1)], [1, n1 + 2, first + 3]);
         assert.ok(c.ui.traces.some((l) => l.endsWith(' ' + shownLine + ', in front already')));
         a1.emit({ kind: 'busy', busy: false });
         // the tab picked in a side bar that is closed is not in front: the side bar opens on it
@@ -4187,8 +4368,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         const s2 = created.length;
         assert.deepStrictEqual(await open({ key: 'jira:PROJ-2', name: 'PROJ-2', about: 'About PROJ-2.' }), { result: 'opened' });
         const t2 = last();
-        assert.deepStrictEqual([count(), t2.agentSessionId, t2.itemKey, t2.workdir(), t2.records, boxed(t2), carets(t2), created.length, cv.lastTabs().active],
-          [n1 + 3, 'sess-closed', 'jira:PROJ-2', work, [], [], 1, s2, t2.id]);
+        assert.deepStrictEqual([count(), t2.agentSessionId, t2.itemKey, t2.workdir(), t2.records, boxed(t2), carets(t2) > 0, created.length, cv.lastTabs().active],
+          [n1 + 3, 'sess-closed', 'jira:PROJ-2', work, [], [], true, s2, t2.id]);
 
         // its folder gone: the window's folder, the tab says so, and the record moves there
         await put('jira:PROJ-3', { session: 'sess-gone', dir: path.join(work, 'deleted') });
@@ -4511,10 +4692,10 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         fs.unlinkSync(f33);
         // being made here, its first turn running: that tab, the line in its box
         assert.deepStrictEqual(await open({ key: 'teams:chat:34', name: 'Chat 34' }), { result: 'created' });
-        const t34 = last(); cv.fire({ type: 'send', sid: t34.id, text: 'TL;DR' }); await flush();
+        const t34 = last(), first34 = carets(t34); cv.fire({ type: 'send', sid: t34.id, text: 'TL;DR' }); await flush();
         cv.fire({ type: 'activate', sid: t1.id });
         assert.deepStrictEqual(await open({ key: 'teams:chat:34', name: 'Chat 34', fill: L2 }), { result: 'pending', window: here, filled: true });
-        assert.deepStrictEqual([cv.lastTabs().active, lines(t34), carets(t34)], [t34.id, [lineOf(L2)], 2]);
+        assert.deepStrictEqual([cv.lastTabs().active, lines(t34), carets(t34)], [t34.id, [lineOf(L2)], first34 + 1]);
         created[created.length - 1].finish();
         // not a line: ignored
         assert.deepStrictEqual(await open({ key: 'jira:PROJ-1', name: 'PROJ-1', fill: 7 }), { result: 'opened' });
@@ -4757,8 +4938,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
             const s = x.perch.sessions.find((t) => t.itemKey === 'teams:chat:44'), p = x.ui.panels.filter((q) => !q.disposed).pop();
             const box = () => p.events(s.id).filter((e) => e.kind === 'fill' || e.kind === 'caret');
             assert.deepStrictEqual([p.events(s.id), s.prefill, s.tldr], [[], '', T1], 'nothing reaches a page not ready yet');
-            p.fire({ type: 'ready' }); await flush();
-            assert.deepStrictEqual([p.events(s.id).filter((e) => e.kind === 'tldr'), p.events(s.id).pop(), box()], [[drawnAs(T1)], CARET, [CARET]]);
+            p.fire({ type: 'ready' }); p.fire({ type: 'frame', focused: 1 }); await flush();
+            assert.deepStrictEqual([p.events(s.id).filter((e) => e.kind === 'tldr'), p.events(s.id)[1], box()], [[drawnAs(T1)], CARET, [CARET]]);
             p.fire({ type: 'ready' }); await flush();
             assert.deepStrictEqual(box(), [CARET], 'once');
             // a ticket's, with no TL;DR to draw: the same, and nothing waits to be typed in its box
@@ -5273,7 +5454,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const RULES = require('../src/ruleLines').rows({ get: () => undefined, own: null, tab: null, company: null });
     assert.deepStrictEqual(v.past(), { type: 'past', tab: 'sessions', skills: [SKILL], rules: RULES, mcp: [MCP], agents: [AGENT], commands: [CMD], sessions: [
       { key: 'claude:c-old', kind: 'claude', title: 'gate run', when: '2m', open: false, file: '/home/me/.claude/projects/-w/c-old.jsonl', size: '' },
-      { key: 'codex:x-old', kind: 'codex', title: 'hello', when: '26m', open: false, file: '', size: '' }], waits: {}, failed: [], trim: { enabled: false, days: 7, megabytes: 20 }, keep: null }, 'newest first, by name, agent and age, with the file each is kept in; and the skills Claude Code loads here');
+      { key: 'codex:x-old', kind: 'codex', title: 'hello', when: '26m', open: false, file: '', size: '' }], waits: {}, failed: [], trim: { enabled: false, days: 7, megabytes: 20 }, keep: null, repos: { nodes: [], grey: {}, replaced: {} } }, 'newest first, by name, agent and age, with the file each is kept in; and the skills Claude Code loads here');
     assert.deepStrictEqual(m.box.explorerLists.splice(0).map((x) => x[0] + ' ' + x[1].dir), ['skills ' + process.cwd(), 'codexSkills ' + process.cwd(), 'mcp ' + process.cwd(), 'agents ' + process.cwd(), 'commands ' + process.cwd()], 'each of the workspace folder');
     // with Codex on this computer, the skills it loads too, each row with who has it (src/explorer.js allSkills); where
     // its own can't be read, or no list can be made with them, the list is as it is without Codex, and the side bar whole
@@ -5470,7 +5651,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const [left, right] = m.perch.sessions, pl = m.perch.panels.get(left.id).panel, pr = m.perch.panels.get(right.id).panel;
     assert.deepStrictEqual([left.location, right.location, pl.viewColumn, pr.viewColumn], ['editor', 'editor', 2, 2], 'two editor tabs, in the group Perch tabs use');
     pr.viewColumn = 3;   // the second dragged to a group of its own
-    pr.fire({ type: 'ready' }); await flush();
+    pr.fire({ type: 'ready' }); pr.fire({ type: 'frame', focused: 1 }); await flush();
     pr.fire({ type: 'forkAt', sid: right.id, session: 'c-right', at: 'a-2' }); await flush(); await flush(); await flush();
     const f = m.perch.sessions[m.perch.sessions.indexOf(right) + 1], fp = f && m.perch.panels.get(f.id);
     assert.deepStrictEqual([f && f.agentSessionId, f && f.location, fp && fp.panel.viewColumn], ['c-right-fork', 'editor', 3], 'in the group of the tab it came from');
@@ -5506,109 +5687,126 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose(); fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(choices, { force: true });
   }
 
-  // ---- the company's skill catalog in the Skills list: one row, first; its switch writes the choice (src/skillChoices.js),
-  // has Agentic Works register its MCP server or take it out at once (agenticWorks.applySkillCatalog), and the list is
-  // read again. An id that isn't the company's catalog is ignored
+  // ---- the company's skill catalog: a row for all of its skills, the first in the Skills list, beside its server's in
+  // the MCP list. The switch of either writes the choice (src/skillChoices.js), has Agentic Works register the server
+  // or take it out at once (agenticWorks.applySkillCatalog), and the lists are read again. An id that isn't the
+  // company's catalog is ignored. Where the company file doesn't say where its skills are listed, nobody is asked for
+  // them
   {
     const fs = require('fs'), path = require('path'), os = require('os');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-catalog-')), company = path.join(dir, 'company.json');
-    fs.writeFileSync(company, JSON.stringify({ name: 'Acme', mcpServers: [{ id: 'acme-mcp', name: 'Acme MCP', about: 'the Acme platform', skillCatalog: true,
+    fs.writeFileSync(company, JSON.stringify({ name: 'Acme', mcpServers: [{ id: 'acme-mcp', name: 'Acme docs', about: 'the Acme platform', skillCatalog: true,
       register: { type: 'http', url: 'https://mcp.example.com/mcp', headers: { Authorization: 'Bearer ${token}' } },
       connect: { kind: 'tokenPage', page: 'https://mcp.example.com/token' } }] }));
     const m = install(undefined, { company }); await flush();
     const choices = path.join(m.home, '.config', 'agentic-works', 'skill-choices.json');
-    const applied = []; m.ui.commandAnswers = { 'agenticWorks.applySkillCatalog': () => { applied.push(1); return null; } };
+    const applied = []; let asked = 0; m.ui.commandAnswers = { 'agenticWorks.applySkillCatalog': () => { applied.push(1); return null; }, 'agenticWorks.skillCatalogList': () => { asked++; return null; } };
     const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await m.listed();
-    assert.deepStrictEqual(v.past().skills.map((x) => [x.name, x.catalog && x.catalog.on]), [["Acme's skills", true]]);
-    v.fire({ type: 'catalogChoice', id: 'acme-mcp', on: false }); await flush(); await m.listed();
+    const reads = () => m.box.explorerLists.splice(0).filter((x) => x[0] === 'mcp').length;
+    const choose = async (id, on) => { v.fire({ type: 'catalogChoice', id, on }); await flush(); await flush(); await flush(); await m.listed(); };
+    const node = () => v.past().skills.map(({ name, catalog }) => [name, catalog.on, catalog.listable, catalog.list]);
+    assert.deepStrictEqual(node(), [["Acme's skills", true, false, null]]); reads();
+    await choose('acme-mcp', false);
     assert.deepStrictEqual(JSON.parse(fs.readFileSync(choices, 'utf8')), { skills: {}, catalogs: { 'acme-mcp': false } }, 'the choice kept');
-    assert.strictEqual(applied.length, 1, 'Agentic Works asked to apply it now');
-    assert.strictEqual(v.past().skills[0].catalog.on, false, 'the list read again');
-    v.fire({ type: 'catalogChoice', id: 'other', on: true }); await flush(); await flush(); await flush();
-    assert.deepStrictEqual([JSON.parse(fs.readFileSync(choices, 'utf8')).catalogs, applied.length], [{ 'acme-mcp': false }, 1], 'not the company\'s catalog: ignored');
+    assert.deepStrictEqual([applied.length, reads(), node()], [1, 1, [["Acme's skills", false, false, null]]], 'Agentic Works asked to apply it now, the lists read again');
+    await choose('other', true);
+    assert.deepStrictEqual([JSON.parse(fs.readFileSync(choices, 'utf8')).catalogs, applied.length, reads()], [{ 'acme-mcp': false }, 1, 0], 'not the company\'s catalog: ignored');
     // Perch on its own: the choice is kept, applied at Agentic Works' next start
-    m.ui.commandAnswers = { 'agenticWorks.applySkillCatalog': () => { throw new Error("command 'agenticWorks.applySkillCatalog' not found"); } };
-    v.fire({ type: 'catalogChoice', id: 'acme-mcp', on: true }); await flush(); await flush(); await flush();
-    assert.deepStrictEqual([JSON.parse(fs.readFileSync(choices, 'utf8')), m.ui.errors.length], [{ skills: {} }, 0]);
+    m.ui.commandAnswers['agenticWorks.applySkillCatalog'] = () => { throw new Error("command 'agenticWorks.applySkillCatalog' not found"); };
+    await choose('acme-mcp', true);
+    v.fire({ type: 'pastRefresh' }); await m.listed();
+    assert.deepStrictEqual([JSON.parse(fs.readFileSync(choices, 'utf8')), m.ui.errors.length, asked, node()], [{ skills: {} }, 0, 0, [["Acme's skills", true, false, null]]]);
     m.perch.dispose(); fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(choices, { force: true });
   }
 
-  // ---- the catalog's skills, as a tree (note 101): with a list address in the company file and the catalog on, the
-  // node carries the list Agentic Works fetched (agenticWorks.skillCatalogList): "loading" until it answers, then its
-  // skills or its error. Asked once a window; ↻ asks again, and so does turning the catalog on. Off: never asked
+  // ---- the catalog's skills, for its node: with an address for their list in the company file, and the catalog on,
+  // its row carries the list that Agentic Works fetches (agenticWorks.skillCatalogList): `loading` until it answers,
+  // then its skills, or why there are none. Asked once a window; ↻ asks again, and so do its switch and, where there
+  // was none, a sign-in. Off, never
   {
     const fs = require('fs'), path = require('path'), os = require('os');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-catalog-list-')), company = path.join(dir, 'company.json');
-    fs.writeFileSync(company, JSON.stringify({ name: 'Acme', mcpServers: [{ id: 'acme-mcp', name: 'Acme MCP', about: 'the Acme platform', skillCatalog: true,
+    fs.writeFileSync(company, JSON.stringify({ name: 'Acme', mcpServers: [{ id: 'acme-mcp', name: 'Acme docs', about: 'the Acme platform', skillCatalog: true,
       skillList: { url: 'https://mcp.example.com/skills/list', open: ['platform'] },
       register: { type: 'http', url: 'https://mcp.example.com/mcp', headers: { Authorization: 'Bearer ${token}' } },
       connect: { kind: 'tokenPage', page: 'https://mcp.example.com/token' } }] }));
     const m = install(undefined, { company }); await flush();
     const choices = path.join(m.home, '.config', 'agentic-works', 'skill-choices.json');
     const SKILLS = [{ name: 'data-load', version: '1.0.0', group: 'platform', description: 'Load data.' }];
-    let answer = null, asked = 0;
-    m.ui.commandAnswers = {
-      'agenticWorks.skillCatalogList': () => { asked++; return new Promise((r) => { answer = r; }); },
-      'agenticWorks.applySkillCatalog': () => null,
-    };
+    const asks = []; m.ui.commandAnswers = { 'agenticWorks.skillCatalogList': () => new Promise((r) => { asks.push(r); }), 'agenticWorks.applySkillCatalog': () => null };
     const settle = async () => { await flush(); await m.listed(); };
+    m.box.skills = [{ name: 'data-load', source: 'yours', description: '', file: '/h/.claude/skills/data-load/SKILL.md' }];
     const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await settle();
-    const node = () => v.past().skills[0].catalog;
-    assert.deepStrictEqual([node().listable, node().open, node().list, asked], [true, ['platform'], { loading: true }, 1], 'asked once, loading meanwhile');
-    answer({ skills: SKILLS }); await settle();
-    assert.deepStrictEqual(node().list, { skills: SKILLS }, 'the answer, and the list sent again');
+    const node = () => v.past().skills[0].catalog, LOADING = { loading: true };
+    assert.deepStrictEqual([node().listable, node().open, node().list, asks.length, v.past().repos.replaced], [true, ['platform'], LOADING, 1, {}], 'asked once, loading meanwhile');
+    asks[0]({ skills: SKILLS }); await settle();
+    // the lists are sent again with the answer, and say which of its skills the chat has itself
+    assert.deepStrictEqual([node().list, v.past().repos.replaced], [{ skills: SKILLS }, { 'data-load': { end: 'yours', why: 'Yours is used.' } }]);
     await m.perch.sendPast(); await settle();
-    assert.deepStrictEqual([asked, node().list], [1, { skills: SKILLS }], 'kept for the window: the lists read again (the view shown, a switch) don\'t ask');
+    assert.deepStrictEqual([asks.length, node().list], [1, { skills: SKILLS }], 'kept for the window: the lists read again (the view shown, a switch) don\'t ask');
     // ↻ asks again
     v.fire({ type: 'pastRefresh' }); await settle();
-    assert.deepStrictEqual([asked, node().list], [2, { loading: true }]);
-    answer({ error: 'HTTP 401' }); await settle();
-    assert.deepStrictEqual(node().list, { error: 'HTTP 401' });
+    assert.deepStrictEqual([asks.length, node().list], [2, LOADING]);
+    asks[1]({ error: 'HTTP 401' }); await settle();
+    await m.perch.sendPast(); await settle();
+    assert.deepStrictEqual([asks.length, node().note, node().list], [2, 'not connected yet', { error: 'HTTP 401' }], 'and what went wrong is kept as well');
+    // signed in since, by which its server is Claude's: asked again, once
+    const users = path.join(m.home, '.claude.json'); fs.writeFileSync(users, JSON.stringify({ mcpServers: { 'acme-mcp': {} } }));
+    await m.perch.sendPast(); await settle();
+    assert.deepStrictEqual([asks.length, node().note, node().list], [3, '', LOADING]);
+    asks[2]({ error: 'HTTP 500' }); await settle(); await m.perch.sendPast(); await settle();
+    assert.deepStrictEqual([asks.length, node().list], [3, { error: 'HTTP 500' }]);
     // off: nothing asked, no list; on again: asked again
     v.fire({ type: 'catalogChoice', id: 'acme-mcp', on: false }); await settle();
-    assert.deepStrictEqual([node().on, node().list, asked], [false, null, 2]);
+    assert.deepStrictEqual([node().on, node().list, asks.length], [false, null, 3]);
     v.fire({ type: 'catalogChoice', id: 'acme-mcp', on: true }); await settle();
-    assert.deepStrictEqual([node().on, node().list, asked], [true, { loading: true }, 3]);
-    answer({ skills: SKILLS }); await settle();
-    // ↻ as an ask is still out: the later ask's answer stands, the earlier one, coming after it, is dropped
-    const pending = [];
-    m.ui.commandAnswers['agenticWorks.skillCatalogList'] = () => { asked++; return new Promise((r) => { pending.push(r); }); };
+    assert.deepStrictEqual([node().on, node().list, asks.length], [true, LOADING, 4]);
+    // ↻ as an ask is still out: the later one's answer stands, and the earlier one, coming after it, is dropped
     v.fire({ type: 'pastRefresh' }); await settle();
-    v.fire({ type: 'pastRefresh' }); await settle();
-    assert.deepStrictEqual([asked, pending.length, node().list], [5, 2, { loading: true }]);
-    const NEWER = [{ name: 'data-load', version: '2.0.0', group: 'platform', description: 'Load data, newer.' }];
-    pending[1]({ skills: NEWER }); await settle();
-    pending[0]({ skills: SKILLS }); await settle();
-    assert.deepStrictEqual(node().list, { skills: NEWER }, 'the earlier answer, late, doesn\'t replace the later one');
-    // without Agentic Works to ask: said so
-    m.ui.commandAnswers['agenticWorks.skillCatalogList'] = () => { throw new Error("command 'agenticWorks.skillCatalogList' not found"); };
-    v.fire({ type: 'pastRefresh' }); await settle();
-    assert.deepStrictEqual(node().list, { error: 'Agentic Works isn\'t running to fetch the list' });
-    m.perch.dispose(); fs.rmSync(choices, { force: true });
-    // a window asks for two lists as it opens, Claude's models and then these skills, and keeps both, whichever comes
-    // first (until 2026-12-24 asking for one dropped the other: a tab on ~/.claude offered "default" and no other model)
-    {
-      const order = [], models = [], skills = [];
-      const w = install(undefined, { company, catalogs: { claude: () => { order.push('models'); return new Promise((r) => { models.push(r); }); } } }); await flush();
-      w.ui.commandAnswers = { 'agenticWorks.skillCatalogList': () => { order.push('skills'); return new Promise((r) => { skills.push(r); }); } };
-      const listed = async () => { await flush(); await w.listed(); };
-      const u = fakeView(); w.registered['perch.main'].resolveWebviewView(u.view); u.fire({ type: 'ready' }); await listed();
-      assert.deepStrictEqual(order, ['models', 'skills'], 'both on their way, the skills asked for after the models');
-      models[0](CATALOGS.claude); await listed();
-      u.fire({ type: 'new', kind: 'claude', profile: 'p-home' });
-      const tab = u.tab(u.lastTabs().active);
-      assert.deepStrictEqual([tab.profile.id, vals(tab.models)], ['p-home', ['', ...vals(CATALOGS.claude.models)]], 'the models are kept');
-      // and the other way round: the models asked for again (Agents: Refresh Models), the skills still on their way
-      w.commands['perch.refreshModels'](); await listed();
-      skills[0]({ skills: SKILLS }); await listed();
-      assert.deepStrictEqual([order, u.past().skills[0].catalog.list], [['models', 'skills', 'models'], { skills: SKILLS }], 'the skills are kept');
-      w.perch.dispose();
+    assert.deepStrictEqual([asks.length, node().list], [5, LOADING]);
+    const NEWER = [{ ...SKILLS[0], version: '2.0.0' }];
+    asks[4]({ skills: NEWER }); await settle(); asks[3]({ skills: SKILLS }); await settle();
+    assert.deepStrictEqual(node().list, { skills: NEWER });
+    // a list that came stays, whatever becomes of its server
+    fs.rmSync(users); await m.perch.sendPast(); await settle();
+    assert.deepStrictEqual([asks.length, node().note, node().list], [5, 'not connected yet', { skills: NEWER }]);
+    // an answer that has no list, and no Agentic Works to ask
+    for (const [answer, error] of [[() => null, 'no list was given'], [() => ({ skills: 'none' }), 'no list was given'], [() => ({ error: '' }), 'no list was given'], [() => { throw new Error('it fell over'); }, 'it fell over'],
+      [() => { throw new Error("command 'agenticWorks.skillCatalogList' not found"); }, "Agentic Works isn't running to fetch the list"]]) {
+      m.ui.commandAnswers['agenticWorks.skillCatalogList'] = answer;
+      v.fire({ type: 'pastRefresh' }); await settle(); await settle();
+      assert.deepStrictEqual(node().list, { error }, error);
     }
-    fs.rmSync(dir, { recursive: true, force: true });
+    m.perch.dispose(); fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(choices, { force: true });
+  }
+
+  // ---- how each MCP server is, as Claude Code reports: asked of the chat in front where that is a Claude chat with a
+  // process, else of the first one that is; the company's skill catalog, which Claude Code knows by its id, goes by
+  // that
+  {
+    const m = install(); await flush();
+    const DOCS = { name: 'Acme docs', source: 'Acme', description: '', file: '', line: 0, catalog: { id: 'acme-mcp', on: true, note: '' } };
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await m.listed();
+    const chat = async (kind, word) => {
+      v.fire({ type: 'new', kind }); await flush(); const sid = v.lastTabs().active;
+      v.fire({ type: 'send', sid, text: 'hi' }); await flush();
+      if (word) created[created.length - 1].mcpStatus = () => Promise.resolve([{ name: 'acme-mcp', status: word }, { name: 'Acme docs', status: 'failed' }, { name: 'jira', status: word }, { name: 'web', status: word }]);
+      return sid;
+    };
+    const first = await chat('claude', 'connected'), second = await chat('claude', 'needs-auth'), other = await chat('codex');
+    const said = async (sid) => {
+      v.fire({ type: 'activate', sid }); await flush(); m.box.mcp = [DOCS, { name: 'jira', source: 'yours', description: '', file: '/u', line: 0 }, { name: 'web', source: 'this folder', description: '', file: '/w/.mcp.json', line: 4 }];
+      // the last one is in the repos' tree as well (note 253), which is made once this is known
+      v.fire({ type: 'pastRefresh' }); await m.listed(); return [...v.past().mcp.map((x) => x.status), ...v.past().repos.nodes[0].rows.servers.map((x) => x.end)];
+    };
+    assert.deepStrictEqual(await said(second), Array(4).fill('needs-auth'));
+    assert.deepStrictEqual(await said(first), Array(4).fill('connected'));
+    assert.deepStrictEqual(await said(other), Array(4).fill('connected'), 'a Codex chat in front: the first Claude one');
+    m.perch.dispose();
   }
 
   // ---- the company's docs and skills server in Codex tabs (note 823): a tab has it from its next turn on, sent or
-  // queued, while the user is signed in to it, it is on in the Skills list and its tools are saved; when they aren't, or
+  // queued, while the user is signed in to it, it is on in the MCP list and its tools are saved; when they aren't, or
   // are a day old, Agentic Works is asked for them (agenticWorks.refreshCodexList) as a Codex tab opens and before a
   // turn, and nothing waits for the answer. Never a Claude tab's
   {
@@ -5641,9 +5839,9 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const e = a.companyServers[0];
     assert.deepStrictEqual([e.name, e.server.command, e.server.args], ['aw-acme-docs', process.execPath, [path.join(__dirname, '..', 'bin', 'aw-company-server.js')]]);
     assert.ok(fs.existsSync(e.server.args[0]) && !JSON.stringify(e).includes('made-up-token'));
-    // the lists say so: both agents' marks on the company's skills, and the company file for the list of MCP servers
+    // the list of MCP servers is given the company file, for the server as a Codex tab has it
     m.box.codexSkills = []; m.box.explorerLists = []; v.fire({ type: 'pastRefresh' }); await flush(); await m.listed();
-    assert.deepStrictEqual([v.past().skills[0].by, m.box.explorerLists.find((l) => l[0] === 'mcp')[1].company.name], [['claude', 'codex'], 'Acme']);
+    assert.strictEqual(m.box.explorerLists.find((l) => l[0] === 'mcp')[1].company.name, 'Acme');
     // a tab whose process starts now has it from the start; a day-old list is used, and asked for anew
     writeList(list, { url, tools }, Date.now() - 2 * 86400e3);
     await say(y, 'hi'); const b = created[created.length - 1];
@@ -5977,6 +6175,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual(m.perch.sessions.map((s) => [s.kind, s.location, s.profile]), [['claude', 'editor', 'p-home']], 'a Claude tab on it, in an editor though new tabs go to the sidebar');
       assert.deepStrictEqual(opened(m), [false, true], 'perch.sessionOpen: true once it is open');
       assert.strictEqual(m.perch.sessions[0].prefill, '', 'asked without a fill: an empty box');
+      // it opens by itself, and he may be typing in Get started: the keyboard stays there, and is in this box once he comes to it
+      { const [p] = m.ui.panels; assert.strictEqual(p.active, false, 'beside Get started, which stays in front'); p.fire({ type: 'ready' }); await flush(); assert.deepStrictEqual([p.events().filter((e) => e.kind === 'fill' || e.kind === 'caret'), m.ui.executed.includes('workbench.action.focusActiveEditorGroup')], [[{ kind: 'caret' }], false]); }
       m.perch.closeSession(m.perch.sessions[0].id);
       assert.strictEqual(await within(m.commands['perch.openFirstTab']({ fill: 'Hello' })), 'opened');
       assert.strictEqual(m.perch.sessions[0].prefill, 'Hello', 'Get started\'s "Hello", waiting for the page, which types it and takes the focus');
@@ -6101,6 +6301,327 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     }
   }
 
+  // ---- a new tab's message box has the keyboard, whichever way the tab is opened (Sean, 2026-12-29, to my proposal: it
+  // had to be clicked first). Its page is told once, when it is ready, or given the text the tab opens with, which brings
+  // the keyboard too; in the side bar the view is shown before that, with the focus. The box takes it as the page has VS
+  // Code's focus, and is told that this is his (page.test.js): while he is in the tab (stay.test.js)
+  {
+    const rec = (id, min) => ({ kind: 'claude', id, title: 'T ' + id, named: true, updatedAt: Date.now() - min * 60000 });
+    const isBox = (x) => x.type === 'event' && (x.ev.kind === 'fill' || x.ev.kind === 'caret');
+    const given = (page, sid) => page.got.filter((x) => isBox(x) && x.sid === sid).map((x) => x.ev.text || x.ev.kind);
+    const drawn = async (m, v = fakeView()) => { m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush(); return v; };
+    const READY = { type: 'ready' }, HAS = { type: 'frame', focused: 1 }, AWAY = { type: 'frame', away: 1 }, CLICKED = { type: 'frame', clicked: true }, T0 = Date.now(), BACK = 'workbench.action.focusActiveEditorGroup', web = (type) => ({ activeTab: { input: { viewType: `mainThreadWebview-${type}` } } }), PAGE = web('agenticWorks.getStarted'), FILE = { activeTab: { input: { uri: {} } } };
+    // something else comes to the front, of which VS Code tells by a change of its tabs, or of its groups. It tells a chat's
+    // own tab nothing where that one isn't in front already
+    const goesTo = (m, group, word = 'tabs') => { m.ui.group = () => group; for (const f of m.ui.listeners[word]) f({ changed: [word === 'tabs' ? group.activeTab : group], opened: [], closed: [] }); };
+    // how often VS Code was asked to give the focus to what it has in front, since the last call; and what a page that has it is told
+    const asked = (m) => m.ui.executedWith.splice(0).filter(([id]) => id === BACK).length;
+    const told = (page, n) => { page.got.length = 0; page.fire({ type: 'frame', focused: n }); return page.got.splice(0).filter((x) => x.type === 'frame'); }, yes = (n) => [{ type: 'frame', inFront: n }];
+    // the window's own timers by hand. pass(ms): so much time goes by. stands(ms): the window stands still for as long, and
+    // does what is due by then before it hears anything
+    const byHand = (m) => {
+      let at = 0, due = []; m.perch.later = (ms, what) => { due.push([at + ms, what]); };
+      const stands = (ms) => { at += ms; const now = due.filter(([t]) => t <= at); due = due.filter(([t]) => t > at); for (const [, what] of now) what(); };
+      return { stands, pass: (ms) => { while (ms--) stands(1); } };
+    };
+    for (const place of ['editor', 'sidebar']) {
+      const m = install(undefined, { config: { newTabs: place }, past: { sessions: [rec('c-old', 1), rec('c-2', 2)] } }); await flush();
+      const v = fakeView(), boxes = () => v.got.filter(isBox).length, shows = [];
+      v.view.show = (keep) => { shows.push([keep, boxes()]); };
+      await drawn(m, v); await m.listed();
+      const on = (id) => m.perch.sessions.find((s) => s.agentSessionId === id), pageOf = (s) => (place === 'editor' ? m.perch.panels.get(s.id).panel : v);
+      for (const [why, open, want = 'caret'] of [
+        ['New Claude Tab', () => m.commands['perch.newClaude']()],
+        ['New Codex Tab', () => m.commands['perch.newCodex']()],
+        ['one with a text, as a hand-off opens', () => m.commands['perch.newClaude']({ fill: 'Hello' }), 'Hello'],
+        ["a profile clicked in the +'s list", () => v.fire({ type: 'new', kind: 'claude', profile: 'p-home' })],
+        ['a name typed there', () => v.fire({ type: 'new', kind: 'codex', name: 'release notes' })],
+        ["Agents: New Tab's box, no tab in front", () => { for (const p of m.ui.panels) p.active = false; m.picks.push((i) => i.kind === 'codex'); return m.commands['perch.new'](); }],
+        ['a past chat', () => v.fire({ type: 'openPast', key: 'claude:c-old' })],
+        ['a copy of one', () => v.fire({ type: 'forkPast', key: 'claude:c-2' })],
+        ['a copy up to an answer', () => pageOf(on('c-old')).fire({ type: 'forkAt', sid: on('c-old').id, session: 'c-old', at: 'a-7' })],
+      ]) {
+        const had = new Set(m.perch.sessions), n = shows.length, before = boxes();
+        await open(); for (let i = 0; i < 4; i++) await flush();
+        const [s, ...more] = m.perch.sessions.filter((x) => !had.has(x)), page = pageOf(s), said = `${why}, in the ${place}`;
+        if (place === 'editor') { assert.deepStrictEqual([page.active, given(page, s.id)], [true, []], `${said}: in front, its page not ready yet`); page.fire(READY); page.fire(HAS); await flush(); }
+        assert.deepStrictEqual([more.length, s.location, given(page, s.id), s.prefill], [0, place, [want], ''], said);
+        assert.deepStrictEqual(shows.slice(n), place === 'editor' ? [] : [[false, before]], `${said}: the view`);
+        page.fire(READY); await flush();
+        assert.deepStrictEqual(given(page, s.id), [want], `${said}: not again at the page's next start`);
+      }
+      m.perch.dispose();
+    }
+    // the view never drawn: it is opened, and its page gives the box the keyboard. Nothing more comes of it where VS Code can't
+    for (const commandAnswers of [{}, { 'perch.main.focus': () => { throw new Error('no such view'); } }]) {
+      const m = install(undefined, { commandAnswers }), s = m.commands['perch.newClaude']();
+      assert.deepStrictEqual([s.location, m.ui.executedWith.filter(([id]) => id === 'perch.main.focus').length], ['sidebar', 1]);
+      assert.deepStrictEqual(given(await drawn(m), s.id), ['caret']);
+      m.perch.dispose();
+    }
+    // of two opened before the side bar is drawn, each box is told; the page heeds the one in front
+    {
+      const m = install(), two = [m.commands['perch.newClaude'](), m.commands['perch.newCodex']()], v = await drawn(m);
+      assert.deepStrictEqual([v.lastTabs().active, ...two.map((s) => given(v, s.id))], [two[1].id, ['caret'], ['caret']]);
+      m.perch.dispose();
+    }
+
+    // VS Code gives the focus by itself to a page that loads as its tab is shown, but where he has gone to a terminal, say.
+    // Up to 1.149 it gives none to most such pages, and no version does while its window is behind another program's: it is
+    // asked for it then, if he is in that tab still, or the side bar in sight. The page is told the same each time: its
+    // box, by a click of his alone where he has left its tab, and with no profile to start on the list of them after
+    // that, whose Add a profile… takes the keyboard
+    for (const place of ['editor', 'sidebar']) for (const here of [true, false]) for (const [version, focused, asks] of [
+      ['1.149.1', true, 1], ['1.149.1', false, 1], ['1.150.0', true, 0], ['1.150.0', false, 1]]) {
+      const said = `VS Code ${version}, the tab ${here ? '' : 'not '}in front in the ${place}, the window ${focused ? '' : 'not '}in front`;
+      const m = install(undefined, { profiles: [], config: { newTabs: place } }), v = fakeView(), shows = []; m.ui.version = version; m.perch.now = () => T0; m.registered['perch.main'].resolveWebviewView(v.view);
+      const { pass } = byHand(m), s = m.commands['perch.newClaude'](), page = place === 'editor' ? m.perch.panels.get(s.id).panel : v;
+      if (place === 'editor') page.show(true, here); else v.view.visible = here;
+      v.view.show = (keep) => { shows.push(keep); }; asked(m); m.vscode.window.state.focused = focused; page.fire(READY); await flush();
+      const want = here ? asks : 0; pass(1000); assert.deepStrictEqual([asked(m), shows], place === 'editor' ? [want, []] : [0, want ? [false] : []], said);
+      assert.deepStrictEqual(page.got.filter((x) => isBox(x) || x.type === 'openProfiles'), [{ type: 'event', sid: s.id, ev: { kind: 'caret', ...(here || place === 'sidebar' ? {} : { byClick: true }) } }, { type: 'openProfiles', sid: s.id }], said);
+      // shown again, as an Ask does: with the focus, which is all that its page needs
+      const n = page.got.length; m.perch.focusTab(s); assert.deepStrictEqual([page.got.slice(n).filter(isBox).map((x) => x.ev), asked(m)], [[{ kind: 'caret' }], 0], `${said}: shown again`);
+      m.vscode.window.state.focused = true; m.perch.dispose();
+    }
+    // the side bar's page has all the chats there: one of them that waits is enough. One in an editor isn't its own
+    for (const [why, open, want] of [['a chat below another', (m) => m.perch.focusTab(m.perch.get('b')), 1], ['a new one in an editor', (m) => m.commands['perch.newClaude'](), 0]]) {
+      const its = (id) => ({ id, kind: 'claude', title: id, titled: true, resume: `sess-${id}`, location: 'sidebar' });
+      const m = install({ 'perch.sessions.v1': { active: 'a', counters: { claude: 2, codex: 0 }, sessions: [its('a'), its('b')] } }, { config: { newTabs: 'editor' } }), v = fakeView(); let shows = 0;
+      m.ui.version = '1.149.1'; m.registered['perch.main'].resolveWebviewView(v.view); open(m); v.view.show = () => { shows++; }; v.fire(READY); await flush();
+      assert.strictEqual(shows, want, why);
+      m.perch.dispose();
+    }
+    // a text brings the keyboard by itself, as ever; and nothing comes of it where VS Code can't
+    {
+      const m = install(undefined, { config: { newTabs: 'editor' }, commandAnswers: { [BACK]: () => { throw new Error('no such command'); } } });
+      const { pass } = byHand(m);
+      for (const [fill, want] of [['Hello', 0], ['', 1]]) { const s = m.commands['perch.newClaude']({ fill }); m.perch.panels.get(s.id).panel.fire(READY); pass(1000); await flush(); assert.strictEqual(asked(m), want); }
+      m.perch.dispose();
+    }
+
+    // The box goes before the transcript of a past chat, which a long one's page takes seconds to draw: what he types
+    // meanwhile is for it, and goes behind a text it opens with. The pictures of that box come with its text, or he could
+    // send it without them. The keyboard needs the page's focus, which comes a moment after the page is there: all of it
+    // waits for that, so that the box has the keyboard before the transcript is drawn
+    const past = async (version = '1.150.0', hand = byHand, said = [{ kind: 'user', text: 'plan the release' }, { kind: 'text', text: 'Tag it, build it.' }]) => {
+      const m = install(undefined, { config: { newTabs: 'editor' }, past: { sessions: [rec('c-old', 1)], transcripts: { 'c-old': { events: said, earlier: 0 } } } }), v = await drawn(m); await m.listed(); m.ui.version = version; m.perch.now = () => T0;
+      v.fire({ type: 'openPast', key: 'claude:c-old' }); for (let i = 0; i < 4; i++) await flush();
+      const [s] = m.perch.sessions, { panel } = m.perch.panels.get(s.id); asked(m);
+      assert.deepStrictEqual([s.history.map((e) => e.kind), panel.got], [said.map((e) => e.kind), []], 'its transcript is read before its page is ready');
+      return { m, s, panel, ...hand(m), hears: () => panel.got.splice(0).filter((x) => x.ev || x.type === 'frame').map((x) => (x.ev ? (x.ev.byClick ? 'by his click' : x.ev.kind) : x.takeBox ? 'pictures' : 'yes')) };
+    };
+    const PIC = { mime: 'image/png', data: 'AA==' }, ALL = (...box) => ['clear', ...box, 'user', 'text', 'busy', 'status'];
+    for (const [give, atOnce, then] of [[() => {}, [], ['yes', ...ALL('caret')]], [(p, s) => p.deliver(s.id, 'Hello'), ALL('fill'), ['yes']],
+      [(p, s) => p.takeBox(s, { words: ['Hello'], shots: [PIC], files: [] }), ALL('fill', 'pictures'), ['yes']]]) {
+      const { m, s, panel, hears } = await past(); give(m.perch, s);
+      panel.fire(READY); assert.deepStrictEqual(hears(), atOnce); panel.fire(HAS); assert.deepStrictEqual(hears(), then);
+      m.perch.dispose();
+    }
+    // a text for a tab that he has left by then comes without the keyboard: he comes back to it as to any other (stay.js)
+    for (const [steps, back] of [[[READY], undefined], [['gone', READY], []]]) {
+      const { m, s, panel } = await past(); m.perch.deliver(s.id, 'Hello'); for (const step of steps) if (step === 'gone') panel.show(true, false); else panel.fire(step);
+      assert.deepStrictEqual(panel.got.filter((x) => x.ev?.kind === 'fill').map((x) => [x.ev.text, x.ev.back]), [['Hello', back]]);
+      m.perch.dispose();
+    }
+    // and so do words that come back by themselves, for a box that nothing was to bring the keyboard to
+    {
+      const { m, s, panel } = await past(); s.focusBox = false; m.perch.deliver(s.id, 'Hello', 'insert', { back: [] }); panel.fire(READY);
+      assert.deepStrictEqual(panel.got.filter((x) => x.ev?.kind === 'fill' || x.ev?.kind === 'caret').map((x) => [x.ev.kind, x.ev.text, x.ev.back]), [['fill', 'Hello', []]]);
+      m.perch.dispose();
+    }
+    // without one, the box is to have it by his own click in the page alone
+    for (const [steps, caret] of [[[READY, HAS], { kind: 'caret' }], [['gone', READY], { kind: 'caret', byClick: true }]]) {
+      const { m, panel } = await past(); for (const step of steps) if (step === 'gone') panel.show(true, false); else panel.fire(step);
+      assert.deepStrictEqual(panel.got.filter((x) => x.ev?.kind === 'caret').map((x) => x.ev), [caret]);
+      m.perch.dispose();
+    }
+    // the same with one line in it, all that a past chat has while its record is read
+    {
+      const { m, panel, hears } = await past(undefined, undefined, [{ kind: 'user', text: 'plan the release' }]);
+      panel.fire(READY); assert.deepStrictEqual(hears(), []); panel.fire(HAS); assert.deepStrictEqual(hears(), ['yes', 'clear', 'caret', 'user', 'busy', 'status']);
+      m.perch.dispose();
+    }
+    // For 0.35 s at most: the focus may never come, with him in a terminal. And only once, as the page starts
+    {
+      const { m, panel, hears, pass } = await past(); panel.fire(READY); pass(349); assert.deepStrictEqual(hears(), []); pass(1); assert.deepStrictEqual(hears(), ALL('caret'));
+      panel.fire(HAS); assert.deepStrictEqual(hears(), ['yes'], 'it comes later: that is all it hears'); panel.fire(READY); assert.deepStrictEqual(hears(), ALL(), 'its next start');
+      m.perch.dispose();
+    }
+    for (const [why, steps, ...want] of [
+      ['its script starts with the focus, and asks first', [HAS, READY], 'yes', ...ALL('caret')], ['it has the focus again later, and again', [READY, HAS, HAS, HAS], 'yes', ...ALL('caret'), 'yes', 'yes'],
+      ['he has gone on by then', ['gone', READY], ...ALL('by his click')], ['he goes on meanwhile', [READY, 'gone', 25], ...ALL('by his click')],
+      ['and VS Code gives it the focus all the same', [READY, 'gone', HAS], ...ALL('by his click')],
+      ['it starts anew meanwhile', [READY, READY], ...ALL('caret')],
+      ['its tab is closed meanwhile', [READY, 'closed']], ['the window is', [READY, 'over']],
+    ]) {
+      const over = steps.includes('over'), { m, panel, hears, pass } = await past(undefined, over ? () => ({}) : byHand), does = { gone: () => panel.show(true, false), closed: () => panel.dispose(), over: () => m.perch.dispose() };
+      for (const step of steps) if (does[step]) does[step](); else if (typeof step === 'number') pass(step); else panel.fire(step);
+      assert.deepStrictEqual(hears(), want, why); if (over) await wait(400); else pass(1000); assert.deepStrictEqual(hears(), [], `${why}: nothing more`);
+      m.perch.dispose();
+    }
+    // VS Code is asked for the focus at the page's start alone, and only once the page has had the time to say that it has
+    // it by itself, as one that was slow in coming mostly does: asked for it then, VS Code takes it from the page and gives
+    // it again some 50 ms later. So with a past chat, and with a new one, whose page has nothing to wait with
+    for (const blank of [false, true]) for (const [why, steps, want] of [
+      ['nothing is heard of it', [READY, 74], 0], ['nor a moment later', [READY, 75], 1], ['nor at all', [READY, 1000], 1], ['it starts anew', [READY, 75, READY, 1000], 1],
+      ['it comes by itself', [READY, 74, HAS, 1000], 0], ['before the page is ready', [HAS, READY, 1000], 0], ['he goes on', [READY, 74, 'gone', 1000], 0],
+    ]) {
+      const { m, panel: old, pass } = await past('1.149.1'), s = blank && m.commands['perch.newClaude'](), panel = blank ? m.perch.panels.get(s.id).panel : old, shown = panel.reveals;
+      for (const step of steps) if (step === 'gone') panel.show(true, false); else if (typeof step === 'number') pass(step); else panel.fire(step);
+      const n = asked(m), said = `${why}, ${blank ? 'a new chat' : 'a past one'}`; assert.deepStrictEqual([n, panel.reveals - shown], [want, 0], said);   // nor is its tab brought in front of what he has gone on to
+      if (blank) assert.deepStrictEqual(panel.got.filter((x) => x.ev).map((x) => x.ev.kind), steps.filter((x) => x === READY).flatMap((_, i) => ['clear', ...(i ? [] : ['caret']), 'busy', 'status']), said);
+      m.perch.dispose();
+    }
+    // VS Code can take a page beside it to be in front again for a moment (stay.test.js). Asked for its focus then it would
+    // give it to that page: the chat is shown once more instead. Not where VS Code gives a page that loads its focus only
+    // while he is still in the tab: he may have gone on from that page to a terminal, which VS Code tells nobody
+    for (const [version, want] of [['1.149.1', 1], ['1.150.0', 0]]) {
+      const { m, panel, pass } = await past(version), n = panel.reveals, seen = () => [asked(m), panel.reveals - n, panel.active]; m.ui.group = () => PAGE; panel.fire(READY); panel.show(true, false);
+      pass(74); assert.deepStrictEqual(seen(), [0, 0, false], version); for (const ms of [1, 1000]) { pass(ms); assert.deepStrictEqual(seen(), [0, want, !!want], version); }
+      m.perch.dispose();
+    }
+    // With the click in such a page (Get started's Done, an Ask, a form's New tab) that can come seconds later on a busy
+    // machine, and VS Code may give the chat's page no focus at all: it is asked for that in every version, while he is taken
+    // to be in the chat. Not so with one that he opened in another way
+    let items = 0;
+    const form = async (m, id) => {
+      m.ui.commandAnswers = { 'agenticWorks.newClaudeTab': m.commands['perch.newClaude'], 'perch.newClaudeGateway': m.commands['perch.newClaudeGateway'] };
+      m.commands[id](); m.ui.panels.at(-1).fire({ type: 'newTab' }); await flush();
+    };
+    const OTHER = 'New Claude Tab', WAYS = { Done: (m) => m.commands['perch.openTabIfNone'](), 'an Ask': (m) => m.commands['perch.openItemChat']({ key: `jira:DEMO-${++items}`, name: 'DEMO' }),
+      'Connect Claude': (m) => form(m, 'perch.connectClaude'), 'the gateway form': (m) => form(m, 'perch.setUpGateway'), [OTHER]: (m) => m.commands['perch.newClaude']() };
+    for (const [way, open] of Object.entries(WAYS)) for (const [why, steps, want, other = want] of [
+      ['nothing is heard of its focus', [READY, 74], [0, 0, true]], ['nor a moment later', [READY, 75], [1, 0, true], [0, 0, true]], ['it comes by itself', [READY, HAS, 75], [0, 0, true]],
+      ['he goes on', [READY, 'gone', 75], [0, 0, false]], ['that page is in front', [4900, 'page', READY, 75], [0, 1, true], [0, 0, false]],
+      ['he goes on from there', [100, 'page', 'file', READY, 75], [0, 0, false]],
+      ['its page is there only after five seconds', [5000, READY, 75], [0, 0, true]],
+    ]) {
+      const m = install(undefined, { config: { newTabs: 'editor' } }); let on = 0; m.ui.version = '1.150.0'; m.perch.now = () => T0 + on;
+      await within(Promise.resolve(open(m))); const { panel } = m.perch.panels.get(m.perch.sessions[0].id), { pass } = byHand(m), n = panel.reveals; asked(m);
+      const does = { gone: () => panel.show(true, false), page: () => { m.ui.group = () => PAGE; panel.show(true, false); }, file: () => goesTo(m, FILE) };
+      for (const step of steps) if (typeof step === 'number') { on += step; pass(step); } else if (does[step]) does[step](); else panel.fire(step);
+      assert.deepStrictEqual([asked(m), panel.reveals - n, told(panel, 2).length === 1], way === OTHER ? other : want, `${way}: ${why}`);
+      m.perch.dispose();
+    }
+    // The window may stand still meanwhile, as it reads a long record, and for longer than all of that. What the page has said
+    // by then is heard first all the same, also with the window standing still once more in between
+    {
+      const { m, panel, hears, stands, pass } = await past('1.149.1'); panel.fire(READY); stands(400); stands(400); panel.fire(HAS);
+      assert.deepStrictEqual([hears(), asked(m)], [['yes', ...ALL('caret')], 0]); pass(1000); assert.deepStrictEqual([hears(), asked(m)], [[], 0]);
+      m.perch.dispose();
+    }
+
+    // a tab that comes back as the window opens takes it from nothing: one VS Code brings back, one this opens, one in the
+    // side bar. Its page's focus is his once he comes to it
+    const again = (location, paneled) => {
+      const m = install({ 'perch.sessions.v1': { active: 'back', counters: { claude: 1, codex: 0 }, sessions: [{ id: 'back', kind: 'claude', title: 'Came back', titled: true, resume: 'sess-back', location, paneled }] } }, { config: { newTabs: location } });
+      const v = fakeView(); return { m, v, page: location === 'sidebar' ? v : paneled ? m.restorePanel('back') : m.ui.panels[0] };
+    };
+    for (const [location, paneled] of [['editor', true], ['editor', false], ['sidebar', false]]) {
+      const { m, v, page } = again(location, paneled); await drawn(m, v);
+      page.fire(READY); await flush();
+      assert.deepStrictEqual([page.lastTabs().tabs.map((t) => t.id), given(page, 'back'), asked(m)], [['back'], [], 0]);
+      if (location === 'editor') { assert.deepStrictEqual([page.active, told(page, 1)], [false, []]); page.show(true, true); }
+      assert.deepStrictEqual(told(page, 2), yes(2));
+      m.perch.dispose();
+    }
+    // shown to him before its page is there, as an Ask does, its box has the keyboard once that is
+    for (const [location, paneled] of [['editor', true], ['sidebar', false]]) {
+      const { m, v, page } = again(location, paneled); m.perch.focusTab(m.perch.sessions[0]); assert.deepStrictEqual(given(page, 'back'), []);
+      if (location === 'editor') { page.fire(READY); page.fire(HAS); } else await drawn(m, v);
+      assert.deepStrictEqual(given(page, 'back'), ['caret'], location);
+      m.perch.dispose();
+    }
+    // nor does one made here for a click in another window, where he is (note 225); it brings no side bar in sight either
+    for (const place of ['editor', 'sidebar']) {
+      const m = install(undefined, { config: { newTabs: place } }), v = await drawn(m), shown = []; let shows = 0; v.view.show = () => { shows++; };
+      const s = m.perch.addChat('claude', { fill: 'Hello' }, { showChat: (o) => { shown.push(o); } }), page = place === 'editor' ? m.perch.panels.get(s.id).panel : v;
+      page.fire(READY); await flush();
+      assert.deepStrictEqual([shown, given(page, s.id), shows, page.active, asked(m)], [[{ sid: s.id, fill: 'Hello' }], [], 0, place === 'editor' ? false : undefined, 0], place);
+      m.perch.dispose();
+    }
+    // a tab that VS Code draws only when he clicks it can want a profile before that: its list opens once its page is there
+    {
+      const m = install({ 'perch.sessions.v1': { active: 'back', counters: { claude: 1, codex: 0 }, sessions: [{ id: 'back', kind: 'claude', title: 'Came back', titled: true, resume: 'sess-back', location: 'editor', paneled: true, profile: '' }] } }, { profiles: [] });
+      m.perch.sessions[0].askForProfile();
+      const page = m.restorePanel('back', undefined, undefined, { active: true }); page.fire(READY); await flush();
+      assert.deepStrictEqual([page.got.filter((x) => x.type === 'openProfiles').map((x) => x.sid), asked(m), told(page, 1)], [['back'], 0, yes(1)]);
+      m.perch.dispose();
+    }
+
+    // VS Code gives a page the focus once more, some 50 ms after he came to its tab. A long chat's page, busy drawing, takes
+    // that a second or two later, when he may have gone on: the new tab in front of it would wait for ever, and what he
+    // types go to a page out of sight. VS Code is asked then to give it to what it has in front: a moment later, as the
+    // page's word can be here before VS Code itself knows where the focus went, and only if it is still out of sight there
+    {
+      const IN_FRONT = [true, true], BESIDE = [true, false], HIDDEN = [false, false];
+      const m = install(undefined, { config: { newTabs: 'editor' } }), v = await drawn(m); v.view.visible = false; m.perch.now = () => T0;
+      const [first, his] = ['perch.newClaude', 'perch.newCodex'].map((id) => m.commands[id]()), [long, next] = [first, his].map((s) => m.perch.panels.get(s.id).panel), after = async () => { await wait(130); return asked(m); };
+      for (const [why, at, then, want] of [
+        ['in front', IN_FRONT, () => {}, 0], ['in sight, beside what is in front', BESIDE, () => {}, 0], ['out of sight', HIDDEN, () => {}, 1],
+        ['said once more: asked once', HIDDEN, () => { long.fire(HAS); }, 1],
+        ['he has come back to it', HIDDEN, () => { long.show(...IN_FRONT); }, 0],
+        ['he has gone on from it, and VS Code gives that tab the focus itself', IN_FRONT, () => { long.show(...HIDDEN); }, 0],
+        ['the page in front has it', HIDDEN, () => { next.fire(HAS); }, 0],
+        ["the side bar's page has it", HIDDEN, () => { v.fire(HAS); }, 0],
+      ]) {
+        m.perch.focusTab(his); long.show(...at); long.fire(HAS); await wait(50); then();
+        assert.deepStrictEqual([asked(m), await after()], [0, want], `the long chat's page has the focus: ${why}`);
+      }
+      // the side bar's page is behind no other, and what it has is his; and nothing comes of it where VS Code can't
+      assert.deepStrictEqual([told(v, 3), await after()], [yes(3), 0]);
+      m.ui.commandAnswers = { [BACK]: () => { throw new Error('no such command'); } }; long.show(...HIDDEN); long.fire(HAS); assert.strictEqual(await after(), 1);
+      // its tab is closed by then, of which VS Code says nothing any more, or the window is
+      long.fire(HAS); long.dispose(); Object.defineProperty(long, 'visible', { get() { throw new Error('Webview is disposed'); } }); assert.strictEqual(await after(), 0);
+      // a page that is there only as its tab is closed is told nothing
+      long.got.length = 0; long.fire(READY); long.fire(HAS); assert.deepStrictEqual(long.got, []);
+      m.commands['perch.newClaude'](); next.show(...HIDDEN); next.fire(HAS); m.perch.dispose(); assert.strictEqual(await after(), 0);
+    }
+    // It is asked only with a chat in front that he is taken to be in now: he may be typing in a terminal, of which VS Code
+    // tells nothing, and the rest would go in the new chat's box, and Enter would send it. That chat's own page is told that
+    // the focus it has is his while he hasn't left it: not for something else, a file say, and not once VS Code has brought
+    // it to the front again by itself
+    {
+      for (const [why, steps, now, his = now, version = '1.149.1'] of [
+        ['its page not there just under 5 s after it opened', [4999], true], ['nor 5 s after', [5000], false], ['the same, and VS Code gives it the focus only with him there', [5000], false, true, '1.150.0'],
+        ['opened only 3 s after it was asked for, and just under 5 s ago', [3000, 'opened', 4999], true], ['5 s ago', [3000, 'opened', 5000], false],
+        ['its page there for just under a second', [3000, READY, 999], true], ['for one', [3000, READY, 1000], false, true],
+        ['its page given the focus just under a second ago', [3000, READY, 9000, HAS, 999], true], ['one second ago', [3000, READY, 500, HAS, 1000], false, true],
+        ['something else in front', ['gone'], false], ['and it again', ['gone', 'back'], false],
+        ['its page without the focus, and it in front again just under 5 s ago', [READY, 'gone', 60000, AWAY, 60000, 'back', 4999], true], ['5 s ago', [READY, 'gone', AWAY, 'back', 5000], false, true],
+        ['in front again, and its page without the focus only now', [READY, 'gone', 'back', AWAY], false, true], ['in front again, and he clicks in its page', [READY, 'gone', 'back', CLICKED], false, true],
+        ['shown to him just under 5 s ago', [READY, 60000, 'gone', 'shown', 4999], true], ['5 s ago', [READY, 60000, 'gone', 'shown', 5000], false, true],
+        ['shown without the focus, and in front again', [READY, 60000, 'gone', 'behind', 'back'], false],
+        ['the page that he opened it from in front for a moment', [499, 'page'], true], ['half a second after', [500, 'page'], false],
+        ['he goes on from there', [100, 'page', 'file'], false], ['into another group', [100, 'page', 'file beside'], false], ['and it is in front again', [100, 'page', 'file', 'back'], false],
+        ['another chat in front beside it', [100, 'chat'], false], ["another window's chat", [100, 'shared'], false],
+        ['closed', ['closed'], false],
+      ]) {
+        const m = install(undefined, { config: { newTabs: 'editor' } }); let on = 0; m.ui.version = version; m.perch.now = () => T0 + on; byHand(m);   // what its start asks for is above
+        const long = m.perch.panels.get(m.commands['perch.newClaude']().id).panel, s = m.commands['perch.newCodex'](), { panel: next } = m.perch.panels.get(s.id); long.show(false, false);
+        const CHAT = web('perch.session'), does = { gone: () => next.show(true, false), back: () => { m.ui.group = () => CHAT; next.show(true, true); }, shown: () => m.perch.focusTab(s), behind: () => { m.perch.openPanel(s, { preserveFocus: true }); assert.strictEqual(next.active, false); }, closed: () => next.dispose(),
+          opened: () => m.tabsChanged({ opened: [{ label: s.title, group: CHAT, ...CHAT.activeTab }] }), file: () => goesTo(m, FILE), 'file beside': () => goesTo(m, FILE, 'groups') };
+        for (const [step, at] of [['page', PAGE], ['chat', CHAT], ['shared', web('perch.shared')]]) does[step] = () => { m.ui.group = () => at; next.show(true, false); };
+        for (const step of steps) if (typeof step === 'number') on += step; else if (does[step]) does[step](); else next.fire(step);
+        asked(m); long.fire(HAS); await wait(130);
+        assert.deepStrictEqual([asked(m), told(next, 2)], [now ? 1 : 0, his ? yes(2) : []], `a new chat: ${why}`);
+        m.perch.dispose();
+      }
+    }
+    // Its page is told each time that he leaves the tab, and says when it is without the focus: in front after that, the tab
+    // is his again. None of it is a word on what is in its box, which the log would say doesn't fit
+    {
+      const m = install(undefined, { config: { newTabs: 'editor' } }), { panel } = m.perch.panels.get(m.commands['perch.newClaude']().id), has = (...at) => { panel.lefts.length = 0; panel.show(...at); return [...panel.lefts]; };
+      const n = m.ui.traces.length; panel.fire(READY); assert.deepStrictEqual(told(panel, 1), yes(1));
+      assert.deepStrictEqual([has(true, false), has(true, true), told(panel, 2)], [[1], [], []]); assert.deepStrictEqual(has(false, false), [2]);
+      panel.fire(AWAY); has(true, true); assert.deepStrictEqual(told(panel, 3), [], 'that was of the time before'); panel.fire({ type: 'frame', away: 2 }); assert.deepStrictEqual(told(panel, 4), yes(4));
+      has(true, false); panel.fire({ type: 'frame', away: 3 }); assert.deepStrictEqual([has(false, false), has(true, true), told(panel, 5)], [[], [], yes(5)]);
+      has(true, false); has(true, true); assert.deepStrictEqual(told(panel, 6), []); panel.fire(CLICKED); assert.deepStrictEqual([told(panel, 7), m.ui.traces.slice(n).filter((l) => /\bbox\b/.test(l))], [yes(7), []]);
+      m.perch.dispose();
+    }
+  }
+
   // ---- agents.firstStart.openClaudeTab: one Claude tab on the right, once; false is written first, at the scope that held true
   {
     const KEY = 'firstStart.openClaudeTab', settle = async () => { await wait(150); await flush(); };
@@ -6112,7 +6633,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     {
       const m = fresh({ config: { [KEY]: true } }); const seen = watchOpen(m);
       // one group until the tab opens beside it; then two, the left one kept
-      const left = { viewColumn: 1, tabs: [] }, right = { viewColumn: 2, tabs: [] };
+      const left = { viewColumn: 1, tabs: [] }, right = { viewColumn: 2, get tabs() { return m.ui.panels.map((p) => ({ label: p.title, input: { viewType: 'mainThreadWebview-' + p.viewType } })); } };
       Object.defineProperty(m.ui, 'groups', { configurable: true, get: () => (m.ui.panels.length ? [left, right] : [left]) });
       assert.strictEqual(m.perch.sessions.length, 0, 'nothing opens before the wait for restored tabs is over');
       await settle();
@@ -6121,6 +6642,27 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual(seen, [{ updates: 1, column: m.vscode.ViewColumn.Beside }], 'written before the tab opens, and the tab opens beside');
       assert.strictEqual(m.ui.configUpdates.some((u) => u[1] === undefined), false, 'the key is never removed');
       assert.deepStrictEqual([m.ui.untitled.length, m.ui.errors.length], [0, 0], 'two groups: no untitled editor, no error');
+      // as wide as VS Code makes it: at 30% of the app's own window a chat's Send button was out of sight (Sean, 2026-12-29, to my proposal)
+      assert.deepStrictEqual(m.ui.executed.filter((c) => /editorLayout|group/i.test(c) && c !== 'workbench.action.lockEditorGroup'), [], 'the groups are left as they are');
+      const [s] = m.perch.sessions, [p] = m.ui.panels; assert.strictEqual(p.active, true); p.fire({ type: 'ready' }); await flush();
+      assert.deepStrictEqual(p.events(s.id).filter((e) => e.kind === 'caret'), [{ kind: 'caret' }], 'the keyboard in its box');
+      p.got.length = 0; p.fire({ type: 'frame', focused: 1 }); assert.deepStrictEqual(p.got, [{ type: 'frame', inFront: 1 }], 'at once: he has nothing else');
+      m.perch.dispose();
+    }
+
+    // beside something that is open, in whichever group, he may be typing there and clicked for no tab: the keyboard
+    // stays, and is in this tab's box, or on its list of profiles, once he comes to it
+    for (const [groups, profiles, ...told] of [
+      [[[{ label: 'Get started' }]], undefined, 'caret'], [[[], [{ label: 'notes.md' }]], undefined, 'caret'], [[[{ label: 'Get started' }]], [], 'caret', 'openProfiles'],
+    ]) {
+      const m = fresh({ config: { [KEY]: true }, ...(profiles && { profiles }) });
+      const own = { viewColumn: groups.length + 1, get tabs() { return m.ui.panels.map((p) => ({ label: p.title, input: { viewType: 'mainThreadWebview-' + p.viewType } })); } };
+      Object.defineProperty(m.ui, 'groups', { configurable: true, get: () => [...groups.map((tabs, i) => ({ viewColumn: i + 1, tabs })), ...(m.ui.panels.length ? [own] : [])] });
+      await settle();
+      const [p, ...more] = m.ui.panels; assert.deepStrictEqual([p.active, more.length], [false, 0]); p.fire({ type: 'ready' }); await flush();
+      assert.deepStrictEqual(p.got.filter((x) => x.type === 'openProfiles' || (x.ev && x.ev.kind === 'caret')).map((x) => (x.ev ? x.ev.kind : x.type)), told);
+      const yes = (n) => { p.got.length = 0; p.fire({ type: 'frame', focused: n }); return p.got.filter((x) => x.type === 'frame'); };
+      assert.deepStrictEqual([yes(1), m.ui.executed.includes('workbench.action.focusActiveEditorGroup')], [[], false], 'not his yet'); p.show(true, true); assert.deepStrictEqual(yes(2), [{ type: 'frame', inFront: 2 }]);
       m.perch.dispose();
     }
 
@@ -6135,12 +6677,21 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       return { steps, at };
     };
     {
-      const m = install(undefined, { config: { [KEY]: true }, commandAnswers: { 'workbench.action.newGroupLeft': () => { m.ui.addedGroups.push({ viewColumn: 1, tabs: [] }); } } });
+      const m = install(undefined, { config: { [KEY]: true }, commandAnswers: { 'workbench.action.newGroupLeft': () => { m.ui.addedGroups.push({ viewColumn: 1, tabs: [] }); m.ui.panels[0].show(true, false); } } });   // which is in front then
+      Object.defineProperty(m.ui, 'groups', { configurable: true, get: () => [...m.ui.addedGroups, { viewColumn: 2, tabs: m.ui.panels.map((p) => ({ label: p.title, input: { viewType: 'mainThreadWebview-' + p.viewType } })) }] });   // and nothing else is open
       const { steps } = watchSteps(m); await settle();
       assert.strictEqual(m.perch.sessions.length, 1);
       assert.deepStrictEqual(steps, ['workbench.action.newGroupLeft', 'reveal perch'], 'an empty group on the left, then the Perch tab focused');
       assert.strictEqual(m.ui.untitled.length, 0, 'the kept group needs no untitled editor');
-      assert.strictEqual(m.ui.panels.find((p) => !p.disposed).active, true);
+      const [p] = m.ui.panels; assert.strictEqual(p.active, true); p.fire({ type: 'frame', focused: 1 }); assert.deepStrictEqual(p.got, [{ type: 'frame', inFront: 1 }], 'shown to him: the focus its page has is his');
+      m.perch.dispose();
+    }
+    // closed by him before that group is there: it stays closed
+    {
+      const m = install(undefined, { config: { [KEY]: true }, commandAnswers: { 'workbench.action.newGroupLeft': () => { m.ui.addedGroups.push({ viewColumn: 1, tabs: [] }); m.ui.panels[0].dispose(); } } });
+      Object.defineProperty(m.ui, 'groups', { configurable: true, get: () => [...m.ui.addedGroups, { viewColumn: 2, tabs: m.ui.panels.filter((p) => !p.disposed).map((p) => ({ label: p.title, input: { viewType: 'mainThreadWebview-' + p.viewType } })) }] });
+      await settle();
+      assert.deepStrictEqual([m.ui.addedGroups.length, m.ui.panels.map((p) => p.disposed), m.perch.sessions.length], [1, [true], 0]);
       m.perch.dispose();
     }
     {
@@ -6298,6 +6849,13 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       p.fire({ type: 'newTab' }); await flush();
       assert.strictEqual(m.ui.executed.filter((c) => c === 'perch.newClaudeGateway').length, ran, 'the setting off: no tab');
       m.changeConfig({ 'agents.claudeTabButton': true }); await flush();
+      // the command fails: a line of the log says why
+      {
+        const { commandAnswers } = m.ui, lines = []; m.perch.trace = (x) => { lines.push(x); };
+        for (const e of [new Error('no such command'), 'refused']) { m.ui.commandAnswers = { 'perch.newClaudeGateway': () => { throw e; } }; p.fire({ type: 'newTab' }); await flush(); }
+        assert.deepStrictEqual(lines, ['gateway form: no such command', 'gateway form: refused']);
+        m.ui.commandAnswers = commandAnswers; delete m.perch.trace;
+      }
       // opened again: the same tab; shown the file again, without the token
       m.commands['perch.setUpGateway']();
       assert.strictEqual(forms().length, 1, 'one form at a time');
@@ -6673,7 +7231,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.strictEqual(logins.length, 1, 'no second sign-in');
       assert.strictEqual(m.commands['perch.newClaude']().way(), 'signIn', 'a new tab: on claude (personal), which Connect Claude set up last, so the last used (note 230)');
 
-      // New Claude Tab: Agentic Works', beside the walkthrough
+      // New Claude Tab: Agentic Works', when it is there
       m.changeConfig({ 'agents.claudeTabButton': false }); await flush();
       p.fire({ type: 'newTab' }); await flush();
       assert(!m.ui.executed.includes('agenticWorks.newClaudeTab'), 'the setting off (note 822): no tab');
@@ -8100,7 +8658,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     list = await e.commands['perch.sessions'](); list.choose((i) => i.past && i.past.id === 'x-old');
     const panel = e.ui.panels[0];
     assert.deepStrictEqual([e.ui.panels.length, panel.title], [1, 'hello']);
-    panel.fire({ type: 'ready' }); await flush();
+    panel.fire({ type: 'ready' }); panel.fire({ type: 'frame', focused: 1 }); await flush();
     assert.deepStrictEqual(panel.lastTabs().tabs.map((q) => [q.kind, q.title]), [['codex', 'hello']]);
     e.ui.inputs.push('Greeting'); await e.commands['perch.renameTab']();
     assert.deepStrictEqual([panel.title, panel.lastTabs().tabs[0].title, e.store.renamed], ['Greeting', 'Greeting', [['codex', 'x-old', 'Greeting', { dir: process.cwd() }]]]);
@@ -8128,7 +8686,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const front = (p) => m.ui.panels.forEach((x) => { x.active = x === p; }), plus = async (p) => { front(p); p.got.length = 0; await m.commands['perch.new'](); await flush(); return p.got.filter((g) => g.type === 'openNewTab' || g.type === 'recent'); };
     const keys = (got) => got.filter((g) => g.type === 'recent').map((g) => g.rows.map((r) => r.key));
     (await m.commands['perch.sessions']()).choose((i) => i.past && i.past.id === 's1'); await flush();
-    const p1 = m.ui.panels[0]; p1.fire({ type: 'ready' }); await flush();
+    const p1 = m.ui.panels[0]; p1.fire({ type: 'ready' }); p1.fire({ type: 'frame', focused: 1 }); await flush();
     m.store.lists.length = 0;
     assert.deepStrictEqual(await plus(p1), [{ type: 'openNewTab', recent: true }, { type: 'recent', failed: [], rows: [
       { key: 'codex:x1', kind: 'codex', title: 'T x1', when: '2m' }, { key: 'claude:s2', kind: 'claude', title: 'T s2', when: '3m' }, { key: 'claude:s3', kind: 'claude', title: 'T s3', when: '4m' },
@@ -8138,7 +8696,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     p1.fire({ type: 'openRecent', key: 'codex:x1' }); await flush();
     const p2 = m.ui.panels[1];
     assert.deepStrictEqual([m.ui.panels.length, p2.title, m.perch.sessions[1].kind, m.perch.sessions[1].agentSessionId], [2, 'T x1', 'codex', 'x1']);
-    p2.fire({ type: 'ready' }); await flush();
+    p2.fire({ type: 'ready' }); p2.fire({ type: 'frame', focused: 1 }); await flush();
     assert.deepStrictEqual(keys(await plus(p2)), [['claude:s2', 'claude:s3', 'codex:x2', 'claude:s4', 'claude:s5']]);
     // opened from a list drawn before it was: the tab it has, not a second one
     p1.fire({ type: 'openRecent', key: 'codex:x1' }); await flush();
@@ -8237,7 +8795,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       transcripts: { 'c-old': { events: said, earlier: 0 }, 'x-old': { events: said.slice(3), earlier: 412 }, 'x-bad': new Error('unreadable') } };
     const m = install(undefined, { past }); await flush();
     const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
-    const shown = (sid) => { const e = v.events(sid); return e.slice(e.map((x) => x.kind).lastIndexOf('clear') + 1).filter((x) => x.kind !== 'busy' && x.kind !== 'status'); };
+    const shown = (sid) => { const e = v.events(sid); return e.slice(e.map((x) => x.kind).lastIndexOf('clear') + 1).filter((x) => !['busy', 'status', 'caret'].includes(x.kind)); };
 
     (await m.commands['perch.sessions']()).choose((i) => i.past && i.past.id === 'c-old'); const c = v.lastTabs().active;
     assert.deepStrictEqual(shown(c), [{ kind: 'note', text: 'resumed claude session c-old · earlier transcript is not shown, the agent still has it' }], 'until it has been read');
@@ -8344,6 +8902,16 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.strictEqual(m.perch.permissionsTabOf().name, 'Newer', 'closed: another Claude tab');
     m.perch.dispose();
   }
+  // chats in editors the same, whose tabs come in front without a word from their pages. It goes along with a Claude tab alone
+  {
+    const m = install(undefined, { config: { newTabs: 'editor' } }), [a, b, c] = ['perch.newClaude', 'perch.newClaude', 'perch.newCodex'].map((id) => m.commands[id]()); await flush();
+    let went = 0; m.perch.permissionsTab.follow = () => { went += 1; };
+    for (const [s, claude, n] of [[a, a, 1], [c, a, 1], [b, b, 2], [c, b, 2]]) {
+      m.perch.panels.get(s.id).panel.show(true, true);
+      assert.deepStrictEqual([m.perch.permissionsTabOf().name, went], [claude.title, n], `${s.title} comes in front`); await flush();
+    }
+    m.perch.dispose();
+  }
 
   // ---- what an agent reports beyond working and ready is part of the transcript
   {
@@ -8406,7 +8974,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.ui.panels[0].show(true, true); await flush();
     assert.strictEqual(locks(m), 1, 'once it does');
     m.ui.group = () => ({ viewColumn: 1, activeTab: mine, tabs: [mine] });
-    m.ui.panels[0].show(true, true); await flush();
+    m.ui.panels[0].show(true, false); await flush(); m.ui.panels[0].show(true, true); await flush();   // he comes back to it
     assert.strictEqual(locks(m), 1, 'nor when the active group is in another column than the tab');
     m.perch.dispose();
   }
@@ -8425,7 +8993,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.ui.group = () => ({ viewColumn: 2, activeTab: perchTab('Claude 1'), tabs: [perchTab('Claude 1'), perchTab('Codex 1')] });
     m.ui.panels[0].show(true, false); await flush(); assert.strictEqual(locks(m), 1, 'shown but not focused: the active group is another');
     m.ui.panels[0].show(true, true); await flush(); assert.strictEqual(locks(m), 2, 'and a group brought back after a reload is locked when it is next used');
-    m.changeConfig({ lockGroup: false }); m.ui.panels[0].show(true, true); await flush();
+    m.changeConfig({ lockGroup: false }); m.ui.panels[0].show(true, false); await flush(); m.ui.panels[0].show(true, true); await flush();
     assert.strictEqual(locks(m), 2, 'not if the user would rather not');
 
     // a file opened from an answer goes beside the sessions too
@@ -18567,7 +19135,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         assert.deepStrictEqual([created.length, notes(v, sid).pop().text], [n, 'This tab\'s profile is gone. Pick another in the footer, then send the message again.'], 'no process starts');
         assert.strictEqual(v.events(sid).filter((e) => e.kind === 'insert').pop().text, 'hello', 'the message, back in the box');
       }
-      assert.deepStrictEqual(v.got.filter((x) => x.type === 'openProfiles'), [{ type: 'openProfiles', sid: 'g' }, { type: 'openProfiles', sid: 'w' }], 'the pill\'s list opens for each');
+      assert.deepStrictEqual(v.got.filter((x) => x.type === 'openProfiles').map((x) => x.sid), ['g', 'w'], 'the pill\'s list opens for each');
       assert.deepStrictEqual(v.lastTabs().tabs.map((t) => t.profile), [null, null]);
       // while the list can't be read, a Codex tab's profile can't be found either: the note says why, and nothing opens
       m.perch.dispose();
@@ -19565,7 +20133,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         // a message on it while it signs out: no process starts on the folder about to go; it waits, the list open
         const n = created.length;
         v.fire({ type: 'send', sid: 'q', text: 'meanwhile' }); await flush();
-        meanwhile.push([created.length - n, (notes(v, 'q').pop() || {}).text, v.got.filter((x) => x.type === 'openProfiles').pop(), (v.events('q').filter((e) => e.kind === 'insert').pop() || {}).text]);
+        meanwhile.push([created.length - n, (notes(v, 'q').pop() || {}).text, v.got.filter((x) => x.type === 'openProfiles').map((x) => x.sid).pop(), (v.events('q').filter((e) => e.kind === 'insert').pop() || {}).text]);
         // and its Sign In, pressed then: refused, no terminal opened (Minor 1)
         const terms = m.ui.terminals.length;
         meanwhile.push([await within(m.perch.profileSignIn('p-1'), 1000), m.ui.errors.pop(), m.ui.terminals.length - terms]);
@@ -19574,7 +20142,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.strictEqual(await removeWith(m, 'p-1'), 'Its sign-in is signed out, and its own folder, ~/.config/agentic-works/profiles/p-1/claude, is deleted; what its runs made there moves into ~/.claude first. Conversations stay, in ~/.claude/projects. 2 tabs in this window are on it: their next messages wait for another profile. The turn running on it stops now.');
       assert.deepStrictEqual(runs, [[true, true, false, true, true, false]], 'its processes, its topic\'s run and its sign-in ended before the sign-out; Bedrock\'s go on');
       assert.deepStrictEqual(meanwhile, [
-        [0, 'Work is being removed. Pick another profile in the footer, then send the message again.', { type: 'openProfiles', sid: 'q' }, 'meanwhile'],
+        [0, 'Work is being removed. Pick another profile in the footer, then send the message again.', 'q', 'meanwhile'],
         [undefined, 'Perch: Work is being removed.', 0],
       ]);
       assert.deepStrictEqual([v.tab('w').busy, v.tab('b').busy, m.perch.meter.signingIn(folder)], [false, true, false]);
@@ -21231,6 +21799,415 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       delete process.env.AW_SECRET_SOCKET_DIR;
       fs.rmSync(partDir, { recursive: true, force: true });
     }
+  }
+
+  // ---- the skills of the user's repos (note 253): one createRepoSkills for the window, given to each Claude tab's
+  // process
+  {
+    const fs = require('fs'), path = require('path');
+    let workspaces = [], sweeps = 0, scans = 0, sends = 0;
+    const realSetTimeout = global.setTimeout, at30 = [];
+    global.setTimeout = (f, ms, ...r) => { if (ms === 30000) at30.push(f); return realSetTimeout(f, ms, ...r); };
+    let m;
+    try { m = install(undefined, { commandAnswers: { 'gannet.workspaces': () => workspaces } }); } finally { global.setTimeout = realSetTimeout; }
+    const { perch } = m, git = path.join(m.home, 'git'), claude = path.join(m.home, '.claude'), works = path.join(m.home, 'works');
+    const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
+    const md = (more = '') => `---\ndescription: Reviews a change.\n${more}---\nLook at the change first.\n`;
+    const widgets = path.join(git, 'widgets'), server = path.join(git, 'server');
+    fs.mkdirSync(path.join(widgets, '.git'), { recursive: true }); fs.mkdirSync(works, { recursive: true });
+    write(path.join(widgets, '.claude', 'skills', 'review', 'SKILL.md'), md());
+
+    const { scan, sweep } = perch.repos;
+    perch.repos.scan = () => { scans++; return scan(); };
+    perch.repos.sweep = () => { sweeps++; };
+    perch.sendRepos = () => { sends++; };
+    assert.strictEqual(sweeps, 0, 'not as the window starts');
+    for (const f of at30) f();
+    assert.strictEqual(sweeps, 1, 'once, 30 s after');
+    perch.repos.sweep = sweep;
+
+    // a scan as the list of workspaces comes, and as it changes, not with the same one again
+    await flush(); assert.strictEqual(scans, 0, 'no workspace yet');
+    workspaces = [git]; await perch.permissions.refresh(); await flush();
+    assert.strictEqual(scans, 1);
+    await until(() => sends); assert(sends, 'what the scan finds is told');
+    await perch.permissions.refresh(); await flush(); assert.strictEqual(scans, 1);
+    // and with a switch of Permissions, as only a scan asks it; then the lists hear of it. They do too where the scan
+    // itself has nothing to tell, as with another list of workspaces that has the same repos
+    for (const set of [() => perch.permissions.set(git, 'push', false), () => perch.permissions.setCopy(widgets, 'push', true), () => perch.permissions.setCentral('web', false),
+      ...[[git, works], [git]].map((list) => () => { workspaces = list; return perch.permissions.refresh(); })]) {
+      const was = [scans, sends]; await set(); await until(() => sends > was[1]); assert.deepStrictEqual([scans, sends], was.map((n) => n + 1));
+    }
+
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    const open = async (kind, dir) => { v.fire({ type: 'new', kind }); const tab = perch.get(v.lastTabs().active); tab.dir = dir; v.fire({ type: 'send', sid: tab.id, text: 'hi' }); await flush(); return tab; };
+    const made = (tab) => tab.agent.o;
+
+    const claudeTab = await open('claude', works), agent = claudeTab.agent;
+    assert.strictEqual(claudeTab.given, null, 'none before its start has given it');
+    assert.deepStrictEqual(await made(claudeTab).repos.look(), { stamp: '', servers: {} });
+    const g = await made(claudeTab).repos.start();
+    assert.deepStrictEqual(g.folders.map((f) => path.basename(f)), ['widgets']);
+    assert.strictEqual(claudeTab.given, g);
+    // the copies are in a folder of this VS Code's own, by the extension's storage
+    const own = require('crypto').createHash('sha256').update(m.context.globalStorageUri.fsPath).digest('hex').slice(0, 8);
+    assert(g.folders[0].startsWith(path.join(m.home, '.cache', 'agentic-works', 'repos', own + '-')), g.folders[0]);
+    assert.strictEqual(g.settings.skillListingBudgetFraction, 0.05);
+    assert(m.ui.traces.some((l) => l.includes(`Repos in the chat at ${works}: `)), 'the output says which');
+    // the look goes by what that process was given
+    assert.deepStrictEqual(await made(claudeTab).repos.look(), { stamp: g.stamp, servers: {} });
+    write(path.join(widgets, '.claude', 'skills', 'ship', 'SKILL.md'), md());
+    assert.notStrictEqual((await made(claudeTab).repos.look()).stamp, g.stamp);
+
+    const codexTab = await open('codex', works);
+    assert.strictEqual(made(codexTab).repos, undefined);
+    assert.strictEqual(codexTab.given, null);
+
+    // given goes with its process, and a start that ends late doesn't give its own to the next one's tab
+    claudeTab.restart();
+    assert.strictEqual(claudeTab.given, null);
+    v.fire({ type: 'send', sid: claudeTab.id, text: 'again' }); await flush();
+    assert.notStrictEqual(claudeTab.agent, agent);
+    assert.strictEqual(claudeTab.given, null);
+    const next = await made(claudeTab).repos.start();
+    assert.strictEqual(claudeTab.given, next);
+    await agent.o.repos.start();
+    assert.strictEqual(claudeTab.given, next);
+    claudeTab.agent.ended = true;
+    assert.strictEqual(claudeTab.given, null, 'an agent that has ended runs no more');
+
+    // the page's switch of a repo
+    const real = fs.realpathSync(widgets), kept = () => m.context.globalState.get('agents.repos');
+    for (const msg of [{ id: git, what: 'words', on: false }, { id: real, what: 'hooks', on: false }, { id: real, on: false }, { id: real, what: 'words', on: 'no' }]) v.fire({ type: 'repoSwitch', ...msg });
+    await flush(); assert.strictEqual(kept(), undefined);
+    const was = sends;
+    v.fire({ type: 'repoSwitch', id: real, what: 'words', on: false }); await flush();
+    assert.deepStrictEqual(kept(), { [real]: { words: false } });
+    assert.strictEqual(sends, was + 1, 'and the lists hear of it');
+    v.fire({ type: 'repoSwitch', id: real, what: 'cursor', on: true }); await flush();
+    assert.deepStrictEqual(kept(), { [real]: { words: false, cursor: true } });
+    v.fire({ type: 'repoSwitch', id: real, what: 'words', on: true }); await flush();
+
+    // the switch of an MCP server that a repo names, by the repo's real path and the name in its file
+    const { switchServer } = perch.repos, wanted = [];
+    perch.repos.switchServer = (...its) => { wanted.push(its); };
+    for (const msg of [{ name: 'jira', on: true }, { id: 7, name: 'jira', on: true }, { id: real, on: true }, { id: real, name: ['jira'], on: true }, { id: real, name: 'jira' }, { id: real, name: 'jira', on: 'yes' }]) v.fire({ type: 'repoServer', ...msg });
+    assert.deepStrictEqual(wanted, []);
+    for (const on of [true, false]) v.fire({ type: 'repoServer', id: real, name: 'jira', on });
+    assert.deepStrictEqual(wanted, [[real, 'jira', true], [real, 'jira', false]]);
+    perch.repos.switchServer = switchServer;
+    // switched on it is started, with what this window's environment has, and a chat has it from its next message on;
+    // here a program that answers only where it is given the key
+    const program = path.join(m.home, 'jira.js'), entry = () => m.ui.traces.filter((l) => l.includes('The MCP server jira of widgets: '));
+    write(program, `if (process.env.KEY === 'made-up-4711') require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
+      const { id, method, params } = JSON.parse(line), give = (result) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\\n');
+      if (method === 'initialize') give({ protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'jira', version: '1' } });
+      if (method === 'tools/list') give({ tools: [{ name: 'find', inputSchema: { type: 'object' } }] });
+    });\n`);
+    write(path.join(widgets, '.mcp.json'), JSON.stringify({ mcpServers: { jira: { command: process.execPath, args: [program], env: { KEY: '${MADE_UP_WIDGETS_KEY}' } } } }));
+    process.env.MADE_UP_WIDGETS_KEY = 'made-up-4711';
+    const asks = await open('claude', works), { repos: gets } = made(asks); await gets.start(); await perch.repos.scan();
+    assert.deepStrictEqual([gets.hasServers(), (await gets.look()).servers], [false, {}]);
+    v.fire({ type: 'repoServer', id: real, name: 'jira', on: true });
+    for (let i = 0; i < 10 && !entry().length; i++) await until(() => entry().length);      // (a program starts slowly on a busy machine)
+    assert.deepStrictEqual(entry().map((l) => l.split('jira of widgets: ')[1]), ['1 tool']);
+    const { servers } = await gets.look();
+    assert.deepStrictEqual([gets.hasServers(), Object.keys(servers), servers['widgets-jira'].command, servers['widgets-jira'].args[0]], [true, ['widgets-jira'], process.execPath, path.join(__dirname, '..', 'bin', 'aw-repo-server.js')]);
+    assert(!JSON.stringify([servers, m.ui.traces, kept()]).includes('made-up-4711'), 'the key is nowhere to be seen');
+    v.fire({ type: 'repoServer', id: real, name: 'jira', on: false }); await flush();
+    assert.deepStrictEqual([gets.hasServers(), (await gets.look()).servers], [false, {}]);
+    delete process.env.MADE_UP_WIDGETS_KEY; fs.rmSync(path.join(widgets, '.mcp.json'));
+
+    const names = (dir) => require('../src/explorer').yourNames({ dir, home: claude });
+    // the names that are taken: a chat in a repo has that repo's sub-agents, also further down and in a worktree of it
+    fs.mkdirSync(path.join(server, '.git', 'worktrees', 'tree'), { recursive: true });
+    write(path.join(server, '.git', 'worktrees', 'tree', 'commondir'), '../..\n');
+    for (const repo of [server, widgets]) write(path.join(repo, '.claude', 'agents', 'reviewer.md'), md('name: reviewer\n'));
+    const tree = path.join(m.home, 'trees', 'tree'), sub = path.join(server, 'src', 'lib');
+    write(path.join(tree, '.git'), `gitdir: ${path.join(server, '.git', 'worktrees', 'tree')}\n`);
+    fs.mkdirSync(sub, { recursive: true });
+    for (const dir of [server, sub, tree]) {
+      const its = await made(await open('claude', dir)).repos.start();
+      assert.deepStrictEqual([its.folders.map((f) => path.basename(f)), Object.keys(its.agents)], [['widgets'], ['widgets:reviewer']], dir);
+    }
+    // a worktree with sub-agents of its own has those, not the main checkout's
+    write(path.join(tree, '.claude', 'agents', 'other.md'), md());
+    assert.deepStrictEqual([...names(tree).agents], ['other']);
+
+    // what is the user's own, by the names that Claude Code goes by
+    write(path.join(claude, 'skills', 'tidy', 'SKILL.md'), md('name: other-name\n'));
+    write(path.join(claude, 'skills', 'agentic-works-topic', 'SKILL.md'), md('name: agentic-works-topic\n'));
+    write(path.join(claude, 'skills', 'synced', 'a1', 'notes', 'SKILL.md'), md());
+    write(path.join(claude, 'commands', 'ship.md'), 'Ship it.\n');
+    write(path.join(claude, 'commands', 'git', 'sync.md'), 'Sync.\n');
+    write(path.join(claude, 'commands', 'deploy', 'SKILL.md'), 'Deploy.\n');
+    write(path.join(claude, 'agents', 'helper.md'), md());
+    write(path.join(claude, 'agents', 'file.md'), md('name: tester\n'));
+    const plugin = path.join(claude, 'plugins', 'cache', 'pack');
+    write(path.join(plugin, 'skills', 'plug', 'SKILL.md'), md());
+    write(path.join(plugin, 'commands', 'plug.md'), 'Plug.\n');
+    write(path.join(plugin, 'agents', 'plug.md'), md());
+    write(path.join(claude, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'pack@acme': [{ installPath: plugin }] } }));
+    write(path.join(claude, 'settings.json'), JSON.stringify({ enabledPlugins: { 'pack@acme': true }, skillListingBudgetFraction: 0.1 }));
+    write(path.join(works, '.claude', 'skills', 'here', 'SKILL.md'), md());
+    write(path.join(works, '.claude', 'commands', 'here.md'), 'Here.\n');
+    write(path.join(works, '.claude', 'agents', 'here.md'), md());
+    const yours = names(works), sorted = (set) => [...set].sort();
+    // a skill by its folder's name and by the one that its file gives it, as either starts it
+    assert.deepStrictEqual([sorted(yours.skills), sorted(yours.commands), sorted(yours.agents)],
+      [['agentic-works-topic', 'other-name', 'tidy'], ['deploy', 'git:sync', 'ship'], ['helper', 'here', 'tester']]);
+    // and the window's repos go by them
+    write(path.join(widgets, '.claude', 'agents', 'tester.md'), md());
+    const after = await made(await open('claude', works)).repos.start();
+    assert(Object.keys(after.agents).includes('widgets:tester'));
+    assert(!('skillListingBudgetFraction' in after.settings), 'a higher limit in ~/.claude/settings.json stays');
+
+    // a headless run beside the tab, its topic, has none of it
+    const { EventEmitter } = require('events'), spawns = [];
+    perch.spawnClaude = (exe, args, o) => { const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {}; spawns.push({ args, o }); setImmediate(() => c.emit('close', 0, null)); return c; };
+    const last = await open('claude', works); await made(last).repos.start();
+    v.fire({ type: 'send', sid: last.id, text: 'please find out why the secret check fires on tool output' }); await until(() => spawns.length);
+    assert(spawns.length, 'its topic is asked');
+    assert(!/agentic-works\/repos|widgets|skillListingBudgetFraction|add-dir/.test(JSON.stringify(spawns.map((x) => [x.args, x.o.env]))));
+
+    // a repo's skill for Cursor whose words name Cursor: Claude is asked in a run of its own, and a chat waits for none
+    // of it. The answer is kept for all windows of the machine, the lists hear of it, and the next look brings the copy
+    const { Writable } = require('stream'), answers = path.join(m.home, '.config', 'agentic-works', 'cursor-skills.json'), asked = [], replies = [];
+    assert(!fs.existsSync(answers), 'no such skill, no file');
+    write(path.join(claude, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'fake-login' } }));
+    perch.spawnClaude = (exe, args) => {
+      const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {};
+      let read = '';
+      c.stdin = new Writable({ write(chunk, enc, cb) { read += chunk; cb(); }, final(cb) { asked.push({ args, input: read }); cb(); setImmediate(async () => { const r = await replies.shift()(); c.stdout.emit('data', r.out || ''); c.stderr.emit('data', r.err || ''); c.emit('close', r.code || 0, null); }); } });
+      return c;
+    };
+    const forCursor = (name) => write(path.join(widgets, '.cursor', 'skills', name, 'SKILL.md'), `${md()}The words of ${name}, in Cursor.\n`);
+    forCursor('triage'); replies.push(async () => ({ out: 'yes: It only names Cursor.\n' }));
+    const chat = await open('claude', works), its = await made(chat).repos.start(), told = sends;
+    const copyOf = (name) => path.join(its.folders.find((f) => path.basename(f) === 'widgets'), '.claude', 'skills', name, 'SKILL.md');
+    await until(() => sends > told);
+    assert.deepStrictEqual([asked.length, asked[0]?.args.includes('haiku'), asked[0]?.input.includes('The words of triage, in Cursor.'), sends - told, fs.existsSync(copyOf('triage'))], [1, true, true, 1, false]);
+    assert.deepStrictEqual(Object.values(JSON.parse(fs.readFileSync(answers, 'utf8')).skills).map(({ name, fits, by }) => [name, fits, by]).filter(([name]) => name === 'triage'), [['triage', true, 'claude']]);
+    assert(m.ui.traces.some((l) => l.endsWith("Cursor's skill triage: fits")), 'the output says so');
+    assert.notStrictEqual((await made(chat).repos.look()).stamp, its.stamp);
+    assert(fs.existsSync(copyOf('triage')));
+    // switched off while it runs, on a profile without Haiku: its words don't go out a second time
+    const NOT_SERVED = "There's an issue with the selected model (claude-haiku-4-5). It may not exist or you may not have access to it. Run --model to pick a different model.\n";
+    forCursor('later'); replies.push(async () => { await perch.repos.choose(real, false); return { err: NOT_SERVED, code: 1 }; }, async () => ({ out: 'yes\n' }));
+    await made(chat).repos.look(); await until(() => asked.length > 1 && replies.length === 1); await flush(); await flush();
+    assert.deepStrictEqual([asked.length, replies.length], [2, 1]);
+    // and used up, the day's checks are said to be
+    await perch.repos.choose(real, true);
+    while (perch.skillChecksLeft()) perch.runCounts().add('cursorSkills');
+    await made(chat).repos.look(); await until(() => m.ui.traces.some((l) => l.includes("The day's 100 checks are used.")));
+    assert.deepStrictEqual([m.ui.traces.filter((l) => l.endsWith("Cursor's skill later: not checked: The day's 100 checks are used.")).length, asked.length], [1, 2]);
+    // the window's end stops what is being started for a switch
+    let ends = 0; const { dispose } = perch.repos; perch.repos.dispose = () => { ends++; dispose(); };
+    perch.dispose(); assert.strictEqual(ends, 1);
+  }
+
+  // ---- the company's search for skills in a Claude tab (note 253): its process is given that tool, by the name that
+  // Claude Code has for it, and what Claude is told beside an answer: which of the skills in it this chat has itself,
+  // as they are at that moment, and by the versions that the company lists
+  {
+    const fs = require('fs'), path = require('path');
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'perch-catalog-search-')), company = path.join(dir, 'company.json');
+    const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
+    const acme = (codex, isListed = true) => write(company, JSON.stringify({ name: 'Acme', mcpServers: [{ id: 'acme-jira', name: 'Acme Jira', about: 'tickets', register: { type: 'http', url: 'https://jira.example.com/mcp' }, connect: { kind: 'none' } },
+      { id: 'acme-docs', name: 'Acme docs', about: 'the docs', skillCatalog: true, ...(isListed && { skillList: { url: 'https://mcp.example.com/skills/list' } }), codex, register: { type: 'http', url: 'https://mcp.example.com/mcp', headers: { Authorization: 'Bearer ${token}' } }, connect: { kind: 'tokenPage', page: 'https://mcp.example.com/token' } }] }));
+    const finds = (search) => ({ skills: { search, from: 'https://mcp.example.com/skills/${name}' } });
+    acme(finds('find_skills'));
+    let workspaces = [];
+    const asks = [], m = install(undefined, { company, commandAnswers: { 'gannet.workspaces': () => workspaces, 'agenticWorks.skillCatalogList': () => new Promise((r) => { asks.push(r); }) } }); await flush();
+    const { perch } = m, git = path.join(m.home, 'git'), works = path.join(m.home, 'works'), server = path.join(git, 'server');
+    fs.mkdirSync(path.join(server, '.git'), { recursive: true }); fs.mkdirSync(works, { recursive: true });
+    write(path.join(server, '.claude', 'skills', 'platform-calc-fields', 'SKILL.md'), '---\nname: calc-fields\ndescription: Adds a field.\n---\nAdd it.\n');
+    write(path.join(server, '.claude', 'skills', 'reports', 'SKILL.md'), '---\nname: reports\ndescription: Makes one.\nversion: 1.4.0\n---\nMake it.\n');
+    workspaces = [git]; await perch.permissions.refresh(); await flush();
+    // the company's list, for the versions in it, is asked for as a chat starts, once, as the sidebar may not be there to
+    // ask: not while the catalog is off, nor where the company file doesn't say where it is
+    const starts = async () => { perch.skillSearch(works, {}); await flush(); return [asks.length, perch.catalogSkills]; }, LOADING = { loading: true }, { chooseCatalog } = require('../src/skillChoices');
+    chooseCatalog(m.home, 'acme-docs', false); assert.deepStrictEqual(await starts(), [0, undefined]);
+    chooseCatalog(m.home, 'acme-docs', true); acme(finds('find_skills'), false); assert.deepStrictEqual(await starts(), [0, undefined]);
+    acme(finds('find_skills')); assert.deepStrictEqual([await starts(), await starts()], [[1, LOADING], [1, LOADING]]);
+
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    const open = async (kind, dir) => { v.fire({ type: 'new', kind, profile: { claude: 'p-home', codex: 'p-chatgpt' }[kind] }); const tab = perch.get(v.lastTabs().active); tab.dir = dir; v.fire({ type: 'send', sid: tab.id, text: 'hi' }); await flush(); return tab.agent.o; };
+
+    const { repos, skillSearch } = await open('claude', works), other = await open('claude', server);
+    assert.deepStrictEqual([skillSearch.tool, other.skillSearch.tool], Array(2).fill('mcp__acme-docs__find_skills'));
+    m.box.skills = ['charts', 'tidy'].map((name) => ({ name, source: 'yours', description: '', file: `/h/.claude/skills/${name}/SKILL.md` }));
+    const ANSWER = ['calc-fields', 'reports', 'charts', 'pipelines'].map((name) => `Skill: ${name}\nDescription: Made up.`);
+    const own = (search, ...texts) => search.line(texts).split('\n').slice(1), YOURS = "- charts: start charts, one of the user's own";
+    assert.deepStrictEqual(own(skillSearch, ...ANSWER), [YOURS], 'nothing of a repo before its start has given it');
+    await repos.start(); await other.repos.start();
+    const THEIRS = [['calc-fields', 'platform-calc-fields'], ['reports', 'reports']].map(([name, called]) => `- ${name}: start ${called}, from the repository at ${server}`);
+    m.box.explorerLists = [];
+    assert.deepStrictEqual(own(skillSearch, ...ANSWER), [...THEIRS, YOURS]);
+    assert.strictEqual(skillSearch.line(['Skill: pipelines']), '');
+    // each chat by what it was given itself, and by the folder that it works in, whichever is in front
+    assert.deepStrictEqual(own(other.skillSearch, ...ANSWER), [YOURS]);
+    assert.deepStrictEqual(m.box.explorerLists, [works, works, server].map((dir) => ['skills', { dir }]));
+    // one that the company's list has a newer version of isn't named
+    assert.deepStrictEqual([asks.length, perch.catalogSkills], [1, LOADING]);
+    const settle = async () => { await flush(); await m.listed(); }, lists = async (version) => { asks.pop()({ skills: [{ name: 'reports', version, group: '', description: '' }] }); await settle(); };
+    await lists('1.5.0'); assert.deepStrictEqual(own(skillSearch, ...ANSWER), [THEIRS[0], YOURS]);
+    v.fire({ type: 'pastRefresh' }); await settle();
+    await lists('1.4.0'); assert.deepStrictEqual(own(skillSearch, ...ANSWER), [...THEIRS, YOURS]);
+    // where the list couldn't be had, or the company file doesn't say where it is, none is old. A chat's start doesn't
+    // ask for it again: the sidebar does, once you have signed in
+    v.fire({ type: 'pastRefresh' }); await settle(); asks.pop()({ error: 'HTTP 401' }); await settle();
+    assert.deepStrictEqual([await starts(), own(skillSearch, ...ANSWER)], [[0, { error: 'HTTP 401' }], [...THEIRS, YOURS]]);
+    acme(finds('find_skills'), false); v.fire({ type: 'pastRefresh' }); await settle();
+    assert.deepStrictEqual([await starts(), own(skillSearch, ...ANSWER)], [[0, undefined], [...THEIRS, YOURS]]);
+    // one that is switched off since, in the settings of Claude Code
+    write(path.join(m.home, '.claude', 'settings.json'), JSON.stringify({ skillOverrides: { charts: 'off' } }));
+    assert.deepStrictEqual(own(skillSearch, ...ANSWER), THEIRS);
+
+    // a tool's name as Claude Code writes it; none where the company file names no such tool, or can't be read; and
+    // never a Codex tab's, whose bridge says its own line
+    acme(finds('docs.find.skills'));
+    assert.strictEqual((await open('claude', works)).skillSearch.tool, 'mcp__acme-docs__docs_find_skills');
+    assert.deepStrictEqual([(await open('codex', works)).skillSearch], [undefined]);
+    for (const none of [() => acme({ instructions: 'The docs.' }), () => acme(undefined), () => write(company, JSON.stringify({ name: 'Acme' })), () => write(company, '{'), () => fs.rmSync(company)]) {
+      none(); assert.strictEqual((await open('claude', works)).skillSearch, undefined);
+    }
+    perch.dispose(); fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // ---- the repos in the sidebar's lists (note 253), for the chat in front: with the lists, which are read for its
+  // folder, and alone as something else in them changes
+  {
+    const fs = require('fs'), path = require('path');
+    let workspaces = [], scans = 0, asked = 0, running = 0;
+    // (the folders are in /tmp, where Read is on without a workspace unless this is off)
+    const m = install(undefined, { config: { newTabs: 'editor', 'permissions.tmp': false }, commandAnswers: { 'gannet.workspaces': () => workspaces } }), { perch } = m;
+    const here = process.cwd(), git = path.join(m.home, 'shown'), works = path.join(m.home, 'shown-works'), settings = path.join(m.home, '.claude', 'settings.json');
+    const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
+    const md = '---\ndescription: Reviews.\n---\nLook at the change first.\n';
+    const repo = (name) => { const at = path.join(git, name); fs.mkdirSync(path.join(at, '.git'), { recursive: true }); for (const file of ['skills/review/SKILL.md', 'agents/helper.md']) write(path.join(at, '.claude', file), md); return fs.realpathSync(at); };
+    const widgets = repo('widgets');
+    fs.mkdirSync(works, { recursive: true }); fs.rmSync(settings, { force: true });
+    const { scan, view } = perch.repos;
+    const counted = (f) => async (o) => { running++; try { return await f(o); } finally { running--; } }, scanned = counted(() => { scans++; return scan(); });
+    perch.repos.scan = scanned;
+    perch.repos.view = counted(async (o) => { const got = await view(o); asked++; return got; });
+    /** Until nothing is on its way: no scan, no view, and no call of sendRepos. */
+    const still = async () => { do { await until(() => !running && !perch.reposSoon); await flush(); await m.listed(); } while (running || perch.reposSoon); };
+    workspaces = [git]; await perch.permissions.refresh(); await perch.repos.scan(); await still();
+
+    // without a page nobody is told
+    perch.sendRepos(); await wait(80); assert.strictEqual(asked, 0);
+    m.box.skills = [{ name: 'own', source: 'this folder', description: 'Mine.', file: '/w/.claude/skills/own/SKILL.md' }]; m.box.explorerLists = [];
+    m.box.mcp = [{ name: 'web', source: 'this folder', description: 'npx web', file: '/w/.mcp.json', line: 4 }];
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view);
+    // nor is the page before it has the lists: they come with the repos
+    const held = () => { let letGo; m.store.holdList = new Promise((r) => { letGo = r; }); return () => { m.store.holdList = null; letGo(); }; };
+    const letGo = held(); v.fire({ type: 'ready' }); perch.sendRepos(); await wait(80); assert.strictEqual(asked, 0); letGo(); await m.listed();
+    /** Each node of a message: its name, whether it is on, and what it says in Skills and in Agents. */
+    const says = ({ repos }) => repos.nodes.map((n) => [n.name, n.on, n.says.skills, n.says.agents].join('|'));
+    const dirs = () => [...new Set(m.box.explorerLists.splice(0).map(([, o]) => o.dir))];
+    const OWN = 'this folder|true|1 · 10 tokens|', WIDGETS = 'widgets|true|1 · 10 tokens|1', NEXT = "from this chat's next start · 1";
+    assert.deepStrictEqual([says(v.past()), dirs()], [[OWN, WIDGETS], [here]]);
+    assert.deepStrictEqual(v.past().repos, JSON.parse(JSON.stringify(await view({ workdir: here, given: null, lists: { skills: v.past().skills, commands: [], agents: [], mcp: v.past().mcp }, off: new Set() }))));
+    assert.deepStrictEqual(v.past().repos.nodes.map((n) => n.rows.servers.map((r) => [r.name, r.file, r.line, r.on])), [[['web', '/w/.mcp.json', 4, null]], []]);
+
+    /** What the page is told after `act`, once the repos have been asked about again: each message, with its nodes. */
+    const told = async (act) => {
+      const was = asked, n = v.got.length;
+      await act(); await until(() => asked > was); assert(asked > was, String(act)); await still();
+      return v.got.slice(n).filter((x) => x.type === 'repos' || x.type === 'past').map((x) => [x.type, ...says(x)]);
+    };
+    // of two readings of the lists the last one is sent, also where the first was at its repos already
+    const pasts = v.got.filter((x) => x.type === 'past').length, asks = perch.repos.view; let answer;
+    perch.repos.view = () => { perch.repos.view = asks; return new Promise((r) => { answer = r; }); };
+    const first = perch.sendPast(); await until(() => answer); await perch.sendPast(); answer({ nodes: [], grey: {} }); await first; await still();
+    assert.deepStrictEqual([v.got.filter((x) => x.type === 'past').length, says(v.past())], [pasts + 1, [OWN, WIDGETS]]);
+    // the same isn't sent twice, whether it was with the lists or alone; calls that come close together are one
+    assert.deepStrictEqual(await told(() => perch.sendRepos()), []);
+    const before = asked;
+    assert.deepStrictEqual([await told(() => { for (let i = 0; i < 3; i++) perch.sendRepos(); }), asked], [[], before + 1]);
+    // nor is a sidebar told that is hidden: as it comes into view, its lists are read anyway
+    v.view.visible = false; perch.sendRepos(); await wait(80); assert.strictEqual(asked, before + 1);
+    v.view.visible = true; assert.deepStrictEqual(await told(() => v.reveal()), [['past', OWN, WIDGETS]]);
+    // each reading of the lists begins a scan, and doesn't wait for it
+    perch.repos.scan = () => { scans++; return new Promise(() => {}); };
+    const once = scans + 1; assert.deepStrictEqual([await told(() => v.fire({ type: 'pastRefresh' })), scans], [[['past', OWN, WIDGETS]], once]);
+    perch.repos.scan = scanned;
+    // what the settings switch off is grey
+    write(settings, JSON.stringify({ skillOverrides: { review: 'off' } }));
+    await told(() => v.fire({ type: 'pastRefresh' })); assert.deepStrictEqual(v.past().repos.nodes[1].rows.skills.map((r) => [r.name, r.grey]), [['review', true]]);
+    fs.rmSync(settings); await told(() => v.fire({ type: 'pastRefresh' }));
+
+    // a chat that works elsewhere comes to the front: the lists are read again, for its folder, but not the sessions
+    const open = async (kind, dir) => { v.fire({ type: 'new', kind }); await flush(); const tab = perch.sessions.at(-1); tab.dir = dir; v.fire({ type: 'send', sid: tab.id, text: 'hi' }); await flush(); return tab; };
+    // it comes to the front from behind another: VS Code says so only as that changes, and a tab opens in front
+    const front = (tab) => { const { panel } = perch.panels.get(tab.id); panel.show(true, false); panel.show(true, true); };
+    const claude = await open('claude', works);
+    // a tab is in front as it opens, before it has its folder here: whether the lists were read for that folder already
+    // depends on what came first. So this window's folder is put in front, and its lists are read
+    const mine = perch.others.front; perch.others.front = () => ({}); await perch.sendPast(); await still(); perch.others.front = mine;
+    dirs(); m.box.skills = m.box.mcp = []; m.store.lists.length = 0;
+    assert.deepStrictEqual([await told(() => front(claude)), dirs(), m.store.lists.map((o) => o.dir)], [[['past', WIDGETS]], [works], [here]]);
+    assert.deepStrictEqual([await told(() => front(claude)), dirs()], [[], []], 'there already');
+    // its start: from then on it says what that chat lacks. What the chat finds as it looks is told too, and a switch
+    const { repos } = claude.agent.o; await told(() => repos.start());
+    repo('tools');
+    assert.deepStrictEqual(await told(() => perch.repos.scan()), [['repos', `tools|true|${NEXT} · 10 tokens|${NEXT}`, WIDGETS]]);
+    const TOOLS = `tools|true|${NEXT} · 10 tokens|${NEXT}`;
+    write(path.join(widgets, '.claude', 'skills', 'ship', 'SKILL.md'), md);
+    assert.deepStrictEqual(await told(() => repos.look()), [['repos', TOOLS, 'widgets|true|2 · 10 tokens|1']]);
+    assert.deepStrictEqual(await told(() => v.fire({ type: 'repoSwitch', id: widgets, what: 'words', on: false })), [['repos', TOOLS, 'widgets|false|2|still in this chat · 1']]);
+    await told(() => v.fire({ type: 'repoSwitch', id: widgets, what: 'words', on: true }));
+    assert.deepStrictEqual(await told(() => claude.agent.emit({ kind: 'commands', list: [] })), []);
+    // Permissions: a switch, and another list of workspaces
+    assert.deepStrictEqual(await told(() => perch.permissions.setCopy(widgets, 'read', false)), [['repos', TOOLS, 'widgets|true|Read is off · 2|still in this chat · 1']]);
+    await told(() => perch.permissions.setCopy(widgets, 'read', null));
+    workspaces = []; assert.deepStrictEqual((await told(() => perch.permissions.refresh())).at(-1), ['repos', 'widgets|true|Read is off · 2|still in this chat · 1']);
+    workspaces = [git]; await told(() => perch.permissions.refresh());
+    // the process gone, there is nothing to say of the chat; nor of a Codex chat
+    const ALL = ['tools|true|1 · 10 tokens|1', 'widgets|true|2 · 10 tokens|1'];
+    assert.deepStrictEqual(await told(() => { claude.agent.ended = true; claude.agent.gone(); }), [['repos', ...ALL]]);
+    claude.restart(); v.fire({ type: 'send', sid: claude.id, text: 'again' }); await flush(); fs.rmSync(path.join(git, 'tools'), { recursive: true }); await perch.repos.scan();
+    await told(() => claude.agent.o.repos.start()); repo('tools'); assert.deepStrictEqual((await told(() => perch.repos.scan()))[0].slice(0, 2), ['repos', TOOLS]);
+    // (and again the lists may be of either folder as this tab opens: the chat of that folder in front settles it)
+    const codex = await open('codex', works); await told(() => front(claude));
+    assert.deepStrictEqual(await told(() => front(codex)), [['repos', ...ALL]]);
+    assert.strictEqual((await told(() => front(claude)))[0][1], TOOLS);
+    // another window's chat in front: this window's folder. And back again, as a tab of ours comes to the front
+    dirs(); const { front: theirs } = perch.others; perch.others.front = () => ({});
+    assert.deepStrictEqual([await told(() => perch.panels.get(claude.id).panel.show(true, false)), dirs()], [[['past', ...ALL]], [here]]);
+    perch.others.front = theirs; assert.deepStrictEqual([(await told(() => front(claude)))[0].slice(0, 2), dirs()], [['past', TOOLS], [works]]);
+    // while the lists of another folder are being read nobody asks for the repos with the last ones: they come with it
+    perch.others.front = () => ({}); const readOn = held(), sofar = asked;
+    for (let i = 0; i < 2; i++) { perch.sendRepos(); await wait(80); }
+    assert.strictEqual(asked, sofar); assert.deepStrictEqual(await told(readOn), [['past', ...ALL]]);
+    perch.others.front = theirs; await told(() => front(claude)); dirs();
+    // a tab closed: the one in front now
+    assert.deepStrictEqual([await told(() => perch.closeSession(claude.id)), dirs()], [[['repos', ...ALL]], []]);
+    assert.deepStrictEqual([await told(() => perch.closeSession(codex.id)), dirs()], [[['past', ...ALL]], [here]]);
+    // and a chat that is opened is in front from the start, of which VS Code says nothing
+    assert.deepStrictEqual([await told(() => perch.addSession('claude', { dir: works })), dirs()], [[['past', ...ALL]], [works]]);
+    perch.closeSession(perch.sessions[0].id); await still();
+
+    // an answer that a later one has overtaken isn't sent, nor counts it as the last where it came with the lists
+    const answers = [], node = (name) => ({ nodes: [{ name, on: true, says: { skills: '', agents: '' } }], grey: {} });
+    perch.repos.view = () => new Promise((resolve) => { answers.push((name) => resolve(node(name))); });
+    const last = () => v.got.filter((x) => x.type === 'repos' || x.type === 'past').at(-1), nth = async (n) => { await until(() => answers.length === n); assert.strictEqual(answers.length, n); };
+    perch.sendRepos(); await nth(1); perch.sendRepos(); await nth(2);
+    answers[1]('second'); await until(() => says(last())[0] === 'second|true||'); answers[0]('first'); await flush();
+    assert.deepStrictEqual([last().type, says(last())], ['repos', ['second|true||']]);
+    const reading = perch.sendPast(); await nth(3); perch.sendRepos(); await nth(4); answers[3]('newer'); await until(() => says(last())[0] === 'newer|true||');
+    answers[2]('older'); await reading; await nth(5); answers[4]('newer'); await until(() => says(last())[0] === 'newer|true||');
+    assert.deepStrictEqual([last().type, says(last())], ['repos', ['newer|true||']]);
+    // nor one for a page that has gone meanwhile, whether it comes alone or with the lists
+    for (const [i, tell] of [() => perch.tellRepos(), () => perch.sendPast()].entries()) {
+      const telling = tell(), n = 6 + 2 * i; await nth(n); v.destroy(); answers[n - 1]('late'); await telling;
+      m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await nth(n + 1); answers[n](`page ${i}`); await until(() => says(last())[0] === `page ${i}|true||`);
+      assert.deepStrictEqual([last().type, says(last())], ['past', [`page ${i}|true||`]]);
+    }
+    // and none once the window goes
+    perch.sendRepos(); perch.dispose(); await wait(80); assert.strictEqual(answers.length, 9);
   }
 
   process.exitCode = 0;   // it got here: the 1 set at the top is cleared

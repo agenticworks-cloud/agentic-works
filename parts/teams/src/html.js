@@ -14,7 +14,21 @@ function decode(s) {
   });
 }
 
-/** Plain text from a Teams HTML body: line breaks kept, mentions as @Name, images as [image: alt]. */
+const TABLES_DEEP = 20;   // a table in a table in a table …: past this many its rows run on, as a hostile body has thousands
+/**
+ * A table's inside as text: a line for each row, its cells between bars, a cell on one line and a bar of its own as \\|.
+ * An empty cell keeps its place; a row of them alone goes. What stands outside the cells (a caption) goes above.
+ */
+function tableText(inside) {
+  const words = (x) => x.replace(/<[^>]*>/g, '').replace(/(?:\s|&nbsp;)+/gi, ' ').trim();
+  const [above, ...rows] = inside.split(/<tr\b[^>]*>/i);
+  const lines = rows.map((row) => row.split(/<t[dh]\b[^>]*>/i).slice(1).map((cell) => words(cell).replace(/\|/g, '\\|')))
+    .filter((cells) => cells.some(Boolean)).map((cells) => `|${cells.map((x) => (x ? ` ${x}` : '')).join(' |')} |`);
+  const text = [words(above), ...lines].filter(Boolean).join('\n');
+  return text ? `\n${text}\n` : '\n';
+}
+
+/** Plain text from a Teams HTML body: line breaks kept, mentions as @Name, images as [image: alt], a table as tableText has it. */
 function htmlToText(html) {
   if (!html) return '';
   let s = String(html);
@@ -25,7 +39,10 @@ function htmlToText(html) {
   s = s.replace(/<img\b[^>]*>/gi, (tag) => { const a = /\balt\s*=\s*"([^"]*)"/i.exec(tag); return a && a[1] ? `[image: ${a[1]}]` : '[image]'; });
   s = s.replace(/<br\s*\/?>/gi, '\n');
   s = s.replace(/<li\b[^>]*>/gi, '- ');
-  s = s.replace(/<\/(p|div|li|h[1-6]|blockquote|pre|tr)>/gi, '\n');
+  s = s.replace(/<\/(p|div|li|h[1-6]|blockquote|pre)>/gi, '\n');
+  // the innermost tables first: each is text by the time the cell it stands in is read
+  for (let i = 0, was = null; i < TABLES_DEEP && s !== was; i++) { was = s; s = s.replace(/<table\b[^>]*>((?:(?!<table\b)[\s\S])*?)(?:<\/table\s*>|$)/gi, (all, inside) => tableText(inside)); }
+  s = s.replace(/<\/tr>/gi, '\n');
   s = s.replace(/<[^>]*>/g, '');
   s = decode(s);
   s = s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');

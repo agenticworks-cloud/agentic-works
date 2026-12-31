@@ -236,7 +236,7 @@ class TicketTab {
  * @param o.vscode, o.api, o.writer, o.mirror, o.events  see src/api.js, writes.js, mirror.js, events.js
  * @param o.getIndex()   the loader's issues by key (may be empty)
  * @param o.me           { accountId, displayName }
- * @param o.isFocused()  whether this window has focus
+ * @param o.isFocused()  whether this window has focus, and he is there (isThere in extension.js)
  * @param o.linkRules()  optional: { site, pages, projects }, what the tab's links may open in jay (note 411)
  * @param o.confluence, o.siteUrl(), o.openPage(url)  optional (design 420): the Confluence api, the site, and the page-tab opener (a boolean)
  * @param o.keepFile(key) optional: true when another view still shows key, so closing jay's tab keeps its file
@@ -416,9 +416,9 @@ function createTickets(o) {
   const registration = vscode.window.registerWebviewPanelSerializer(VIEW_TYPE, {
     async deserializeWebviewPanel(panel, state) { items.restore(panel, state); },
   });
-  const focusSub = vscode.window.onDidChangeWindowState((s) => {
+  const focusSub = vscode.window.onDidChangeWindowState(() => {
     const tab = owner.front;
-    if (s.focused && tab && tab.loaded && tab.panel.active) toFront(tab);
+    if (owner.isFocused() && tab && tab.loaded && tab.panel.active) toFront(tab);
   });
   const why = createWhy(owner.log, 'jay.activeIssueFile');
   function noFile(reason) {

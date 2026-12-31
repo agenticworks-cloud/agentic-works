@@ -179,7 +179,7 @@ function defaultRule() {
     + none + '\n\n'
     + 'The company\'s rule (topic in its company file) and the tab\'s own (tell the tab how to pick its topics) are added after any of these questions, the tab\'s last; where they disagree, the later one wins. '
     + `Either may let a topic have up to ${MAX_LIMIT} words.\n\n`
-    + `The switches are in the Rules tab of AI: Sessions. "Names each tab's work" switches topics off (${SETTING}). `
+    + `The switches are in the Rules tab of Agentic Development. "Names each tab's work" switches topics off (${SETTING}). `
     + "A rule in words that is switched off isn't added: the company's with a setting (agents.topic.companyRule), the tab's own with `off: true` in its file's front matter.\n";
 }
 

@@ -4,14 +4,19 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { isGitHub } = require('./sshNames.js');
 
 const KEY = 'gannet.local';
 const PARTIAL = '.agentic-works-partial';
 
-/** owner/name of a github.com remote URL (https, scp-style or ssh), or null. */
-function parseOrigin(url) {
-  const m = /^(?:https?:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(String(url || '').trim());
-  return m ? `${m[1]}/${m[2]}` : null;
+/** owner/name of a remote URL that leads to GitHub, or null: https, ssh's short form or ssh://. Over ssh the host may be a
+ *  name the user has for GitHub in their ssh config. */
+function parseOrigin(url, home) {
+  const said = String(url || '').trim();
+  const https = /^https?:\/\/(?:[^@/]+@)?github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(said);
+  if (https) return `${https[1]}/${https[2]}`;
+  const ssh = /^(?:ssh:\/\/(?:git@)?([^@/:\s]+)(?::\d+)?\/|(?:git@)?([^@/:\s]+):\/?)([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(said);
+  return ssh && isGitHub(ssh[1] || ssh[2], home) ? `${ssh[3]}/${ssh[4]}` : null;
 }
 
 function expandHome(p, home = os.homedir()) {
@@ -123,7 +128,7 @@ function createLocalRepos({ memento, home = os.homedir() }) {
       for (const name of children(dir)) {
         if (PARTIAL_RE.test(name)) continue;
         const p = path.join(dir, name);
-        const full = parseOrigin(originOf(p));
+        const full = parseOrigin(originOf(p), home);
         if (!full) continue;
         const list = all[keyOf(full)] || [];
         if (!list.some((c) => c.path === p)) all[keyOf(full)] = [...list, entry({ path: p })];

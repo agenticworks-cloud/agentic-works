@@ -100,6 +100,8 @@ function viewMessage(m, meId, nameOf = () => null, restoring = new Set(), postId
 
 /** The newest createdDateTime among messages (Teams' time), or null when there are none. */
 const newestTime = (messages) => messages.reduce((a, m) => (m.createdDateTime && (!a || Date.parse(m.createdDateTime) > Date.parse(a)) ? m.createdDateTime : a), null);
+/** Whether anything among them, an event too, came after `since` and isn't his. */
+const newsSince = (messages, since, meId) => messages.some((m) => !fromMe(m, meId) && !(Date.parse(m.createdDateTime) <= Date.parse(since)));
 
 /** What changes when a message is edited, deleted, or (for a post) gets a reply. */
 const signature = (m) => [m.lastModifiedDateTime || m.lastEditedDateTime || '', m.deletedDateTime || '', ...(m.replies || []).map((r) => r.id + '@' + (r.lastModifiedDateTime || '') + '@' + (r.deletedDateTime || ''))].join('|');
@@ -115,6 +117,10 @@ class Conversations {
    * @param o.getChannel(teamId, id)  { team, name } from the teams list, or undefined
    * @param o.onRead(chatId, iso)  a chat was marked read (the sidebar un-bolds it); iso: Teams' time of the newest message
    *                            the tab shows, or null when it shows none
+   * @param o.onMarkRefused(chatId, upTo, error)  Teams refused to mark a chat read that he was in; upTo: Teams' time of the
+   *                            newest entry the tab had of it as he was, an event too
+   * @param o.markWaits(chatId, upTo)  he is in a chat, up to that entry: whether its refused mark is still to wait, as
+   *                            Teams asked; it goes as far as this then
    * @param o.onSent(target, message)  a send worked, to the sender's target (Needs you takes the row out); optional
    * @param o.onOpened(key)     a conversation was opened (its mention clears)
    * @param o.onChannelShown(key, has)  a channel's tab is in front of him; has({ id, postId }): whether it shows that
@@ -196,7 +202,7 @@ class Conversations {
   open(ref) {
     const key = keyOf(ref), had = this.tabs.has(key);
     const tab = this.items.open(key, this.named(ref));
-    if (!had) tab.picked = true; else if (tab.loaded) this.onOpened(key);
+    if (!had) Object.assign(tab, { picked: true, opening: !this.isFocused() }); else if (tab.loaded) this.onOpened(key);
     return tab;
   }
   restore(panel, state) { return this.items.restore(panel, state); }
@@ -232,8 +238,11 @@ class Conversations {
       // the page has typed text not sent, or a message that didn't go out: one-tab-per-kind keeps it open
       dirty: false,
       // wasActive: as last seen, to tell the user making the tab active from other view changes. picked: the user opened
-      // it, or made it active before its first load finished, so that load is in front whatever focus the window reports
-      wasActive: !!panel.active, picked: false };
+      // it, or made it active before its first load finished, so that load is in front whatever focus the window reports.
+      // typing: its page has the keyboard, by its own word. opening: he opened it in a window that VS Code said has no
+      // focus, wrongly, as he clicked there, until its first try to load is over. upTo: a chat's newest entry as of its
+      // last read, one the tab doesn't show too (an event, a deleted message)
+      wasActive: !!panel.active, picked: false, typing: false, opening: false, upTo: null };
     this.tabs.set(key, tab);
     panel.webview.options = { enableScripts: true, localResourceRoots: this.roots() };
     panel.webview.html = this.html(panel.webview, title);
@@ -242,6 +251,7 @@ class Conversations {
       // VS Code makes a panel active only for the user's own move in this window: made active before it loaded, it is picked
       if (panel.active && !tab.wasActive && !tab.loaded) tab.picked = true;
       tab.wasActive = !!panel.active;
+      if (!panel.visible) tab.typing = false;
       if (panel.active) this.toFront(tab);
       if (panel.active && tab.loaded) this.tellOpened(tab);
       if (panel.visible) { this.refreshLinkRules().catch((e) => this.log(e)); this.maybeMarkRead(tab).catch((e) => this.log(e)); }
@@ -272,7 +282,8 @@ class Conversations {
     if (!m) return;
     if (m.type === 'dirty') return this.items.unsent(tab, !!m.on);
     if (m.type === 'typed') return this.items.typed(m.typed);
-    if (m.type === 'ready') { this.items.typed(m.typed); return this.firstLoad(tab); }
+    if (m.type === 'ready') { tab.typing = false; this.items.typed(m.typed); return this.firstLoad(tab); }
+    if (m.type === 'focus') { tab.typing = !!m.on; return tab.typing ? this.maybeMarkRead(tab) : undefined; }
     if (m.type === 'older') return this.older(tab);
     if (m.type === 'openChat') return this.openChat(tab);
     if (m.type === 'askMessage') return this.askMessage(tab, m);
@@ -457,14 +468,14 @@ class Conversations {
   }
 
   /** A page of the newest messages (or channel posts), oldest first, and the link to older ones. Deleted ones are kept,
-   * marked; keepShown decides which of them the tab holds. */
+   * marked; keepShown decides which of them the tab holds. `all`: a chat's with its events, which no tab shows. */
   async fetchPage(tab, next) {
     if (tab.ref.kind === 'channel') {
       const { posts, next: n } = await this.api.channelMessages(this.g, tab.ref.teamId, tab.ref.id, next ? { next } : { top: CHANNEL_PAGE });
       return { items: posts.filter(real).map((p) => Object.assign({}, p, { replies: p.replies || [] })).reverse(), next: n };
     }
     const { messages, next: n } = await this.api.chatMessages(this.g, tab.ref.id, next ? { next } : { top: CHAT_PAGE });
-    return { items: messages.filter(real).reverse(), next: n };
+    return { items: messages.filter(real).reverse(), next: n, all: messages };
   }
 
   /** The first load; if it fails, the tab says so and its poller keeps trying. */
@@ -475,14 +486,20 @@ class Conversations {
     catch (e) {
       this.log(e);
       tab.panel.webview.postMessage({ type: 'error', text: "Couldn't load this conversation. Retrying." });
-      if (!tab.poller && this.tabs.has(tab.key)) { tab.poller = this.addPoller(() => this.poll(tab.key), OPEN_TAB_MS); tab.poller.start(); }
-    }
+      this.startPolling(tab);
+    } finally { tab.opening = false; }
+  }
+
+  /** The tab's poller, but for one closed meanwhile, also where its conversation is open again in another. */
+  startPolling(tab) {
+    if (tab.poller || this.tabs.get(tab.key) !== tab) return;
+    tab.poller = this.addPoller(() => this.poll(tab.key), OPEN_TAB_MS); tab.poller.start();
   }
 
   async load(tab) {
     const me = await this.me();
     if (tab.me && tab.me.id !== me.id) return tab.panel.dispose();   // someone else's words, who it is known only now
-    const { items, next } = await this.fetchPage(tab);
+    const { items, next, all } = await this.fetchPage(tab);
     tab.messages = items.map((x) => keepShown(x)).filter(Boolean);
     tab.next = next;
     const conv = this.conv(tab);
@@ -502,11 +519,16 @@ class Conversations {
     }
     // one brought back beside the tab he is in keeps its @, as it stays unread, until he goes to it
     if (tab.panel.active || picked) this.tellOpened(tab);
-    if (tab.ref.kind === 'chat') { const chat = this.getChat(tab.ref.id); tab.pendingRead = !chat || model.isUnread(chat, me.id); }
+    if (tab.ref.kind === 'chat') {
+      // by the chat list, or by what has come that the list doesn't know of yet
+      const chat = this.getChat(tab.ref.id);
+      tab.pendingRead = !chat || model.isUnread(chat, me.id) || newsSince(all, model.readTime(chat), me.id);
+      tab.upTo = newestTime(all);
+    }
     tab.loaded = true;
     this.watchChat(tab);
-    await this.maybeMarkRead(tab, picked);
-    if (!tab.poller) { tab.poller = this.addPoller(() => this.poll(tab.key), OPEN_TAB_MS); tab.poller.start(); }
+    await this.maybeMarkRead(tab, picked).catch((e) => this.log(e));
+    this.startPolling(tab);
   }
 
   /** A message as the page draws it: the only place views are made. */
@@ -552,7 +574,7 @@ class Conversations {
     if (!tab.loaded) return this.load(tab);
     const me = await this.me();
     this.refreshHeader(tab, me.id);
-    const { items } = await this.fetchPage(tab);
+    const { items, all } = await this.fetchPage(tab);
     const known = new Map(tab.messages.map((x, i) => [x.id, i]));
     const changed = [], fresh = [];
     for (const item of items) {
@@ -572,7 +594,12 @@ class Conversations {
       tab.panel.webview.postMessage({ type: 'messages', messages: changed.concat(fresh).map((x) => this.view(tab, x, me.id)) });
       this.mirror.write(this.conv(tab), tab.messages);
       if (tab.ref.kind === 'channel') await this.maybeMarkRead(tab);
-      else if (fresh.some((m) => !fromMe(m, me.id))) { tab.pendingRead = true; await this.maybeMarkRead(tab); }
+    }
+    if (tab.ref.kind === 'chat') {
+      // an event is none of the tab's messages, and makes the chat unread all the same
+      const news = newsSince(all, tab.upTo, me.id);
+      tab.upTo = newestTime(all);
+      if (news) { tab.pendingRead = true; await this.maybeMarkRead(tab).catch((e) => this.log(e)); }
     }
     await this.settleUnbrought(tab, items, me.id);
   }
@@ -1025,18 +1052,45 @@ class Conversations {
 
   /**
    * Marks the chat read in Teams, only while its tab is on screen, the window has focus, and it is the tab he is in: the
-   * active one, which a click in it or on its tab makes it, or one he opened (`picked`) and left while it loaded. A chat
-   * that is merely on screen, beside the tab he works in, isn't read (Sean, 2026-12-24). Read up to the newest message
-   * the tab shows, in Teams' time: this machine's clock may run ahead. Teams keeps no read time for a channel: its tab
-   * is only told of (onChannelShown), with what it shows.
+   * active one, which a click in it or on its tab makes it, or one he opened (`picked`) and left while it loaded. VS Code
+   * can say of a window that it has no focus for as long as he works in it: he is in its active tab all the same while
+   * that tab's own page says that it has the keyboard (`typing`), or as he has just opened it there (`opening`; note 620,
+   * "A visit clears the number"). A chat that is merely on screen, beside the tab he works in, isn't read (Sean,
+   * 2026-12-24). Read up to the newest message the tab shows, in Teams' time: this machine's clock may run ahead. Teams
+   * keeps no read time for a channel: its tab is only told of (onChannelShown), with what it shows.
+   * A mark that Teams refuses fails nothing else: it goes again at his next visit, and onMarkRefused sees to it until
+   * then, but for a visit from before a Sign Out. While that one waits as Teams asked (markWaits), a visit asks nothing.
    */
   async maybeMarkRead(tab, picked = false) {
-    if (!tab.panel.visible || !this.isFocused() || !(tab.panel.active || picked)) return;
+    const here = this.isFocused() ? tab.panel.active || picked : tab.panel.active && (tab.typing || tab.opening);
+    if (!tab.panel.visible || !here) return;
     if (tab.ref.kind === 'channel') { if (this.onChannelShown) this.onChannelShown(tab.key, (m) => this.showsMessage(tab, m)); return; }
-    if (!tab.pendingRead) return;
-    tab.pendingRead = false;
-    try { await this.api.markChatRead(this.g, tab.ref.id, (await this.me()).id, this.tenantId()); this.onRead(tab.ref.id, newestTime(tab.messages)); }
-    catch (e) { tab.pendingRead = true; throw e; }
+    if (!this.unreadIn(tab) || this.markWaits(tab.ref.id, tab.upTo)) return;
+    // what he sees now: by Teams' answer he may have left, and somebody written since
+    const me = this.meId(), { upTo } = tab, shown = newestTime(tab.messages);
+    let refused = null;
+    tab.pendingRead = false; tab.marking = true;
+    try { await this.api.markChatRead(this.g, tab.ref.id, (await this.me()).id, this.tenantId()); } catch (e) { refused = e; }
+    tab.marking = false;
+    if (!refused) return this.onRead(tab.ref.id, shown);
+    tab.pendingRead = true; this.log(refused);
+    if (this.meId() === me) this.onMarkRefused(tab.ref.id, upTo, refused);
+  }
+
+  /** A chat was marked read without its tab, up to the message at `iso`: a visit has nothing more to mark than what came
+   * after that. */
+  wasMarked(chatId, iso) {
+    const tab = this.tabs.get(keyOf({ kind: 'chat', id: chatId }));
+    if (tab && !(Date.parse(tab.upTo) > Date.parse(iso))) tab.pendingRead = false;
+  }
+
+  /** Whether a visit to a chat's tab has anything to mark: something new it has heard of itself (pendingRead), or the
+   * list has the chat unread, he having marked it so in Teams, and no mark is out (`marking`): the window and the page
+   * both say that he is there. Not for what the tab hasn't got yet: its next poll has. */
+  unreadIn(tab) {
+    if (tab.pendingRead) return true;
+    const chat = !tab.marking && this.getChat(tab.ref.id);
+    return !!chat && model.isUnread(chat, this.meId()) && Date.parse(chat.lastMessagePreview.createdDateTime) <= Date.parse(tab.upTo);
   }
 
   /** Whether a channel's tab shows a message: a post it holds, or one of the replies its post's card shows unasked (the
@@ -1056,7 +1110,7 @@ class Conversations {
   onFocus() {
     for (const tab of this.tabs.values()) this.maybeMarkRead(tab).catch((e) => this.log(e));
     const active = [this.front, ...this.tabs.values()].find((t) => t && t.panel.active);
-    if (active && active.loaded) this.toFront(active);
+    if (active && active.loaded && this.isFocused()) this.toFront(active);
   }
 
   toFront(tab) {

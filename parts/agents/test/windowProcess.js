@@ -56,7 +56,7 @@ const helpers = {
       side.fire({ type: 'ready' });
     }
     const s = w.perch.addSession(kind, { location: where, name: title });
-    if (where === 'editor') pageOf(s.id).fire({ type: 'ready' });
+    if (where === 'editor') for (const msg of [{ type: 'ready' }, { type: 'frame', focused: 1 }]) pageOf(s.id).fire(msg);   // in front, it has VS Code's focus
     if (say) w.fire(s.id, { type: 'send', text: say });
     return s.id;
   },

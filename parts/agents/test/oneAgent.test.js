@@ -62,7 +62,7 @@ async function here(options) {
   const their = createChatClaims({ dir: path.join(claudeDir, 'agentic-works', 'chat-claims'), me: { pid: process.ppid, window: 'works', how: 'browser' } });
   const claims = () => Object.fromEntries(Object.entries(claimsIn(claudeDir)).map(([id, [pid, sid]]) => [id, pid === process.pid ? sid : 'theirs']));
   function opened(s) {
-    const panel = ui.panels.at(-1); panel.fire({ type: 'ready' }); panel.got.length = 0;
+    const panel = ui.panels.at(-1); panel.fire({ type: 'ready' }); panel.fire({ type: 'frame', focused: 1 }); panel.got.length = 0;
     return Object.assign(s, { panel });
   }
   const tab = (kind = 'claude', id = 'on-record') => opened(perch.sessionTab(kind, id, { title: 'Release notes', location: 'editor' }).s);
@@ -654,7 +654,7 @@ async function showItHere() {
       const x = await refused(), { s, perch } = x, kept = [Topic.ruleFile(s.id), handoffFile(s.id, 1), path.join(perch.waitsDir, `${s.id}.json`)];
       for (const f of kept) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, 'x'); } s.onward.filed = { since: 1 };
       publishOpen(perch.openTabsDir(), { pid: process.ppid, window: 'works', how: 'browser', sessions: ['on-record'], codex: [], tabs: tabs(s.id), sharing: true });
-      let stored; perch.later = (ms, does) => { stored = does; }; await x.press(); await x.box(x.asked()[0]); same(x.mine(), [[], ['t1']]); await flush(); if (stored) stored(); return kept.map((f) => fs.existsSync(f) && fs.readFileSync(f, 'utf8'));
+      const due = []; perch.later = (ms, does) => { due.push(does); }; await x.press(); await x.box(x.asked()[0]); same(x.mine(), [[], ['t1']]); await flush(); for (const does of due) does(); return kept.map((f) => fs.existsSync(f) && fs.readFileSync(f, 'utf8'));
     };
     same(await files((id) => [id]), ['x', 'x', 'x']); same(await files(() => ['t1']), [false, false, false]);
   });
@@ -902,7 +902,7 @@ async function overTwo(run, { office, web, desk, home = fs.mkdtempSync(path.join
   await all.close();
 }
 /** A tab of that window's own on a conversation, its page there. */
-const ownTab = (win, kind, id) => win.run((w, k, x) => { const { s } = w.perch.sessionTab(k, x, { title: 'Release notes', location: 'editor' }); w.fire(s.id, { type: 'ready' }); return s.id; }, kind, id);
+const ownTab = (win, kind, id) => win.run((w, k, x) => { const { s } = w.perch.sessionTab(k, x, { title: 'Release notes', location: 'editor' }); w.fire(s.id, { type: 'ready' }); w.fire(s.id, { type: 'frame', focused: 1 }); return s.id; }, kind, id);
 const says = (win, sid, text) => win.run((w, id, t) => w.fire(id, { type: 'send', text: t }), sid, text);
 /** What chat `sid` has there: how many agents it had, what the last was sent, and what was put in the box. */
 const has = (win, sid) => win.run((w, id) => {
@@ -936,7 +936,7 @@ async function overWindows() {
     const theirs = await office.run((w, k) => w.chat({ kind: k, title: 'Release notes', say: 'one' }), kind), id = await office.run((w, x) => w.perch.get(x).agentSessionId, theirs), notes = path.join(home, 'works', 'notes.md'); fs.writeFileSync(notes, 'x');
     await web.until((w, x) => w.perch.others.list().some(({ rows }) => rows.some((r) => r.sid === x)), theirs);
     const got = await web.run(async (w, k, x, file) => {
-      const { s } = w.perch.sessionTab(k, x, { title: 'Release notes', location: 'editor' }), page = w.page(s.id), all = async () => { for (let i = 0; i < 20; i++) { await page.settled(); await new Promise(setImmediate); } }; await all();
+      const { s } = w.perch.sessionTab(k, x, { title: 'Release notes', location: 'editor' }), page = w.page(s.id), all = async () => { for (let i = 0; i < 20; i++) { await page.settled(); await new Promise(setImmediate); } }; await all(); page.focus(); await all();
       w.fire(s.id, { type: 'drop', uris: [`file://${file}`] }); page.type('two'); await page.paste('cat'); page.key('Enter'); await all();
       const [button, ...more] = page.$$('.status.warn button'), before = { box: page.box(), notes: page.$$('.status.warn').map((n) => n.textContent), more: more.length };
       page.type('two, and more'); button.click(); while (!w.perch.others.tabs.all().length) await new Promise(setImmediate);   // its page is there from its first word on

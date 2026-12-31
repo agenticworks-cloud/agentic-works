@@ -32,12 +32,14 @@ function sendTo(w) {
 }
 
 /** The page as the host makes it, its tab's title and its workspace's word (`here`) on the body. `state`: what VS Code kept
- *  for it over a reload; `storage` and `shared`: what the window, and every window, keeps for its pages, refused without. */
-function page({ state, tab = 'Teams', here = 'w1', storage, shared } = {}) {
+ *  for it over a reload; `storage` and `shared`: what the window, and every window, keeps for its pages, refused without;
+ *  `keyboard`: it has the focus as it loads. */
+function page({ state, tab = 'Teams', here = 'w1', storage, shared, keyboard } = {}) {
   const dom = new JSDOM(`<!doctype html><body data-kind="chirp.conversation" data-tab="${tab}" data-here="${here}"></body>`, { runScripts: 'outside-only' });
   const w = dom.window, posted = []; let saved = state;
   if (storage) Object.defineProperty(w, 'sessionStorage', { configurable: true, value: storage });
   if (shared) Object.defineProperty(w, 'localStorage', { configurable: true, value: shared });
+  if (keyboard) w.document.hasFocus = () => true;
   const opened = vscodeOpens(w);
   w.acquireVsCodeApi = () => ({ postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))), getState: () => saved, setState: (s) => { saved = s; } });
   w.eval(LINKS); w.eval(ICON); w.eval(KEPT); w.eval(PASTED); w.eval(SCRIPT);
@@ -54,6 +56,18 @@ test('init: header, saved state, ready posted first', () => {
   assert.strictEqual(p.d.querySelector('.header .title').textContent, 'Design Team Chat');
   assert.strictEqual(p.d.querySelector('.header .members').textContent, 'Sean Ahn, Mia Torres');
   assert.deepStrictEqual(JSON.parse(JSON.stringify(p.saved())), { ref: { kind: 'chat', id: 'c1' } });
+});
+
+// what the host marks a chat read by beside VS Code's word on its window's focus, which can stay wrong (note 620)
+test('the page says when it has the keyboard and when it loses it, and as it loads, after ready, when it has it by then', () => {
+  const said = (p) => p.posted.filter((x) => x.type === 'focus').map((x) => x.on);
+  const p = page();
+  assert.deepStrictEqual(said(p), []);
+  for (const type of ['focus', 'blur', 'focus']) p.w.dispatchEvent(new p.w.FocusEvent(type));
+  assert.deepStrictEqual(said(p), [true, false, true]);
+  mainBox(p).dispatchEvent(new p.w.FocusEvent('blur'));
+  assert.deepStrictEqual(said(p), [true, false, true], 'from one of its boxes to another is no change');
+  assert.deepStrictEqual(page({ keyboard: true }).posted, [{ type: 'ready' }, { type: 'focus', on: true }]);
 });
 
 test('renders oldest first and own on the right', () => {
@@ -124,6 +138,44 @@ test('a reaction has no fill: its count dimmer, a faint background on hover, min
   assert.ok(!/border-color/.test(hover), "a hover doesn't look like mine");
 });
 
+// 2026-12-30: "so rendering table in our teams tab is broken": its cells ran together as one paragraph (note 310)
+test('a table in a message is drawn as one, its cells through the same list of tags', () => {
+  const p = page(); p.send(INIT);
+  p.send({ type: 'messages', reset: true, messages: [m('1', { html: `<p>Two trees:</p>
+<table border="9" onclick="window.pwned=1" style="width:9000px"><caption>Trees</caption><colgroup><col></colgroup><thead><tr><th>Tree</th><th colspan="2" rowspan="1">Oak</th></tr></thead>
+<tbody class="x"><tr bgcolor="red"><td rowspan="2" onclick="x()"><b>Height</b></td><td>12 m<script>window.pwned=2</script></td><td><a href="https://example.com/x">here</a> <a href="javascript:1">bad</a></td></tr>
+<tr><td colspan="99999999">a</td><td colspan="0" rowspan="-1">b</td></tr></tbody><tfoot><tr><td colspan="x">end</td></tr></tfoot></table>` })] });
+  const table = p.d.querySelector('.msg .body > .table > table');
+  assert.deepStrictEqual([...table.rows].map((r) => [...r.cells].map((c) => `${c.tagName} ${c.textContent}`)),
+    [['TH Tree', 'TH Oak'], ['TD Height', 'TD 12 m', 'TD here bad'], ['TD a', 'TD b'], ['TD end']]);
+  assert.deepStrictEqual([!!table.tHead, table.tBodies.length, !!table.tFoot, table.caption.textContent], [true, 1, true, 'Trees']);
+  // merged cells stay merged, within bounds; no other attribute comes along
+  const attributes = [...p.d.querySelectorAll('.msg .body .table, .msg .body .table *')].flatMap((x) => [...x.attributes].map((a) => `${x.tagName} ${a.name}=${a.value}`));
+  assert.deepStrictEqual(attributes, ['DIV class=table', 'TH colspan=2', 'TH rowspan=1', 'TD rowspan=2', 'A href=https://example.com/x', 'TD colspan=1000']);
+  assert.strictEqual(p.w.pwned, undefined);
+});
+test('a table: thin borders, words kept whole, a wide one scrolls in itself; a long one waits behind Show more', () => {
+  const p = page(); p.send(INIT);
+  // as Teams keeps one: a line break between any two tags, which is no line of the message
+  const rows = (n) => `<table>\n<tbody>\n${'<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n'.repeat(n)}</tbody>\n</table>`;
+  p.send({ type: 'messages', reset: true, messages: [m('1', { html: rows(6) }), m('2', { html: rows(7) })] });
+  const [short, long] = p.d.querySelectorAll('.msg');
+  assert.strictEqual(short.querySelector('.more'), null);
+  assert.ok(long.querySelector('.body').classList.contains('clamped') && long.querySelector('.more'));
+  // -webkit-line-clamp counts no line inside a table, so such a body is cut by its height
+  assert.match(CSS, /\.msg \.body\.clamped:has\(table\)\s*\{[^}]*display:\s*block[^}]*max-height:\s*8\.4em/);
+  assert.match(CSS, /\.msg \.body \.table\s*\{[^}]*overflow-x:\s*auto/);
+  assert.match(CSS, /\.msg \.body table\s*\{[^}]*border-collapse:\s*collapse[^}]*overflow-wrap:\s*break-word/);
+  assert.match(CSS, /\.msg \.body th, \.msg \.body td\s*\{[^}]*border:\s*1px solid/);
+});
+test('a quoted table reads as the host reads it: a line a row, its cells between bars', () => {
+  const { htmlToText } = require('../src/html');
+  const html = 'Trees<table><caption>of ours</caption><tr><th></th><th>Oak</th></tr><tr><td>x | y</td><td>1<br>2 <table><tr><td>in</td></tr></table></td></tr><tr><td></td><td>&nbsp;</td></tr></table>end';
+  const p = page(); p.send(Object.assign({}, INIT, { canSend: true }));
+  p.send({ type: 'messages', reset: true, messages: [m('1', { html })] });
+  pick(more(p, p.d.querySelector('.msg')), 'Reply with quote');
+  assert.strictEqual(p.d.querySelector('.composer .quote-text').textContent, htmlToText(html).replace(/\s+/g, ' '));
+});
 test('show more clamps long bodies', () => {
   const p = page(); p.send(INIT);
   p.send({ type: 'messages', reset: true, messages: [m('1', { html: Array.from({ length: 10 }, (_, i) => 'line ' + i).join('<br>') }), m('2', { html: 'short' })] });

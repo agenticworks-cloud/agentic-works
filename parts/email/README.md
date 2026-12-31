@@ -11,11 +11,11 @@ reply. It signs in with the Teams part's Microsoft sign-in, so it works only whi
   from a `noreply` address, through a list, marked as sent automatically, or a meeting invite), and you haven't
   replied or forwarded on its thread since it came, or cleared it. The first start looks back 7 days. Two emails on
   one thread count once.
-- **That rule has a switch,** in the Rules tab of AI: Sessions and as the setting `email.needsYou.toYou`, on by default.
-  Off, an email is in Needs you only when a rule you made with **Needs me** lets it in: a thread's row is its newest
-  such email, and Needs you's line says "1 rule off". The other rows leave, out of the badge and Not for you too, and no
-  TL;DR is made for them. Nothing is marked read or cleared, the checks go on, and on again, what still waits is back at
-  once ([note 613](../../docs/notes/613-needs-you.rule-switches.md)).
+- **That rule has a switch,** in the Rules tab of Agentic Development and as the setting `email.needsYou.toYou`, on by
+  default. Off, an email is in Needs you only when a rule you made with **Needs me** lets it in: a thread's row is its
+  newest such email, and Needs you's line says "1 rule off". The other rows leave, out of the badge and Not for you too,
+  and no TL;DR is made for them. Nothing is marked read or cleared, the checks go on, and on again, what still waits is
+  back at once ([note 613](../../docs/notes/613-needs-you.rule-switches.md)).
 - **Needs me** shows when you hover a row in the Inbox, or a search's result that is in the Inbox, whose thread isn't
   in Needs you or Not for you, unless the email is yours, a draft or a meeting message. A click says what a rule would
   match, the sender's address and the subject, with **Add rule** and **Cancel**. **Add rule** puts the email in Needs

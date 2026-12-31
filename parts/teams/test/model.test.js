@@ -4,8 +4,8 @@ const M = require('../src/model');
 
 const ME = 'me';
 const mem = (userId, displayName) => ({ userId, displayName });
-const msg = (id, from, at, html) => ({ id, createdDateTime: at, from: from ? { user: { id: from, displayName: from === ME ? 'Sean Ahn' : 'Ben Carter' } } : null, body: { content: html || 'x' } });
-const group = { chatType: 'group', topic: null, members: [mem(ME, 'Sean Ahn'), mem('a', 'Dana White'), mem('b', 'Ben Carter'), mem('c', 'Kai Mori'), mem('d', 'Yuki Sato'), mem('e', 'Ana Ruiz')] };
+const msg = (id, from, at, html) => ({ id, createdDateTime: at, from: from ? { user: { id: from, displayName: from === ME ? 'Sean Ahn' : 'Ben Doe' } } : null, body: { content: html || 'x' } });
+const group = { chatType: 'group', topic: null, members: [mem(ME, 'Sean Ahn'), mem('a', 'Dana White'), mem('b', 'Ben Doe'), mem('c', 'Kai Mori'), mem('d', 'Yuki Sato'), mem('e', 'Ana Ruiz')] };
 
 test('chatName', () => {
   assert.strictEqual(M.chatName({ chatType: 'group', topic: 'Design Team Chat', members: group.members }, ME), 'Design Team Chat');
@@ -33,12 +33,18 @@ test('isUnread and chatRow go by a read time given, in place of the one in the l
   assert.deepStrictEqual(row(undefined), [true, true, 2], "none given: the list's");
 });
 
-test('unreadCount', () => {
-  const read = '2026-11-17T10:00:00Z';
-  const msgs = [msg('4', 'b', '2026-11-17T12:00:00Z'), msg('3', ME, '2026-11-17T11:30:00Z'), msg('2', 'b', '2026-11-17T11:00:00Z'), msg('1', 'b', '2026-11-17T09:00:00Z')];
-  assert.strictEqual(M.unreadCount(msgs, read, ME), 2);
-  assert.strictEqual(M.unreadCount(msgs.slice(0, 3), read, ME), null, 'oldest loaded is after the read time');
-  assert.strictEqual(M.unreadCount(msgs, null, ME), null);
+test('unreadCount: how many a chat\'s line shows, and "20+" for what one look at the chat doesn\'t reach', () => {
+  const read = '2026-11-17T10:00:00Z', old = msg('0', 'b', '2026-11-17T09:00:00Z');
+  const msgs = [msg('4', 'b', '2026-11-17T12:00:00Z'), msg('3', ME, '2026-11-17T11:30:00Z'), msg('2', 'b', '2026-11-17T11:00:00Z')];
+  /** `n` unread ones, a minute apart, the newest first. */
+  const many = (n, from = 'b') => Array.from({ length: n }, (_, i) => msg(`m${i}`, from, new Date(Date.parse(read) + (n - i) * 60000).toISOString()));
+  assert.deepStrictEqual([M.unreadCount([...msgs, old], read, ME, true), M.unreadCount([...many(19), old], read, ME, true)], [2, 19], 'they reach back to what he has read');
+  assert.strictEqual(M.unreadCount([msgs[0], msg('1', 'b', read)], read, ME, true), 1, 'up to the very message he read last');
+  assert.deepStrictEqual([M.unreadCount(many(20), read, ME, true), M.unreadCount([...many(17), ...many(3, ME)], read, ME, true)], ['20+', '17+'], 'they don\'t, and there are more');
+  assert.strictEqual(M.unreadCount(many(20, ME), read, ME, true), 0, 'none that it knows of');
+  assert.deepStrictEqual([M.unreadCount(many(20), read, ME, false), ...[20, 23].map((n) => M.unreadCount([...many(n), old], read, ME, true))], ['20+', '20+', '20+'], 'nor does a look that brings them all say another number');
+  for (const never of [null, undefined, '0001-01-01T00:00:00Z']) assert.deepStrictEqual([M.unreadCount(msgs, never, ME, false), M.unreadCount(many(20), never, ME, true)], [2, '20+'], 'a chat he has never read');
+  assert.strictEqual(M.unreadCount([], read, ME, false), null, 'nothing to count');
 });
 
 test('previewLine', () => {
@@ -66,7 +72,7 @@ test('mentionsUser: a reply that quotes one of his messages mentions him; a quot
 
 test('chatRow', () => {
   const chat = Object.assign({ id: 'c1', lastMessagePreview: msg('1', 'b', '2026-11-17T11:00:00Z', 'hey') }, group);
-  assert.deepStrictEqual(M.chatRow(chat, ME, { mention: true, unreadCount: 3 }), { kind: 'chat', id: 'c1', name: 'Ana, Ben, Dana, +2', preview: 'Ben: hey', tooltip: 'Ben Carter: hey', unread: true, unreadCount: 3, mention: true, time: '2026-11-17T11:00:00Z', face: null, faces: [{ id: 'e', name: 'Ana Ruiz' }, { id: 'b', name: 'Ben Carter' }], meeting: false });
+  assert.deepStrictEqual(M.chatRow(chat, ME, { mention: true, unreadCount: 3, counted: '2026-11-17T11:01:00Z' }), { kind: 'chat', id: 'c1', name: 'Ana, Ben, Dana, +2', preview: 'Ben: hey', tooltip: 'Ben Doe: hey', unread: true, unreadCount: 3, counted: '2026-11-17T11:01:00Z', mention: true, time: '2026-11-17T11:00:00Z', face: null, faces: [{ id: 'e', name: 'Ana Ruiz' }, { id: 'b', name: 'Ben Doe' }], meeting: false });
 });
 
 test('a chat with no topic keeps one name whatever order Teams lists its members in', () => {
@@ -79,18 +85,18 @@ test('a chat with no topic keeps one name whatever order Teams lists its members
 test('chatRow carries the whole last message for the tooltip', () => {
   const long = 'line one<br>' + 'x'.repeat(200);
   const r = M.chatRow(Object.assign({ id: 'c1', lastMessagePreview: msg('1', 'b', '2026-11-17T11:00:00Z', long) }, group), ME, {});
-  assert.strictEqual(r.tooltip, 'Ben Carter: line one\n' + 'x'.repeat(200));
+  assert.strictEqual(r.tooltip, 'Ben Doe: line one\n' + 'x'.repeat(200));
   assert.ok(r.preview.length < r.tooltip.length, 'the row itself stays short');
   assert.strictEqual(M.chatRow(Object.assign({ id: 'c2', lastMessagePreview: msg('2', ME, 'x', 'hi') }, group), ME, {}).tooltip, 'You: hi');
   assert.strictEqual(M.chatRow(Object.assign({ id: 'c5' }, group), ME, {}).tooltip, '');
-  assert.strictEqual(M.chatRow(Object.assign({ id: 'c4', lastMessagePreview: msg('4', 'b', 'x', 'y'.repeat(3000)) }, group), ME, {}).tooltip.length, 'Ben Carter: '.length + 1000, 'capped at 1,000 characters');
+  assert.strictEqual(M.chatRow(Object.assign({ id: 'c4', lastMessagePreview: msg('4', 'b', 'x', 'y'.repeat(3000)) }, group), ME, {}).tooltip.length, 'Ben Doe: '.length + 1000, 'capped at 1,000 characters');
 });
 
 test('a deleted last message reads as deleted, in the preview and the tooltip', () => {
   const del = (from) => Object.assign(msg('1', from, 'x', ''), { isDeleted: true });
   assert.strictEqual(M.previewLine({ lastMessagePreview: del(ME) }, ME), 'You: This message has been deleted.');
   assert.strictEqual(M.previewLine({ lastMessagePreview: del('b') }, ME), 'Ben: This message has been deleted.');
-  assert.strictEqual(M.chatRow({ id: 'c', chatType: 'group', members: group.members, lastMessagePreview: del('b') }, ME).tooltip, 'Ben Carter: This message has been deleted.');
+  assert.strictEqual(M.chatRow({ id: 'c', chatType: 'group', members: group.members, lastMessagePreview: del('b') }, ME).tooltip, 'Ben Doe: This message has been deleted.');
 });
 
 test('chatTabName: first name for a 1:1, first name and count for a group, the shortened topic, (you) alone', () => {
@@ -107,7 +113,7 @@ test('chatTabName: first name for a 1:1, first name and count for a group, the s
 });
 
 test('chatRow carries the other member as the face of a 1:1, and no single face for a group', () => {
-  const one = { id: 'c9', chatType: 'oneOnOne', members: [{ userId: ME, displayName: 'Sean Ahn' }, { userId: 'u-ben', displayName: 'Ben Carter' }] };
+  const one = { id: 'c9', chatType: 'oneOnOne', members: [{ userId: ME, displayName: 'Sean Ahn' }, { userId: 'u-ben', displayName: 'Ben Doe' }] };
   assert.strictEqual(M.chatRow(one, ME, {}).face, 'u-ben');
   assert.strictEqual(M.chatRow(one, ME, {}).faces, null);
   assert.strictEqual(M.chatRow(Object.assign({ id: 'c8' }, group), ME, {}).face, null);
@@ -116,7 +122,7 @@ test('chatRow carries the other member as the face of a 1:1, and no single face 
 
 test('a group chat shows two of the others, in the order its name lists them', () => {
   const r = M.chatRow(Object.assign({ id: 'c8' }, group), ME, {});
-  assert.deepStrictEqual(r.faces, [{ id: 'e', name: 'Ana Ruiz' }, { id: 'b', name: 'Ben Carter' }]);
+  assert.deepStrictEqual(r.faces, [{ id: 'e', name: 'Ana Ruiz' }, { id: 'b', name: 'Ben Doe' }]);
   assert.strictEqual(r.meeting, false);
   const named = M.chatRow({ id: 'c6', chatType: 'group', topic: 'Acme Team Chat', members: [mem(ME, 'Sean Ahn'), mem('t', 'Kim Lee'), mem('a', 'Ana Silva')] }, ME, {});
   assert.deepStrictEqual(named.faces, [{ id: 'a', name: 'Ana Silva' }, { id: 't', name: 'Kim Lee' }], 'a topic does not change who is shown');
@@ -136,8 +142,8 @@ test('a meeting chat shows the calendar, not its members', () => {
 });
 
 test('members without a user id are never shown', () => {
-  const r = M.chatRow({ id: 'c10', chatType: 'group', members: [mem(ME, 'Sean Ahn'), mem(null, 'Abe Guest'), mem('b', 'Ben Carter'), mem('d', 'Dana White')] }, ME, {});
-  assert.deepStrictEqual(r.faces, [{ id: 'b', name: 'Ben Carter' }, { id: 'd', name: 'Dana White' }]);
+  const r = M.chatRow({ id: 'c10', chatType: 'group', members: [mem(ME, 'Sean Ahn'), mem(null, 'Abe Guest'), mem('b', 'Ben Doe'), mem('d', 'Dana White')] }, ME, {});
+  assert.deepStrictEqual(r.faces, [{ id: 'b', name: 'Ben Doe' }, { id: 'd', name: 'Dana White' }]);
 });
 
 test('the preview and the tooltip show the hidden form', () => {

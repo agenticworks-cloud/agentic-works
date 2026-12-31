@@ -618,11 +618,11 @@ Outlook** *(my call)*.
     would be offered its words then: it stays out, and its thread, opened again, offers Retry with them at once.
     Since 2026-12-29 that goes for one refused while its tab is out of view too.
   - **One that fails out of his sight is told in a notice** *(2026-12-29; Sean agreed to a notice with an Open
-    button, the rest is my call; built on the branch `quiet-failures`, from local main at `2a811ba6a`, merged
-    locally into main in `1f6f2112`)*. Until then
-    nothing said so. "Your reply to the email "Nightly job failed" wasn't sent: Microsoft is busy. Try again in a
-    minute. Its text is kept.", or "Couldn't check whether your reply to the email "Nightly job failed" went out. Its
-    text is kept." **Open** shows the email, whose box offers Retry with the words.
+    button, the rest is my call; built on the branch `quiet-failures`, from local main at `2a811ba6a`, merged locally
+    into main in `1f6f2112` and included in 1.1.63)*. Until then nothing said so. "Your reply to the email "Nightly
+    job failed" wasn't sent: Microsoft is busy. Try again in a minute. Its text is kept.", or "Couldn't check whether
+    your reply to the email "Nightly job failed" went out. Its text is kept." **Open** shows the email, whose box
+    offers Retry with the words.
     - Its tab is closed, or out of view behind another, where the next email he opens closes it. A tab in view says it
       itself, and no notice shows.
     - It is an error's notice, which stays until he answers it: VS Code takes the others away after 10 to 15 seconds.

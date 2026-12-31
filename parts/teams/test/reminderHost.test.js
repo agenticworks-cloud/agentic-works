@@ -27,13 +27,13 @@ function fakeTimers() {
 }
 /** A companion whose answers the test gives: answer(key, a) resolves that remind; recorded[key] answers() returns. */
 function fakeCompanion(present = true) {
-  const asked = []; const waiting = new Map(); const recorded = {};
+  const asked = []; const waiting = new Map(); const recorded = {}; const looks = [];   // looks: whether he is here, by each answers()
   return {
-    asked, recorded,
+    asked, recorded, looks,
     has: async () => present,
     // a follow (remind with follow: true) waits under `${key}#follow`
     remind: (r) => { asked.push(r); return new Promise((resolve) => waiting.set(r.follow ? r.key + '#follow' : r.key, resolve)); },
-    answers: async (keys) => { const out = {}; for (const k of keys) if (recorded[k]) out[k] = recorded[k]; return out; },
+    answers: async (keys, here) => { looks.push(here); const out = {}; for (const k of keys) if (recorded[k]) out[k] = recorded[k]; return out; },
     answer(key, a) { this.answerWith(key, { answer: a }); },
     answerWith(key, res) { const f = waiting.get(key); waiting.delete(key); f(res); },
   };
@@ -64,7 +64,7 @@ test('a due soon goes to the companion once, with its text', async (t) => {
   h.timers.fire(); await h.host.tick(); await h.host.tick();
   assert.strictEqual(h.companion.asked.length, 1, 'once, however many ticks');
   assert.deepStrictEqual(h.companion.asked[0], { key: `m1@${START}:soon`, id: 'm1', kind: 'soon', title: 'Acme sync', place: 'Room 4B',
-    start: START, end: END, joinable: true, text: 'Acme sync in 5 min · Room 4B' });
+    start: START, end: END, joinable: true, text: 'Acme sync in 5 min · Room 4B', here: true });
   assert.deepStrictEqual(h.badge(), { count: 1, tooltip: 'Acme sync in 5 min' });
   // at the start: the start reminder, a new key; the place left out when there is none
   h.state.list = [mtg({ place: '' })];
@@ -73,6 +73,13 @@ test('a due soon goes to the companion once, with its text', async (t) => {
   assert.deepStrictEqual(h.badge(), { count: 1, tooltip: 'Acme sync now' });
   assert.deepStrictEqual(h.dialogs, [], 'the companion shows the dialog, not this host');
   assert.deepStrictEqual(h.logs, []);
+});
+
+test('the companion is told whether he is in this window, with a reminder and with each look at the answers', async (t) => {
+  const h = makeHost(t, storeDir(t), { focused: false });
+  h.clock.t = START; await h.host.tick();
+  h.state.focused = true; await h.host.tick();
+  assert.deepStrictEqual([h.companion.asked.map((r) => r.here), h.companion.looks], [[false], [false, true]]);
 });
 
 test('no companion: now + focused shows the modal once across two hosts on one store; unfocused shows none', async (t) => {
@@ -185,6 +192,13 @@ test('an answer the companion already held (another window or machine) is record
   const b = makeHost(t, storeDir(t), { clock, companion: comp2 });
   await b.host.tick(); await settle();
   assert.deepStrictEqual([comp2.asked.length, b.joins, b.store.state().answers.get('m1').joined], [1, [], true]);
+});
+
+test('a look at the answers that fails is logged, and the reminder goes out all the same', async (t) => {
+  const comp = Object.assign(fakeCompanion(), { answers: async () => { throw new Error('No answer.'); } });
+  const h = makeHost(t, storeDir(t), { companion: comp });
+  h.clock.t = at('09:55'); await h.host.tick();
+  assert.deepStrictEqual([comp.asked.length, h.logs], [1, ['Error: No answer.']]);
 });
 
 test('a late answer for a dismissed or ended meeting does nothing', async (t) => {

@@ -225,7 +225,13 @@ class CodexAgent {
           const thread = this._thread();   // none: it can't cross, and the tab hands it over
           if (thread) {
             const { events } = await thread.runStreamed(pics.length ? this._input(text, pics) : text, { signal: this.turnAbort.signal });
-            for await (const e of events) this._onEvent(e, t0);
+            const spawned = () => { try { this.opts.spawned?.(); } catch (_) { /* ownGroup.js: the turn goes on without */ } };
+            let isFirst = true;
+            setImmediate(spawned);   // the SDK starts Codex as it is asked for the first event, below
+            for await (const e of events) {
+              if (isFirst) { isFirst = false; spawned(); }   // again: a Node script starts Codex's own program a little later
+              this._onEvent(e, t0);
+            }
           }
         } catch (err) {
           if (this.crossed && attempt === 0) { /* said below */ }

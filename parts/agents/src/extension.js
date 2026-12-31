@@ -36,6 +36,8 @@ const PACK_LINES = {
   [NO_PACK]: 'No skill pack: the agent works on its own.',
 };
 const { createPermissionsTab } = require('./permissionsTab');
+const { createRepoSkills } = require('./repoHost');
+const { catalogLine } = require('./catalogLine');
 const { pickColumn } = require('./column');
 const { createPermissionsHost, describeAllowed, ROWS: PERMISSION_ROWS, FOLDER_ROWS: FOLDER_PERMISSION_ROWS, CENTRAL_ROWS: CENTRAL_PERMISSION_ROWS } = require('./permissions');
 const { checkKey, checkAnthropicKey, probeBaseUrls } = require('./gatewayCheck');
@@ -58,6 +60,7 @@ const { knotIcons } = require('./knotIcon');
 const { createNewChatIcon } = require('./newChatIcon');
 const { chooseFirstTab } = require('./firstTab');
 const Prices = require('./prices');
+const { createOwnGroups } = require('./ownGroup');
 const { shortModel } = require('./relay');
 const { claudeProjectsDir, claudeKnows, claudeHolds, listSessions, renameSession, deleteSession, forkSession, loadTranscript, recordNow, claudePhase, lastEntries, codexTranscript, cleanTitle, ago, titleOf, sessionUsage, claudeSessionUsage } = require('./sessionStore');
 const Handoff = require('./handoff');
@@ -65,6 +68,7 @@ const { text: secretText, maskText } = require('./toolSecrets');
 const { RULES: SECRET_RULES } = require('./secretCheck');   // a rule's name for the list that takes Not a secret back (note 212)
 const { startSecretValues, askText: secretAskText } = require('./secretServer');   // the values the copies hid, and their ask (note 721)
 const Topic = require('./topic');
+const TodoList = require('./todoList');   // the to-do list at the top of the side bar (note 290)
 const PrSessions = require('./prSessions');
 const MergeNotes = require('./mergeNotes');   // the merges kept for the chats that made their PRs, till a message goes there (note 212)
 const { trimConfig, keptBySession, sizeText, tidyDaily } = require('./trimTranscripts');   // big old transcripts trimmed (note 280)
@@ -75,6 +79,7 @@ const NeedsRule = require('./needsRule');   // his own rule for it, in words (no
 const RuleLines = require('./ruleLines');   // the Rules tab's lines, and what switches each (note 613)
 const { createCounts, dayOf } = require('./counts');   // Needs you's runs a day, every window's together (note 610)
 const { hideText } = require('./secretHide');
+const { CHECKS_USED, createAnswers, createChecks } = require('./cursorSkills');
 const Chips = require('./chips');
 const { phaseOfSkill, skillOfSlash, skillOfCommand, pluginOfSkill, resolveSkill, ledgerOfInput, withLedger, taskProgress } = require('./phase');
 const { carryOverSettings, settingKeys } = require('./settingsCarryOver');
@@ -108,6 +113,7 @@ const { closeFirst } = require('./windowGroups');   // why a session that anothe
 const { SHARED_TYPE } = require('./sharedTabs');   // the webview panel type of a tab here on one of those chats
 const { howOpen, linkDir, windowSaid } = require('./windowLink');
 const { isCount, isText } = require('./fits');
+const { createStays } = require('./stay');   // in which chat's tab the user is, whose box the keyboard is for
 
 const VENDOR = { claude: 'Claude', codex: 'Codex' };
 /** A phase as src/phase.js finds it, with Build's hints for its task count when it has them. */
@@ -213,6 +219,14 @@ const RESTORE_GRACE_MS = Number(process.env.PERCH_RESTORE_GRACE_MS) > 0 ? Number
 // how long after a Perch tab leaves a group its lock is looked at: a tab that takes the place of another opens a moment
 // after the old one closes (shortened by the tests)
 const UNLOCK_DELAY_MS = Number(process.env.PERCH_UNLOCK_DELAY_MS) > 0 ? Number(process.env.PERCH_UNLOCK_DELAY_MS) : 150;
+// how long after a page says that it has VS Code's focus VS Code is taken to know that too: seen up to 14 ms later on a
+// busy machine (focusInSight)
+const SIGHT_DELAY_MS = 100;
+// How long a tab's page that is there now has to say that it has VS Code's focus, till VS Code is asked for that, and till
+// a past chat's page has its transcript all the same (waitsForFocus). Counted in turns, so that a page that has said it is
+// heard first, however long the window stood still: seen up to 61 ms after the page was there, on a busy machine, and up
+// to 0.15 s after VS Code was asked
+const TURN_MS = 25, ASK_TURN = 3, LAST_TURN = 14;
 // Icons are read at runtime from the vendors' own installed extensions. perch ships no logos.
 const VENDOR_EXTENSIONS = { claude: 'anthropic.claude-code', codex: 'openai.chatgpt' };
 
@@ -549,6 +563,7 @@ const TOPIC_TIMEOUT_MS = 30000;   // a tab's topic: Haiku's answer is not waited
 const LINES_TIMEOUT_MS = 60000;   // a Needs you conversation's TL;DR (note 630): stopped after this, and nothing kept
 const RUNS_CAP = 100;   // Needs you's runs a day, every window's together, from local midnight (note 610): none past it
 const RUNS_USED = `the day's ${RUNS_CAP} runs are used`;   // past RUNS_CAP: a run's none, and itemLinesReady's why
+const SKILL_CHECKS_CAP = 100;   // checks of repos' skills for Cursor a day, counted apart from Needs you's runs (note 253)
 const CODEX_CHECKS_KEY = 'agents.codexChecks';   // globalState: each codex program's check (note 631), the last few
 const CODEX_CHECKS_KEPT = 20;
 const CODEX_VERSION_MS = 10000;   // `codex --version`, for a check's key: stopped after this, the version then unknown
@@ -557,6 +572,7 @@ const PACK_LIST_MS = 10000;      // a plugin list (note 251): none, for what is 
 const PACK_INSTALL_MS = 180000;  // one command of a skill pack's Install
 const PACK_FRESH_MS = 30000;     // a plugin list read this recently is not read again as a card opens (listFresh)
 const HEADLESS_END_MS = 5000;     // a headless run that is stopped is waited for this long at most (runHeadless)
+const REPOS_SWEEP_MS = 30000;      // after a window's start, the copies that nobody needs are deleted (note 253)
 /**
  * A headless `claude`'s --settings (a tab's topic, a TL;DR made ahead, a plugin command): the settings its process is
  * given, and no hooks at all, so the run sets nothing else going (command-line settings rank above the user's files). As
@@ -898,7 +914,7 @@ class Session {
     this.location = location === 'sidebar' || location === 'editor' ? location : view.where();   // which surface shows this tab
     this.paneled = !!paneled;        // an editor tab has been opened for it at some point, so VS Code will restore that tab
     this.prefill = '';               // text waiting for a page that is not ready yet
-    this.focusBox = false;           // the keyboard for its box, waiting for a page not ready yet (focusTab, deliver)
+    this.focusBox = false;           // the keyboard for its box, waiting for a page not ready yet (addSession, a first run's tab, focusTab, deliver)
     this.boxShots = [];              // pictures for its box, from that of another page, waiting for a page not ready yet (takeBox)
     this.backs = 0;                  // how often messages were put back in a box of this chat's (putBack)
     this.clicked = undefined;        // the page where the user does something in this chat, while that is done (at)
@@ -1964,7 +1980,7 @@ class Session {
         this.view.setCommands(this.kind, ev.list);
         if (this.packStarting && this.packStarting === this.agent) this.packStarting = null;   // a process a switch started is up: its errors are its own
         // what this process loaded (note 251): pstack's plugin, on a tstack chat, as tstack
-        if (this.kind === 'claude') { this.packLoad = loadedPacks(ev.list, this.runPack); this.packLoadedSay(); this.view.sendTabs(); }
+        if (this.kind === 'claude') { this.packLoad = loadedPacks(ev.list, this.runPack); this.packLoadedSay(); this.view.sendTabs(); this.view.sendRepos(); }
         return;
       case 'session': {
         const was = this.agentSessionId, fresh = was !== ev.id, period = this.periods[this.periods.length - 1];
@@ -2268,6 +2284,13 @@ class Session {
       // looser mode first: what goes wrong must leave it asking
       const startsIn = this.inMode ? this.inMode.mode : this.mode;
       this.saidMode = startsIn; this.afterPlan = (this.inMode && this.inMode.from) || '';
+      // what this process is given of the user's repos (note 253), kept with it: a start that ends late is its own
+      // still. The sidebar's lists say how the chat in front differs, so they hear of it, of a look, and of its end
+      const repos = this.view.repos, workdir = this.workdir(), told = (its) => { this.view.sendRepos(); return its; }, chat = {
+        start: async () => told(chat.given = await repos.start({ workdir })),
+        look: async () => told(await repos.look(chat.given)),
+        hasServers: () => repos.hasServers(),
+      };
       this.agent = new ClaudeAgent({
         search: search || undefined,
         cwd: this.workdir(), emit, resume, fork: fork || undefined, topicRule,
@@ -2291,6 +2314,7 @@ class Session {
         // which holds what it hid under this tab until it closes: none when the window has no such service (standalone,
         // Windows), nor once the tab has closed, its key let go (a hook still awaiting the look then). Its exceptions are
         // the user's, as the window's are
+        spawned: this.view.ownGroups,
         toolCheck: {
           config: () => this.view.toolCheckConfig(this), dir: secretCheckDir(),
           hide: (texts, o) => {
@@ -2301,10 +2325,13 @@ class Session {
         },
         // its transcript trimmed as a process starts on it (note 280), by the settings as they are then
         trim: { config: () => trimConfig(cfg) },
+        repos: chat, skillSearch: this.view.skillSearch(workdir, chat),
         // this.mode is read at each question, so a change to plan answers null at once; the path Claude Code says the call
         // is held up on must be covered too
         autoAllow: (tool, input, o) => this.view.permissions.decide({ tool, input, mode: this.mode, workdir: this.workdir(), blockedPath: o && o.blockedPath, claudeDir: o && o.claudeDir }),
       });
+      this.agent.repoChat = chat;
+      this.agent.done.then(told, told);
       this.launched = launched;   // once it is there: a start that failed leaves nothing a change could reach
       // a gateway that needs one of them refuses the tab in words of its own: here is why. Never a value
       if (headers.told && headers.any) {
@@ -2337,6 +2364,7 @@ class Session {
         bedrock: launch.bedrock || undefined,
         pluginOverride: codexOverride(this.runPack, this.view.installedFor('codex', this.profile)),
         skillOverride: codexSkillsOverride(this.runPack) || undefined,
+        spawned: this.view.ownGroups,
         handOffOnCross: true,   // a thread its provider can't read is said (crossed), and handed over here (crossRefused)
       });
     }
@@ -3774,6 +3802,11 @@ class Session {
     return lines.length ? `\n\n<skill_pack>\n${lines.join('\n')}\n</skill_pack>` : '';
   }
 
+  /**
+   * What the tab's process was given of the user's repos (note 253): null while none runs, or before its start has it.
+   */
+  get given() { const a = this.agent; return (a && !a.ended && a.repoChat && a.repoChat.given) || null; }
+
   /** End the agent process and keep the session: the next message resumes it, as after a window reload. */
   restart() { this.letGo(); this.dropGrants(); }
   /** What a move would take to the next process (note 232) is let go: it starts in the tab's mode, allowed nothing. */
@@ -3993,13 +4026,15 @@ class PerchView {
     // keys: it did
     const ranBefore = typeof gs.keys !== 'function' || gs.keys().some((k) => /^(perch|agents)\./.test(k));
     this.permissions = createPermissionsHost({ memento: gs, run: (id, ...a) => vscode.commands.executeCommand(id, ...a), title: () => (this.companyGateway() || {}).name || 'Claude',
-      tmp: () => cfg('permissions.tmp') !== false, onList: () => { if (this.permissionsTab) this.permissionsTab.refresh(); if (this.codeIndex && this.searchOn()) this.serviceTick(); } });   // read at each question, so a change counts from the next
+      tmp: () => cfg('permissions.tmp') !== false, onSet: () => this.scanRepos(),
+      onList: () => { if (this.permissionsTab) this.permissionsTab.refresh(); if (this.codeIndex && this.searchOn()) this.serviceTick(); this.scanRepos(); } });   // read at each question, so a change counts from the next
     this.permissions.refresh();   // the Repos part's workspaces; a question never waits for it
     // the central Permissions tab (note 710): This tab is the Claude tab the menu named, else the one used last
     this.permissionsTab = createPermissionsTab({ vscode, media: vscode.Uri.joinPath(this.context.extensionUri, 'media'), permissions: this.permissions,
       run: (id, ...a) => vscode.commands.executeCommand(id, ...a), tabOf: (sid, only) => this.permissionsTabOf(sid, only) });
     this.out = typeof vscode.window.createOutputChannel === 'function' ? vscode.window.createOutputChannel('Perch') : null;   // View › Output › Perch
     this.spawnClaude = require('child_process').spawn;   // headless runs (a tab's topic, a TL;DR); a test puts a fake in its place
+    this.ownGroups = createOwnGroups({ trace: (l) => this.trace(l) });   // a group of its own for each tab's program (Linux)
     this.runArgv = Connections.runArgv;   // Connect Claude's Bedrock check runs the AWS CLI with it; a test puts a fake in its place
     this.keyCommandTimeoutMs = KeyCommand.TIMEOUT_MS;   // the company's key helper's timeout; a test makes it short
     this.keyCommandRunning = false;   // one key helper at a time, for the panel and the page both
@@ -4046,7 +4081,8 @@ class PerchView {
       text: async (uri, viewColumn) => vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri), { viewColumn }) });
     this.leftGroups = new Set();     // editor groups a Perch tab has just left, looked at by unlockGroups
     this.unlockTimer = null;
-    this.now = () => Date.now();     // the clock of the connection rows' times; a test puts its own in place
+    this.now = () => Date.now();     // the window's clock; a test puts its own in place
+    this.stays = createStays({ vscode, now: () => this.now(), givesFocus: () => this.givesFocus(), isChat: isChatTab });
     this.began = this.now();         // of two windows with the same chats the later one keeps them (Session.yields)
     this.countsNow = Date.now;       // the clock of the day's runs (runCounts, note 610); a test puts its own in place
     this.letGoMs = 15000;            // how long a process let go is waited for (Session.letGo); a test makes it short
@@ -4067,6 +4103,15 @@ class PerchView {
     const storage = (context.globalStorageUri && context.globalStorageUri.fsPath) || require('path').join(require('os').tmpdir(), 'agentic-works');   // the extension's own
     // list prices for a gateway's models, in the extension's own storage: read when a tab goes through the gateway
     this.prices = Prices.createPrices({ file: require('path').join(storage, 'litellm-prices.json') });
+    // the skills of the user's repos for the window's Claude tabs (note 253). The user's own folder is ~/.claude
+    // whatever profile a tab runs on, as each profile's folder has it linked
+    const home = require('os').homedir();
+    // what Claude said of those for the editor Cursor, for every window of the machine
+    const answers = createAnswers({ file: require('path').join(home, '.config', 'agentic-works', 'cursor-skills.json') });
+    this.repos = createRepoSkills({ home, claudeHome: require('path').join(home, '.claude'), storage, permissions: this.permissions, store: gs,
+      yours: (workdir) => require('./explorer').yourNames({ dir: workdir }), log: (l) => this.trace(l), onChange: () => this.sendRepos(),
+      answers, checks: (o) => createChecks({ ...o, answers, run: (prompt, isStill) => this.askAboutSkill(prompt, isStill), left: () => this.skillChecksLeft(), log: (l) => this.trace(l) }) });
+    this.later(REPOS_SWEEP_MS, () => this.repos.sweep());
     // a working tab's icon, the company's mark being drawn (icons.working): a copy each time a tab starts drawing, there
     // too; those of windows that are gone are removed now. The pages show them too, at the head of the working line
     this.workingDir = require('path').join(storage, 'working-icons');
@@ -4083,7 +4128,7 @@ class PerchView {
     this.knotIcons = knotIcons({ dir: this.workingDir, log: (l) => this.trace(l) });
     this.newChatIcon = createNewChatIcon({ files: (groups) => this.newChatIconFiles(groups), log: (l) => this.trace(l) });
     this.rulesWatch = new Map();          // the folders of rules a tab's agent writes, each with its watch (watchRules)
-    this.rulesTimer = null;
+    this.rulesTimers = new Map();         // and by the folder, what is told a moment after a change in it
     this.onGatewaySaved = new Set();      // (gw, { from }) => void: told after each save of the gateway form, with the file read back; from: 'panel' or 'page'
     this.onGatewayResolved = new Set();   // (baseUrl) => void: told the address a tab's start found answering, of a company's gateway
     this.root = (context.extensionUri && (context.extensionUri.fsPath || context.extensionUri.path)) || context.extensionPath || require('path').join(__dirname, '..');
@@ -4272,7 +4317,7 @@ class PerchView {
   }
   /**
    * The company's docs and skills server as a Codex tab's next turn is given it (companyServer.js, note 823); null when
-   * the company file gives Codex tabs none, or the user isn't signed in to it, has it off in the Skills list, or its tools
+   * the company file gives Codex tabs none, or the user isn't signed in to it, has it off in the MCP list, or its tools
    * aren't saved yet. Due, those are asked for in the background, by Agentic Works, which has the sign-in: nothing waits.
    */
   companyServer() {
@@ -5284,8 +5329,9 @@ class PerchView {
     const open = this.sessions.find((s) => s.kind === 'claude' && s.profile === p.id);
     // shown as it is, with the keyboard: nothing typed in a tab already there
     if (open) { this.focusTab(open); return 'revealed'; }
-    const s = this.addSession('claude', { profile: p.id, location: 'editor', ...tabFill(spec) });
-    return s ? 'opened' : 'failed';
+    // he clicked for no tab, and may be typing in Get started: its box has the keyboard once he comes to it
+    this.addSession('claude', { profile: p.id, location: 'editor', quiet: true, ...tabFill(spec) }).focusBox = true;
+    return 'opened';
   }
 
   /**
@@ -5299,7 +5345,7 @@ class PerchView {
     await this.settled;
     if (this.closing) return 'failed';
     if (this.sessions.length || (vscode.window.tabGroups?.all || []).some((g) => (g.tabs || []).some(isSharedTab))) return 'there';
-    this.addSession(this.kindToStart(), { location: 'editor' }).focusBox = true;   // its page isn't ready yet: replay tells it
+    this.addSession(this.kindToStart(), { location: 'editor' });
     return 'opened';
   }
 
@@ -5412,7 +5458,7 @@ class PerchView {
         post({ type: 'state', state: this.gatewayFormState(this.gateway()) });
         if (this.gatewayPress) { this.gatewayPress = false; post({ type: 'getKey' }); }
       } else if (msg.type === 'openFile') this.openGatewayFile();
-      else if (msg.type === 'newTab') { if (this.tabButton('claude')) Promise.resolve(vscode.commands.executeCommand('perch.newClaudeGateway', { own: true })).catch((e) => this.trace(`gateway form: ${(e && e.message) || e}`)); }
+      else if (msg.type === 'newTab') { if (this.tabButton('claude')) this.stays.fromPage(() => vscode.commands.executeCommand('perch.newClaudeGateway', { own: true })).catch((e) => this.trace(`gateway form: ${(e && e.message) || e}`)); }
       else if (msg.type === 'getKey') {
         const cg = this.companyGateway();
         if (cg) this.getCompanyKey(cg, post).catch((e) => post({ type: 'keyFailed', text: (e && e.message) || String(e) }));
@@ -5873,9 +5919,9 @@ class PerchView {
     return tab ? { pid: tab.record.pid, sid: tab.sid, said: windowSaid(tab.record), can: true } : this.others.where({ kind, id });
   }
   /**
-   * A session's tab: the open one, else a new tab, as `o` says (addSession), resuming it in `dir`, its own folder
-   * (Claude Code keeps sessions per project folder). A folder no longer here: the window's, and the tab says so. Not
-   * focused, nothing sent.
+   * A session's tab: the open one, left as it is, else a new tab, as `o` says (addSession), resuming it in `dir`, its own
+   * folder (Claude Code keeps sessions per project folder). A folder no longer here: the window's, and the tab says so.
+   * Nothing is sent.
    * @returns {{ s: Session, made: boolean, gone: boolean }}
    */
   sessionTab(kind, id, { dir, ...o }) {
@@ -6321,15 +6367,52 @@ class PerchView {
   /**
    * Show a tab and give it the focus, wherever it lives, with the keyboard in its box, what is typed there left as it is;
    * the sidebar view is opened if it is not. VS Code gives the focus to the page of a tab it shows, not to the box, and
-   * what was typed next went nowhere. A page not ready yet gives the box the keyboard by replay.
+   * what was typed next went nowhere. The page gives it to the box once it has that focus, and is told that this is his
+   * (stay.js). A page not ready yet is told of it by replay.
    */
   focusTab(s) {
     this.activate(s.id);   // an editor tab's panel is revealed with the focus
-    if (s.location !== 'editor') {
-      if (this.sidebar.view && this.sidebar.view.show) this.sidebar.view.show(false);
-      else Promise.resolve(vscode.commands.executeCommand('perch.main.focus')).catch(() => {});
-    }
+    if (s.location !== 'editor') this.showSideBar();
     if (!this.sendTo(s.id, s.id, { kind: 'caret' })) s.focusBox = true;
+  }
+  /**
+   * Whether VS Code gives its focus by itself to a page that loads as its tab is shown: only where he is still in that
+   * tab, then. Up to 1.149 such a page loses it (1.150's own words: "Focusing the iframe before its initial navigation
+   * finishes loses focus to the document body"), and no version gives it while its window is behind another program's.
+   */
+  givesFocus() { return vscode.window.state.focused && atLeast(vscode.version, 1, 150); }
+  /** VS Code is asked to give its focus to what it has in front among the editors. */
+  focusFront() { Promise.resolve(vscode.commands.executeCommand('workbench.action.focusActiveEditorGroup')).catch(() => { /* it stays where it is */ }); }
+  /**
+   * The page at `from` is there, with a box that waits for the keyboard, for which the page needs VS Code's focus. That is
+   * asked for where VS Code gives none by itself, or may give none, as after a click in a page that is no chat's, if he is
+   * in that tab still, or the side bar is in sight. A tab's page has a moment to say that it has it: one that was slow in
+   * coming mostly does, up to 1.149 too, and VS Code, asked for it all the same, takes it from the page first and gives it
+   * back some 50 ms later. Where VS Code takes a page beside the tab to be in front for a moment (stay.js), that page would
+   * be given the focus: the tab is shown once more instead. Neither is done in any other case: he may have gone on from
+   * that page to a terminal, which VS Code tells nobody.
+   *
+   * Returns whether the page's `ready` waits till it has it, for some turns at most and only as its tab opens: it has it a
+   * moment later, and asks whether that is his. The answer would come behind a long transcript, which takes the page
+   * seconds to draw, and what he types meanwhile would go nowhere. A chat with nothing said in it yet needn't wait.
+   */
+  waitsForFocus(from) {
+    const e = this.panels.get(from);
+    if (!e) { if (!from && this.sidebar.view.visible !== false && !this.givesFocus()) this.showSideBar(); return false; }
+    if (!e.stay.there || e.held !== undefined) return false;
+    const turn = (n) => this.later(TURN_MS, () => {
+      if (e.focused) return;
+      if (!e.stay.there || n === LAST_TURN) { if (e.held) this.onMessage({ type: 'ready' }, from); return; }
+      if (n === ASK_TURN && (e.stay.fromPage() || !this.givesFocus())) { if (e.panel.active) this.focusFront(); else e.panel.reveal(undefined, false); }
+      turn(n + 1);
+    });
+    turn(1);
+    return (e.held = this.get(from).history.length > 0);
+  }
+  /** The Sessions view, brought in sight with the focus; opened where it was never drawn. */
+  showSideBar() {
+    if (this.sidebar.view) this.sidebar.view.show(false);
+    else Promise.resolve(vscode.commands.executeCommand('perch.main.focus')).catch(() => {});
   }
   /**
    * What was in the box of another page goes to the end of that of chat `s`, whose tab comes to the front with the
@@ -6729,6 +6812,61 @@ class PerchView {
   }
 
   /**
+   * A headless run on Haiku of a Claude profile (backgroundClaude), as a Needs you TL;DR's: no tools, no MCP servers,
+   * no hooks, no session kept, in a folder of its own, the prompt on stdin, where no other user of the machine can read
+   * it. Where the profile won't serve Haiku (Topic.modelMissing), it goes once more with no --model, the model a new
+   * tab with none chosen runs, and so do its later ones, and its tabs' topics ask their own models (topicNoHaiku); that
+   * is said once, as `who` and `what`. `count` is called just before each start; `isOn` says whether what asked still
+   * stands, `again` whether the second run may go. Resolves as runHeadless does; null where the second may not.
+   */
+  async runOnHaiku(run, prompt, dir, { who, what, count, isOn = () => true, again }) {
+    const ms = Number(process.env.PERCH_LINES_TIMEOUT_MS) || LINES_TIMEOUT_MS;
+    const go = (haiku) => {
+      count();
+      return this.runHeadless(run.exe, ['-p', ...(haiku ? ['--model', 'haiku'] : []), '--max-turns', '1', '--tools', '', '--strict-mcp-config', '--no-session-persistence', ...run.settings],
+        dir, ms, run.env, run.profile, { input: prompt });
+    };
+    const noHaiku = this.topicNoHaiku || (this.topicNoHaiku = new Set()), onHaiku = !noHaiku.has(run.profile);
+    const ended = await go(onHaiku);
+    const missing = onHaiku && !ended.ok && isOn() ? Topic.modelMissing(ended.out + '\n' + ended.stderr) : '';
+    if (!missing) return ended;
+    if (!noHaiku.has(run.profile)) {
+      noHaiku.add(run.profile);
+      this.trace(`${who}: no Haiku on its profile: ${missing}; ${what} go on its default model, and its tabs ask their own models, until the window reloads`);
+    }
+    return again() ? go(false) : null;
+  }
+
+  /** Whether the day has a check of a repo's skill for Cursor left (note 253). */
+  skillChecksLeft() { return this.runCounts().total('cursorSkills') < SKILL_CHECKS_CAP; }
+
+  /**
+   * Claude's answer about a repo's skill for Cursor (note 253; cursorSkills.js, createChecks), run as a TL;DR is, but
+   * whatever agents.needsYouTldr.enabled says, and never on Codex: with no Claude there is no chat that could use the
+   * skill, and backgroundClaude says why. The secrets of the prompt are hidden before it goes, and those of the answer.
+   * Each start is one of the day's checks. Where `isStill()` says no by the time that Haiku was refused, as when the
+   * skill's repo was switched off meanwhile, the prompt doesn't go a second time. Never throws.
+   * @returns {Promise<{ ok: boolean, out: string, why: string }>}
+   */
+  async askAboutSkill(prompt, isStill = () => true) {
+    const failed = (why) => ({ ok: false, out: '', why });
+    try {
+      if (!this.skillChecksLeft()) return failed(CHECKS_USED);
+      const run = this.backgroundClaude();
+      if (run.why) return failed(run.why);
+      const counts = this.runCounts();
+      const ended = await this.runOnHaiku(run, hideText(prompt), tldrDir(), {
+        who: "Cursor's skills", what: 'their checks', count: () => counts.add('cursorSkills'),
+        isOn: isStill, again: () => this.skillChecksLeft(),
+      });
+      if (!ended) return failed(CHECKS_USED);
+      return ended.ok ? { ok: true, out: hideText(ended.out), why: '' } : failed(ended.why);
+    } catch (e) {
+      return failed(thrownText(e));
+    }
+  }
+
+  /**
    * perch.makeItemLines (note 630): the TL;DR of a conversation in Needs you ({ key, name, unit, kind, me, messages,
    * last? }), from its newest messages, which Teams and Email hand over oldest first, their secrets hidden. Run as a tab's topic
    * is named, on Haiku with no tools, no MCP servers, no hooks and no session kept, in a folder of its own (tldrDir),
@@ -6788,29 +6926,16 @@ class PerchView {
       const prompt = ItemLines.prompt({ name, me, unit, kind, messages: read.kept, last }, randomBytes(6).toString('hex'), { judge: judged, rules });
       const counts = this.runCounts();
       const runName = `runs.${part === 'teams' || part === 'email' ? part : 'other'}.${trigger === 'talk' ? 'talk' : 'reason'}`;
-      const ms = Number(process.env.PERCH_LINES_TIMEOUT_MS) || LINES_TIMEOUT_MS;
       let ended, on = '';
       if (by === 'claude') {
-        // on Haiku, or with no --model: the model a new tab with none chosen runs. The prompt goes on stdin, never as an
-        // argument: any user of the machine can read a process's arguments (ps), and it holds other people's messages.
-        // Counted just before it starts, as one of the day's runs
-        const go = (haiku) => {
-          counts.add(runName);
-          return this.runHeadless(run.exe, ['-p', ...(haiku ? ['--model', 'haiku'] : []), '--max-turns', '1', '--tools', '', '--strict-mcp-config', '--no-session-persistence', ...run.settings],
-            dir, ms, run.env, run.profile, { input: prompt });
-        };
-        const noHaiku = this.topicNoHaiku || (this.topicNoHaiku = new Set()), onHaiku = !noHaiku.has(run.profile);
-        ended = await go(onHaiku);
-        const missing = onHaiku && !ended.ok && tldrOn() ? Topic.modelMissing(ended.out + '\n' + ended.stderr) : '';
-        if (missing) {   // its profile won't serve Haiku: its default model, for this run and its later ones, as topics do
-          if (!noHaiku.has(run.profile)) {
-            noHaiku.add(run.profile);
-            this.trace(`TL;DR of ${key}: no Haiku on its profile: ${missing}; its TL;DRs go on its default model, and its tabs ask their own models, until the window reloads`);
-          }
-          if (this.runsUsed()) return none(RUNS_USED);   // the fallback is one of the day's runs too
-          ended = await go(false);
-        }
+        // on Haiku, or where its profile won't serve that, on its default model (runOnHaiku); the prompt, which holds
+        // other people's messages, on stdin; each start counted as one of the day's runs, the fallback too
+        ended = await this.runOnHaiku(run, prompt, dir, {
+          who: `TL;DR of ${key}`, what: 'its TL;DRs', count: () => counts.add(runName), isOn: tldrOn, again: () => !this.runsUsed(),
+        });
+        if (!ended) return none(RUNS_USED);
       } else {
+        const ms = Number(process.env.PERCH_LINES_TIMEOUT_MS) || LINES_TIMEOUT_MS;
         // the same prompt on stdin, `codex exec -` with no tool at all; counted apart, against the same cap
         const go = (model) => {
           counts.add(runName + '.codex');
@@ -7610,10 +7735,10 @@ class PerchView {
       case 'newTab':
         if (ctx.page) return;   // a page has no tab button
         if (!this.tabButton('claude')) return;   // nor one the company's or the person's setting hides (note 822)
-        // Agentic Works', beside the walkthrough, when Agentic Works is there; else Agents' own. In this window, as the
-        // form is, also beside a tab on another window's chat
-        Promise.resolve().then(() => vscode.commands.executeCommand('agenticWorks.newClaudeTab', { own: true }))
-          .catch(() => vscode.commands.executeCommand('perch.newClaude', { own: true }))
+        // Agentic Works', when Agentic Works is there; else Agents' own. In this window, as the form is, also beside a tab
+        // on another window's chat
+        this.stays.fromPage(() => Promise.resolve().then(() => vscode.commands.executeCommand('agenticWorks.newClaudeTab', { own: true }))
+          .catch(() => vscode.commands.executeCommand('perch.newClaude', { own: true })))
           .catch((e) => this.trace(`connect claude: ${connectErrorText(e)}`));
         return;
       default:
@@ -8189,8 +8314,9 @@ class PerchView {
    * once it is (askProfile, on its `ready`).
    */
   openProfiles(s, from) {
+    const guest = this.guests.get(from);   // his page in another window, where he is
     const opened = this.postTo(from, s, { type: 'openProfiles', sid: s.id });
-    if (!this.guests.get(from)) s.askProfile = !opened;
+    if (!guest) s.askProfile = !opened;
   }
   /**
    * A sign-in's folder of its own, made ready for a process to start there (src/profileFolder.js): ~/.claude's entries
@@ -8693,24 +8819,20 @@ class PerchView {
     const pick = await this.firstTab();
     if (this.closing || this.sessions.length) return;
     // on the profile picked, as it is; none ('') is a Claude tab with no profile, whose list opens on Add, and not where a
-    // new tab would start (newTabProfile)
-    const s = this.addSession(pick.kind, { location: 'editor', profile: pick.profile || '' });   // beside the active group: column() has no Perch tab to follow
+    // new tab would start (newTabProfile). Beside something that is open the keyboard stays where it is, as in openFirstTab
+    const groups = () => (vscode.window.tabGroups && vscode.window.tabGroups.all) || [], quiet = groups().some((g) => (g.tabs || []).length);
+    const s = this.addSession(pick.kind, { location: 'editor', profile: pick.profile || '', quiet });   // beside the active group: column() has no Perch tab to follow
     if (!s) return;
+    s.focusBox = true;
     // VS Code tells the extension of the new tab, and of a group made or closed, a moment later
-    const groups = () => (vscode.window.tabGroups && vscode.window.tabGroups.all) || [];
     const until = async (ok) => { for (let n = 0; n < 20 && !ok(); n++) await new Promise((r) => setTimeout(r, 50)); return ok(); };
     if (!(await until(() => groups().some((g) => (g.tabs || []).some(isOwnTab))))) { this.trace('the first Claude tab did not show among the editor groups within a second: the left group is left as it is'); return; }
     if (this.closing) return;
-    if (groups().length === 2) {
-      // beside something already open (Agentic Works' Get started walkthrough): that keeps most of the width, since VS Code
-      // drops a walkthrough's detail column when its group is narrow (Sean's first-time run, 2026-11-24)
-      await Promise.resolve(vscode.commands.executeCommand('vscode.setEditorLayout', { orientation: 0, groups: [{ size: 0.7 }, { size: 0.3 }] }))
-        .catch((e) => this.trace(`the first Claude tab's group could not be narrowed: ${(e && e.message) || e}`));
-      return;
-    }
+    // beside something already open (Agentic Works' Get started) it is as wide as VS Code makes it: at 30%, as it was, its
+    // Send button was out of sight (Sean, 2026-12-29, to my proposal)
     if (groups().length !== 1) return;
     // the left group did not stay: an empty one, with VS Code's watermark; failing that, an empty untitled editor moved left
-    const focusTab = () => { const e = this.panels.get(s.id); if (e) e.panel.reveal(undefined, false); };
+    const focusTab = () => { if (this.panels.has(s.id)) this.openPanel(s); };
     try {
       await Promise.resolve(vscode.commands.executeCommand('workbench.action.newGroupLeft')).catch(() => { /* an untitled editor instead */ });
       if (this.closing) return;
@@ -8740,8 +8862,24 @@ class PerchView {
     Promise.resolve(vscode.commands.executeCommand('workbench.action.lockEditorGroup')).catch(() => { /* an older VS Code */ });
   }
 
+  /**
+   * The page in `panel` has VS Code's focus, or, with no panel, the side bar's. An editor tab's page is given that once
+   * more some 50 ms after he came to the tab, and a long chat's, busy drawing, takes it a second or two later. With a new
+   * tab in front by then the keyboard would be out of sight, and that one's page would wait for it for ever, so VS Code
+   * is asked to give it to what it has in front. That is a moment later, as VS Code may not know yet where the focus went,
+   * and would change nothing; and only if no other page has said since that it has it. It is asked only with a chat in
+   * front that he is taken to be in (stay.js): from a terminal, say, he would type on in that chat, or in a file.
+   */
+  focusInSight(panel) {
+    const hidden = () => { try { return panel?.visible === false; } catch (_) { return false; /* closed */ } };
+    clearTimeout(this.sightTimer);
+    if (!hidden() || !this.stays.inChat()) return;
+    this.sightTimer = setTimeout(() => { if (hidden()) this.focusFront(); }, SIGHT_DELAY_MS);
+  }
+
   /** A Perch tab closed, or went to another group, which VS Code tells as a close in the group it left: that group is looked at. */
   tabsChanged(e) {
+    this.stays.tabsChanged(e);
     this.listedMarkdown.tabsChanged(e);
     for (const t of (e && e.closed) || []) {
       if (isChatTab(t) && t.group) this.leftGroups.add(t.group);
@@ -8831,7 +8969,7 @@ class PerchView {
     webviewView.onDidDispose(() => { if (this.sidebar.view === webviewView) this.sidebar = { view: null, ready: false }; });
     // in view again: the list of past sessions it shows when it holds no tab may have changed meanwhile; in view or not:
     // the gateway budget's reader is told (note 231)
-    if (webviewView.onDidChangeVisibility) webviewView.onDidChangeVisibility(() => { if (webviewView.visible !== false) { this.sendPast(); this.refreshLinkRules(); } this.syncBudget(); });
+    if (webviewView.onDidChangeVisibility) webviewView.onDidChangeVisibility(() => { if (webviewView.visible !== false) { this.sendTodo(); this.sendPast(); this.refreshLinkRules(); } this.syncBudget(); });
   }
 
   /**
@@ -8930,25 +9068,28 @@ class PerchView {
   }
 
   openPanel(s, { preserveFocus, column } = {}) {
-    if (this.panels.has(s.id)) { this.panels.get(s.id).panel.reveal(undefined, !!preserveFocus); return; }
+    const there = this.panels.get(s.id);
+    if (there) { if (!preserveFocus) there.stay.shown(); there.panel.reveal(undefined, !!preserveFocus); return; }
     // a tab of its own may be waiting, without a page, by the name that the chat had as the window went before: the new
     // tab takes its place, so the session has one tab
     const old = this.waitingTabs().find((t) => tabName(t.label) === s.savedTitle);
     if (old && vscode.window.tabGroups.close) Promise.resolve(vscode.window.tabGroups.close(old, true)).catch(() => { /* it went by itself */ });
     const panel = vscode.window.createWebviewPanel(PANEL_TYPE, this.panelTitle(s), { viewColumn: column || this.column(), preserveFocus: !!preserveFocus }, { enableScripts: true, retainContextWhenHidden: true });
-    this.attachPanel(s, panel);
+    this.attachPanel(s, panel, !preserveFocus);
   }
 
-  attachPanel(s, panel) {
-    const entry = { panel, ready: false, spinning: iconWorking(s), icon: this.iconOf(s) };
+  /** `inFront`: whether the tab opens in front of the user. Of one that VS Code brings back only VS Code can say. */
+  attachPanel(s, panel, inFront = panel.active) {
+    const entry = { panel, ready: false, spinning: iconWorking(s), icon: this.iconOf(s), stay: this.stays.stayIn(panel, inFront, (m) => { panel.webview.postMessage({ type: 'frame', ...m }); }) };
     this.panels.set(s.id, entry);
     s.paneled = true;
     panel.title = this.panelTitle(s);
     const icon = this.panelIcon(s, entry); if (icon) panel.iconPath = icon;
     this.mount(panel.webview);
     panel.webview.onDidReceiveMessage((msg) => this.heard(msg, s.id));
-    panel.onDidChangeViewState(() => { if (panel.active) { this.lockGroup(panel); this.lastFocus = s.id; this.others.tabs.ownUsed(); this.sendRules(); if (s.kind === 'claude') { this.lastClaude = s.id; this.permissionsTab.follow(); } } if (panel.visible) this.refreshLinkRules(); if (panel.visible && s.attention && !s.pending.size) { s.attention = false; this.sendTabs(); } this.syncBudget(); });
+    panel.onDidChangeViewState(() => { if (panel.active) { this.lockGroup(panel); this.lastFocus = s.id; this.others.tabs.ownUsed(); this.sendRules(); if (s.kind === 'claude') { this.lastClaude = s.id; this.permissionsTab.follow(); } } this.sendRepos(); if (panel.visible) this.refreshLinkRules(); if (panel.visible && s.attention && !s.pending.size) { s.attention = false; this.sendTabs(); } this.syncBudget(); });
     if (panel.active) setImmediate(() => { if (panel.active && this.panels.get(s.id) === entry) this.lockGroup(panel); });
+    if (panel.active) this.sendRepos();   // in front from the start: that is no change, so nothing says so
     // closing the editor tab closes the session, unless the tab is going away for another reason (a move, or shutdown)
     panel.onDidDispose(() => {
       this.stopDrawing(entry);   // the tab is gone: it draws no more, and the drawing's copy goes with the last one
@@ -9431,15 +9572,21 @@ class PerchView {
     for (const f of this.pagesOf(s.id)) {
       if (!f.ready || (from !== undefined && f.from !== from)) continue;
       const say = (ev) => f.webview.postMessage({ type: 'event', sid: s.id, ev }), box = this.boxOf(f.from, s);
+      const takes = box.focusBox && this.panels.get(f.from)?.stay.there !== false;
       say({ kind: 'clear' });
+      // what waits for the box goes once a page takes it: a replay before then (a transcript read while a new tab's
+      // page starts) leaves it for the page's own replay. So does the keyboard for the box of a new tab (addSession), or
+      // of one shown meanwhile (focusTab), given once, and only to a click of his (`byClick`) where he has left the tab
+      // since: he comes back to it then (stay.js). Words alone leave it where it is (`back`, deliver). They go before the
+      // transcript, the box's pictures with them: a long one takes the page seconds to draw, and what he types meanwhile,
+      // and sends, is for the box as it stands
+      if (box.prefill) say({ kind: 'fill', text: box.prefill, ...(takes ? {} : { back: [] }) });
+      else if (box.focusBox) say({ kind: 'caret', ...(takes ? {} : { byClick: true }) });
+      box.prefill = ''; box.focusBox = false;
+      if (box === s) { this.handShots(s); s.onward.taken(); }
       for (const ev of s.history) say(ev);
       say({ kind: 'busy', busy: s.busy });
       say({ kind: 'status', text: s.lastStatus });
-      // what waits for the box goes once a page takes it: a replay before then (a transcript read while a new tab's
-      // page starts) leaves it for the page's own replay. So does the keyboard for the box of a tab shown meanwhile
-      // (focusTab), given once. Words alone leave it where it is (`back`, deliver)
-      if (box.prefill || box.focusBox) { say(box.prefill ? { kind: 'fill', text: box.prefill, ...(box.focusBox ? {} : { back: [] }) } : { kind: 'caret' }); box.prefill = ''; box.focusBox = false; }
-      if (box === s) { this.handShots(s); s.onward.taken(); }
     }
   }
   get(id) { return this.sessions.find((s) => s.id === id); }
@@ -9466,8 +9613,11 @@ class PerchView {
     if (s && !guest) { this.lastFocus = s.id; this.others.tabs.ownUsed(msg.type); if (s.kind === 'claude') this.lastClaude = s.id; }   // the tab used last, for perch.addToChat: anything done in a tab's page here; the Claude tab used last, for This tab
     switch (msg.type) {
       case 'ready': {
-        const shows = guest ? guest.sid : from, mine = this.sessions.filter(from ? (x) => x.id === shows : (x) => x.location === 'sidebar');
-        if (from) { const e = this.entryOf(from); if (!e) return; e.ready = true; } else { this.sidebar.ready = true; this.sendPast(); }
+        const shows = guest ? guest.sid : from, mine = this.sessions.filter(from ? (x) => x.id === shows : (x) => x.location === 'sidebar'), own = this.panels.get(from);
+        if (own) own.stay.ready();
+        if (mine.some((x) => x.focusBox && !x.prefill) && this.waitsForFocus(from)) return;
+        if (own) own.held = false;
+        if (from) { const e = this.entryOf(from); if (!e) return; e.ready = true; } else { this.sidebar.ready = true; this.sendTodo(); this.sendPast(); }
         this.sendTabs();                 // no tabs are created for you: a fresh workspace starts empty
         const to = this.pageOf(from);
         to.postMessage(this.meterMessage(this.meter.state(), this.meter.codexState()));
@@ -9496,7 +9646,19 @@ class PerchView {
         this.secretNote(s); s.send(msg.text, msg.images, msg.chips, undefined, origin(msg.n));
         return;
       }
-      case 'frame': this.others.tabs.boxSaid(msg.box); return;   // what is in its box, where this window asked for that (note 225)
+      // what a page says to its own window alone (note 225): that it has VS Code's focus, with the number of times that it
+      // has come, which it is told back if it is his now (the side bar's always is); that it is without it since he left its
+      // tab, or that he has clicked in it (stay.js); what is in its box, where asked for that
+      case 'frame': {
+        const e = this.panels.get(from);
+        e?.stay.heard(msg);
+        if ('box' in msg) this.others.tabs.boxSaid(msg.box);
+        if (!msg.focused) return;
+        if (!e || e.stay.focused()) this.pageOf(from)?.postMessage({ type: 'frame', inFront: msg.focused });
+        if (e) { const { held } = e; e.held = false; e.focused = true; if (held) this.onMessage({ type: 'ready' }, from); }
+        this.focusInSight(e?.panel);
+        return;
+      }
       // files added to the message (note 223), in the page's own box: taken off by id; the @ list asked for and picked
       // from by key; a drop's URIs, file: only, or its own window's remote's, each checked here
       case 'chipRemove': if (s) s.removeChip(String(msg.id || ''), box); return;
@@ -9654,10 +9816,15 @@ class PerchView {
         if (p) (msg.type === 'renameListed' ? this.renameListed(e, p, msg.title) : this.deleteListed(e, p, msg.tab === true)).catch((err) => this.trace(`sessions: ${(err && err.message) || err}`));
         return;
       }
-      case 'pastRefresh': this.catalogSkills = undefined; this.sendPast(); return;   // ↻: the catalog's list asked for again too
+      case 'pastRefresh': this.catalogSkills = undefined; this.sendPast(); return;   // ↻: the catalog's list is asked for again too
       case 'skillChoice': this.chooseSkills(msg.ids, msg.on); return;
+      // a repo's switch (note 253), by its real path: what isn't a clone's, or one of its two switches, changes nothing
+      case 'repoSwitch': this.repos.choose(msg.id, msg.on, msg.what ?? '').catch((e) => this.trace(`a repo's switch: ${(e && e.message) || e}`)); return;
+      // the switch of an MCP server that a repo names, by its name in the repo's file; how it went is in the output
+      case 'repoServer': if (typeof msg.id === 'string' && typeof msg.name === 'string' && typeof msg.on === 'boolean') this.repos.switchServer(msg.id, msg.name, msg.on); return;
       case 'catalogChoice': this.chooseCatalog(msg.id, msg.on); return;
       case 'trimChoice': this.chooseTrim(msg.on); return;
+      case 'todo': if (!from) this.askedTodo(msg); return;   // the side bar's own (note 290)
       // a line of the Rules tab, by its id alone: what it writes, opens or runs is the host's to know (note 613)
       case 'ruleSwitch': this.switchRule(msg.id, msg.on); return;
       case 'ruleOpen': this.openRule(msg.id); return;
@@ -9762,8 +9929,8 @@ class PerchView {
    *  `packTold` is what its conversation was last told of, with `pack`. A tab on a session with no `pack` given starts with the
    *  pack the chat was last on, where its session has a record (packRecord), else with the default (note 251);
    *  `alone` sets it to `profile`, an account of a group, rather than have it follow the group (note 232);
-   *  `column` is the editor column of its tab; `quiet`: another window is to show it (addChat), so here it takes no
-   *  focus, nor the place of the side bar's tab */
+   *  `column` is the editor column of its tab; `quiet`: nobody clicked for it here (another window is to show it, addChat;
+   *  a first run's own), so it takes no focus, nor the place of the side bar's tab */
   addSession(kind, { fill, location, resume, title, named, name, gateway, profile, wayWanted, dir, note, after, pack, packTold, alone, column, quiet = false } = {}) {
     if (kind !== 'claude' && kind !== 'codex') return null;
     if (kind === 'claude' && typeof profile !== 'string') ({ profile, wayWanted } = this.newTabProfile(gateway, resume));
@@ -9787,7 +9954,8 @@ class PerchView {
     this.raw(this.secretMessage());   // the pages hear the new tab's own secret check (its folder's setting)
     if (mode) s.history.push({ kind: 'note', text: `Codex runs without a sandbox on ${require('os').hostname()}: the kernel forbids the user namespaces its sandbox needs.` });
     if (note) s.history.unshift({ kind: 'note', text: note });   // ahead of the resumed transcript, which loads in place of its own note
-    if (fill) { s.prefill = fill; s.focusBox = true; }
+    if (fill) s.prefill = fill;
+    if (!quiet) s.focusBox = true;   // it opens in front: the keyboard in its box, once its page is there (replay)
     if (gaveWay) s.history.push({ kind: 'note', text: gaveWay });   // said in the chat that starts with the company's pack
     s.packCheck(false, (ev) => s.history.push(ev));   // a default its program and profile lack: it starts without one, and says so (note 251)
     // its vendor has no profile (none listed, or none to start on): its pill's list opens, where Add a profile… is
@@ -9797,6 +9965,7 @@ class PerchView {
     if (!quiet || !this.activeId) this.activeId = s.id;
     this.persist();
     this.sendTabs();
+    if (!quiet) this.showSideBar();
     this.replay(s);
     if (none) this.openProfiles(s);
     return s;
@@ -9946,6 +10115,7 @@ class PerchView {
     const stored = this.persist(); if (last) { s.onward.unfileAfter(stored); this.picks.drop(id); }
     this.sendTabs();
     this.sendRules();   // the tab in front now, its rule
+    this.sendRepos();   // and its lists
   }
 
   /**
@@ -10387,21 +10557,50 @@ class PerchView {
   /**
    * Makes the two folders of rules a tab's agent writes when asked to, and follows them for the Rules tab: the tabs' topic
    * rules (Topic.ruleDir, skills/agentic-works-topic), and the user's own rule for Needs you (NeedsRule.ruleDir,
-   * skills/agentic-works-needs-you), which a tab of any window may write. At the start, and again as a tab's agent starts
-   * (ensureAgent). A folder is watched, as an editor's save may replace a file; the watches never keep the process running.
+   * skills/agentic-works-needs-you), which a tab of any window may write. And the to-do list's, for the side bar: any
+   * window may change it (note 290). At the start, and again as a tab's agent starts (ensureAgent). A folder is watched,
+   * as an editor's save may replace a file; the watches never keep the process running.
    */
   watchRules() {
-    const fs = require('fs');
-    for (const [dir, ours] of [[Topic.ruleDir(), Topic.ruleId], [NeedsRule.ruleDir(), (name) => name === NeedsRule.RULE_NAME]]) {
+    const fs = require('fs'), rules = () => this.sendRules();
+    for (const [dir, ours, tell] of [[Topic.ruleDir(), Topic.ruleId, rules], [NeedsRule.ruleDir(), (name) => name === NeedsRule.RULE_NAME, rules],
+      [TodoList.todoDir(), (name) => name === TodoList.NAME, () => this.sendTodo()]]) {
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
       if (this.rulesWatch.has(dir)) continue;
       const w = fs.watch(dir, { persistent: false }, (_event, name) => {
-        if (name && !ours(name)) return;   // not a rule: an editor's copy, say
-        clearTimeout(this.rulesTimer); this.rulesTimer = setTimeout(() => this.sendRules(), 50);   // a write is often several events
+        if (name && !ours(name)) return;   // not one of ours: an editor's copy, say
+        clearTimeout(this.rulesTimers.get(dir)); this.rulesTimers.set(dir, setTimeout(tell, 50));   // a write is often several events
       });
       this.rulesWatch.set(dir, w);
       w.on('error', () => { w.close(); if (this.rulesWatch.get(dir) === w) this.rulesWatch.delete(dir); });   // the folder gone: watched again once made
     }
+  }
+
+  /** The to-do list as its file has it now, told to the side bar alone (note 290); `more`: how what it asked went (askedTodo). */
+  sendTodo(more = {}) {
+    if (!this.sidebar.view || !this.sidebar.ready) return;
+    let items = [], error = '';
+    try { items = TodoList.read(TodoList.todoDir()); } catch (e) { error = `The to-do list could not be read. ${e.message}`; }
+    this.sidebar.view.webview.postMessage({ type: 'todo', items, error, ...more });
+  }
+  /** What the side bar asks of the to-do list: a change of it, or one's words on the clipboard, which marks it as copied. */
+  async askedTodo(msg) {
+    const dir = TodoList.todoDir(), more = {}, typed = typeof msg.text === 'string' ? msg.text : '';
+    let failed = typed ? `the to-do "${typed}" could not be saved` : 'the to-do list could not be changed';
+    try {
+      if (msg.do === 'edit' && !TodoList.read(dir).some((x) => x.id === msg.id)) throw new Error('it was removed in another window');
+      if (msg.do === 'copy') {
+        const one = TodoList.read(dir).find((x) => x.id === msg.id);
+        if (one) {
+          failed = 'the to-do could not be copied'; await vscode.env.clipboard.writeText(one.text); more.copied = one.id;
+          failed = 'the to-do was copied, but could not be marked as copied'; TodoList.change(dir, { do: 'copied', id: one.id });
+        }
+      } else TodoList.change(dir, msg);
+    } catch (e) {
+      vscode.window.showErrorMessage(`Perch: ${failed}: ${String((e && e.message) || e)}`);
+      more.failed = true; if (typed) more.back = typed;
+    }
+    this.sendTodo(more);
   }
 
   /**
@@ -10505,13 +10704,57 @@ class PerchView {
   }
 
   /**
-   * The sidebar's list of past sessions, both agents', of this folder, and the skills Claude Code and Codex load here (src/explorer.js): what it shows when it holds no tab of its own, so the
-   * Perch icon in the activity bar opens on the sessions to go back to. The rows are the Sessions command's; a click opens one
-   * (openPast). Read when the sidebar is ready, comes into view, or asks again; only the latest read is sent.
+   * The chat in front, for the sidebar's lists (note 253): the folder that it works in, and what its process was given
+   * of the user's repos, null for nothing. With another window's chat in front, or none, it is this window's folder.
+   */
+  chatInFront() {
+    const s = this.others.front() ? null : this.usedLast();
+    return { chat: s, dir: s ? s.workdir() : cwd(), given: s ? s.given : null };
+  }
+  /** The repos for the lists as last read, and for the chat in front (repoHost.js, view). */
+  reposNow() {
+    const { dir, off, ...lists } = this.lists;
+    return this.repos.view({ workdir: dir, given: this.chatInFront().given, lists, off });
+  }
+  /**
+   * The repos looked at again, as Permissions has other switches or workspaces: only a scan asks it. They are told
+   * after it as well, as it has nothing new to tell where a chat's look, on a slow drive, has asked Permissions first.
+   */
+  async scanRepos() { await this.repos.scan(); this.sendRepos(); }
+  /** The repos in the lists told again, in a moment: calls that come close together are one. */
+  sendRepos() {
+    if (this.reposSoon) return;
+    this.reposSoon = true;
+    this.later(50, () => { this.reposSoon = false; this.tellRepos(); });
+  }
+  /**
+   * That told to the sidebar: with all the lists where the chat in front works in another folder than they were read
+   * for, else alone, where it isn't what its page was last told. An answer that a later one has overtaken isn't sent.
+   */
+  async tellRepos() {
+    // a hidden one needs nothing: as it comes into view, all is read again
+    if (!this.sidebar.view || !this.sidebar.ready || this.sidebar.view.visible === false) return;
+    const { dir } = this.chatInFront();
+    if (dir !== this.listsFor) { this.sendPast(); return; }
+    if (this.lists?.dir !== dir) return;      // they are being read, and come with it
+    const turn = this.reposTurn = (this.reposTurn || 0) + 1, repos = await this.reposNow(), now = JSON.stringify(repos);
+    if (turn !== this.reposTurn || now === this.reposTold || !this.sidebar.view) return;
+    this.reposTold = now;
+    this.sidebar.view.webview.postMessage({ type: 'repos', repos });
+  }
+
+  /**
+   * The sidebar's list of past sessions, both agents', of this folder: what it shows when it holds no tab of its own,
+   * so the Perch icon in the activity bar opens on the sessions to go back to. The rows are the Sessions command's; a
+   * click opens one (openPast). With it the skills and the rest that Claude Code and Codex load where the chat in front
+   * works (src/explorer.js), and the repos. Read when the sidebar is ready, comes into view, or asks again, and as a
+   * chat comes to the front that works in another folder (tellRepos); only the latest read is sent.
    */
   async sendPast() {
     if (!this.sidebar.view || !this.sidebar.ready) return;
-    const gen = this.pastGen = (this.pastGen || 0) + 1;
+    const gen = this.pastGen = (this.pastGen || 0) + 1, { dir, chat } = this.chatInFront();
+    this.listsFor = dir;
+    this.repos.scan();   // beside the rest, and not waited for: what it finds is told by itself (sendRepos)
     let res; try { res = await listSessions({ dir: cwd(), limit: 200 }); } catch (_) { res = { sessions: [], failed: ['claude', 'codex'] }; }
     const kept = await keptBySession(claudeProjectsDir());   // what was trimmed off each Claude session (note 280)
     if (gen !== this.pastGen || !this.sidebar.view) return;
@@ -10521,50 +10764,68 @@ class PerchView {
       this.pastByKey.set(key, p);
       return { key, kind: p.kind, title: open && open.unsaved ? open.title : p.title, when: ago(p.updatedAt), open: !!open, file: p.file || '', size: sizeText(p.size, kept.get(p.id)) };
     });
-    // the explorer's other tabs: what Claude Code (and Codex, for skills and MCP) load in this folder, read from their files
-    const E = require('./explorer'), list = (f) => { try { return f({ dir: cwd() }) || []; } catch (_) { return []; } };
+    // the explorer's other tabs: what Claude Code (and Codex, for skills and MCP) load there, read from their files
+    const E = require('./explorer'), list = (f) => { try { return f({ dir }) || []; } catch (_) { return []; } };
     // the company's skills first, each with its switch (listCompanySkills), then the rest, each with who has it (allSkills)
     const co = this.company(), coSkills = co.ok ? list(() => E.listCompanySkills({ company: co.company })) : [];
-    // the catalog's node carries its skills (note 101), fetched by Agentic Works once a window while it is on
-    for (const x of coSkills) {
-      if (!x.catalog) continue;
-      if (!x.catalog.listable || !x.catalog.on) { x.catalog.list = null; continue; }
-      if (this.catalogSkills === undefined) this.fetchCatalogSkills();
-      x.catalog.list = this.catalogSkills;
-    }
+    // the row of the company's catalog carries its skills
+    for (const { catalog } of coSkills.filter((x) => x.catalog)) catalog.list = this.catalogSkillsNow(catalog);
     // (Codex's can't be read, or no one list made with them: the list as without Codex)
     const claude = list(E.listSkills), both = (codex) => E.allSkills({ company: coSkills, claude, codex });
-    let skills; try { skills = both(require('./codexSkills').listCodexSkills({ dir: cwd() })); } catch (_) { skills = both(null); }
+    let skills; try { skills = both(require('./codexSkills').listCodexSkills({ dir })); } catch (_) { skills = both(null); }
     const mcp = list((o) => E.listMcp({ ...o, company: co.company })), agents = list(E.listAgents), commands = list(E.listCommands);
     // a Claude tab's process says how each of its MCP servers is (connected, failed, needs-auth…); Codex's entries are not its
-    const live = this.sessions.find((x) => x.kind === 'claude' && x.agent && typeof x.agent.mcpStatus === 'function');
+    // The one in front is asked, where it has one, as the lists are of its folder; Claude Code knows the company's
+    // skill catalog by its id
+    const runs = (x) => !!x && x.kind === 'claude' && !!x.agent && typeof x.agent.mcpStatus === 'function';
+    const live = runs(chat) ? chat : this.sessions.find(runs);
     if (live) {
       const said = await Promise.race([live.agent.mcpStatus(), new Promise((r) => setTimeout(() => r([]), 1500))]);
       const by = new Map((said || []).map((x) => [x.name, x.status]));
-      for (const x of mcp) if (x.source !== 'codex' && by.has(x.name)) x.status = by.get(x.name);
+      for (const x of mcp) {
+        const name = x.catalog ? x.catalog.id : x.name;
+        if (x.source !== 'codex' && by.has(name)) x.status = by.get(name);
+      }
       if (gen !== this.pastGen || !this.sidebar.view) return;
     }
+    this.lists = { dir, skills, commands, agents, mcp, off: new Set(list(E.skillsOff)) };
+    const turn = this.reposTurn = (this.reposTurn || 0) + 1, repos = await this.reposNow();
+    if (gen !== this.pastGen || !this.sidebar.view) return;
+    this.reposTold = JSON.stringify(repos);
+    if (turn !== this.reposTurn) this.sendRepos();   // a later answer may be told already: that one again, after this
     const tab = this.context.globalState.get(EXPLORER_TAB_KEY) || 'sessions';
     const waits = this.waitsNow(); this.waitsTold = JSON.stringify(waits);
     const now = this.windowsNow(); this.windowsTold = JSON.stringify(now);
     for (const x of sessions) Object.assign(x, now.there[x.key]);
-    this.sidebar.view.webview.postMessage(this.withWindows({ type: 'past', tab, skills, rules: this.rulesNow(), mcp, agents, commands, sessions, waits, failed: res.failed || [], trim: trimConfig(cfg), keep: this.keepNow() }, now.windows));
+    this.sidebar.view.webview.postMessage(this.withWindows({ type: 'past', tab, skills, rules: this.rulesNow(), mcp, agents, commands, sessions, waits, failed: res.failed || [], trim: trimConfig(cfg), keep: this.keepNow(), repos }, now.windows));
   }
 
   /**
-   * The skill catalog's skills, for its node in the Skills tab (note 101): asked of Agentic Works, which holds the token
-   * (agenticWorks.skillCatalogList); `{ loading: true }` until it answers, then `{ skills }` or `{ error }`, and the
-   * lists are sent again. Kept for the window; forgotten by ↻ and by the catalog's switch, so the next read asks again
-   * and an answer still on its way is dropped.
+   * The company's skills as they are known now (fetchCatalogSkills), which are asked for if they haven't been: null
+   * while the catalog is off (`on`), or where the company file doesn't say where they are listed (`listable`). Where
+   * they couldn't be had they are asked for again once its server's `note` is another: it is that you aren't signed in
+   * there, and goes as you are.
+   */
+  catalogSkillsNow({ listable, on, note = this.catalogNote }) {
+    if (!listable || !on) return null;
+    if (!this.catalogSkills || (this.catalogSkills.error && this.catalogNote !== note)) { this.catalogNote = note; this.fetchCatalogSkills(); }
+    return this.catalogSkills;
+  }
+
+  /**
+   * The skills of the company's catalog, for its node in the Skills list (note 253): asked of Agentic Works, which has
+   * the token (agenticWorks.skillCatalogList). `{ loading: true }` until it answers, then `{ skills }`, or `{ error }`
+   * in words, and the lists are sent again. Kept for the window, whichever of the two it is; ↻ and the catalog's switch
+   * forget it, so the next read asks again, and an answer that is still on its way then is dropped.
    */
   fetchCatalogSkills() {
     const asked = this.catalogSkills = { loading: true };
-    const done = (list) => { if (this.catalogSkills !== asked) return; this.catalogSkills = list; this.sendPast(); };
-    Promise.resolve().then(() => vscode.commands.executeCommand('agenticWorks.skillCatalogList')).then((a) => {
-      done(a && Array.isArray(a.skills) ? { skills: a.skills } : { error: a && typeof a.error === 'string' && a.error ? a.error : 'no list was given' });
+    const done = (its) => { if (this.catalogSkills !== asked) return; this.catalogSkills = its; this.sendPast(); };
+    Promise.resolve().then(() => vscode.commands.executeCommand('agenticWorks.skillCatalogList')).then((said) => {
+      done(Array.isArray(said?.skills) ? { skills: said.skills } : { error: (typeof said?.error === 'string' && said.error) || 'no list was given' });
     }, (e) => {
       const said = String((e && e.message) || e);
-      done({ error: /not found/.test(said) ? 'Agentic Works isn\'t running to fetch the list' : said });
+      done({ error: /not found/.test(said) ? "Agentic Works isn't running to fetch the list" : said });
     });
   }
 
@@ -10585,10 +10846,11 @@ class PerchView {
   }
 
   /**
-   * The Skills list's switch for the company's skill catalog (the MCP server its company file marks skillCatalog): the
-   * choice written (src/skillChoices.js), then Agentic Works registers the server for Claude or takes it out at once
-   * (agenticWorks.applySkillCatalog; without it, Perch on its own, at its next start), and the list is read again. An id
-   * that isn't the company's catalog is ignored. A chat sees the change from its next start.
+   * The switch of the company's skill catalog (the MCP server its company file marks skillCatalog), on the row of its
+   * skills in the Skills list and on its server's in the MCP list: the choice written (src/skillChoices.js), then
+   * Agentic Works registers the server for Claude or takes it out at once (agenticWorks.applySkillCatalog; without it,
+   * Perch on its own, at its next start), and the lists are read again. An id that isn't the company's catalog is
+   * ignored. A chat sees the change from its next start.
    */
   async chooseCatalog(id, on) {
     const co = this.company();
@@ -10598,6 +10860,26 @@ class PerchView {
     try { await vscode.commands.executeCommand('agenticWorks.applySkillCatalog'); } catch (_) { /* no Agentic Works: applied at its next start */ }
     this.catalogSkills = undefined;   // turned on again, its list is asked for again
     this.sendPast();
+  }
+
+  /**
+   * The company's search for skills, for the process of a Claude tab (note 253): its tool by the name that Claude Code
+   * has for it, and what Claude is told beside an answer of it, by the skills that this chat has itself then
+   * (catalogLine.js). `chat` keeps what the process was `given` of the repos. Undefined where the company file names no
+   * such tool: it has one for Codex tabs (note 823), which are told their own line. The company's list, for the
+   * versions in it, is asked for here: the lists of a sidebar that isn't shown don't ask, and a search comes later.
+   */
+  skillSearch(workdir, chat) {
+    const server = this.company().company?.mcpServers.find((x) => x.skillCatalog), search = server?.codex?.skills?.search;
+    if (!search) return undefined;
+    const Choices = require('./skillChoices'); this.catalogSkillsNow({ listable: !!server.skillList, on: Choices.catalogOn(server.id, Choices.readCatalogs(require('os').homedir())) });
+    return {
+      tool: `mcp__${server.id}__${search.replaceAll('.', '_')}`,
+      line: (texts) => {
+        const E = require('./explorer'), lists = { skills: E.listSkills({ dir: workdir }), commands: [], agents: [] };
+        return catalogLine(texts, this.repos.skillsOf({ given: chat.given, lists, off: E.skillsOff({ dir: workdir }) }), this.catalogSkills?.skills);
+      },
+    };
   }
 
   /**
@@ -10815,18 +11097,20 @@ class PerchView {
     if (this.gatewayPanel) { try { this.gatewayPanel.dispose(); } catch (_) { /* gone */ } }
     if (this.connectPanel) { try { this.connectPanel.dispose(); } catch (_) { /* gone */ } }
     clearTimeout(this.unlockTimer);
+    clearTimeout(this.sightTimer);
     if (this.secretWatched) { try { require('fs').unwatchFile(this.secretWatched); } catch (_) { /* not watched */ } this.secretWatched = null; }
     clearInterval(this.linkTimer); for (const t of this.linkSoon) clearTimeout(t);
     if (this.stopTidying) this.stopTidying();
     for (const s of this.sessions) s.dispose();
+    this.repos.dispose();            // a repo's MCP server that is being started for its switch is stopped
     this.workingIcons.dropAll();     // the drawing's copy, while tabs still work: VS Code's restored tabs get a new one
     SettingsFile.dropAll();          // the settings of a headless run or a model list that is still out
     this.meter.dispose();
     if (this.profiles) this.profiles.dispose();   // the list's file is no longer followed
     if (this.iconsWatch) { this.iconsWatch.close(); this.iconsWatch = null; }   // nor the icons picked for its profiles
     this.profileGroups.dispose();    // nor their labels, and which accounts are out
-    for (const w of this.rulesWatch.values()) w.close();   // nor the rules a tab's agent writes
-    this.rulesWatch.clear(); clearTimeout(this.rulesTimer);
+    for (const w of this.rulesWatch.values()) w.close();   // nor the rules a tab's agent writes, nor the to-do list
+    this.rulesWatch.clear(); for (const t of this.rulesTimers.values()) clearTimeout(t);
     this.budget.dispose();           // a reading or a sign-in going is stopped, with its timers
     if (this.windowWatch) this.windowWatch.dispose();
     this.voice.dispose();
@@ -10870,6 +11154,7 @@ function activate(context) {
   perch.checkTerminalBaseUrl().catch((e) => perch.trace(`terminal claude: the address check failed: ${(e && e.message) || e}`));
   const tg = vscode.window.tabGroups;
   if (tg && tg.onDidChangeTabs) context.subscriptions.push(tg.onDidChangeTabs((e) => perch.tabsChanged(e)));
+  if (tg && tg.onDidChangeTabGroups) context.subscriptions.push(tg.onDidChangeTabGroups(() => perch.stays.tabsChanged()));   // another group in front
   // whether a tab on another window's chat is in front (note 225): then the command is run in that window, by the name
   // `run` (guestPages.js). Never for { own: true }, which a page or a list of this window's own asks with: VS Code
   // hears up to a quarter of a second after a click in a page that the page has the focus
@@ -10892,7 +11177,7 @@ function activate(context) {
     vscode.commands.registerCommand('perch.newCodex', newTab('codex', 'newCodex')),
     vscode.commands.registerCommand('perch.sessionCount', () => perch.sessionCount()),
     vscode.commands.registerCommand('perch.openFirstTab', (spec) => perch.openFirstTab(spec)),
-    vscode.commands.registerCommand('perch.openTabIfNone', () => perch.openTabIfNone()),   // Get started's Done; internal, so not in package.json
+    vscode.commands.registerCommand('perch.openTabIfNone', () => perch.stays.fromPage(() => perch.openTabIfNone())),   // Get started's Done, a click in its page; internal, so not in package.json
     vscode.commands.registerCommand('perch.setUpGateway', () => { perch.setUpGateway(); }),
     vscode.commands.registerCommand('perch.connectClaude', () => { perch.connectClaude(); }),
     vscode.commands.registerCommand('perch.chooseSkillPack', () => perch.chooseSkillPack()),
@@ -10919,8 +11204,8 @@ function activate(context) {
     vscode.commands.registerCommand('perch.notePrMerged', (url) => perch.notePrMerged(url)),
     vscode.commands.registerCommand('perch.findPrSession', (url) => perch.findPrSession(url)),
     vscode.commands.registerCommand('perch.openPrSession', (spec) => perch.openPrSession(spec)),
-    // for the other parts' Open chat (note 224), hidden from the palette as openPrSession is
-    vscode.commands.registerCommand('perch.openItemChat', (spec) => perch.openItemChat(spec)),
+    // for the other parts' Open chat (note 224), a click in their pages; hidden from the palette as openPrSession is
+    vscode.commands.registerCommand('perch.openItemChat', (spec) => perch.stays.fromPage(() => perch.openItemChat(spec))),
     // for Teams' and Email's Needs you (note 630), hidden as openItemChat is: a conversation's TL;DR, made ahead, and
     // whether one could be made now
     vscode.commands.registerCommand('perch.makeItemLines', (spec) => perch.makeItemLines(spec)),

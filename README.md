@@ -46,7 +46,8 @@ On Linux it sets Agentic Works up in a VS Code of its own: the same VS Code prog
 extensions and recent folders under `~/.local/share/agentic-works/<name>/`, so your own VS Code is left exactly as it
 is (nothing uninstalled there) and both can run at once. You start it with the `agentic-works` command
 (`~/.local/bin`) or its icon in the app launcher; its windows show under that icon in the dock, apart from VS Code's,
-and `code` in its own terminals opens in it. The design:
+and `code` in its own terminals opens in it. If a command in one tab uses up the computer's memory and Linux stops it,
+the other tabs stay open: the installer puts a rule for that in `~/.local/share/systemd/user/`. The design:
 [docs/notes/811-install.own-vscode.md](docs/notes/811-install.own-vscode.md).
 
 It prints a ✓ / – / ✗ checklist and is safe to run again; a second run changes nothing that is in place. Running
@@ -70,8 +71,8 @@ where VS Code runs. Not Windows, and not a server reached over Remote-SSH. The d
 
 ## Switching parts on and off
 
-Open **Settings → Agentic Works** (the gear on the AI view, or **Agentic Works: Settings** in the Command Palette). The
-first section holds one switch per part, all on by default:
+Open **Settings → Agentic Works** (the gear on the Agentic Development view, or **Agentic Works: Settings** in the
+Command Palette). The first section holds one switch per part, all on by default:
 
 | Part | Switch |
 |---|---|
@@ -95,6 +96,10 @@ Teams chats (`chat-names.teams`), and any Claude key a window left in `launches/
 company's skills stay. If **Keep sign-ins in VS Code** is on, turn it off first: that puts the sign-ins back into their
 files, and without it those tools need a new sign-in. Uninstall then deletes the old folders (`~/.chirp`, `~/.jay`,
 `~/.cache/perch`, `~/.cache/kestrel`, `~/.local/share/perch`) once nothing older is installed or running.
+The copies of your repositories' skills and commands that Claude chats are given, and the answers kept of their MCP
+servers, are in `~/.cache/agentic-works/repos/`, and what was found out about their skills for Cursor is in
+`~/.config/agentic-works/cursor-skills.json`. Uninstalling leaves both; you can delete them. It leaves your to-do list
+too, `~/.config/agentic-works/todo/list.json`.
 A part that fails to start is reported once and left off; the others keep working. Each part's own settings
 follow in a section of their own, under the part's name: `agents.*`, `teams.*`, `email.*`, `jira.*`, `pullRequests.*`
 and `repos.*`, and its commands are listed as **Agents: …**, **Teams: …**, **Email: …**, **Jira: …**,
@@ -166,11 +171,11 @@ It shows a row for each connection of the parts that are on (Claude, GitHub, you
 Codex), in Get started's order. A row says how that connection is now, why when it isn't connected, what it stopped
 when it is lost, and what its Sign In does, and has its sign-in controls in place. **Check all** asks every service
 now, and the top line says when the page last checked. The Teams, Jira and Confluence, Pull Requests and Repos views
-link to it with **All connections…** while their connection is lost; the AI Sessions view's title bar always has a
-**Connections** button (the plug) that opens it at the Claude row. More GitHub accounts, a personal one say, are added
-there too: **＋ Add a GitHub account…**, or **＋ Add Account…** on the GITHUB line in Repos. Repos and the PRs tab then
-have both, `gh` and git keep using the first, and **Remove** takes an added one away again. The page's design: [note
-110](docs/notes/110-connections.md).
+link to it with **All connections…** while their connection is lost; the title bar of Agentic Development always
+has a **Connections** button (the plug) that opens it at the Claude row. More GitHub accounts, a personal one say, are
+added there too: **＋ Add a GitHub account…**, or **＋ Add Account…** on the GITHUB line in Repos. Repos and the PRs tab
+then have both, `gh` and git keep using the first, and **Remove** takes an added one away again. The page's design:
+[note 110](docs/notes/110-connections.md).
 
 ## For a company's installer
 
@@ -311,16 +316,16 @@ files. Required keys are marked **required**.
   after Agentic Works' own question to the small model that names the topic; where they disagree, the company's wins.
   A person can give a tab its own rule by telling the tab, and Agentic Works' `agentic-works-topic` skill saves it.
   The tab's rule comes after the company's and wins over it, and so do its `words`. A person can leave the company's
-  rule out with the setting `agents.topic.companyRule`. The AI sidebar's Rules tab lists the rules for the tab in front,
-  each with a switch. A bad value is dropped with a note, as `jira`'s is.
+  rule out with the setting `agents.topic.companyRule`. The Rules tab of Agentic Development lists the rules for the tab
+  in front, each with a switch. A bad value is dropped with a note, as `jira`'s is.
 - `needsYou` (optional): what in Teams and Email matters to the company's people and what doesn't, in words. Its
   `rule` is text of 1 to 1,000 characters, such as `"All-hands mail never needs a reply."`, and the small model that
   writes Needs you's TL;DRs, and moves what asks nothing to Not for you, goes by it. It brings in nothing that Needs you
   leaves out, and in Teams a question, and a one-to-one you haven't read, stay up whatever it says. A person can have a
   rule of their own by telling any tab, and Agentic Works' `agentic-works-needs-you` skill saves it: it comes after the
   company's and wins over it. A person can leave the company's rule out with the setting
-  `agents.needsYouTldr.companyRule`. The AI sidebar's Rules tab lists both, each with a switch. A bad value is dropped
-  with a note, as `jira`'s is.
+  `agents.needsYouTldr.companyRule`. The Rules tab of Agentic Development lists both, each with a switch. A bad
+  value is dropped with a note, as `jira`'s is.
   Its design: [note 612](docs/notes/612-needs-you.in-your-own-words.md).
 - `mcpServers` (optional): a list of servers with distinct ids, each `{ id, name, about, register, connect }`.
   - `id` (**required**): letters, digits, `_` or `-`. `name` and `about` (**required**): strings.
@@ -391,18 +396,21 @@ files. Required keys are marked **required**.
   input (`updatedInput`) or refuse it (`permissionDecision: "deny"`). A missing file, or a missing Node, lets the call
   through. The terminal `claude` and Codex tabs aren't given them. Its design: [note 820](docs/notes/820-company.hooks.md).
 - `skillCatalog` (optional, on one entry of `mcpServers`): `true` marks that server as the company's skill catalog, a
-  server through which a task finds and fetches the company's skills as it needs them, rather than a set copied at
-  each start. The Skills tab gives it one node, "<company>'s skills", with one switch, on unless the user turns it
-  off. On, the server is registered for Claude Code as any connected row is; with no token yet, Connect your tools
-  opens on it. Off, Agentic Works takes its own entry out of `~/.claude.json` (an entry of that name it didn't write is
-  left), keeps the token, and doesn't register it again until it is turned back on. A chat sees the change from its
-  next start. Codex tabs have it only with `codex` (below). What the server offers, and where a fetched skill goes, is
-  the company's.
-- `skillList` (optional, on the skill catalog, whose `register` must be `http`): `{ "url": "https://…", "open": [...] }`,
-  where the catalog's whole list can be read. Agentic Works fetches it with a GET and the register's headers (the saved
-  token in them), expecting a JSON array of `{ name, description, semanticVersion, category }`, and keeps the newest
-  version of each name. With the catalog on, the Skills tab shows them under its node by `category`: the groups named
-  in `open` first and open, the rest by name and closed. The URL may not hold `${token}`.
+  server through which a task finds and fetches the company's skills as it needs them, rather than a set copied at each
+  start. The Skills tab gives it one node, "<company>'s skills", with one switch, on unless the user turns it off; the
+  server's row in the MCP tab has the same one. On, the server is registered for Claude Code as any connected row is;
+  with no token yet, Connect your tools opens on it. Off, Agentic Works takes its own entry out of `~/.claude.json` (an
+  entry of that name it didn't write is left), keeps the token, and doesn't register it again until it is turned back
+  on. A chat sees the change from its next start. Codex tabs have it only with `codex` (below). What the server offers,
+  and where a fetched skill goes, is the company's.
+- `skillList` (optional, on the skill catalog, whose `register` must be `http`):
+  `{ "url": "https://…", "open": [...] }`, where the catalog's whole list can be read. Agentic Works fetches it with a
+  GET and the register's headers (the saved token in them; a redirect to another server is followed without them),
+  expecting a JSON array of `{ name, description, semanticVersion, category }`, and keeps the newest version of each
+  name. With the catalog on, the Skills tab shows them under its node by `category`, each group closed at first: the
+  groups named in `open`, then the rest by name. One that the chat in front has itself, from a repository of the user's,
+  the folder it works in or the user's own, is grey, unless its `SKILL.md` has an older `version`. The URL may not hold
+  `${token}`.
 
   Agentic Works' own skills (its `skills/` folder, today `agentic-works-items`, `agentic-works-needs-you`
   ([note 612](docs/notes/612-needs-you.in-your-own-words.md)), `agentic-works-search`
@@ -412,13 +420,15 @@ files. Required keys are marked **required**.
   alone.
   A company `skills` entry with one of those ids is dropped with a note, and the file stays valid.
 - `codex` (optional, on the skill catalog, whose `register` must be `http` and whose `connect` must be `tokenPage`):
-  gives that server to Codex tabs too, while the user is signed in to it and it is on in the Skills tab. `{}` is
+  gives that server to Codex tabs too, while the user is signed in to it and its switch is on. `{}` is
   enough: Codex then has the tools that the server marks as only reading (`readOnlyHint`), to look things up in the
   company's docs. `instructions` (optional) tells Codex what the server is for, in 1 to 160 characters on one line:
   Codex shows its model no more, so name the tool to look things up with. Without it Codex is given the server's own, if
   it has any. `skills` (optional) lets Codex get a skill and work by it:
   `{ "search": "find_skills", "from": "https://tools.example.com/skills/${name}" }`. `search` is the server's tool that
-  finds skills, given to Codex whether it is marked or not. `from` is an `https://` address with `${name}` after its
+  finds skills, given to Codex whether it is marked or not; in a Claude tab, Claude is told beside its answer which of
+  the skills found the chat has itself, and to use those ([note 253](docs/notes/253-skills.from-repos.md#catalog)).
+  `from` is an `https://` address with `${name}` after its
   host: a GET of it, with the register's headers, answers with that skill's zip or with the zip's address. It may not
   hold `${token}`. What Codex reads from the server goes to OpenAI or to Bedrock, as what Claude reads goes to
   Anthropic or to your gateway. Nothing is written in the user's own Codex settings, and `codex` in a terminal isn't

@@ -179,14 +179,14 @@ for (const at of ['agentic-works:/needs-you-code/email.picked.md', 'agentic-work
   const OFF = ' Switched off, it puts nothing in Needs you. Nothing is marked read or cleared, and what still waits for you is back once it is on again.\n';
   assert.strictEqual(codeRule(codeRuleDoc('jira.comments')), '# Comments on your tickets\n\nNeeds you in Jira: one of the rules that code goes by, not a model.\n\n'
     + '- **Lets in:** Someone else comments on a ticket assigned to you.\n- **Until:** You comment or clear it, or it goes to someone else.\n\n'
-    + 'Its switch is in the Rules tab of AI: Sessions, and its setting is `jira.needsYou.comments`.' + OFF);
-  assert.ok(codeRule(codeRuleDoc('teams.everyMessage')).endsWith('\n\nIts switch is in the Rules tab of AI: Sessions. It comes switched off. '
+    + 'Its switch is in the Rules tab of Agentic Development, and its setting is `jira.needsYou.comments`.' + OFF);
+  assert.ok(codeRule(codeRuleDoc('teams.everyMessage')).endsWith('\n\nIts switch is in the Rules tab of Agentic Development. It comes switched off. '
     + 'Its setting, `teams.needsYou.mentionsOnly`, is the other way round: on there is off here.' + OFF));
   // the channels', which let nothing in while channels are off, say so; no other does
   assert.strictEqual(codeRule(codeRuleDoc('teams.channelMentions')), '# @mentions of you in channels\n\nNeeds you in Teams: one of the rules that code goes by, not a model.\n\n'
     + '- **Lets in:** Someone @mentions you, or quotes a message of yours.\n'
     + '- **Until:** You reply in its thread, post in the channel or clear it; with Not for you on, also once you have read it and it asks nothing of you.\n\n'
-    + 'Channels must be on in Teams as well.\n\nIts switch is in the Rules tab of AI: Sessions, and its setting is `teams.needsYou.channelMentions`.' + OFF);
+    + 'Channels must be on in Teams as well.\n\nIts switch is in the Rules tab of Agentic Development, and its setting is `teams.needsYou.channelMentions`.' + OFF);
   assert.deepStrictEqual(CODE.filter((l) => /\n\nChannels must be on in Teams as well\.\n\n/.test(codeRule(codeRuleDoc(l.id)))).map((l) => l.id), ['teams.channelMentions']);
 }
 

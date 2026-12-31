@@ -88,7 +88,7 @@ test('when a tab has it: the key, signed in, on, and a saved list from the same 
   u.saved();
   const choices = path.join(u.home, '.config', 'agentic-works', 'skill-choices.json');
   fs.writeFileSync(choices, JSON.stringify({ skills: {}, catalogs: { 'acme-docs': false } }));
-  assert.deepStrictEqual(now(), [false, false], 'off in the Skills list: nothing is asked either');
+  assert.deepStrictEqual(now(), [false, false], 'off in the MCP list: nothing is asked either');
   fs.rmSync(choices);
   u.signIn('  '); assert.deepStrictEqual(now(), [false, false], 'an empty token');
   fs.rmSync(tokenFile(u.home, 'acme-docs')); assert.deepStrictEqual(now(), [false, false], 'not signed in');

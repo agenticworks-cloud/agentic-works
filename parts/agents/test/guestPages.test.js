@@ -80,7 +80,7 @@ const refuse = (a) => { a.ended = true; a.emit({ kind: 'error', text: 'This sess
 const cross = (a) => { a.emit({ kind: 'crossed' }); a.running = false; a.held = null; a.emit({ kind: 'busy', busy: false }); };
 /** A chat of Codex's opened from the list, and what its window has for that; `lost`: that its record can't be read. */
 const THREAD = { past: { transcripts: { 'thr-o': { events: [{ kind: 'user', text: 'plan' }, { kind: 'text', text: 'Three steps.' }], earlier: 0 } } } };
-const thread = ({ m }) => { const s = m.perch.resumeSession({ kind: 'codex', id: 'thr-o', title: 'Release' }), panel = m.ui.panels.at(-1); panel.fire({ type: 'ready' }); return { s, sid: s.id, panel }; };
+const thread = ({ m }) => { const s = m.perch.resumeSession({ kind: 'codex', id: 'thr-o', title: 'Release' }), panel = m.ui.panels.at(-1); panel.fire({ type: 'ready' }); panel.fire({ type: 'frame', focused: 1 }); return { s, sid: s.id, panel }; };
 const lost = ({ m }) => { m.store.transcripts = { 'thr-o': new Error('EIO: i/o error, read') }; };
 const signedOut = ({ m }) => { m.box.codexLoggedIn = false; };
 /** The agent asks for leave, or a question, as `ev` says; the promise of its answer. */
@@ -161,11 +161,20 @@ const ask = (s, ev) => { const answer = s.agent.o.askPermission({ id: ev.id }); 
     const has = (msgs) => ['fill', 'openProfiles'].filter((k) => kinds(msgs).includes(k));
     assert.strictEqual(s.askProfile, true);   // it has no profile, and no page yet
     o.open(g, s.id); o.say(g, 'k1', { type: 'ready' });
-    assert.deepStrictEqual([s.askProfile, s.prefill, resent, kinds(g.posts('k1')).at(-1)], [true, 'Look at this', [], 'status']);
+    assert.deepStrictEqual([s.askProfile, s.prefill, resent, kinds(g.posts('k1')).slice(-3)], [true, 'Look at this', [], ['clear', 'busy', 'status']]);
     // the list opened there, for a message that waits, is another
     o.m.perch.openProfiles(s, 'k1'); assert.deepStrictEqual([has(g.posts('k1')), s.askProfile], [['openProfiles'], true]);
     g.sent.length = 0; panel.fire({ type: 'ready' });
-    assert.deepStrictEqual([s.askProfile, s.prefill, resent, has(panel.got), panel.events(s.id).at(-1), has(g.posts('k1'))], [false, '', [s.id], ['fill', 'openProfiles'], { kind: 'fill', text: 'Look at this' }, []]);
+    assert.deepStrictEqual([s.askProfile, s.prefill, resent, has(panel.got), panel.events(s.id)[1], has(g.posts('k1'))], [false, '', [s.id], ['fill', 'openProfiles'], { kind: 'fill', text: 'Look at this' }, []]);
+    o.m.perch.dispose();
+  }
+  // so does the keyboard for the box of a new one (note 221): VS Code isn't asked for its focus, nor the side bar brought
+  // in sight, for a page that another window shows
+  {
+    const o = await office(), s = o.m.commands['perch.newClaude'](), v = fakeView(), g = guest(4711); let shown = 0;
+    v.view.show = () => { shown += 1; }; o.m.registered['perch.main'].resolveWebviewView(v.view);
+    o.open(g, s.id); o.say(g, 'k1', { type: 'ready' });
+    assert.deepStrictEqual([s.focusBox, kinds(g.posts('k1')).slice(-3), shown], [true, ['clear', 'busy', 'status'], 0]);
     o.m.perch.dispose();
   }
 

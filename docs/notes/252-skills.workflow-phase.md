@@ -157,7 +157,8 @@ today: the first message is held and the tab offers the file, the subscription, 
    its name.
 3. Keep a group on the left: if the window has a single group once the tab is open, make an empty group to its
    left (VS Code's empty-group watermark); only if VS Code keeps no second group, open one empty, unsaved untitled
-   editor and move it to a group on the left. The Perch tab has the focus at the end.
+   editor and move it to a group on the left. The Perch tab has the focus at the end. Since 2026-12-29 it takes none
+   beside something that was open already ([note 221](221-tab.new-fork-and-copy.md#the-keyboard-in-a-new-tab)).
 **Write `false`; never remove the key**, or an installer that rewrites only missing keys would set it back to
 `true` on its next run. Writing before opening also keeps two windows that start together from both opening a
 tab, short of a near-simultaneous start.

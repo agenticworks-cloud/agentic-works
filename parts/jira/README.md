@@ -301,11 +301,11 @@ in another lit in Mentions.
 The first start looks back 7 days. Confluence rows follow
 `jira.confluence.enabled`.
 
-Each kind of row can be switched off, in the Rules tab of AI: Sessions
-or in Settings (search for `needsYou`): mentions of you, tickets
-assigned to you, comments on your tickets, tickets you reported, and on
-the Confluence side mentions of you and comments on your pages. A switch
-only filters what Needs you shows. The checks and the records go on, so
+Each kind of row can be switched off, in the Rules tab of Agentic
+Development or in Settings (search for `needsYou`): mentions of you,
+tickets assigned to you, comments on your tickets, tickets you reported,
+and on the Confluence side mentions of you and comments on your pages. A
+switch only filters what Needs you shows. The checks and the records go on, so
 what still waits is back at once when it is on again, and the tickets'
 and pages' own lines stay as they are. A row that another rule lets in
 too stays. While a rule is off, the heading says "1 rule off", or how

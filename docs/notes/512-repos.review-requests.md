@@ -51,9 +51,9 @@ REPOS                                  [⟳]
   though GitHub's updated time need not move.
 - A clear whose PR is in no list is kept for 24 hours, as the PRs tab keeps a hide: GitHub's search leaves an open PR
   out of a round at times.
-- **Each of the two kinds can be switched off** *(Sean, 2026-12-27, to my proposal)*, in the Rules tab of AI: Sessions
-  or in Settings: `pullRequests.needsYou.reviews` for the requests by name, `pullRequests.needsYou.yours` for his own.
-  Each is on by default ([note 613](613-needs-you.rule-switches.md)).
+- **Each of the two kinds can be switched off** *(Sean, 2026-12-27, to my proposal)*, in the Rules tab of Agentic
+  Development or in Settings: `pullRequests.needsYou.reviews` for the requests by name, `pullRequests.needsYou.yours`
+  for his own. Each is on by default ([note 613](613-needs-you.rule-switches.md)).
   - Off, its PRs leave Needs you and the cat's badge, and nothing else: they stay in Review requests, or in the PRs tab
     and its badge. Nothing is cleared, and the readings go on, so what still waits is back at once when it is on again.
   - The folder's line says "1 rule off" or "2 rules off" before its count, and its hover which, and where the switches

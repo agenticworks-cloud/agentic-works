@@ -107,9 +107,10 @@ One new key, `codex`, on the server marked `skillCatalog`. With it, Codex tabs a
     mark it so.
   - `from`: an https address with `${name}` in it, where a GET with the register's headers answers with the skill's
     zip, or with the address of one. It may not hold `${token}`.
-- Only on the company's skill catalog, reached over HTTP, with a token from a page (`skillCatalog`, a `register` of
-  type `http`, a `connect` of kind `tokenPage`) *(my call: it is the one server with a switch in the Skills list, and
-  the servers that can change things are none of these)*.
+- Only on the company's skill catalog, reached over HTTP, with a token from a page (`skillCatalog`, a `register` of type
+  `http`, a `connect` of kind `tokenPage`) *(my call: it was then the one server with a switch in the lists, and the
+  servers that can change things are none of these)*. Since 2026-12-30 that switch is in the MCP list too, where a
+  repository's servers have theirs ([note 253](253-skills.from-repos.md#catalog)).
 - A wrong value, or `codex` on any other server, is dropped with a note, and the server stays as it was for Claude
   *(my call)*. An older Agentic Works doesn't know the key and passes over it.
 
@@ -221,7 +222,8 @@ When all of these are true, looked at as the tab starts and before each message:
 
 - the company file has `codex` on the server;
 - the user is signed in to it: its token's file is there and isn't empty;
-- it is on in the Skills list. That is the one switch for both agents *(my call)*;
+- it is on in the Skills list or, which is the same switch, in the MCP list. That is the one for both agents *(my
+  call)*;
 - there is a saved list.
 
 So a sign-in or the switch counts from the tab's next message.
@@ -229,12 +231,15 @@ So a sign-in or the switch counts from the tab's next message.
 ### What shows
 
 - **The Skills list:** the row of the company's skills, and each skill under it, have Claude's and Codex's icons, where
-  they had Claude's alone. The row's words say "for Claude and Codex".
-- **Connect your tools:** "Signed in. Off in the Skills list, so Claude isn't given it." ends "so no agent is given
-  it."
-- **The list of MCP servers:** a row after Codex's own, such as `aw-acme-docs`, from "Codex tabs", while a tab would
-  have it. On hover: its address, and "in Codex tabs, through Agentic Works" *(my call: the words are too long for the
-  row)*.
+  they had Claude's alone. The row's words say "for Claude and Codex". Since 2026-12-30 a skill that the chat has itself
+  is grey, with Codex's icon alone ([note 253](253-skills.from-repos.md#catalog)).
+- **The MCP list:** the company's server has its row there, under its name, with its switch, the company's name, and
+  "not connected yet" or "still in Claude Code" where the switch and Claude Code's settings differ. The same list has a
+  second row for it after Codex's own, such as
+  `aw-acme-docs`, from "Codex tabs", while a tab would have it. On hover: its address, and "in Codex tabs, through
+  Agentic Works" *(my call: the words are too long for the row)*.
+- **Connect your tools:** "Signed in. Off in the MCP list, so no agent is given it.", where without `codex` it says "so
+  Claude isn't given it."
 - **The tab:** its calls show as any server's, such as `aw-acme-docs.find_skills`. One that the server answers with an
   error now shows as failed, whichever server it is: Codex says so in the call's status, which the tab didn't read.
 

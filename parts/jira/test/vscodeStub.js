@@ -60,7 +60,8 @@ function install() {
     TabInputWebview: class { constructor(viewType) { this.viewType = viewType; } },
     extensions: { getExtension: (id) => ui.extensions[id], onDidChange: extensionsChange.event },
     window: {
-      get state() { return { focused: ui.focused }; },
+      // ui.sure: as Agentic Works says it to its parts (note 150); VS Code's own word has none
+      get state() { return { focused: ui.focused, ...(ui.sure === undefined ? {} : { sure: ui.sure }) }; },
       onDidChangeWindowState: windowState.event,
       registerWebviewViewProvider: (id, provider) => { ui.providers[id] = provider; return { dispose() {} }; },
       // a tree view: kept in ui.treeViews by id, its badge as last set
@@ -106,7 +107,7 @@ function install() {
   Module._load = function (request, ...rest) { return request === 'vscode' ? vscode : origLoad.call(this, request, ...rest); };
   /** Another extension came or went: ui.extraCommands changed. */
   ui.fireExtensionsChange = () => extensionsChange.fire();
-  ui.setFocus = (f) => { ui.focused = f; windowState.fire({ focused: f }); };
+  ui.setFocus = (f, sure) => { Object.assign(ui, { focused: f, sure }); windowState.fire(vscode.window.state); };
   /** Makes `input` the active tab's input (null: no tab) and fires onDidChangeTabs. */
   ui.setActiveTab = (input) => {
     ui.tab = input;

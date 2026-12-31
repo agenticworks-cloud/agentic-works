@@ -238,7 +238,7 @@ class PageTab {
  * @param o.noConfluence()  optional: why this sign-in has no Confluence, or null
  * @param o.canReadFiles()  whether this sign-in may read the pages' files, and so their pictures (note 420, "Pictures")
  * @param o.signInAgain()   has him sign in to Jira again; ends once he has, or has given up
- * @param o.isFocused()  whether this window has focus
+ * @param o.isFocused()  whether this window has focus, and he is there (isThere in extension.js)
  * @param o.siteUrl()    the site, for telling Confluence links from others
  * @param o.linkRules()  optional: { site, pages, projects }, what the tab's links may open in jay (note 411)
  * @param o.workspaceState, o.restoreGraceMs, o.handOverMs   optional: where the open tabs are kept (savedTabs.js), and its waits
@@ -373,9 +373,9 @@ function createPages(o) {
   const registration = vscode.window.registerWebviewPanelSerializer(VIEW_TYPE, {
     async deserializeWebviewPanel(panel, state) { items.restore(panel, state); },
   });
-  const focusSub = vscode.window.onDidChangeWindowState((s) => {
+  const focusSub = vscode.window.onDidChangeWindowState(() => {
     const tab = owner.front;
-    if (s.focused && tab && tab.loaded && tab.panel.active) toFront(tab);
+    if (owner.isFocused() && tab && tab.loaded && tab.panel.active) toFront(tab);
   });
   const why = createWhy(owner.log, 'jay.activePageFile');
   function noFile(reason) {

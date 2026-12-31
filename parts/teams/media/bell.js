@@ -11,10 +11,11 @@
 
   /** A page's bells. `d` is its document, `el` its element maker, `post` its way to the host, and `draw` draws its meetings
    *  again. One bell asks at a time, in a line the page puts under the meeting ("Asked in place" in the note). The bell
-   *  again, Escape, a click elsewhere or the keyboard leaving the page takes the line away, and nothing is done. */
+   *  again, Escape, a click elsewhere or the keyboard leaving the page takes the line away, and nothing is done. `spend`:
+   *  another button that goes as it is clicked has been, so a double click's second does nothing there either. */
   window.reminderBells = function ({ d, el, post, draw }) {
     let asked = null;    // the meeting whose bell asks, as it was then: silenced elsewhere since, it asks no more
-    let spent = false;   // the last click was on a bell or an answer
+    let spent = false;   // the last click was on a bell, an answer or another button that goes (spend)
     let keys = false;    // the last press was a key's, not the mouse's
     const asking = (m) => !!asked && asked.id === m.id && asked.bell === m.bell;
     const ask = (m) => { asked = m; draw(); };
@@ -92,6 +93,6 @@
     }, true);
     window.addEventListener('blur', () => { if (asked) ask(null); });
 
-    return { bell, asks, keep, forget: () => { asked = null; } };
+    return { bell, asks, keep, spend: () => { spent = true; }, forget: () => { asked = null; } };
   };
 })();

@@ -1,10 +1,11 @@
 'use strict';
 // The page of Agentic Works: Get started: one column of steps, each a section with its name and a tick once done; the first
 // step shown that isn't done is open, the others closed, and a click on a step's name opens or closes it. Every step's
-// controls are in place: no step opens another panel. Beside the steps (under them in a narrow window), the details
-// of the current step: the one last opened or clicked, else the one opened for being the first not done, else the
-// first; its name, then its longer text. Each of the company's tools is a step, holding its row of src/toolsRows.js;
-// once one is done, the step opened next comes into view, a tool's with the focus on its sign-in (moveOn).
+// controls are in place: no step opens another panel. Beside the steps, the details of the current step: the one last
+// opened or clicked, else the one opened for being the first not done, else the first; its name, then its longer text.
+// In a narrow window nothing is beside them: each open step has its own details in it, under its controls. Each of the
+// company's tools is a step, holding its row of src/toolsRows.js; once one is done, the step opened next comes into
+// view, a tool's with the focus on its sign-in (moveOn).
 // The host (Task 7, src/extension.js) sends the state, answers the messages
 // and calls the parts' commands; the page holds no saved key or token, and empties a typed one as it sends it.
 // The words (the heading, the steps' names, the company gateway's name) come from the state, never from here.
@@ -254,6 +255,7 @@ function GetStarted(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE) {
   function make(id, tool) {
     const v = { id, tool, root: el('section', 'step'), asked: false };
     v.root.dataset.id = id;
+    v.root.setAttribute('role', 'group');   // by its name (showState): a screen reader says it as the keyboard comes in
     const head = el('h2', 'head');
     v.tick = el('span', 'tick', '✓');
     v.name = el('span', 'name');
@@ -272,6 +274,8 @@ function GetStarted(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE) {
     const build = tool ? BUILD.tool : BUILD[id];
     if (build) build(v);
     else Object.assign(v, signIn.build(id, v.body, v.root));   // github, claude, teams, jira; what stays in sight, under the body
+    v.details = el('div', 'details');   // its own, for a narrow window, last in it
+    v.root.append(v.details);
     return v;
   }
 
@@ -280,6 +284,7 @@ function GetStarted(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE) {
       const isOpen = openIds.has(id);
       v.root.classList.toggle('open', isOpen);
       v.body.hidden = !isOpen;
+      v.details.hidden = !isOpen || !v.html;
       v.name.setAttribute('aria-expanded', String(isOpen));
       if (isOpen && !v.asked) { v.asked = true; if (v.onFirstOpen) v.onFirstOpen(); }
       // a step with a box to fill (the email) puts the cursor in it each time it opens
@@ -297,7 +302,7 @@ function GetStarted(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE) {
     const steps = state && Array.isArray(state.steps) ? state.steps.filter((x) => x && views.has(x.id)) : [];
     const pick = (id) => steps.find((x) => x.id === id);
     const cur = pick(chosen) || pick(auto) || steps[0];
-    const html = cur && typeof cur.details === 'string' ? cur.details : '';
+    const html = cur ? views.get(cur.id).html : '';
     details.hidden = !html;
     if (!html) return;
     detailsTitle.textContent = cur.name || cur.id;
@@ -306,11 +311,14 @@ function GetStarted(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE) {
 
   // `closed`, tools' steps, just turned done, and the page opened `next` for that: it comes into view, and a tool's
   // has the focus on its first control, so that the next sign-in is at hand. Nothing moves while the user is in another
-  // step, and no focus is taken while the page hasn't it: a sign-in leaves it in a terminal or the browser.
+  // step, and no focus is taken while the page hasn't it: a sign-in leaves it in a terminal or the browser. A step higher
+  // than the window, its details in it, comes in by its top, where its name and that control are: `nearest` would leave
+  // its end in sight where he had scrolled down to read the one before.
   function moveOn(next, closed) {
     const at = document.activeElement;
     if (at !== document.body && !closed.some((v) => v.root.contains(at))) return;
-    if (typeof next.root.scrollIntoView === 'function') next.root.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    const block = next.root.offsetHeight > window.innerHeight ? 'start' : 'nearest';
+    if (typeof next.root.scrollIntoView === 'function') next.root.scrollIntoView({ block, behavior: 'smooth' });
     if (next.tool && document.hasFocus()) next.row.focus();
   }
 
@@ -328,10 +336,13 @@ function GetStarted(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE) {
       let v = views.get(x.id);
       if (!v) { v = make(x.id, x.tool); views.set(x.id, v); if (v.rows) v.rows(rows); }
       v.name.textContent = x.name || x.id;
+      v.root.setAttribute('aria-label', v.name.textContent);
       v.root.classList.toggle('done', !!x.done);
       v.tick.hidden = !x.done;
       v.waiting.textContent = x.waiting || '';
       v.waiting.hidden = !x.waiting;
+      const html = typeof x.details === 'string' ? x.details : '';
+      if (v.html !== html) { v.html = html; v.details.innerHTML = html; }   // the host's HTML, escaped there
       if (v.update) v.update(s);
       // in the steps' order, moved only when out of place: moving a step takes the focus out of a box being typed in
       if (list.children[at] !== v.root) list.insertBefore(v.root, list.children[at] || null);
@@ -410,6 +421,9 @@ function getStartedHtml({ nonce, cspSource }) {
 ${STEP_PAGE_CSS}  .gitLine:empty, .codeNote:empty { margin: 0; }
   label.pack { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: baseline; margin: 8px 0; cursor: pointer; }
   label.pack .packLine { grid-column: 2; }
+  /* a narrow window has no column: each open step has its own details, under its controls */
+  .step .details { display: none; margin: 12px 0 2px; padding: 4px 12px; overflow-wrap: anywhere; }
+  @media (max-width: 760px) { #details { display: none; } .step .details { display: block; } }
 </style></head>
 <body>
   <h1>Get started</h1>

@@ -185,6 +185,13 @@
     row.classList.add('face');
   }
 
+  /** The number on a chat's line, 3 or "20+": a click on it marks the chat read, up to the newest message it counts, and opens nothing. */
+  function countButton(r) {
+    const b = el('button', 'count', String(r.unreadCount));
+    b.type = 'button'; b.title = 'Mark as read'; b.dataset.at = r.counted;
+    b.setAttribute('aria-label', `${b.textContent.replace('+', ' or more')} unread: mark as read`);
+    return b;
+  }
   function chatRow(r) {
     const row = el('div', 'row chat'); row.setAttribute('role', 'option');
     if (r.unread) row.classList.add('unread');
@@ -194,7 +201,7 @@
     const line = el('div', 'line');
     if (r.mention) line.append(el('span', 'at', '@'));
     line.append(el('span', 'name', r.name));
-    if (r.unread && r.unreadCount != null) line.append(el('span', 'count', String(r.unreadCount)));
+    if (r.unread && r.unreadCount != null) line.append(countButton(r));
     const body = el('div', 'body');
     body.append(line);
     // no last-message preview in the chat list: just the pic and the name (Sean, 2026-12-11).
@@ -488,6 +495,9 @@
     if (e.target.closest('button.join')) { vscode.postMessage({ type: 'joinMeeting', id: row.dataset.meeting }); return; }
     if (e.target.closest('button.needs-me')) { vscode.postMessage({ type: 'needsMe', key: row.dataset.needs, at: row.dataset.at }); return; }
     if (e.target.closest('button.clear')) { vscode.postMessage({ type: 'clear', key: row.dataset.needs, at: row.dataset.at }); return; }
+    const count = e.target.closest('button.count');
+    // it goes, and a double click's second would open the chat
+    if (count) { bells.spend(); vscode.postMessage({ type: 'markRead', id: JSON.parse(row.dataset.ref).id, at: count.dataset.at }); return; }
     selectedKey = keyOf(row); mark(); activate(row);
   });
   d.addEventListener('keydown', (e) => {
@@ -497,12 +507,12 @@
       else if (e.key === 'Escape' && formOpen) { e.preventDefault(); closeForm(); (state.companyApp ? changeLink : companyToggle).focus(); }
       return;
     }
-    // the heading and the Clear button take Enter (and Space on the heading) themselves
+    // the headings take Enter and Space themselves
     if (e.target === needsHead) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleNeeds(); } return; }
     if (e.target === foldHead) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleFold(); } return; }
     if (e.target === todayHead) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleToday(); } return; }
-    // Calendar ↗, Join, Allow calendar and Try again are buttons: Enter clicks them, and opens no selected row
-    if (e.key === 'Enter' && e.target.classList && (e.target.classList.contains('clear') || e.target.classList.contains('needs-me') || e.target.classList.contains('clear-all') || (e.target.tagName === 'BUTTON' && e.target.closest('.today-head, .list.today')))) return;
+    // Enter on a button (a chat's number, Clear, Join, Enable channels) is its click, and opens no selected row
+    if (e.key === 'Enter' && e.target.tagName === 'BUTTON') return;
     const rows = allRows();
     if (e.key === 'Escape' && e.target === filter) { filter.value = ''; render(); return; }
     if (e.key === '/' && e.target !== filter) { e.preventDefault(); filter.focus(); return; }

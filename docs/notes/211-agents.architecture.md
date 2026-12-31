@@ -68,9 +68,11 @@ a feature with a note of its own.
 | `src/mergeNotes.js` | no | A pull request that was merged, kept for the chat that made it until its next message; and the model of a chat in which an older version noted one ([note 212](212-agents.features.md#commands-for-other-extensions)) |
 | `src/binaries.js` | no | Where the agents' programs are: the SDK's own, or the vendor extension's |
 | `src/claudeAgent.js` | no | One Claude Code session through the Agent SDK |
+| `src/askRules.js` | no | The user's ask rules in Claude Code's settings, and whether one may have caught a part of a command, which no switch then answers ([note 710](710-permissions.per-folder.md#ask-rules)) |
 | `src/gateway.js` | no | The gateway file: reading it, what makes it usable, the environment a tab gets, the template |
 | `src/relay.js` | no | The loopback relay between a gateway tab's Claude Code and the gateway: forwards unchanged, reads which model answered |
 | `src/codexAgent.js` | no | One Codex thread through the Codex SDK |
+| `src/ownGroup.js` | no | A group of its own, in systemd, for each tab's program on Linux ([below](#a-group-for-each-tab-linux)) |
 | `src/models.js` | no | Model and slash-command catalogs, read from the agents |
 | `src/meter.js` | no | Claude usage, cost, cache lifetime |
 | `src/codexMeter.js` | no | ChatGPT plan usage, read from Codex's session files |
@@ -97,11 +99,13 @@ a feature with a note of its own.
 | `src/sharedTabs.js` | handed it | This window's tabs on other windows' sessions: what page and session say to each other passed on, the strip, the way back. And its tabs with their permission switches |
 | `src/openHere.js` | no | From such a tab to one of this window's own, and the other way round, with all that is in the box: Open It Here, Show It Here, Open Here Too |
 | `src/plainPage.js` | no | The page of such a tab while no window is there to write one: the strip and a box |
+| `src/stay.js` | handed it | Which session's tab the user is in, or is back in, and so whether the focus that VS Code gives that tab's page is his ([note 221](221-tab.new-fork-and-copy.md#the-keyboard-in-a-new-tab)) |
 | `src/asks.js` | handed it | What a click in a session's page opens in VS Code: here, or in the window that shows the page, which is asked for it. And the ask for a hidden value, in either window |
 | `src/fits.js` | no | The checks of what another window sends, field by field |
 | `src/chatClaims.js` | no | Which window has a conversation, as a file, so that two never start an agent on one |
 | `src/lastRead.js` | no | How a tab's conversation stood when the tab last knew it, and reading it again where another window has written in it |
 | `src/itemChats.js` | no | Which session is an item's, a ticket's, say, in VS Code's state; and, as files, the claim on making one and what each window has open ([note 224](224-tab.open-chat.md)) |
+| `src/todoList.js` | no | The to-do list at the top of the sidebar, as a file that every window reads ([note 290](290-side-bar.to-do-list.md)) |
 | `src/voice.js` | no | The speech-to-text engine: environment, server process |
 | `src/voiceHost.js` | yes | Dictation: recorder to engine to message box |
 | `voice/server.py` | n/a | faster-whisper behind JSON lines |
@@ -229,7 +233,7 @@ its own page is, and may have pages in other windows besides
 | Usage, slash commands | every page (`raw`) |
 | The answer to what a page asked, everything recorded as a page gets ready, and what is for a box | that page alone (`postTo`, `sendTo`, `replay`) |
 | What became of a queued message that a page took back | the page that asked gets the answer, the session's others hear of it quietly (`sendApart`) |
-| `past`, `rules`, `waits`, `windows`, `trim`, `keep` | the sidebar alone, whose lists they are |
+| `past`, `rules`, `waits`, `windows`, `trim`, `keep`, `todo` | the sidebar alone, whose lists they are |
 
 ### Native tab titles
 
@@ -388,6 +392,117 @@ Details that follow from it:
 - A page in another window keeps what it sent until its turn has begun:
   the words, the pictures and the files. The session's window has them
   too, but it may go before that. Then they are in the page's box again.
+
+<a id="one-thread"></a>
+
+### One thread for the pages of all chats
+
+The editor tabs of a window's chats are webviews of one type, kept while
+they are hidden (`retainContextWhenHidden`). VS Code gives them one
+origin, so Chrome runs all of their pages in one process, on one thread,
+a new chat's page too. While one page works or waits, the others stand
+still.
+
+**Rule:** what comes in goes into the page at once, but it is measured,
+and the transcript taken to its end, only in the page's next frame, once
+for all that came since the last one. `pin` asks for that and `toEnd`
+does it (`src/webview.js`).
+
+Built on works8, from local main at `3c69ec25c`; merged locally into main in `10a1754e` and included in 1.1.63.
+
+This was learned from a bug, too. Sean, 2026-12-30, of the tab that Ask
+on a pull request opened: "i clicked the ask button, it came back empty
+with no composer", then "actually it came back but took forever". Until
+then each event took the transcript to its end as it came in. A scroll
+written between two frames waits until Chrome is done with the last one.
+In a page in sight that is over at once. But a page that another tab has
+just covered gets one frame a second. So an agent that was writing when a
+new chat opened in front of it held the new page up by as much as a
+second for each event.
+
+Ask on a pull request, in front of a chat of a thousand events that was
+still drawing them, in a VS Code of its own (1.148.0) on a computer busy
+with other work, ten times each, in turn, 2026-12-30:
+
+| | The new chat's page was there after |
+| --- | --- |
+| Each event scrolls | 0.4 s three times, 1.1, 1.9, 2.9, 3.4 and 4.4 s, and twice not yet after 12 s |
+| Once a frame | 0.4 s eight times, 0.7 and 0.8 s |
+
+In a recording of one that wasn't there after 15 s, the chats' thread
+waited 11.2 s for frames, 1.0 s at the longest, each time in a scroll
+that an event wrote. With the rule it never did, in three recordings.
+
+Details that follow from it:
+
+- A browser tells of a scroll a frame later, the page's own too. By then
+  more can be below than there was, so a transcript that isn't at its end
+  hasn't always been taken off it by the user. The page remembers where
+  it last had it at its end (`p.at`). While nothing new has come, any
+  other place is the user's doing, by whatever means, but for the pixel
+  or two that another zoom can round it by. Once something new has come,
+  a place further down can be where the end was, and one further up is
+  the user's doing only if their hand was on what takes the transcript up
+  within the last second (`hand`): the wheel, until it is turned down
+  again, a finger, the scrollbar, a key that goes up, or what they type
+  in a field in the transcript, as Chrome brings that back into sight.
+- So nothing but the user and the page may move a transcript that keeps
+  to its end. Three things did, and each made a chat stop following
+  though nobody had scrolled:
+  - Chrome, which moves it as something above what is in sight goes or
+    changes, to keep in place what one reads. That is off at the end
+    (`overflow-anchor`), and on for a user who is further up. So what
+    gives lines that are there another height by itself has to call
+    `pin`, also where no event does it: the ⑂ of a turn's line, which
+    comes and goes with the tab's session (`syncForks`), and VS Code's
+    fonts, which it writes on the page's root. What the user opens, a
+    note's Why, say, doesn't: they read on from there.
+  - Chrome again, as what the pointer rests on goes. It looks at once
+    what is there now, and lays the page out for that, between two
+    frames. A transcript with more room just then, as the turn's working
+    line has gone, say, is moved up to its new end, and what comes in
+    next is below that. This can't be switched off. It is why the user's
+    hand is asked for, and why a click in the transcript isn't one: what
+    was clicked on may go next.
+  - The message box. To be measured it is at its smallest for a moment,
+    and the transcript has its room. `grow` takes note of where that
+    left it, and asks for its end again.
+- What comes in as the user scrolls away is new below, too: the arrow at
+  the transcript's foot has its dot then.
+- A message sent, the arrow at the transcript's foot, a tab shown, a note
+  with buttons and a transcript given again each take the transcript to
+  its end from wherever it is. That holds until the frame that does it,
+  even if a last scroll of the user's is told of in between (`goToEnd`).
+- A pane that changes size is at its end in the same frame, as a
+  `ResizeObserver` is told in the frame itself.
+- Whether its box cuts a tool's output, which a click then opens, is
+  measured in the frame too. An output that comes while its tab is behind
+  another one in the sidebar is measured once that tab is shown. It used
+  to be measured as it came, and such a one never got its mark.
+- The sidebar's row of tabs keeps the tab in front in sight. That has the
+  page laid out, too, and was done for every word of the host's on its
+  tabs. It waits for the frame now (`showTab`). The page of an editor tab
+  shows no row, and has nothing to do for it.
+- An answer that is being written is still drawn again with each of its
+  pieces: about 1 ms each, and it waits for nothing. What is put into the
+  message box, by the user or by Add to Chat, say, is still measured as
+  it is put there.
+
+In a real Chrome, with events of all kinds in random order, a pointer
+that goes about and rests, and no scroll of the user's, a transcript came
+off its end in all of 24 runs when each event scrolled, and in none of 96
+now. With every two of 33 things that can happen, in one frame and with
+the page laid out between them, it did so in 19 of 1,089 pairs, and in 2
+now: those where the page gets another width in the middle of a frame,
+which VS Code doesn't do (2026-12-30).
+
+Not taken *(my calls)*:
+
+| Way | Why not |
+| --- | --- |
+| A webview type for each chat, so a process for each | VS Code brings a tab back by its type, and an extension names those types in its manifest, beforehand. Each process also takes memory of its own |
+| A transcript laid out from its end up (`column-reverse`), which a browser keeps there by itself | Selecting text and the order of all that is in it would change with it |
+| The replay in one message | It helps a replay alone. An agent that writes sends its events one by one |
 
 ### Persistence
 
@@ -600,6 +715,7 @@ budget ([note 231](231-profiles.gateway-budget.md)), skill packs
 | `openPast`, `pastRefresh` | `key` for the first | The sidebar's list of past sessions: open one (a tab on it, or the tab open on it already, in this window or in another: [note 225](225-tab.other-windows.md)), or read the list again. The host sends the list as `past` (`sessions`: `key`, `kind`, `title`, `when`, `open`, `file`, the transcript's path, and `size`, how big it is and its dated files, both shown when a row is hovered; `failed`: agents whose records could not be read; `trim`: the trimming's `enabled`, `days` and `megabytes`; `waits` and `windows`: as the messages of those names have them, the second only where there is a group to show; and, in the row of a session that another window has open, `elsewhere`, that window's name, `title` being the name of its tab there) when the sidebar is ready, comes into view, or asks; the page shows it when the sidebar holds no tab of its own, so that sidebar opens on the sessions to go back to (2026-11-20), the first of the explorer's tabs (2026-11-23). The rows are the Sessions command's, from `listSessions` |
 | `openOther` | `pid`, `chat` | A click on a session of another window, in that window's group in a list: its shared tab comes to the front in the window of the click, or, from a shared tab's list, the session's own tab there. Where the other window isn't joined any more, or that own tab was closed since, a message says so |
 | `trimChoice`, `trimSettings` | `on` for the first | The switch under that list, which trims big old transcripts, turned on or off: written to the person's own settings. Or its words clicked: the trimming's settings open ([note 280](280-sessions.trim-transcripts.md)) |
+| `todo` | `do`: `add`, `copy`, `edit`, `remove` or `put`; `text`, `id`, and for the last `copied` and `before` | The sidebar's to-do list: one added, its words put on the clipboard, changed, taken off, or put back by Undo before the one of the id `before`. The host changes the file and sends the list as `todo` (`items`: `id`, `text`, `copied`; `error`, why it couldn't be read; and in an answer `copied`, the id of the one now on the clipboard, or `failed`, with `back`, words that couldn't be saved), as it also does when the sidebar is ready or comes into view and when another window changes the file ([note 290](290-side-bar.to-do-list.md), 2026-12-31) |
 | `unqueue` | `sid`, `qid` | Take a queued message back (the × on its bubble) |
 | `sideBarNarrow` | `narrow` | The page is at the side bar's minimum width (`true`), or wide again (`false`): read by the shared `sideBarTell` wrapper, not by the host, for Agentic Works to tell a side bar dragged closed from one hidden with Ctrl+B ([note 101](101-agentic-works.md), 2026-12-20). An editor tab's page is never that narrow, so it never says so |
 | `permission` | `sid`, `id`, `decision`, and `answers` for a question | `allow`, `always`, or `deny`; `answer` for a question's `answers`. Of two answers from two windows the first counts; `settled` tells every page which that was |
@@ -642,7 +758,7 @@ budget ([note 231](231-profiles.gateway-budget.md)), skill packs
 | `tabs` | `tabs`, `active`, `single`, `profiles`, `newTab`, `groups`, `canGroup` | The sessions this page shows; a tab's `session` is the session it is on now (a line of another hides its ⑂); its `mode` is the mode it is in, and `modeNext`, there only while it works and Bypass waits for its next message, is that ([below](#bypass-in-a-chat-that-runs)); its `models` are the model pill's list, each with its `efforts`, its `defaultEffort`, and `fast` when it has fast mode; its `fast` is its own choice of fast mode and `fastState` how its process says it stands (`on`, `cooldown`, `off`, or `""` when it has not said since the tab last asked it for a change), which the toggle beside the pill draws; `newTab` is `{ [profile id]: models }`, the models the host has for each profile, for the "+" list; a tab's `profile` is the one it is on, with its warning, and its `switchTo` names the other vendor, with `byProfile`, the models of each of that vendor's profiles that are loaded, each with its `efforts` and `defaultEffort`; `profiles` is the footer's list, in the pill's order, the user's; `groups` are the groups of profiles ([note 232](232-profiles.groups.md)), each `key`, `name`, `ids` in the list's order, `due`, those of them with Due date on, `resets`, when the week of each resets, as text, where that is known, `to`, the account a tab that begins to follow it is put on, and `rows`, what each account's row says; `canGroup` are the accounts that can have a label, for New group…, each with the one it has (`label`) and when its week resets, as text (`resets`), either empty for none; a tab's `group` is the one its account is in (`key`, `alone` when set to that account, `short`, the account's name cut short, and `rows`, as they read to that tab), and its `waiting`, `text` and `offered`, says what it waits for, and whether that is the user's Continue |
 | `openNewTab` | | Open the "+" list, the list of profiles to start a tab on, at the page's top right: the editor title bar's **+** with a Perch tab in front, or the Sessions view's (2026-12-12). Sent again while the list is open, it closes it |
 | `forkDone` | `sid`, `at` | A fork asked for with `forkAt` has ended, done or not, whatever happened (a failed one says why): its line's ⑂ can be pressed again |
-| `openProfiles` | `sid` | Open the tab's list of profiles, its **＋ Add a profile…** focused: a new tab with no profile, or a message that waits for one (no profile, its profile gone or being removed) |
+| `openProfiles` | `sid` | Open the tab's list of profiles, its **＋ Add a profile…** focused as `caret`, below, gives the box the keyboard: a new tab with no profile, or a message that waits for one (no profile, its profile gone or being removed) |
 | `profileRenamed` | `id`, `error` | How a rename went, to the page that asked: `error` empty once saved (the name comes in `tabs`), else why, which the row shows |
 | `profileDue` | `id`, `error` | How a Due date switch went, to the page that asked: `error` empty once saved (the group comes in `tabs`), else why, said under that account |
 | `groupRenamed`, `groupMade` | `key` for the first, `error` | How a group's rename, or New group…, went, to the page that asked: `error` empty once saved (the group comes in `tabs`), else why, which the row or the form shows |
@@ -653,7 +769,7 @@ budget ([note 231](231-profiles.gateway-budget.md)), skill packs
 | `trim` | `trim` | The trimming's settings have changed (`enabled`, `days`, `megabytes`): the row under the list of past sessions is drawn again. Its switch moves only then, so one that couldn't be saved stays as it was ([note 280](280-sessions.trim-transcripts.md)) |
 | `event` | `sid`, `ev` | One event for one session: to each of its pages, or to the one that it is for ([Routing](#routing)) |
 | `sent` | `sid`, and `n` in a page of another window | A message has been taken, before its agent has it. With `n`: all the page's messages up to that number. It is also what such a page is told first where its script has started anew, so that it counts on from there |
-| `frame` | see [below](#the-frames-words) | The words between a page and the window that shows it. The session's own page has two of them with the host |
+| `frame` | see [below](#the-frames-words) | The words between a page and the window that shows it. The session's own page has eight of them with the host |
 | `meter` | `meter`, `codex`, `byProfile`, `cost` | Claude usage (`~/.claude`'s login), ChatGPT plan usage, each sign-in profile's own reading, and the cost reading |
 | `indexStatus` | `sid`, `at`, `on`, `usable`, `folders`, `indexing`, `home`, and `meaning`, or `why`, `error` | The answer: `on` is the machine's switch, `usable` whether a Python here can run the search; every folder its `name`, `root`, `kind`, `on` (its switch as it resolves) and `from`, `place` and `back`, which say where that comes from, and, read from the indexes' files by `server.py --status` (nothing is built), `files`, `sections`, `vectors`, `built`, `updating`, `embedding`, `off`, `ignore`, `updated`, `queued`, `paused`, `failed`; `indexing` is what the indexer is doing, which every page is also told as it changes (`indexing`); `home`, the home folder, is for the panel to write it as `~`; `meaning` says whether search by meaning is installed on the Python the server runs on; `totals`, when asked for, the counts over every repository, or null with `totalsWhy`; `why` when no folder is open or no Python can run it, `error` when the read failed |
 | `subagentUsage` | `sid`, `at`, and `main`, `subagents`, `prices`, `backend`, or `error` | The answer: each thread's model, effort, turns, tokens, and `cost` at list prices (null, with `unpriced` naming the model, when the table has no price for one it ran on); a sub-agent's `name`, `thread`, `state`, `first`, `last`, and `missing` when its file is not found |
@@ -682,6 +798,7 @@ budget ([note 231](231-profiles.gateway-budget.md)), skill packs
 | `status`, `busy` | latest value only | A working line at the foot of the transcript: what the agent is doing, for how long. It starts with the tab's working icon, the files its editor tab shows while it works (the company's drawing, the window's copy of it; Claude's splash breathing), which the host gives each page with the tab (`toTab()` and `workIcon`, `{ light, dark }` as the page may load them, from `workingFiles`); in the sidebar, the company's file itself. A spinner while it asks, between turns, for a tab whose editor tab spins, and when the file can't be shown. A status that is not idle, working, or ready becomes a `note` |
 | `background` | on the tab (`toTab().background`), not in the transcript | Claude's tasks that run on between turns: a command or an agent started in the background, from Claude Code's `background_tasks_changed` (the whole set each time; `ambient` housekeeping left out). Between turns the working line says "In the background: …" with how long the oldest has run, in grey with a slow spinner, and the tab's dot pulses grey; during a turn the line counts them. An editor tab's icon goes on working as in a turn until they are done (`iconWorking`; 2026-12-06, when it went still while only subagents worked). Added 2026-11-19, when a release-gate run went on for minutes after its turn and the tab looked idle. A restart clears them, the process that ran them being gone. Where the line names them (the task, "2 tasks", "1 in the background"), a click opens their list under it, each with how long it has run and a Stop of its own (`stopTask`), which reads Stopping… while the task carries `stopping`; the list closes once none runs. The words that open it and each row are kept as the line is drawn again each second, so a press on them is not lost (`setParts`, `taskList`; 2026-12-18) |
 | `fill`, `insert`, `append`, `line` | no, held as a draft if no page | Text into the message box: in place of what is there, at the caret, at the end, or on a line of its own. In a page of another window a `fill` goes on a line of its own too, as messages of its own may be back in that box. An `insert` with `back`, numbers of that page's messages, gives those back: the words come with it, and the page has kept their pictures and files. `back` is with all that comes by itself, on a `fill` too, and is `[]` where none is that page's (below) |
+| `caret` | no, held (`focusBox`) if no page | The keyboard to the message box, whose draft stays as it is, once the page has VS Code's focus and has been told that this is the user's (`focused` and `inFront` [below](#the-frames-words); [note 221](221-tab.new-fork-and-copy.md#the-keyboard-in-a-new-tab)) |
 | `voice` | no, re-sent on `ready` of the session's own page | The microphone's state, for the page that dictates alone |
 
 A `permission` or `question` card that waits is drawn in the pane's dock,
@@ -694,6 +811,11 @@ Words for the box bring the keyboard with them, also where they have to
 wait for a page to be ready (`focusBox`). Those that come by themselves
 (`back`), as a message given back does, leave it where it is, unless that
 page has it: the user may be typing in another chat (2026-12-29).
+
+What has waited goes to the page right after the replay's `clear`, the
+box's pictures with it, before the chat's transcript: a long one takes
+the page seconds to draw, and what is typed meanwhile is for the box, and
+may be sent (2026-12-29).
 
 Agents emit a few more that the host consumes and does not forward:
 `model`, `context`, `responded`, `commands`, `compacting`, `relay` (one
@@ -753,9 +875,11 @@ session's `sid`.
 
 Between a page and the window that shows it are messages of the type
 `frame`, which never go on to the session's window. The session's own
-page has `giveBox` and `takeBox` too, with its host: what is in the box
-goes along by them where a tab of the one kind takes the place of one of
-the other (`src/openHere.js`). One message can have several of these:
+page has `giveBox`, its answer `box`, and `takeBox` too, with its host:
+what is in the box goes along by them where a tab of the one kind takes
+the place of one of the other (`src/openHere.js`). It has `focused` and
+its answer `inFront` as well, `left` and its answer `away`, and
+`clicked`. One message can have several of these:
 
 | From | Word | Meaning |
 | --- | --- | --- |
@@ -765,9 +889,14 @@ the other (`src/openHere.js`). One message can have several of these:
 | | `gone` | Nothing reaches the session any more, as its window has gone, say, or has closed it; or that window has it no more, and the tab goes along to another. What it had of the page's messages is in the box again, but for the queue of a tab that waits for an account, which is on disk there |
 | | `giveBox`: a number | Say what is in the box |
 | | `takeBox`: `text` and `shots` | Words and pictures for the box, ahead of what is in it |
-| | `caret` | The keyboard goes to the box |
+| | `caret` | The keyboard goes to the box, at once |
+| | `inFront`: a number | The answer to `focused`, by its number: VS Code's focus is the user's, and a text box of the page takes the keyboard. A page whose focus isn't, as he has left its tab, hears nothing |
+| | `left`: a number | The user has left its tab for another. The number says how many times he has |
 | the page | `box`: `id`, `text`, `shots`, `files`, `caret` | The answer to `giveBox`, by its number: the files by their paths, and whether the box has the keyboard |
 | | `did`: an id | The strip's button was pressed |
+| | `focused`: a number | It has VS Code's focus, and asks whether that is the user's; the number says how many times it has come (`src/stay.js`, [note 221](221-tab.new-fork-and-copy.md#the-keyboard-in-a-new-tab)). Out of sight it may not keep it (`focusInSight`) |
+| | `away`: a number | The answer to `left`, by its number: the page is without VS Code's focus. If its tab is in front from then on, the user is back in it ([note 221](221-tab.new-fork-and-copy.md#the-keyboard-in-a-chat-he-comes-back-to)) |
+| | `clicked` | The user has clicked in it, and it hadn't been told that its focus is his |
 | | `here` | The plain page's script is there |
 
 The plain page (`src/plainPage.js`), which stands in while no window can
@@ -1012,8 +1141,8 @@ permission switches allow it.
 
 #### Bypass in a chat that runs
 
-Built 2026-12-30 (Sean: "do as you recommend"; works5, merged locally into main in `090ffe5c`).
-What is marked *(my call)* is mine.
+Built 2026-12-30 (Sean: "do as you recommend"; works5, merged locally into main in `090ffe5c`
+and included in 1.1.63). What is marked *(my call)* is mine.
 
 **What was wrong.** Claude Code decides as it starts whether a process
 may ever be in Bypass, and refuses it to any other: "the session was not
@@ -1102,6 +1231,66 @@ What else was looked at, and left *(my calls)*:
 | Apps and plugins | Codex's own: `codex exec` loads the plugins installed in the ChatGPT account of its login (the `openai-curated-remote` marketplace, cached under `~/.codex/plugins/cache/`) and reaches their apps through ChatGPT's hosted `codex_apps` MCP server; installing is `codex plugin add <name>@<marketplace>` (or `/plugins` in the interactive CLI, or the ChatGPT apps), and the model's own plugin tools can search, suggest, and uninstall but not install. An app's connection (its OAuth, Microsoft's for SharePoint) is made on chatgpt.com and kept by ChatGPT. A call to an app that is not connected returns `connector_auth_failure` in the result's `_meta` with an `install_url`; neither the result's text nor the model sees it, so perch says it in a note with a **Connect on ChatGPT** button (`connectLink` in `src/codexAgent.js`, chatgpt.com links only, once a turn). Read-only use is Codex's config: `apps.<connector_id>.destructive_enabled = false` |
 | Sub-agents and questions | Not in the SDK's stream, which carries agent messages, commands, file changes, MCP calls, reasoning, todo lists, web searches, and errors. The rest is in the thread's rollout file, so while a turn runs perch reads the lines it gains (`src/codexWatch.js`, from where the file ended when the turn began, or from its start for a new thread, about once a second, and once more before the turn is said to end) and translates them (`collabEvent` in `src/sessionStore.js`): `SubAgentActivity` items (started, interacted, completed, interrupted), a sub-agent's reports to `/root` (`agent_message`, MESSAGE as it goes and FINAL_ANSWER at the end of a task, their words encrypted, so only that a report came is shown), the root's `followup_task` and `wait_agent`, and `request_user_input_async`. The same translation reads them back into an earlier session's transcript, where the collaboration calls and their outputs (encrypted messages, `{"accepted":true}`) are no longer shown as tool calls. A turn's sub-agents end with its `codex exec` process. Each sub-agent is a thread of its own, with a rollout file of its own that every one of its activity records names (`agent_thread_id`), so one started in an earlier turn is found by this turn's follow-up (`interacted`). Seen on 2026-10-12, when only a start was read: a follow-up to a sub-agent started three days before left its row saying `…`. The watch reads that file too, from its start, for three records only (`turn_context`, the model and effort of each of its turns; `token_usage_record`, what each cost; `session_meta`, the nickname Codex gives it), tallied in `UsageTally` (`src/sessionStore.js`) and said as the sub-agent's `usage`: the model and effort of its latest turn whenever that was, and the turns and tokens of this turn only, those stamped from the watch's start on. The sub-agents' files are read before the root's on each poll, so a sub-agent's end finds its usage known. Read back later, `addSubagentUsage` gives each end line the same: the turn it ended in, from that turn's `task_started` to the end, so a sub-agent that ended in several turns shows each turn's model and cost and not its whole life. Each thread's file is read and parsed once, and the sessions tree walked once, for all of them. Seen on 2026-10-09: a thread's turn spawned three sub-agents that worked for 14 minutes while the tab showed only the root's last command, and an async question was never seen |
 | Backends | Three ways, each Codex profile on one and each tab on a profile of its own ([note 230](230-profiles.how-a-tab-connects.md)), given per turn so a tab moves on its next turn: the ChatGPT login (nothing given); an OpenAI API key (`CODEX_API_KEY`, from the profile's key file, mode 600; a process never inherits `CODEX_API_KEY` or `OPENAI_API_KEY` from the environment, and an OpenAI key profile whose file is empty is given the environment's `OPENAI_API_KEY` explicitly); Amazon Bedrock (`--config` overrides through the SDK's `config`: `model_provider` and `model_providers.<provider>.aws.{region,profile}`, `src/codexBedrock.js`). Codex 0.159 has the Bedrock provider built in, in two forms: `amazon-bedrock`, the Bedrock Mantle endpoint (`bedrock-mantle.<region>.api.aws/openai/v1`), and `amazon-bedrock-runtime`, the runtime's OpenAI-compatible endpoint; both sign with the AWS credential chain (profile, `AWS_*`, `AWS_BEARER_TOKEN_BEDROCK`). On Bedrock a model goes by its Bedrock id: `openai.<slug>` on Mantle, `us.openai.<slug>` on the runtime endpoint (on-demand throughput there wants a cross-region inference profile; `openai.gpt-6-luna` alone is refused), and a tab with no model of its own sends the catalog's default slug in that form, since Codex's own default (`config.toml`) is not a Bedrock name. The ChatGPT connector apps (`features.apps`: Gmail, Calendar, ChatGPT spaces and the rest) are turned off for a Bedrock process: they are features of a ChatGPT account and cannot work there, and for a model Codex's catalog does not know by its cross-region id Codex sends every one of their schemas in full with each request (captured 2026-10-06 against a stand-in endpoint: 236 KB a request with 25 tools on the runtime endpoint, 44 KB with 11 once the apps are off; Mantle with its recognised id and the apps on, 51 KB with `tool_search` deferring them). Measured with GPT-6 Luna and a one-line prompt, apps off: the runtime endpoint 7.9 K input tokens a request, Mantle 9.2 K (with the apps on they had been 37.5 K and 12.4 K). So the runtime endpoint is the default: every Bedrock region, the `bedrock:*` actions a machine on Claude-on-Bedrock already has, and the leaner request; Mantle is the setting, wants its own IAM action (`bedrock-mantle:CreateInference` on a project resource, which a key for Claude on Bedrock may lack) and is not in every region (us-west-2 answered 404 for every model), so its region defaults to us-east-1 while the runtime endpoint follows the machine's. A thread cannot cross between OpenAI and Bedrock: its reasoning items are `encrypted_content`, encrypted for the provider that made them, and the other refuses them (`invalid_encrypted_content`, seen 2026-10-06 when a ChatGPT thread was resumed on Bedrock). So a move across providers hands the thread over as text, whole, to a new thread with the next message, as a switch between vendors does ([note 222](222-tab.switching-vendors.md), [note 230](230-profiles.how-a-tab-connects.md)), said in a note; a thread resumed from the sessions list on the other provider is refused once, then handed over the same way, and the message sent again; the old thread stays on record. ChatGPT and the API key are the same provider, and a thread goes on between them |
+
+### A group for each tab (Linux)
+
+*Built 2026-12-31 (branch `tab-groups`).*
+Merged locally into main in `3bb4156e`
+and included in 1.1.63.
+
+*(Sean, 2026-12-31)* His VS Code had closed with every tab when one tab's test used up the memory. The installer's rule
+([note 811](811-install.own-vscode.md), *When the memory runs out*) keeps the rest open when the kernel stops a program.
+Offered a group of its own for each tab, against the second guard, systemd-oomd: "yes".
+
+systemd-oomd runs beside the kernel's guard on Ubuntu and Fedora. When memory stays short for a while it stops a whole
+group of programs, the one the kernel has had to take the most memory back from. All tabs were in VS Code's own group,
+so that was VS Code with every tab. Now each tab's Claude Code or Codex, with all it starts, is a group of its own:
+
+```
+ the window (extension host)             systemd (the user's)            systemd-oomd
+   |-- starts claude or codex               |                                 |
+   |-- a new scope with that process ------>|                                 |
+   |        (busctl, StartTransientUnit)    |-- moves it out of VS Code's     |
+   |                                        |                    [memory stays short]
+   |                                        |<-- stops the tab's group -------|
+   |<-- the agent's process has ended       |                                 |
+   |    [the tab says so; the window and the other tabs go on]
+```
+
+- **Moved, not started in one** (`src/ownGroup.js`). The program starts as before and is moved right after, in about
+  20 ms, before it has started anything. So a start never waits for systemd, and never fails with it: where the move
+  can't be done, the tab goes on in VS Code's group, and the Perch output says so once.
+- **Which programs:** as a tab's agent has started, the window looks at the programs it has itself started. It moves
+  each Claude Code or Codex that has the window's number in its environment (`AW_SECRET_WINDOW`, which each tab's has)
+  and is still in the window's group; so not the Codex of OpenAI's extension. Neither SDK has to say its program's
+  number, which the Codex SDK never does.
+- **The agent alone,** not what it has started by then: systemd moves none when one of the programs named has ended
+  meanwhile, and Codex runs a few short ones as it starts. What the agent starts once it is moved is in its group.
+- **Codex** is a process a turn, so each turn has a group. The window looks as Codex starts, and again with its first
+  event: where Codex is a Node script, that one starts the program itself a little later.
+- **The group** is `app-agenticworks.tab-<pid>_<start>.scope`, with `OOMPolicy=continue`: when the kernel stops one of
+  a tab's commands, the tab goes on. It is gone when its last program ends.
+- **Only where a desktop started VS Code**, in a scope of the user's own systemd. In a service (code-server's, say)
+  the tabs stay, since stopping the service is to stop them too; a login's group over ssh is left as it is *(my call;
+  not tried)*. macOS has no such groups.
+
+Checked *(2026-12-31, Ubuntu 24.04, systemd 255)*:
+
+- In a container with its own systemd and systemd-oomd, a stand-in window with two stand-in tabs, the second of which
+  kept the memory short. Without the groups systemd-oomd stopped the window with both tabs; with them it stopped the
+  second tab alone, and the window and the first went on. Twice each.
+- The real Claude Code and Codex 0.159, started by this part with a throwaway home and no model within reach: both
+  were in a group of their own each time, with the MCP server they start.
+
+Not covered:
+
+- What the window itself runs, such as the search index or a language server, is still in VS Code's group, and so are
+  the windows' pages. When one of them is what fills the memory, VS Code closes.
+- systemd-oomd picks the group itself. A tab that only suffers from the shortage could be the one it stops.
+- What an agent starts in the first hundredth of a second or two, before it is moved, stays in VS Code's group. Seen
+  once in six runs with Codex as a Node script: an MCP server.
+- `systemctl --user stop` on VS Code's group no longer stops the tabs' programs at once. They end by themselves when
+  the window has gone, as after a crash; a command they left in the background goes on, as it did before.
 
 ### IDE context
 

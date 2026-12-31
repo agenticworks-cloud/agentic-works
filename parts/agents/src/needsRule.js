@@ -157,7 +157,7 @@ function defaultRule() {
     + '- In Teams, a question mark keeps a row up whatever the verdict, and a one-to-one goes only for a plain thanks or ok. '
     + "A no by your own rule goes past both, unless something else of theirs waits for you; one by the company's rule goes past neither.\n"
     + '- An email that a rule you made with Needs me let in never goes.\n\n'
-    + "To say what matters to you, tell any tab, or click your own line in the Rules tab of AI: Sessions. The company's rule is needsYou in its company file.\n\n"
+    + "To say what matters to you, tell any tab, or click your own line in the Rules tab of Agentic Development. The company's rule is needsYou in its company file.\n\n"
     + `The switches are in that tab too, those of the code's rules among them. "A TL;DR on each row" switches the model off (${TLDR_SETTING}), `
     + `and "What asks nothing goes to Not for you" its verdict alone (${FILTER_SETTING}). `
     + "A rule in words that is switched off isn't there: yours with `<!-- off -->` as the first line of its file, the company's with a setting (agents.needsYouTldr.companyRule).\n";

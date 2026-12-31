@@ -339,7 +339,8 @@ const refusals = (async () => {
     const { ClaudeAgent } = require('../src/claudeAgent.js');
     delete process.env.CLAUDE_CONFIG_DIR;   // the tab's environment says where Claude Code's folder is, below
     const told = []; let cards = 0;
-    const a = { opts: { askPermission: async () => { cards++; return { decision: 'allow' }; }, autoAllow: (t, i, o) => { told.push(o); return { from: '/git', rows: ['shell'] }; } }, emit: () => {}, _stop: async () => {} };
+    const a = { opts: { askPermission: async () => { cards++; return { decision: 'allow' }; }, autoAllow: (t, i, o) => { told.push(o); return { from: '/git', rows: ['shell'] }; } }, emit: () => {}, _stop: async () => {},
+      query: { listPermissionRules: async () => ({ state: { rules: [] } }) } };   // no ask rule of the user's (askRules.test.js)
     const ask = (o) => ClaudeAgent.prototype._ask.call(a, 'Bash', { command: 'cat x' }, o);
     await ask({ decisionReasonType: 'safetyCheck', decisionReason: 'reads a secret' });
     assert.deepStrictEqual([cards, told.length], [1, 0], 'routed to a person: the card, and the switches are not asked');
@@ -798,9 +799,10 @@ const refusals = (async () => {
     await ask('cd /x && ls', 'subcommandResults', '');
     await ask('cd /x && ls', 'workingDir', 'outside the working folders');
     await ask('ls', 'safetyCheck');
+    await ask('ls', 'safetyCheck', { not: 'a text' });
     const none = ['permission', undefined, false], says = (r) => ['permission', r, true];
     assert.deepStrictEqual(said.map((e) => [e.kind, e.reason, 'reason' in e]),
-      [says(R), none, none, says(SAFETY), says(NESTED), none, none, none]);
+      [says(R), none, none, says(SAFETY), says(NESTED), none, none, none, none]);
   }
   // ---- Sends (note 720), in a tab: an MCP answer, a WebFetch, a WebSearch, and a Read or a Grep of the copies mark the
   // session in the program's folder (`toolCheck.dir`), where the program keeps its marks; an MCP change after it asks,
@@ -1887,6 +1889,466 @@ const refusals = (async () => {
     // a process that may be put in Bypass later is started so
     for (const [more, may] of [[{ permissionMode: 'plan', mayBypass: true }, true], [{ permissionMode: 'plan' }, undefined], [{ permissionMode: 'bypassPermissions' }, true]]) {
       assert.strictEqual((await run(more)).options.allowDangerouslySkipPermissions, may, JSON.stringify(more));
+    }
+  }
+
+  // ---- the user's repos (note 253): what a tab's process is started with of them, and the look before each message
+  {
+    const { ClaudeAgent, AsyncQueue } = require('../src/claudeAgent.js'), fs = require('fs'), path = require('path');
+    const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+    /** 100 ms. A shorter timer set in the same moment has come before it, however slow the computer is. */
+    const soon = () => new Promise((r) => setTimeout(r, 100));
+    /** A promise that the test settles. */
+    const later = () => { let go; const promise = new Promise((r) => { go = r; }); return { promise, go }; };
+    const never = () => new Promise(() => {});
+    const DEF = { description: 'Reviews a change.', prompt: 'Look at the change first.' }, PACK = { permissions: { deny: ['Skill(pstack:tdd)'] } };
+    const GIVEN = { folders: ['/c/git/widgets'], agents: { reviewer: DEF }, settings: { permissions: { deny: ['Edit(//c/**)'] }, skillListingBudgetFraction: 0.05 }, stamp: 's1' };
+    const NOTHING = { folders: [], agents: {}, settings: null, stamp: '' };
+    /**
+     * A tab's agent on a stand-in for the Agent SDK, which starts no claude: it keeps the options, and reads the
+     * messages as the SDK does, one after another. `log` has what happened, in order: `look`, `reload`, `stop`, the
+     * words of each message as it is read, and `closed` once no more can come. `state` is Claude Code's word on its
+     * turns.
+     */
+    const chat = (opts = {}, { start = async () => GIVEN, look = async () => ({ stamp: 's1' }), reload = async () => {}, lacks, set = async () => ({ added: [], removed: [], errors: {} }), has } = {}) => {
+      const log = [], events = [], lines = [], flags = [], sets = [], seen = {}, open = later();
+      const query = ({ prompt, options }) => {
+        seen.options = options;
+        (async () => { for await (const m of prompt) log.push(m.message.content[0].text); log.push('closed'); })();
+        const calls = { applyFlagSettings: async (s) => { flags.push(s); }, reloadSkills: () => { log.push('reload'); return reload(); }, interrupt: async () => { log.push('stop'); }, cancelAsyncMessage: async () => true, setMcpServers: (s) => { log.push('servers'); sets.push(s); return set(s); } };
+        delete calls[lacks];
+        return Object.assign((async function* () { await open.promise; })(), calls);
+      };
+      const repos = { start, look: () => { log.push('look'); return look(); }, ...(has && { hasServers: has }) };
+      const agent = new ClaudeAgent({ cwd: '/w', executable: '/nonexistent/perch-test/claude', emit: (e) => events.push(e), trace: (line) => lines.push(line), askPermission: async () => ({ decision: 'deny' }), pluginSettings: PACK, repos, sdk: { query }, ...opts });
+      return { agent, log, events, lines, flags, sets, seen, state: (s) => agent._onMessage({ type: 'system', subtype: 'session_state_changed', state: s }),
+        busy: () => events.filter((e) => e.kind === 'busy').map((e) => e.busy), end: () => { open.go(); return agent.done; } };
+    };
+    /** Sends a message that has a bubble, by which it can be taken back. */
+    const sendWith = (t, text, qid) => t.agent.send(text, [], undefined, { qid, unseen: true });
+    /** A chat whose looks answer only once the test lets them: `outs` has them, the last one last. */
+    const waiting = (opts) => { const outs = []; return Object.assign(chat(opts, { look: () => { outs.push(later()); return outs.at(-1).promise; } }), { outs, answer: async (stamp = 's1') => { outs.at(-1).go({ stamp }); await settle(); } }); };
+
+    // their folders and sub-agents, and our settings beside the tab's own: of two denies neither is lost
+    let t = chat(); await settle();
+    assert.deepStrictEqual(t.seen.options.additionalDirectories, ['/c/git/widgets']);
+    assert.deepStrictEqual(t.seen.options.agents, { reviewer: DEF });
+    assert.deepStrictEqual(t.seen.options.settings.permissions.deny, ['Skill(pstack:tdd)', 'Edit(//c/**)']);
+    assert.strictEqual(t.seen.options.settings.skillListingBudgetFraction, 0.05);
+    assert.deepStrictEqual([t.flags, t.lines, PACK], [[], [], { permissions: { deny: ['Skill(pstack:tdd)'] } }]);
+    await t.end();
+    // what was allowed before is given with both; and of two repos, both
+    const TWO = { folders: ['/c/git/widgets', '/c/git/server'], agents: { reviewer: DEF, tester: DEF } };
+    t = chat({ grants: { rules: ['WebSearch'], folders: [] } }, { start: async () => ({ ...GIVEN, ...TWO }) }); await settle();
+    assert.deepStrictEqual(t.flags, [{ permissions: { deny: ['Skill(pstack:tdd)', 'Edit(//c/**)'], allow: ['WebSearch'] } }]);
+    assert.deepStrictEqual({ folders: t.seen.options.additionalDirectories, agents: t.seen.options.agents }, TWO);
+    await t.end();
+
+    // with nothing to give, or a start that fails, which the output says, the process starts as one without repos does.
+    // That one starts at once
+    const plain = chat({ repos: undefined }), givenTo = ({ settings, ...o }) => [Object.keys(o).sort(), settings];
+    assert.deepStrictEqual([plain.seen.options.settings, 'additionalDirectories' in plain.seen.options, 'agents' in plain.seen.options], [PACK, false, false]);
+    const AWAY = () => { throw new Error('the disk is away'); }, WITHOUT = "this chat starts without the repos' skills: the disk is away";
+    for (const [start, lines] of [[async () => NOTHING, []], [async () => AWAY(), [WITHOUT]], [AWAY, [WITHOUT]]]) {
+      t = chat({}, { start }); await settle();
+      assert.deepStrictEqual([givenTo(t.seen.options), t.lines], [givenTo(plain.seen.options), lines]);
+      await t.end();
+    }
+    plain.agent.send('one'); await settle(); assert.deepStrictEqual([plain.log, plain.lines], [['one'], []], 'and its messages wait for nothing');
+    await plain.end();
+    // the same with nobody to tell
+    t = chat({ trace: undefined }, { start: AWAY, look: AWAY }); t.agent.send('one'); await settle(); assert.deepStrictEqual(t.log, ['look', 'one']);
+    await t.end();
+
+    // beside the trim of its transcript: neither waits for the other, and the process waits for both
+    {
+      const home = fs.mkdtempSync(path.join(process.env.HOME, 'trim-')), dir = path.join(home, 'projects', '-w'), id = 'aaaaaaaa-1111-4222-8333-444444444444', { readdir } = fs.promises;
+      fs.mkdirSync(dir, { recursive: true });
+      for (const end of ['', '.until-2026-12-08']) fs.writeFileSync(path.join(dir, `${id}.jsonl${end}`), '{}\n');
+      const read = later(), given = later(), began = [];
+      fs.promises.readdir = async (...a) => { await read.promise; return readdir(...a); };
+      try {
+        const config = () => { began.push('trim'); return { enabled: true, days: 7, megabytes: 20 }; };
+        t = chat({ resume: id, env: { CLAUDE_CONFIG_DIR: home }, trim: { config } }, { start: () => { began.push('start'); return given.promise; } });
+        assert.deepStrictEqual(began.sort(), ['start', 'trim'], 'both at once');
+        given.go(GIVEN); await settle(); assert.strictEqual(t.seen.options, undefined, 'the trim is still under way');
+        read.go(); for (let i = 0; i < 6000 && !t.seen.options; i++) await new Promise((r) => setTimeout(r, 5));
+        assert.deepStrictEqual([t.seen.options.additionalDirectories, Object.keys(t.seen.options.hooks)], [['/c/git/widgets'], ['SessionStart']]);
+        await t.end();
+      } finally { fs.promises.readdir = readdir; }
+    }
+    // a tab closed while its repos are looked at starts no process
+    {
+      const given = later(); t = chat({}, { start: () => given.promise }); await settle();
+      t.agent.dispose(); given.go(GIVEN); await settle();
+      assert.deepStrictEqual([t.seen.options, t.busy()], [undefined, [false]]);
+      await t.end();
+    }
+
+    // the skills are read again once for each change, before the message that comes after it
+    let stamp = 's1'; const look = async () => ({ stamp });
+    t = chat({}, { look }); t.agent.send('one'); await settle();
+    stamp = 's2'; t.agent.send('two'); await settle(); t.agent.send('three'); await settle();
+    assert.deepStrictEqual([t.log, t.lines], [['look', 'one', 'look', 'reload', 'two', 'look', 'three'], []]);
+    await t.end();
+    {
+      const read = later(); t = chat({}, { look, reload: () => read.promise }); t.agent.send('one'); await settle();
+      assert.deepStrictEqual(t.log, ['look', 'reload'], 'the message waits for the answer');
+      read.go(); await settle(); assert.deepStrictEqual(t.log, ['look', 'reload', 'one']);
+      await t.end();
+    }
+
+    // with no answer the message goes, and Claude Code is asked again before the next one: also where all is as it was
+    // at its start by then, as nobody knows what it has read. The output says why
+    const FAILED = "the look at the repos' skills failed: the disk is away", LATE = "the look at the repos' skills took longer than 0.03 s: the message goes without it";
+    for (const [reload, line] of [[async () => AWAY(), FAILED], [AWAY, FAILED], [never, LATE]]) {
+      t = chat({ lookMs: 30 }, { look, reload });
+      for (const [text, now] of [['one', 's2'], ['two', 's2'], ['three', 's1']]) { stamp = now; t.agent.send(text); await soon(); }
+      assert.deepStrictEqual([t.log, t.lines], [['look', 'reload', 'one', 'look', 'reload', 'two', 'look', 'reload', 'three'], [line, line, line]]);
+      await t.end();
+    }
+    // an answer that comes late is one
+    {
+      const read = later(); stamp = 's2'; t = chat({ lookMs: 30 }, { look, reload: () => read.promise }); t.agent.send('one'); await soon();
+      read.go(); await settle(); t.agent.send('two'); await settle();
+      assert.deepStrictEqual(t.log, ['look', 'reload', 'one', 'look', 'two']);
+      await t.end();
+    }
+    // a look that answers late comes too late for its message, which has gone: the next look asks
+    t = waiting({ lookMs: 30 }); t.agent.send('one'); await soon();
+    await t.answer('s2'); assert.deepStrictEqual(t.log, ['look', 'one']);
+    t.agent.send('two'); await settle(); await t.answer('s2'); assert.deepStrictEqual(t.log, ['look', 'one', 'look', 'reload', 'two']);
+    await t.end();
+    // one time for the look and the reading together
+    t = chat({ lookMs: 60 }, { look: () => new Promise((r) => setTimeout(r, 50, { stamp: 's2' })), reload: never }); t.agent.send('one'); await soon();
+    assert.deepStrictEqual(t.log, ['look', 'reload', 'one']);
+    await t.end();
+    // 2 seconds of it, where nothing else is said, and nothing goes on waiting once the look is over
+    {
+      const { setTimeout, clearTimeout } = global, times = [];
+      global.setTimeout = (fn, ms, ...a) => { times.push(ms); return setTimeout(fn, ms, ...a); };
+      global.clearTimeout = (timer) => { times.push('cleared'); clearTimeout(timer); };
+      try { t = chat(); t.agent.send('one'); await settle(); } finally { Object.assign(global, { setTimeout, clearTimeout }); }
+      assert.deepStrictEqual([times, t.log], [[2000, 'cleared'], ['look', 'one']]);
+      await t.end();
+    }
+    // a look that fails is said; a Claude Code that can't be asked is let be
+    for (const its of [async () => AWAY(), AWAY]) {
+      t = chat({}, { look: its }); t.agent.send('one'); await settle();
+      assert.deepStrictEqual([t.log, t.lines], [['look', 'one'], [FAILED]]);
+      await t.end();
+    }
+    stamp = 's2'; t = chat({}, { look, lacks: 'reloadSkills' }); t.agent.send('one'); await settle();
+    assert.deepStrictEqual([t.log, t.lines], [['look', 'one'], []]);
+    await t.end();
+    // in a chat that was given no folder nothing can change: no message waits, and nothing is read again
+    for (const its of [never, async () => ({ stamp: 's2' })]) {
+      t = chat({}, { start: async () => NOTHING, look: its }); t.agent.send('one'); await settle();
+      assert.deepStrictEqual(t.log, ['look', 'one']);
+      await t.end();
+    }
+
+    // taken back during the look: the message is never read, and the next one is
+    t = waiting(); sendWith(t, 'one', 'b-1'); t.agent.send('two'); t.agent.send('three'); await settle();
+    assert.deepStrictEqual(await t.agent.unqueue('b-1'), { ok: true });
+    await t.answer(); await t.answer();
+    assert.deepStrictEqual([t.log, t.busy()], [['look', 'two', 'look', 'three'], [true, true, true]]);
+    await t.end();
+    // it was the only one: no turn will end what the tab shows, so it is idle, once whoever took it back has heard so
+    t = waiting(); sendWith(t, 'one', 'b-1'); await settle();
+    assert.deepStrictEqual(await t.agent.unqueue('b-1').then((r) => [r, t.busy()]), [{ ok: true }, [true]]);
+    await settle(); assert.deepStrictEqual([t.busy(), t.agent.running, t.agent.pending], [[true, false], false, 0]);
+    await t.answer(); t.agent.send('two'); await settle(); await t.answer();
+    assert.deepStrictEqual([t.log, t.busy()], [['look', 'look', 'two'], [true, false, true]]);
+    await t.end();
+    // not where something is under way by then, another message or a turn that Claude Code began by itself, and not
+    // again where its process has ended
+    for (const [meanwhile, busy] of [[() => t.agent.send('two'), [true, true]], [() => t.state('running'), [true]], [() => t.end(), [true, false]]]) {
+      t = waiting(); sendWith(t, 'one', 'b-1'); await settle();
+      t.agent.unqueue('b-1'); meanwhile(); await settle(); assert.deepStrictEqual(t.busy(), busy);
+      await t.end();
+    }
+    // or before. Taken back at once, before its look has begun, it gets none
+    t = waiting(); await settle(); sendWith(t, 'one', 'b-1'); t.state('running'); t.agent.unqueue('b-1'); await settle();
+    assert.deepStrictEqual([t.log, t.busy(), t.agent.pending], [[], [true], 1]);
+    await t.end();
+    // one that Claude Code had, and gave back: that it is idle is for it to say, as before
+    t = chat(); sendWith(t, 'one', 'b-1'); await settle();
+    assert.deepStrictEqual([await t.agent.unqueue('b-1'), t.log], [{ ok: true }, ['look', 'one']]);
+    await settle(); assert.deepStrictEqual([t.busy(), t.agent.pending], [[true], 1]);
+    await t.end();
+    // the tab closed during the look: nothing is read, nor asked of Claude Code. With no message there is no look
+    t = waiting(); t.agent.send('one'); await settle(); t.agent.dispose(); await t.answer('s2');
+    assert.deepStrictEqual([t.log, t.lines], [['look', 'closed'], []]);
+    await t.end();
+    t = chat(); await settle(); t.agent.dispose(); await settle(); assert.deepStrictEqual(t.log, ['closed']);
+    await t.end();
+    // closed while the look takes longer than a message waits: none goes, so nothing says that one goes without it
+    t = waiting({ lookMs: 30 }); t.agent.send('one'); await settle(); t.agent.dispose(); await soon();
+    assert.deepStrictEqual([t.log, t.lines], [['look', 'closed'], []]);
+    await t.end();
+    // three at once keep their order, each with its look
+    t = chat(); for (const text of ['one', 'two', 'three']) t.agent.send(text); await settle();
+    assert.deepStrictEqual(t.log, ['look', 'one', 'look', 'two', 'look', 'three']);
+    await t.end();
+
+    // a Stop during the look before a turn's first message: Claude Code has nothing to stop yet, so it is asked as the
+    // turn starts, for that turn alone. The same after a turn that is over
+    for (const before of [[], ['running', 'idle']]) {
+      t = waiting(); for (const s of before) t.state(s);
+      t.agent.send('one'); await settle(); await t.agent.interrupt(); assert.deepStrictEqual(t.log, ['look']);
+      await t.answer(); t.state('running'); t.state('idle'); t.state('running'); await settle();
+      assert.deepStrictEqual(t.log, ['look', 'one', 'stop']);
+      await t.end();
+    }
+    // with a turn under way it goes at once, also with one that waits for the user's answer
+    for (const s of ['running', 'requires_action']) {
+      t = waiting(); t.state(s); t.agent.send('one'); await settle();
+      await t.agent.interrupt(); assert.deepStrictEqual(t.log, ['look', 'stop']);
+      await t.answer(); t.state('running'); await settle(); assert.deepStrictEqual(t.log, ['look', 'stop', 'one'], 'and once');
+      await t.end();
+    }
+    // and at once where it has the message, as before
+    t = chat(); t.agent.send('one'); await settle(); await t.agent.interrupt(); assert.deepStrictEqual(t.log, ['look', 'one', 'stop']);
+    await t.end();
+    // a message that is taken back takes the Stop for its turn along, and leaves the one for another's. The next turn
+    // is the first message's, or that of one that Claude Code has and hasn't begun
+    for (const [qid, had, log] of [['b-1', false, ['look', 'two']], ['b-2', false, ['look', 'one', 'stop']], ['b-1', true, ['look', 'first', 'look', 'two', 'stop']]]) {
+      t = waiting(); if (had) { t.agent.send('first'); await settle(); await t.answer(); }
+      sendWith(t, 'one', 'b-1'); sendWith(t, 'two', 'b-2'); await settle();
+      await t.agent.interrupt(); await t.agent.unqueue(qid); await t.answer(); t.state('running'); await settle();
+      assert.deepStrictEqual(t.log, log, qid);
+      await t.end();
+    }
+
+    // a turn that ends during the look before the next message: Claude Code hasn't been given that one, and says idle.
+    // The tab isn't, and the message still waits
+    const RESULT = { type: 'result', subtype: 'success' }, started = () => t.events.filter((e) => e.kind === 'dequeued').map((e) => e.qid);
+    const next = async () => {
+      // two that one turn answers, and the one that waits
+      t = waiting(); t.agent.send('one'); sendWith(t, 'more', 'b-1'); await settle(); await t.answer(); await t.answer(); t.state('running');
+      sendWith(t, 'two', 'b-2'); await settle();
+      t.agent._onMessage(RESULT); t.state('idle');
+      assert.deepStrictEqual([t.busy(), started(), t.agent.waiting, t.agent.pending], [[true, true, true], ['b-1'], ['b-2'], 1]);
+    };
+    await next(); await t.answer(); t.state('running');
+    t.agent._onMessage({ type: 'assistant', user_message_uuids: [t.agent.sentAs.get('b-2')], message: { content: [] } });
+    assert.deepStrictEqual(started(), ['b-1', 'b-2'], 'its turn has it');
+    t.agent._onMessage(RESULT); t.state('idle');
+    assert.deepStrictEqual([t.log.filter((x) => x !== 'look'), t.busy()], [['one', 'more', 'two'], [true, true, true, false]]);
+    await t.end();
+    await next(); await t.agent.unqueue('b-2'); await settle(); assert.deepStrictEqual(t.busy(), [true, true, true, false], 'taken back then: idle');
+    await t.end();
+    // of two that wait as a turn ends, both keep their bubbles
+    t = waiting(); t.agent.send('one'); await settle(); await t.answer(); t.state('running');
+    sendWith(t, 'two', 'b-2'); sendWith(t, 'three', 'b-3'); await settle();
+    t.agent._onMessage(RESULT); t.state('idle');
+    assert.deepStrictEqual([started(), t.agent.waiting, t.agent.pending], [[], ['b-2', 'b-3'], 2]);
+    await t.end();
+
+    // the menu follows Claude Code's new list of its commands
+    const C = { name: 'review', description: 'Reviews a change.', argumentHint: '' };
+    t = chat(); await settle();
+    const told = (m) => { const n = t.events.length; t.agent._onMessage({ type: 'system', subtype: 'commands_changed', ...m }); return t.events.slice(n); };
+    assert.deepStrictEqual([told({ commands: [C] }), told({})], [[{ kind: 'commands', list: [C] }], []]);
+    await t.end();
+
+    // the queue with no gate, as it was: it gives what it has, in order, also once it is closed
+    {
+      const queue = new AsyncQueue(), it = queue[Symbol.asyncIterator](), first = it.next();
+      for (const x of ['a', 'b']) queue.push(x);
+      assert.deepStrictEqual(queue.held, [], 'nothing waits for a gate');
+      queue.close(); queue.push('c');
+      assert.deepStrictEqual([await first, await it.next(), await it.next()], [{ value: 'a', done: false }, { value: 'b', done: false }, { value: undefined, done: true }]);
+      const other = new AsyncQueue(), its = other[Symbol.asyncIterator](), asked = its.next();
+      assert.deepStrictEqual([await its.return(), await asked, other.closed], [{ value: undefined, done: true }, { value: undefined, done: true }, true]);
+    }
+
+    // ---- the repos' MCP servers (note 253): a tab is given them from its first look on, never as its process starts,
+    // as one given then can't be taken away again; and others while it is open
+    const A = { type: 'stdio', command: 'node', args: ['a.js'] }, B = { type: 'stdio', command: 'node', args: ['b.js'] };
+    const SEARCH = { command: 'python3', args: ['server.py'] }, CODEBASE = { type: 'stdio', ...SEARCH, alwaysLoad: true };
+    const TOOLS = ['mcp__codebase__codebase_search', 'mcp__codebase__codebase_status'];
+    const EMPTY = async () => NOTHING, gets = async () => ({ stamp: '', servers: { a: A } });
+    const mcp = ({ mcpServers, allowedTools }) => [mcpServers, allowedTools];
+    // the process starts with codebase alone, where there is a search, and the first message goes once the call with
+    // the repos' servers has been answered
+    for (const [search, want] of [[SEARCH, [{ codebase: CODEBASE }, TOOLS]], [undefined, [undefined, undefined]]]) {
+      const call = later(); t = chat({ search }, { start: EMPTY, has: () => true, look: gets, set: () => call.promise }); await settle();
+      assert.deepStrictEqual([mcp(t.seen.options), 'mcpServers' in t.seen.options], [want, !!search]);
+      t.agent.send('one'); await settle(); assert.deepStrictEqual(t.log, ['look', 'servers']);
+      call.go({ errors: {} }); await settle(); assert.deepStrictEqual([t.log, t.sets], [['look', 'servers', 'one'], [{ a: A }]]);
+      await t.end();
+    }
+
+    // others are set once, before the message that comes after them, all of them; the same are not. Switched off again,
+    // the call has none. No call ever names codebase, which is there from the start: not for a repo's of that name
+    // either
+    for (const search of [SEARCH, undefined]) {
+      let servers = {};
+      t = chat({ search }, { look: async () => ({ stamp: 's1', servers: JSON.parse(JSON.stringify(servers)) }) });
+      t.agent.send('one'); await settle(); servers = { codebase: B }; t.agent.send('two'); await settle(); assert.deepStrictEqual(t.sets, []);
+      servers = { a: A, codebase: B }; t.agent.send('three'); await settle(); servers = { a: A }; t.agent.send('four'); await settle();
+      servers = { a: A, b: B }; t.agent.send('five'); await settle();
+      assert.deepStrictEqual([t.sets, t.log.slice(4)], [[{ a: A }, { a: A, b: B }], ['look', 'servers', 'three', 'look', 'four', 'look', 'servers', 'five']]);
+      servers = {}; t.agent.send('six'); await settle(); t.agent.send('seven'); await settle();
+      assert.deepStrictEqual([t.sets.slice(2), t.lines], [[{}], []]);
+      await t.end();
+    }
+
+    // a call that rejects, or never answers: the message goes, the output says which servers, never an error's words,
+    // and it is asked again before the next message, also where all is as it was at the start by then
+    const BROKEN = async () => { throw new Error('token made-up'); }, THROWS = () => { throw new Error('token made-up'); };
+    const UNSET = (ms) => `the repos' MCP servers weren't set within ${ms} ms: the message goes, and Claude Code holds it until they are`;
+    for (const set of [BROKEN, THROWS, never]) {
+      let servers = { a: A, b: B };
+      t = chat({ lookMs: 30 }, { look: async () => ({ stamp: 's1', servers }), set });
+      t.agent.send('one'); await soon(); t.agent.send('two'); await soon(); servers = {}; t.agent.send('three'); await soon();
+      assert.deepStrictEqual(t.log, ['look', 'servers', 'one', 'look', 'servers', 'two', 'look', 'servers', 'three']);
+      const line = (names) => `the repos' MCP servers could not be set: ${names}`;
+      assert.deepStrictEqual(t.lines, set === never ? [UNSET(30), UNSET(30), UNSET(30)] : [line('a, b'), line('a, b'), line('none')]);
+      await t.end();
+    }
+    // the message waits for the answer. One that comes late, after a newer call, doesn't say what the process has
+    {
+      const calls = []; const set = () => { calls.push(later()); return calls.at(-1).promise; };
+      t = chat({ lookMs: 30 }, { look: async () => ({ stamp: 's1', servers: { a: A } }), set });
+      t.agent.send('one'); await settle(); assert.deepStrictEqual(t.log, ['look', 'servers'], 'the message waits');
+      // its errors are said all the same
+      await soon(); t.agent.send('two'); await settle(); calls[0].go({ errors: { a: 'no' } }); calls[1].go(Promise.reject(new Error('gone'))); await settle();
+      assert.deepStrictEqual(t.lines, [UNSET(30), "the repos' MCP servers that didn't start: a", "the repos' MCP servers could not be set: a"]);
+      t.agent.send('three'); await settle(); assert.strictEqual(t.sets.length, 3);
+      calls[2].go({ errors: {} }); await settle(); t.agent.send('four'); await settle(); assert.strictEqual(t.sets.length, 3);
+      await t.end();
+    }
+    // an answer's errors are a line, the servers' names alone, and the servers are not asked again; no answer at all is
+    // one
+    for (const [answer, lines] of [[{ added: ['b'], removed: [], errors: { a: 'token made-up', b: 'no' } }, ["the repos' MCP servers that didn't start: a, b"]],
+      [{ added: [], removed: [], errors: {} }, []], [undefined, []]]) {
+      t = chat({}, { look: async () => ({ stamp: 's1', servers: { a: A, b: B } }), set: async () => answer });
+      t.agent.send('one'); await settle(); t.agent.send('two'); await settle();
+      assert.deepStrictEqual([t.lines, t.sets.length], [lines, 1]);
+      await t.end();
+    }
+
+    // the skills and the servers don't wait for each other
+    for (const reload of [never, async () => AWAY(), AWAY]) {
+      t = chat({ lookMs: 30 }, { look: async () => ({ stamp: 's2', servers: { a: A } }), reload }); t.agent.send('one'); await soon();
+      assert.deepStrictEqual([t.log, t.sets], [['look', 'reload', 'servers', 'one'], [{ a: A }]]);
+      await t.end();
+    }
+    for (const set of [never, BROKEN]) {
+      t = chat({ lookMs: 30 }, { look: async () => ({ stamp: 's2', servers: { a: A } }), set }); t.agent.send('one'); await soon();
+      assert.deepStrictEqual(t.log, ['look', 'reload', 'servers', 'one']);
+      await t.end();
+    }
+    // and the message goes after both: skills that fail don't send it on before the servers are set
+    {
+      const call = later(); t = chat({}, { look: async () => ({ stamp: 's2', servers: { a: A } }), reload: async () => AWAY(), set: () => call.promise });
+      t.agent.send('one'); await settle(); assert.deepStrictEqual(t.log, ['look', 'reload', 'servers']);
+      call.go({ errors: {} }); await settle(); assert.deepStrictEqual([t.log, t.lines], [['look', 'reload', 'servers', 'one'], [FAILED]]);
+      await t.end();
+    }
+    // one time for all of it
+    t = chat({ lookMs: 60 }, { look: () => new Promise((r) => setTimeout(r, 50, { stamp: 's1', servers: { a: A } })), set: never });
+    t.agent.send('one'); await soon();
+    assert.deepStrictEqual([t.log, t.lines], [['look', 'servers', 'one'], [UNSET(60)]]);
+    await t.end();
+    // where both are late, the output says each
+    t = chat({ lookMs: 30 }, { look: async () => ({ stamp: 's2', servers: { a: A } }), reload: never, set: never }); t.agent.send('one'); await soon();
+    assert.deepStrictEqual(t.lines, [LATE, UNSET(30)]);
+    await t.end();
+    // a tab closed, or a process that ends, during the call says nothing of it
+    for (const over of [(t) => t.agent.dispose(), (t) => { t.end(); }]) {
+      const call = later(); t = chat({}, { look: async () => ({ stamp: 's1', servers: { a: A } }), set: () => call.promise });
+      t.agent.send('one'); await settle(); call.go(Promise.reject(new Error('gone'))); over(t); await settle();
+      assert.deepStrictEqual(t.lines, []);
+      await t.end();
+    }
+    // with nobody to tell, a call that fails, and one whose answer has errors, are let be
+    for (const set of [BROKEN, async () => ({ errors: { a: 'no' } })]) {
+      t = chat({ trace: undefined }, { look: async () => ({ stamp: 's1', servers: { a: A } }), set }); t.agent.send('one'); await settle();
+      assert.deepStrictEqual(t.log, ['look', 'servers', 'one']);
+      await t.end();
+    }
+    // a chat with no folder of ours waits for its servers alone: nothing of its skills is read again
+    t = chat({}, { start: EMPTY, has: () => true, look: async () => ({ stamp: 's2', servers: { a: A } }) }); t.agent.send('one'); await settle();
+    assert.deepStrictEqual(t.log, ['look', 'servers', 'one']);
+    await t.end();
+    // whether it could get a server that can't be asked is taken as yes
+    t = chat({}, { start: EMPTY, has: () => { throw new Error('gone'); }, look: gets }); t.agent.send('one'); await settle();
+    assert.deepStrictEqual([t.log, t.sets], [['look', 'servers', 'one'], [{ a: A }]]);
+    await t.end();
+
+    // a chat given nothing waits only where it could get a server; then it gets it
+    for (const has of [undefined, () => false]) {
+      t = chat({}, { start: EMPTY, has, look: gets }); t.agent.send('one'); await settle();
+      assert.deepStrictEqual([t.log, t.sets], [['look', 'one'], []]);
+      await t.end();
+    }
+    t = chat({}, { start: EMPTY, has: () => true, look: gets }); t.agent.send('one'); await settle();
+    assert.deepStrictEqual([t.log, t.sets], [['look', 'servers', 'one'], [{ a: A }]]);
+    await t.end();
+    // as the look begins: what is switched off during it is waited for all the same
+    {
+      let isOn = true; const read = later();
+      t = chat({}, { start: EMPTY, has: () => isOn, look: () => { isOn = false; return read.promise; } }); t.agent.send('one'); await settle();
+      assert.deepStrictEqual(t.log, ['look']);
+      read.go({ stamp: '' }); await settle(); assert.deepStrictEqual(t.log, ['look', 'one']);
+      await t.end();
+    }
+    // one whose process has servers waits, until it is known that it has none: also after a call that failed
+    {
+      const calls = []; const set = () => { calls.push(later()); return calls.at(-1).promise; };
+      let isOn = true;
+      t = chat({}, { start: EMPTY, has: () => isOn, look: async () => ({ stamp: '', servers: isOn ? { a: A } : {} }), set });
+      t.agent.send('one'); await settle(); calls[0].go({ errors: {} }); await settle(); isOn = false;
+      t.agent.send('two'); await settle(); assert.deepStrictEqual(t.log, ['look', 'servers', 'one', 'look', 'servers']);
+      calls[1].go(Promise.reject(new Error('gone'))); await settle(); t.agent.send('three'); await settle();
+      assert.deepStrictEqual(t.log, ['look', 'servers', 'one', 'look', 'servers', 'two', 'look', 'servers']);
+      calls[2].go({ errors: {} }); await settle(); t.agent.send('four'); await settle();
+      assert.deepStrictEqual(t.log, ['look', 'servers', 'one', 'look', 'servers', 'two', 'look', 'servers', 'three', 'look', 'four']);
+      await t.end();
+    }
+    // closed during the look: nothing is asked. A Claude Code that can't be asked is let be
+    {
+      const read = later(); t = chat({}, { has: () => true, look: () => read.promise }); t.agent.send('one'); await settle(); t.agent.dispose();
+      read.go({ stamp: 's2', servers: { a: A } }); await settle(); assert.deepStrictEqual([t.log, t.lines], [['look', 'closed'], []]);
+      await t.end();
+    }
+    t = chat({}, { look: async () => ({ stamp: 's1', servers: { a: A } }), lacks: 'setMcpServers' }); t.agent.send('one'); await settle();
+    assert.deepStrictEqual([t.log, t.lines], [['look', 'one'], []]);
+    await t.end();
+
+    // ---- the company's search for skills (note 253): beside an answer of it, Claude is told which of the skills in it
+    // this chat has itself. A hook of the tab's own, for that one tool, beside the secret check's
+    const TOOL = 'mcp__acme-docs__find_skills', CHECK = { config: () => ({ enabled: true, ignore: [], commands: [], allowed: [] }), held: async () => [] };
+    const OURS = '- calc-fields: start platform-calc-fields', matchers = () => t.seen.options.hooks.PostToolUse.map((its) => its.matcher);
+    const answered = (response) => t.seen.options.hooks.PostToolUse.at(-1).hooks[0]({ hook_event_name: 'PostToolUse', tool_name: TOOL, tool_input: { query: 'a sum' }, tool_response: response, tool_use_id: 't-1' }, 't-1', { signal: new AbortController().signal });
+    const said = (...texts) => texts.map((text) => ({ type: 'text', text }));
+    for (const [toolCheck, want] of [[undefined, []], [CHECK, [undefined]]]) {
+      const asked = [];
+      t = chat({ toolCheck, skillSearch: { tool: TOOL, line: (texts) => { asked.push(texts); return texts.includes('Skill: calc-fields') ? OURS : ''; } } }); await settle();
+      assert.deepStrictEqual(matchers(), [...want, `^${TOOL}$`]);
+      assert.deepStrictEqual(asked, [], 'only as an answer comes');
+      // it has the answer's words, without what kind of block each is, and the answer stays as it is
+      assert.deepStrictEqual(await answered(said('Skill: charts', 'Skill: calc-fields')), { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: OURS } });
+      assert.deepStrictEqual([await answered(said('Skill: charts')), await answered('Skill: charts'), await answered(undefined)], [{}, {}, {}], 'nothing to say');
+      assert.deepStrictEqual(asked, [['Skill: charts', 'Skill: calc-fields'], ['Skill: charts'], ['Skill: charts'], []]);
+      assert.deepStrictEqual(t.lines, []);
+      await t.end();
+    }
+    // where that can't be said, the answer comes without it, and the output says why, with nobody to tell too
+    for (const [more, lines] of [[{}, ["which of the company's skills this chat has itself can't be said: the disk is away"]], [{ trace: undefined }, []]]) {
+      t = chat({ skillSearch: { tool: TOOL, line: AWAY }, ...more }); await settle();
+      assert.deepStrictEqual([await answered(said('Skill: calc-fields')), t.lines], [{}, lines]);
+      await t.end();
+    }
+    // a chat with no such search has no such hook
+    for (const [toolCheck, want] of [[undefined, undefined], [CHECK, [undefined]]]) {
+      t = chat({ toolCheck }); await settle();
+      assert.deepStrictEqual(t.seen.options.hooks && matchers(), want);
+      await t.end();
     }
   }
 

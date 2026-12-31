@@ -253,7 +253,7 @@ function registerDesk(context, o) {
   if (!notifier.available) console.warn('Agentic Works Audio: no desktop notifier on this machine');
   context.subscriptions.push(
     vscode.commands.registerCommand('_agenticWorks.notify.remind', (r) => desk.remind(r)),
-    vscode.commands.registerCommand('_agenticWorks.notify.answers', (keys) => desk.answers(keys)),
+    vscode.commands.registerCommand('_agenticWorks.notify.answers', (keys, here) => desk.answers(keys, here)),
     // the window brought forward: a start reminder whose notification is still out gets its dialog here
     vscode.window.onDidChangeWindowState((w) => { if (w && w.focused) desk.focus(); }),
   );

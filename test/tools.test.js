@@ -418,7 +418,7 @@ test('a different entry already in ~/.claude.json: conflict until replaceRegistr
   assert.strictEqual(readJson(s.claude).mcpServers.docs.headers.Authorization, 'Bearer tok');
 });
 
-test('a skill catalog turned off in the Skills list: signed in, but never registered, and taken out by applyCatalog', async () => {
+test('a skill catalog turned off in the sidebar: signed in, but never registered, and taken out by applyCatalog', async () => {
   const { chooseCatalog } = require('../src/skillChoices');
   const s = setup({ catalog: true });
   // on (the default): registered as any other row
@@ -429,6 +429,7 @@ test('a skill catalog turned off in the Skills list: signed in, but never regist
   const off = await s.tools.applyCatalog('docs');
   assert.strictEqual(off.state, 'connected');
   assert.strictEqual(off.reason, CATALOG_OFF);
+  assert.strictEqual(off.reason, "Signed in. Off in the MCP list, so Claude isn't given it.");
   assert.ok(!('docs' in (readJson(s.claude).mcpServers || {})), 'taken out of ~/.claude.json');
   assert.strictEqual(fs.readFileSync(path.join(s.home, '.config/agentic-works/tokens/docs'), 'utf8'), 'tok\n', 'the token is kept');
   // while off, a check, a new token and Replace never register it
@@ -465,11 +466,13 @@ test('catalogList: the catalog\'s skills, fetched with its saved token in its he
     { name: 'data-load', semanticVersion: '1.10.0', category: 'platform', description: 'Load data, newer.' },
     { name: 'data-load', semanticVersion: '1.9.3', category: 'platform', description: 'Load data, older.' },
     { name: 'review-pr', semanticVersion: '0.1.0', description: 'Review a PR.' },
+    { name: 'notes', semanticVersion: 2, category: 'other', description: 'Keep notes.' },   // no text: it has none
     { name: '', semanticVersion: '1.0.0' }, 'not an entry', { semanticVersion: '1.0.0' },
   ] });
   assert.deepStrictEqual(await s.tools.catalogList(), { skills: [
     { name: 'data-load', version: '1.10.0', group: 'platform', description: 'Load data, newer.' },
     { name: 'review-pr', version: '0.1.0', group: '', description: 'Review a PR.' },
+    { name: 'notes', version: '', group: 'other', description: 'Keep notes.' },
   ] });
   assert.strictEqual(fetches[0].url, LIST);
   assert.strictEqual(fetches[0].init.method, 'GET');
@@ -495,9 +498,36 @@ test('catalogList: the catalog\'s skills, fetched with its saved token in its he
   assert.deepStrictEqual(await s.tools.catalogList(), { error: 'bad header value Bearer …' });
   answers.push(Object.assign(new Error('fetch failed'), { cause: new Error('refused for acme7Q2xZ') }));
   assert.deepStrictEqual(await s.tools.catalogList(), { error: 'fetch failed: refused for …' });
+  // a catalog that nobody has to sign in to is asked without a token
+  const free = setup({ catalog: true, skillList: { url: LIST }, fetch });
+  free.company.mcpServers[0].register.headers = {};
+  answers.push({ status: 200, body: [] });
+  assert.deepStrictEqual([await free.tools.catalogList(), fetches.at(-1).init.headers], [{ skills: [] }, { Accept: 'application/json' }]);
   // no list in the company file, or no catalog: nothing to list
   assert.strictEqual(await setup({ catalog: true }).tools.catalogList(), null);
   assert.strictEqual(await setup().tools.catalogList(), null);
+});
+
+test('catalogList: a redirect is followed, but no header goes to another origin, nor anything on from https to http', async () => {
+  const LIST = 'https://mcp.example.com/skills/list', MOVED = 'https://mcp.example.com/v2/list', FAR = 'https://files.example.net/list?for=me';
+  const ALL = 'https://mcp.example.com/v2/all';   // where `all` leads from MOVED, not from LIST
+  let ways, asked;
+  const fetch = async (url, { redirect, headers, signal }) => {
+    asked.push([url, headers.Authorization, headers['X-Key'], headers.Accept, redirect, signal instanceof AbortSignal]);
+    const to = ways[url];
+    return to === undefined ? new Response('[{"name":"review","semanticVersion":"1.0.0"}]') : new Response(null, { status: 302, headers: to ? { Location: to } : {} });
+  };
+  const s = setup({ catalog: true, skillList: { url: LIST }, fetch });
+  s.company.mcpServers[0].register.headers['X-Key'] = '${token}';   // a key may have any name: fetch itself would take it along
+  fs.mkdirSync(path.join(s.home, '.config/agentic-works/tokens'), { recursive: true });
+  fs.writeFileSync(path.join(s.home, '.config/agentic-works/tokens/docs'), 'tok\n');
+  const get = async (where) => { ways = where; asked = []; return s.tools.catalogList(); };
+  assert.deepStrictEqual(await get({ [LIST]: '/v2/list', [MOVED]: 'all', [ALL]: FAR }), { skills: [{ name: 'review', version: '1.0.0', group: '', description: '' }] });
+  assert.deepStrictEqual(asked, [[LIST, 'Bearer tok', 'tok'], [MOVED, 'Bearer tok', 'tok'], [ALL, 'Bearer tok', 'tok'], [FAR, undefined, undefined]].map((a) => [...a, 'application/json', 'manual', true]));
+  // one that leads nowhere, or on to http, isn't followed; nor more than five in a row
+  for (const to of ['', 'http://mcp.example.com/v2/list', 'file:///list']) assert.deepStrictEqual([await get({ [LIST]: to }), asked.length], [{ error: 'HTTP 302' }, 1], to);
+  assert.deepStrictEqual([await get({ [LIST]: LIST }), asked.length], [{ error: 'HTTP 302' }, 6]);
+  assert.deepStrictEqual([await get({ [LIST]: 'https://' }), asked.length], [{ error: 'Invalid URL' }, 1]);
 });
 
 // The company's server that Codex tabs have too (note 823): its MCP address answered by `how`, a method's name to the
@@ -550,12 +580,12 @@ test('refreshCodexList: the tools of the server that Codex tabs have too, asked 
   const elsewhere = 'https://new.example.com/mcp', docs = docsOf(s); m.methods();
   assert.deepStrictEqual(await s.tools.refreshCodexList({ ...docs, register: { ...docs.register, url: elsewhere } }), { tools: 2 });
   assert.deepStrictEqual([m.asked.splice(0).map((x) => x[2]), readJson(list).url], [Array(4).fill(elsewhere), elsewhere]);
-  // off in the Skills list, or no codex in the company file
+  // off in the MCP list, or no codex in the company file
   at += 2 * 86400e3; require('../src/skillChoices').chooseCatalog(s.home, 'docs', false);
   assert.deepStrictEqual([await askList(s), m.methods()], [null, []]);
   // and the row says that neither agent is given it
   for (const r of [await s.tools.check('docs'), await s.tools.applyCatalog('docs'), await s.tools.replaceRegistration('docs')]) {
-    assert.deepStrictEqual([r.state, r.reason], ['connected', 'Signed in. Off in the Skills list, so no agent is given it.']);
+    assert.deepStrictEqual([r.state, r.reason], ['connected', 'Signed in. Off in the MCP list, so no agent is given it.']);
   }
   fs.writeFileSync(s.claude, '{'); assert.match((await s.tools.check('docs')).reason, /so no agent is given it\. Claude Code's settings couldn't be read: /);
   await new Promise((r) => setTimeout(r, 20)); assert.ok(!m.methods().includes('tools/list'), 'nor is its list asked for after a check');
@@ -649,6 +679,7 @@ test('a skill catalog turned off whose entry is no longer what Agentic Works wou
   chooseCatalog(s.home, 'docs', false);
   const off = await s.tools.applyCatalog('docs');
   assert.strictEqual(off.reason, CATALOG_OFF_LEFT('docs'));
+  assert.strictEqual(off.reason, "Signed in. Off in the MCP list, but Claude Code still has a server named docs that isn't as Agentic Works would write it; it was left as it is.");
   assert.strictEqual(readJson(s.claude).mcpServers.docs.url, 'https://old.example.com/mcp', 'left as it is');
   assert.strictEqual((await s.tools.check('docs')).reason, CATALOG_OFF_LEFT('docs'), 'a check says so too');
 });

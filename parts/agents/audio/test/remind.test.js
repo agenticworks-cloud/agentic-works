@@ -223,23 +223,40 @@ test('a start reminder whose notification is still out gets its dialog when the 
   assert.strictEqual(n.aborted, 1, 'and the notification is taken down');
 });
 
+test("Agentic Works knows that he is here where VS Code's word is no: the dialog comes with the reminder, or with the next look at the answers", async () => {
+  for (const [here, focused, shown] of [[true, false, 1], [false, false, 0], [undefined, false, 0], [false, true, 1], [undefined, true, 1]]) {
+    const m = modalOf('Dismiss');
+    await desk(tmp(), { focused: () => focused, modal: m }).remind({ ...R, here });
+    assert.strictEqual(m.shown.length, shown, `${here}, VS Code ${focused}`);
+  }
+  // one whose notification is still out, as he comes back
+  const m = openModal(), d = desk(tmp(), { notifier: heldNotifier(), modal: m });
+  d.remind({ ...R0, here: false }); d.remind({ ...R0, key: 'm2@100:soon', id: 'm2', kind: 'soon', here: true });
+  await tick();
+  for (const [here, shown] of [[undefined, 0], [false, 0], [true, 1], [true, 1]]) {
+    assert.deepStrictEqual(d.answers([R0.key], here), {});
+    await tick();
+    assert.strictEqual(m.shown.length, shown, String(here));
+  }
+});
+
 test('on focus: no dialog for a soon reminder, one claimed by another window, or one answered elsewhere; one at a time', async () => {
   const dir = tmp();
   let front = false;
   const m = openModal();
   const d = desk(dir, { notifier: heldNotifier(), focused: () => front, modal: m });
-  d.remind({ ...R0, key: 'm1@100:soon', kind: 'soon' });
-  d.remind({ ...R0, key: 'm2@100:now:0', id: 'm2' });
-  d.remind({ ...R0, key: 'm3@100:now:0', id: 'm3' });
-  d.remind({ ...R0, key: 'm4@100:now:0', id: 'm4' });
+  d.remind({ ...R0, key: 'm1@100:soon', kind: 'soon', text: 'Acme sync in 5 min' });
+  d.remind({ ...R0, key: 'm2@100:now:0', id: 'm2', text: 'Acme review starts now' });
+  d.remind({ ...R0, key: 'm3@100:now:0', id: 'm3', text: 'Acme retro starts now' });
+  d.remind({ ...R0, key: 'm4@100:now:0', id: 'm4', text: 'Acme planning starts now' });
   await tick();
-  // m2's dialog shown by another window already; m3 dismissed in another window
-  const other = desk(dir, { notifier: notifierOf(null, false), focused: () => true, modal: modalOf('Snooze 5m') });
-  await other.remind({ ...R0, key: 'm2@100:now:0', id: 'm2' });
+  // m2's dialog is up in another window; m3 dismissed in another window
+  const other = desk(dir, { notifier: notifierOf(null, false), focused: () => true, modal: openModal() });
+  other.remind({ ...R0, key: 'm2@100:now:0', id: 'm2' });
   const third = desk(dir, { notifier: notifierOf(null, false), focused: () => true, modal: modalOf('Dismiss') });
   await third.remind({ ...R0, key: 'm3@100:now:0', id: 'm3' });
   front = true; d.focus(); await tick();
-  assert.deepStrictEqual(m.shown.map((x) => x.text), ['Acme sync starts now'], 'm4 only');
+  assert.deepStrictEqual(m.shown.map((x) => x.text), ['Acme planning starts now'], 'm4 only');
   d.focus(); await tick();
   assert.strictEqual(m.shown.length, 1, 'one dialog at a time');
 });

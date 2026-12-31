@@ -341,7 +341,7 @@ async function itsMode() {
     // those that the settings offer, which the footer's menu has in the same order: a new one is to have its place above
     const a = await browser(), [{ properties }] = [].concat(require('../package.json').contributes.configuration);
     for (const [kind, setting] of [['claude', 'agents.claude.permissionMode'], ['codex', 'agents.codex.sandboxMode']]) {
-      const s = chat(a, { kind }), { panel } = a.perch.panels.get(s.id), all = properties[setting].enum; panel.fire({ type: 'ready' }); same([panel.got.findLast((m) => m.type === 'tabs').tabs[0].modes, LEAST_FIRST[kind].flat().sort()], [all, [...all].sort()]);
+      const s = chat(a, { kind }), { panel } = a.perch.panels.get(s.id), all = properties[setting].enum; panel.fire({ type: 'ready' }); panel.fire({ type: 'frame', focused: 1 }); same([panel.got.findLast((m) => m.type === 'tabs').tabs[0].modes, LEAST_FIRST[kind].flat().sort()], [all, [...all].sort()]);
     }
     a.perch.dispose();
     for (const [kind, groups] of Object.entries(LEAST_FIRST)) for (const conversation of ['c1', 'c9', '']) {
@@ -471,7 +471,7 @@ async function itsMode() {
       CASES.forEach(({ file, wait }, i) => { const { id } = all[i]; if (file) put(a, id, { ...asFiled(has(all[i]), NEVER), modes: {}, ...file }); if (wait) { const kept = JSON.parse(fs.readFileSync(waits(id), 'utf8')); fs.writeFileSync(waits(id), JSON.stringify({ ...kept, ...wait(kept) })); } });
       const b = await browser({ state, at: AT + 5000 }), its = (t) => { const { mode, before } = t.pickedAt; return [t.ide, t.mode, mode, before]; };
       CASES.forEach(({ resume, wait, file, is }, i) => { const t = b.perch.get(all[i].id); same([resume, t.onward.state, ...its(t)], [resume, wait === over ? '' : 'waiting', file === ide, ...is]); t.takePicks(); same([resume, ...its(t)], [resume, file === ide, ...is]); });
-      const written = (s) => fs.statSync(fileOf(a, s.id)).mtimeMs, files = all.map(written), pages = all.map((s) => a.perch.panels.get(s.id).panel), shown = () => pages.map(({ got }) => got.findLast((m) => m.type === 'tabs').tabs[0].mode); for (const page of pages) page.fire({ type: 'ready' }); same(shown(), CASES.map(({ was, early, behind }) => behind || early || was || ASK));
+      const written = (s) => fs.statSync(fileOf(a, s.id)).mtimeMs, files = all.map(written), pages = all.map((s) => a.perch.panels.get(s.id).panel), shown = () => pages.map(({ got }) => got.findLast((m) => m.type === 'tabs').tabs[0].mode); for (const page of pages) page.fire({ type: 'ready' }); pages.at(-1).fire({ type: 'frame', focused: 1 }); same(shown(), CASES.map(({ was, early, behind }) => behind || early || was || ASK));
       all.forEach((s, i) => { const { resume, left, effort = '' } = CASES[i], had = s.effort; s.yields('works (browser)'); same([resume, shown()[i]], [resume, left[0]], 'its page says so'); same([resume, s.onward.state, ...its(s), had, s.effort], [resume, '', false, ...left, undefined, effort, '']); });
       // and it stays so as that one ends, with the next conversation in it, whose mode is filed by then
       a.perch.persist(); same(all.map(written), files, 'the file is the other’s'); all.forEach((s, i) => { put(a, s.id, { ...filed(a, s.id), modes: { ...modesOf(a, s), 'claude:c9': { mode: BYPASS, at: AT + 3000 } } }); s.takePicks(); same([s.agentSessionId, s.mode, s.pickedAt.mode], [CASES[i].resume, ...CASES[i].left]); });

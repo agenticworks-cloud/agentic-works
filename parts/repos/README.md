@@ -12,8 +12,8 @@ account, two folders come first, for the pull requests that wait on you:
 
 - **Needs you:** those that ask for your review by name, and your own that need something from you (conflicts, failed
   CI, changes requested, a branch to update, or ready to merge). The cat's badge is how many. ✓ clears a row until
-  something new happens on its pull request. Each of the two kinds has a switch, in the Rules tab of AI: Sessions and
-  among [Pull Requests' settings](../pull-requests/README.md#settings). Off, its pull requests leave this folder and
+  something new happens on its pull request. Each of the two kinds has a switch, in the Rules tab of Agentic Development
+  and among [Pull Requests' settings](../pull-requests/README.md#settings). Off, its pull requests leave this folder and
   the badge, and nothing else, and the folder's line says "1 rule off"
   ([note 613](../../docs/notes/613-needs-you.rule-switches.md)).
 - **Review requests:** every open one that asks for your review: **You**, by name, then **Your teams**, with those that
@@ -287,6 +287,10 @@ A checked-out repo is set up, in its own `.git/config` only, to push as the acco
 
 Gannet stores no token anywhere, and changes neither gh's setup nor your machine-wide git config. Repos you cloned
 yourself into a listed workspace show as checked out; **Push as This Account** sets them up the same way.
+
+A clone whose address has a name of your own for GitHub, such as `git@github.com-work:acme/app.git`, shows as checked
+out too, when `HostName` in your `~/.ssh/config` says that the name is `github.com`. Your pushes from it go on using
+ssh, with that name's key.
 
 Under Remote-SSH, Gannet runs on the remote machine: checkouts land there, with that machine's gh logins.
 

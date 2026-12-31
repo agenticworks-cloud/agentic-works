@@ -484,7 +484,7 @@ function ownSetup() {
   }
   {
     const l = LINES.find((x) => x.id === 'topic');
-    assert.ok(flat(skill('topic')).includes(`under *${l.heading}* in the Rules tab of AI: Sessions: *${l.name}*`),
+    assert.ok(flat(skill('topic')).includes(`under *${l.heading}* in the Rules tab of Agentic Development: *${l.name}*`),
       `topic: the line ${l.name}`);
   }
 }

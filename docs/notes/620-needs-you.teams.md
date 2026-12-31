@@ -13,7 +13,8 @@ the build are in [Settled while planning](#settled-while-planning-2026-12-11), a
 [Settled while building](#settled-while-building-2026-12-11). Each row's TL;DR, made ahead by a small model, came on
 2026-12-17 with [note 630](630-needs-you.ready-ahead.md): [A TL;DR ahead](#a-tldr-ahead-2026-12-17), below. Since
 2026-12-23 a row and its chat's own line are one alert, and a row he has read leaves unless it asks him something:
-[One alert](#one-alert-2026-12-23), below.
+[One alert](#one-alert-2026-12-23), below. Since 2026-12-30 a click on a chat's number marks it read:
+[A visit clears the number](#a-visit-clears-the-number-and-so-does-a-click-on-it-2026-12-30), below.
 
 **Built.** The plan was `docs/superpowers/plans/2026-12-11-teams-needs-you.md`; the last commit that has it is
 `adec478f`. There is no PR: works7 was merged locally into main in `4fc66b24` and included in 1.1.39.
@@ -823,7 +824,8 @@ Reading still ends the alert of a message that asks nothing (*One alert*, above)
 
 - **"Goes to it" is VS Code's active tab:** a click anywhere in the chat makes its tab the active one. The chat he is in
   is read as messages come, as before, also with the focus in the side bar or a terminal. The window must have the
-  focus.
+  focus. *(Since 2026-12-30, or the chat's page the keyboard:
+  [A visit clears the number](#a-visit-clears-the-number-and-so-does-a-click-on-it-2026-12-30).)*
 - **One he opened and left while it loaded** is read as it loads, since he opened it.
 - **A chat or channel VS Code brings back on screen beside another tab,** after a reload, keeps its @ and its row too.
 - **A channel's tab follows the same rule:** its mention is read when he goes to the tab, not when it is on screen.
@@ -865,6 +867,127 @@ Reading still ends the alert of a message that asks nothing (*One alert*, above)
   back up, but for a thanks.
 - **An accepted offer** ("I can review it", then "ok great, thank you!") went either way when tried: a yes keeps the row
   until he answers or clears it.
+
+## A visit clears the number, and so does a click on it (2026-12-30)
+
+*(Sean: "the 1 alert, i moved int moved out of the chat many times, but it does not get cleared up, check why, then,
+when the user clicks on the button, instead of showing the chat in the main window, can we just clear up the number?",
+with a picture of a group chat's line that still had its number.)*
+
+Built on the branch `stuck-number`, from local main at `ee7d65e55`, merged locally into main in `00d4e1e3` and
+included in 1.1.63. What it does when Teams refuses a mark: on the branch `mark-again`, on 2026-12-31, merged
+locally into main in `a9733d5d` and included in 1.1.63.
+
+**Why.** A visit counted only while VS Code said that its window had the focus (`vscode.window.state.focused`), and VS
+Code can be wrong about that for a long time. When the window gets the keyboard back, VS Code looks once whether its
+page has it. If the page doesn't yet, "no focus" stays until the window loses the keyboard and gets it again, whatever
+he types and clicks there meanwhile. That day it stayed for 27 minutes, and none of his visits in them counted.
+
+Tried with VS Code 1.148.0 on Linux, a window of its own that lost the keyboard and got it back 320 times: after 36 of
+the returns VS Code said "no focus". Asked again four seconds later, it still did, 15 times of 15. It is wrong the other
+way round too: 20 times of 320 the window still had the focus, by its word, after losing it (8 of 8 four seconds later).
+
+Two more ways a number could stay after a visit, found on the way:
+
+- **Something its tab doesn't show came last:** a call that ended, someone added, a message deleted again at once. The
+  number counts these, but the open tab heard of nothing new.
+- **He opened the chat before the list knew of its newest message.** The tab took the chat for read.
+
+**A visit** *(my calls)*:
+
+- **The chat's own page says when it has the keyboard,** and that counts as much as VS Code's word. A click in the chat,
+  on its tab or on its line gives the page the keyboard, and so does coming back to the window with the chat in front.
+  As before, its tab must be the active one and on screen.
+- **A chat he opens while VS Code says "no focus" is read as it loads:** his click there shows that VS Code is wrong.
+  The page couldn't say so itself: a tab that takes the last chat's place didn't get the keyboard. *(Since the same day
+  it does: [note 150](150-window.in-front-and-keyboard.md).)* If the first try to load it fails, he may have left by the
+  time it loads, so it is read as he goes to it. So is a chat that VS Code brings back after a reload.
+- **That a tab becomes the active one isn't enough by itself.** That happens too when the tab over it closes while he is
+  away, and whoever wrote would see "Seen".
+- **It reads events and deleted messages too,** and also a chat he marked unread in Teams. Something that the list has
+  and the tab hasn't got yet starts no mark: the tab's next look brings it, within 5 seconds (20 while VS Code says "no
+  focus"), and it is read then if he is still there.
+- **A channel's mention goes by the same rule.**
+- **When Teams refuses the mark, the visit counts as a click on the number** *(offered to Sean, "yes", 2026-12-31; that
+  it counts so is my call)*. The chat is open all the same, and the number and the @ go at once. The mark goes with the
+  list's next polls, as that click's does, as far as he had seen, also once he has left the chat.
+  - **Inside a wait Teams asked for, nothing more is asked,** neither when he comes back to the chat nor for what comes
+    while he is in it. The mark that waits goes as far as he has seen by its end.
+  - **The list can be behind the tab,** which looks every 5 seconds, and the list every 30. The mark waits for the list
+    then, three polls at most: a later one could undo it when he marks the chat unread in Teams.
+  - **If somebody has written since, or Teams refuses each time,** the chat is unread again, and his next visit marks
+    it.
+  - **Before, the whole opening counted as failed:** "Couldn't load this conversation. Retrying." stood over the
+    messages it had loaded, nothing was tried again, and the chat stayed unread until his next visit. So did a chat he
+    was in as a message came.
+
+**The number** *(Sean: a click clears it and opens nothing; the rest is mine)*:
+
+- **It is a button, "Mark as read",** with a ring while the mouse is on it. Enter and Space press it too, as they do
+  every button in the side bar now: Enter on *Enable channels* opened the selected line instead. A click a little
+  beside the number, out to the line's right edge, counts as on it. The rest of the line opens the chat, as before. A
+  double click's second click does nothing: the number has gone by then, so it would open the chat.
+- **A click means that he has read the chat, not Clear** (rule 2 of [One alert](#one-alert-2026-12-23)). The number and
+  the @ go at once, and the chat is marked read in Teams, so whoever wrote may then see "Seen". Its row in Needs you
+  goes as that of any chat he has read: unless it asks him something.
+- **It covers what the number counted.** Right before the mark, the chat's newest messages are read once more. When
+  someone has written since, nothing is marked, and the number counts that message too.
+- **With Teams too busy or out of reach,** it is tried again at the next polls, three times in all, as for Clear. Then,
+  or refused otherwise, the number comes back. So it does now after a Clear too, if the chat's line is bold again: it
+  had stayed without its number.
+- **"20+" on a busy chat** *(offered to Sean, "do as you suggest", 2026-12-30; branch `window-in-front`)*. The list's
+  look at a chat brings its 20 newest messages. With 20 or more unread, its line was bold with no number, so there was
+  nothing to click. It has "20+" now, to click like any other ("17+" where 3 of the 20 are his own). A longer look,
+  right before a mark, may count 34: that is "20+" too, so that one look after the other says the same. A chat he has
+  never opened had no number either; it has one now.
+
+```
+ VS Code (its window)      Chat's page                Teams part                   Graph
+   |-- "no focus", wrongly ----|------------------------->|                          |
+   |   (Sean clicks in the chat)                          |                          |
+   |-- the keyboard ---------->|-- I have it ------------>|                          |
+   |                           |                          |-- mark read for Sean --->|
+   |                           |                          | number gone              |
+   |                           |                          | [refused: gone all the same; the mark waits, as below]
+   |   (he goes back to the tab beside it)                |                          |
+   |                           |-- I lost it ------------>|                          |
+   |                           |                          | what comes now stays unread
+
+ Side bar                                             Teams part                   Graph
+   |-- the number clicked: up to 11:02 ------------------>|                          |
+   |<-- number and @ gone --------------------------------|-- GET /me/chats, now --->|
+   |                                                      |-- GET its newest 50 ---->|
+   |                                                      |-- mark read for Sean --->|
+   |                                                      | [someone wrote at 11:03: nothing is marked; the number is
+   |                                                      |  back, one higher]
+   |                                                      | [429, or offline: at the next polls, three times in all;
+   |                                                      |  then the number is back]
+```
+
+**Where it is:** `conversation.js`: `maybeMarkRead` and `unreadIn`, with the tab's `typing` (its page has the
+keyboard), `opening` (he has just opened it while VS Code said "no focus") and `upTo` (how far it has read). The page's
+word comes from the last lines of `media/conversation.js`. The number: `countButton` in `media/sidebar.js`; in
+`extension.js` `markReadSoon` and `markCleared`, which Clear uses too, `doneIn` (how far either goes) and `chatRead`,
+which a visit ends in too. A visit's refused mark comes in by `visitRefused`, and `markWaits` keeps his visits inside
+the wait from asking again.
+
+Tried in a VS Code of its own with made-up chats and real clicks, while VS Code said "no focus" wrongly: before the
+change none of his three ways to the chat cleared its number, and now each does, in under a second. So does opening a
+chat that has no tab yet, by the mouse or by Enter. Marks refused by a stand-in for Teams were tried there too: one
+visit looks several times whether there is anything to mark, so before `markWaits` a chat asked again 8 ms after Teams
+had said to wait.
+
+**Known limits:**
+
+- **When VS Code still says "focus" after he has gone to another program,** a message that comes into the chat he left
+  in front is marked read, as before. The page can't tell that from him typing elsewhere in the window, where the chat
+  in front is meant to be read.
+- **When VS Code says "no focus" wrongly and he is in a file or a terminal** beside the chat, what comes into the chat
+  stays unread until he goes to it ([note 150](150-window.in-front-and-keyboard.md#known-limits)).
+- **Teams marks a chat read as a whole, up to that moment,** as before. What came since the tab's last look, up to 5
+  seconds ago (20 while VS Code says "no focus"), is read with the rest, and shows in the tab at its next look.
+- **A visit's or a click's mark that still waits is gone after a reload of the window.** The chat is unread again then,
+  as Teams has it.
 
 ## Later
 

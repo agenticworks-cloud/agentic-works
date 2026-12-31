@@ -88,18 +88,17 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
    never taken for VS Code*.
 
    *(2026-12-29; built on the branch `code-command`, from local main at `971036b5`, merged locally into main in
-   `3d91bebf`)* Nor is VS Code's app itself taken
-   for its command. The app's own program is `Contents/MacOS/Code`. With that folder on the PATH a Mac, to which `Code`
-   and `code` are one name, finds it as `code`. Whatever it is asked, it opens a window and ends when VS Code quits: on
-   a user's Mac the installer waited at its first question. `find_code` takes the command inside that same app,
-   `Contents/Resources/app/bin/code`, and passes over an app that has none. A link to the app's program is known for one
-   where `readlink -f` is there (macOS 12.3 and later).
-   New terminals get the command too. Its folder goes first on the PATH, in the usual block, whether that block is there
-   already or not, and also where the folder is on the PATH after the app's. What runs after the login profile, such as
-   `~/.zshrc`, can still put the app first again. So the step says on every run what `code` is, and "where one still
-   doesn't, take that code off your PATH".
-   Checked with a real VS Code on Linux, its app's folders laid out so: the installer before this opened a window and
-   waited, this one ran to its end, and `code` in a new login shell was the command.
+   `3d91bebf` and included in 1.1.63)* Nor is VS Code's app itself taken for its command. The app's own program is
+   `Contents/MacOS/Code`. With that folder on the PATH a Mac, to which `Code` and `code` are one name, finds it as
+   `code`. Whatever it is asked, it opens a window and ends when VS Code quits: on a user's Mac the installer waited at
+   its first question. `find_code` takes the command inside that same app, `Contents/Resources/app/bin/code`, and passes
+   over an app that has none. A link to the app's program is known for one where `readlink -f` is there (macOS 12.3 and
+   later). New terminals get the command too. Its folder goes first on the PATH, in the usual block, whether that block
+   is there already or not, and also where the folder is on the PATH after the app's. What runs after the login profile,
+   such as `~/.zshrc`, can still put the app first again. So the step says on every run what `code` is, and "where one
+   still doesn't, take that code off your PATH". Checked with a real VS Code on Linux, its app's folders laid out so:
+   the installer before this opened a window and waited, this one ran to its end, and `code` in a new login shell was
+   the command.
 2a. **The profile** *(1.1.9–1.1.12)*, only with `--profile <name>` (step name `profile`), and since 1.1.19 only on
    macOS (on Linux the flag is refused: *Linux: a VS Code of its own*, below). Agentic Works, its
    companions, the look and the icons then go into a VS Code profile of that name, and the user's own profile is left
@@ -358,21 +357,20 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
    before: the step left the icons, and Agentic Works put the company's in at the next quit. Not tried on a Mac.
    *(Sean, 2026-12-29: "i see all icons show up, explorer search, etc, that we wanted to remove. how?", then "yes" to
    this change)* Built on the branch `profile-icons`, from local main at `0f111562`;
-   merged locally into main in `f4ed848b`.
-   In the same write, an editor's title bar is left with Agents' two buttons alone, **Agents: New Tab…** and
-   **Agents: Sessions…**: the others' command ids are added to `EditorTitle` in `menu.hiddenCommands`, which is where
-   VS Code keeps a right-click hide (there is no setting). Whatever is already listed stays; a value that isn't that
-   JSON is left alone. Those hidden are Claude Code's and Codex's "open" buttons, which they put on every editor's
-   title bar (`claude-vscode.editor.openLast`, `claude-vscode.terminal.open`, `chatgpt.openSidebar`; their diff buttons
-   stay), and VS Code's Split Editor (`workbench.action.splitEditor`: Split Editor Right, or Down when splits go down),
-   Unlock Group (`workbench.action.unlockEditorGroup`) and Lock Group (`workbench.action.lockEditorGroup`). On a
-   Claude or Codex tab, Split Editor only opened an empty group, as VS Code shows a webview once, and Unlock Group,
-   there because Agents locks a group that holds only those tabs (note 520), undid the lock with a click; Lock Group
-   is its twin in a floating window. A hide holds for every editor's title bar, a file's too: Ctrl+\ and a tab's
-   right-click menu still split, and the Command Palette still locks and unlocks a group. *(0.5.13; Sean, 2026-11-25:
-   the buttons showed on the Get started page. Sean, 2026-12-19: Agents' two buttons alone; my call: Lock Group with
-   Unlock Group)*
-   Also in the same write, the panel's Debug Console tab is hidden, as Run and Debug's icon is: an entry
+   merged locally into main in `f4ed848b` and included in 1.1.63. In the same write, an editor's title bar is left with
+   Agents' two buttons alone, **Agents: New Tab…** and **Agents: Sessions…**: the others' command ids are added to
+   `EditorTitle` in `menu.hiddenCommands`, which is where VS Code keeps a right-click hide (there is no setting).
+   Whatever is already listed stays; a value that isn't that JSON is left alone. Those hidden are Claude Code's and
+   Codex's "open" buttons, which they put on every editor's title bar (`claude-vscode.editor.openLast`,
+   `claude-vscode.terminal.open`, `chatgpt.openSidebar`; their diff buttons stay), and VS Code's Split Editor
+   (`workbench.action.splitEditor`: Split Editor Right, or Down when splits go down), Unlock Group
+   (`workbench.action.unlockEditorGroup`) and Lock Group (`workbench.action.lockEditorGroup`). On a Claude or Codex tab,
+   Split Editor only opened an empty group, as VS Code shows a webview once, and Unlock Group, there because Agents
+   locks a group that holds only those tabs (note 520), undid the lock with a click; Lock Group is its twin in a
+   floating window. A hide holds for every editor's title bar, a file's too: Ctrl+\ and a tab's right-click menu still
+   split, and the Command Palette still locks and unlocks a group. *(0.5.13; Sean, 2026-11-25: the buttons showed on the
+   Get started page. Sean, 2026-12-19: Agents' two buttons alone; my call: Lock Group with Unlock Group)* Also in the
+   same write, the panel's Debug Console tab is hidden, as Run and Debug's icon is: an entry
    `{"id": "workbench.panel.repl", "pinned": false, "visible": false}` in `workbench.panel.pinnedPanels`, the panel's
    own list of tabs, kept by the same part of VS Code as the activity bar's icons (a right-click on the tab writes
    the same; there is no setting). The panel's other tabs are VS Code's to show; entries already there stay, and a
@@ -462,7 +460,9 @@ Design: note 811. On Linux every run sets Agentic Works up in a VS Code of its o
   class is then `<slug>_code`); `<root>/bin/code`, which runs it; the desktop entry
   `~/.local/share/applications/<slug>.desktop`, with `StartupWMClass=<slug>_code`, its icon `--icon`'s PNG or SVG
   (copied in as `icon.png` or `icon.svg`; the other kind is removed after the entry is written), else Agentic Works'
-  own from its newest installed extension, else `vscode`. `~/.local/bin` goes on the PATH as for Claude. A
+  own from its newest installed extension, else `vscode`; and, where there is a `systemctl`, systemd's rule for when the
+  memory runs out, a few small files in `~/.local/share/systemd/user/` (note 811, *When the memory runs out*).
+  `~/.local/bin` goes on the PATH as for Claude. A
   `~/.local/bin/<slug>` the installer didn't write is left alone: `✗ Launcher: … is another command; run the
   installer with another --name`. No `…/agentic-works/*/bin/code` is ever taken for VS Code. Files are written only
   when they differ: `✓ Launcher (<slug> and its icon)` or `(already)`. When it replaces a launcher without

@@ -536,6 +536,22 @@ const shows = ({ count, of = '', ...o }) => ({ branch: 'develop', text: count ==
       assert.deepStrictEqual(w.asked.slice(n), [['tip', 'acme/widgets', 'develop', tip]]);
       assert.deepStrictEqual(w.logged, []);
     }
+    // a copy whose address has the user's own name for GitHub, from their ssh config: counted and pulled like any other
+    {
+      const w = world(), url = 'git@github.com-work:acme/widgets.git', was = process.env.HOME;
+      write(w.dir, { 'home/.ssh/config': 'Host github.com-work\n  HostName github.com\n' });
+      git(w.copy, 'remote', 'set-url', 'origin', url);
+      const tip = w.push('two');
+      process.env.HOME = path.join(w.dir, 'home');
+      try {
+        await w.look();
+        assert.deepStrictEqual(w.last(), shows({ count: 1 }));
+        await w.store.pull(w.copy, { login: 'lee', at: 'row' });
+      } finally { if (was === undefined) delete process.env.HOME; else process.env.HOME = was; }
+      assert.strictEqual(head(w.copy), tip);
+      assert.deepStrictEqual(w.gitRan('fetch').map((r) => [r.signedIn, r.to]), [[true, [[`url.${HTTPS}.insteadOf`, url]]]]);
+      assert.deepStrictEqual(w.logged, []);
+    }
     // everything GitHub has by then comes, not only what was counted; and a branch cut from develop moves to develop's
     {
       const w = world();

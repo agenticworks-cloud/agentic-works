@@ -317,7 +317,8 @@ GANNET
 - A checkout belongs to the deepest listed workspace that contains it (with `~/` and `~/github` both listed,
   `~/github/perch` shows as `~/github`). *(builder's call)*
 - The list stays per machine, in `machine.json`, as in 0.2.0.
-- Every listed workspace is scanned on start for clones, by their `origin`. A
+- Every listed workspace is scanned on start for clones, by their `origin`, which may have a
+  [name of the user's own for GitHub](#a-name-of-your-own-for-github-2026-12-31). A
   workspace can hold several clones of one repo. Partial clones of dead windows are removed there too.
 
 ### Checking out
@@ -1755,7 +1756,7 @@ What gh 2.108.0 does, by its source; the first and the third were tried too, wit
 - An account that does read "Signed out" stays so until ⟳, a new window, or a sign-in on the Connections page, as
   before.
 
-Built on works8, from local main at `67c10807`; merged locally into main in `ed522b0a`.
+Built on works8, from local main at `67c10807`; merged locally into main in `ed522b0a` and included in 1.1.63.
 
 ## Build details
 
@@ -2134,3 +2135,36 @@ the hover, a pull from a row and one from the tab, a commit of its own and a cha
 again, and a ↓ that came with ⟳. Not tried on macOS or Windows.
 
 Built on `works8`, from local main at `728fca6e`, merged locally into main in `376740ca` and included in 1.1.58.
+
+## A name of your own for GitHub (2026-12-31)
+
+*Built 2026-12-31 (branch `ssh-nickname`).*
+Merged locally into main in `81c2810f` and
+included in 1.1.63.
+
+A repo cloned by hand in a listed workspace wasn't shown as checked out, so the cloud button made a second copy of it.
+*(Sean: "we already had" it there, "why is that?")* Its origin was `git@github.com-work:acme/app.git`. That host is a
+name from `~/.ssh/config`, the usual way to give each of two GitHub accounts its own key, and Repos took
+`github.com` alone for GitHub. Offered to have it look such names up: "yes".
+
+- **Over ssh** (`git@host:owner/repo`, `ssh://git@host/owner/repo`, also without `git@`) the host is looked up in
+  `~/.ssh/config`. When the first `HostName` that holds for it is `github.com`, the clone is that repo's copy, as any
+  other: listed, with its count behind GitHub and its arrow that pulls, and named in the boxes that ask before a delete.
+- `ssh.github.com`, GitHub's own host for ssh over port 443, counts as GitHub too, as an address or as a `HostName`.
+- **The file is read, `ssh -G` isn't asked:** that would run the commands a `Match exec` names, for each clone in a
+  workspace *(my call)*. Read are `Host` with its patterns and `!`, `HostName` with `%h`, and `Include`. It is read
+  again each time, in about a millisecond, and only for an address whose host isn't GitHub's own.
+- **A `Match`** that may hold for the name and has a `HostName` leaves open where ssh goes, so the clone isn't taken for
+  GitHub's: a copy not listed does less harm than another server's repo taken for one of GitHub's *(my call)*.
+- An address that starts `https://` goes past ssh's config, so there the host is `github.com` or it is no GitHub repo.
+- `src/sshNames.js`, asked by `parseOrigin` in `src/localRepos.js`; tests in `test/sshNames.test.js`.
+
+**Known limits:**
+
+- A name given under a `Match` with more to it than `all`, in the computer's own `/etc/ssh/ssh_config`, or in another
+  file that git is told to use (`core.sshCommand`), isn't known. Nor is one in an `Include` with a pattern in a folder's
+  name, with brackets, or with a variable such as `${HOME}`.
+- A config with a mistake that ssh refuses is read all the same: the clone is listed, though a push from it fails.
+- A name given in git's settings instead (`url.<address>.insteadOf`) isn't known.
+- The Agents part's code search and repo skills take two copies of one repo for two repos when one has the name and the
+  other doesn't.

@@ -105,6 +105,7 @@ function stripOf({ state, said, blank, version, mine, number, late, there }) {
  *   whether it knows that its office has gone;
  * - caret, box: what waits for the page to have a box: that this is to have the keyboard, and what was in that of the
  *   page before it, { text, shots }. asked: the question for that, while a page may answer it (boxOf);
+ * - stay: whether he is in the tab (stay.js);
  * - adds, last, sent: what is put in the box from here, which goes there by the office: each has a number, `n`, of
  *   which `last` is the highest and `sent` the last that went to the office, and is kept till the page has it. puts:
  *   the number of the last thing that came into the box from there;
@@ -297,6 +298,7 @@ function createSharedTabs(view, { vscode, version, state, office, lists, meeting
 
   /** The page's script is there; or there anew, as VS Code starts it again when the tab goes to a window of its own. */
   function started(tab) {
+    tab.stay.ready();
     Object.assign(tab, { ready: true, bare: tab.page === 'office', strip: 'null', told: false });
     settle(tab);
     sync(tab);
@@ -304,11 +306,12 @@ function createSharedTabs(view, { vscode, version, state, office, lists, meeting
 
   /**
    * What waited for the tab's page goes there, once that has a box. A plain page takes no pictures: they wait for the
-   * next one. What was put in the box from here goes by the office, as soon as the page's script is there.
+   * next one. The keyboard isn't taken from where he has gone on to by then: what he types in a file, say, would go in
+   * the chat. What was put in the box from here goes by the office, as soon as the page's script is there.
    */
   function settle(tab) {
     if (!tab.ready) return;
-    const plain = tab.page === 'plain', { caret, box: { text, shots } } = tab, box = text.trim() || (!plain && shots.length);
+    const plain = tab.page === 'plain', { text, shots } = tab.box, box = text.trim() || (!plain && shots.length), caret = tab.caret && tab.stay.there !== false;
     if (!tab.bare) {
       if (caret || box) frame(tab, { ...(box ? { takeBox: { text, shots: plain ? [] : shots } } : {}), ...(caret ? { caret } : {}) });
       Object.assign(tab, { caret: false, box: { text: '', shots: plain ? shots : [] } });
@@ -338,6 +341,7 @@ function createSharedTabs(view, { vscode, version, state, office, lists, meeting
   /** What was in the box of a page that has gone is for the one that is there, or comes, behind what waits for that. */
   function takeIn(tab, { text, shots, files, caret }) {
     if (files.length) keep(tab, { files });
+    if (caret && tab.panel.active) tab.stay.shown();   // that box had the keyboard: he is in the tab
     tab.box = { text: [tab.box.text, text].filter((x) => x.trim()).join('\n\n'), shots: [...tab.box.shots, ...shots] };
     tab.caret = tab.caret || !!caret;
     settle(tab);
@@ -352,6 +356,7 @@ function createSharedTabs(view, { vscode, version, state, office, lists, meeting
   }
 
   function put(tab, what) {
+    tab.stay.shown();
     tab.panel.reveal(undefined, false);
     use(tab, what);
     return tab;
@@ -457,10 +462,14 @@ function createSharedTabs(view, { vscode, version, state, office, lists, meeting
     if (starts) started(tab);
   }
 
-  /** What the page says to this window alone: a plain one that its script is there; that the strip's button was
-   *  pressed, by its id; and what is in its box. */
-  function framed(tab, { here, did, box }) {
+  /** What the page says to this window alone: a plain one that its script is there; that it has VS Code's focus, with the
+   *  number of times that it has come, which it is told back if it is his now, that it is without it since he left the tab,
+   *  or that he has clicked in it (stay.js); that the strip's button was pressed, by its id; and what is in its box. */
+  function framed(tab, msg) {
+    const { here, focused, did, box } = msg;
     if (here && tab.page === 'plain') started(tab);
+    tab.stay.heard(msg);
+    if (focused) { if (tab.stay.focused()) frame(tab, { inFront: focused }); view.focusInSight(tab.panel); }
     if ([HERE.id, TOO.id].includes(did)) openHere(tab, { anyway: did === TOO.id });
     if (!box || box.id !== tab.asked?.id) return;
     const field = misfit(BOX, box), { take } = tab.asked;
@@ -469,11 +478,11 @@ function createSharedTabs(view, { vscode, version, state, office, lists, meeting
     take(box);
   }
 
-  /** The tab that `panel` is, on the chat of `record`. It has no page yet. */
-  function tabIn(panel, record) {
+  /** The tab that `panel` is, on the chat of `record`, `inFront` of him or behind what he is in. It has no page yet. */
+  function tabIn(panel, record, inFront) {
     const { sid } = record;
     const tab = { sid, record: null, end: null, coming: null, lost: null, why: '', key: null, stamp: '', puts: 0, panel, page: '', turn: 0, behind: false, ready: false, bare: false, strip: 'null', told: false,
-      asking: false, caret: false, box: NO_BOX, asked: null, adds: [], last: 0, sent: 0, asks: 0 };
+      asking: false, caret: false, box: NO_BOX, asked: null, adds: [], last: 0, sent: 0, asks: 0, stay: view.stays.stayIn(panel, inFront, (m) => frame(tab, m)) };
     tabs.set(sid, tab);
     note(tab, record);
     panel.webview.onDidReceiveMessage((msg) => said(tab, msg));
@@ -481,9 +490,10 @@ function createSharedTabs(view, { vscode, version, state, office, lists, meeting
       tab.behind = false;
       if (panel.active) { used = tab; view.lockGroup(panel); }
       tab.end?.send({ t: 'seen', page: tab.key, ...seen(tab) });
+      view.sendRepos();   // the sidebar's lists go by the chat in front (note 253)
     });
-    // once VS Code has put it in its group
-    setImmediate(() => { if (tabs.get(sid) === tab && panel.active) view.lockGroup(panel); });
+    // once VS Code has put it in its group. Of a tab that opens in front, or closes there, it tells no change of state
+    setImmediate(() => { if (tabs.get(sid) === tab && panel.active) { view.lockGroup(panel); view.sendRepos(); } });
     panel.onDidDispose(() => {
       const its = at(tab);
       tabs.delete(sid);
@@ -493,6 +503,7 @@ function createSharedTabs(view, { vscode, version, state, office, lists, meeting
       view.voice.closed(tab.key);
       tab.end = tab.coming = null;
       if (its) watch(its);
+      view.sendRepos();
     });
     return tab;
   }
@@ -503,7 +514,7 @@ function createSharedTabs(view, { vscode, version, state, office, lists, meeting
     const title = row?.title || windowSaid(end), had = recordOf(sid), old = had && view.waitingShared(had.title);
     const panel = panelOf(title, old?.group.viewColumn || column || view.column(), false);
     if (old) Promise.resolve(vscode.window.tabGroups.close(old, true)).catch(() => { /* it went by itself */ });
-    const tab = tabIn(panel, { sid, title, kind: '', conversation: '', blank: false, folder: '', ...itsWindow(end) });
+    const tab = tabIn(panel, { sid, title, kind: '', conversation: '', blank: false, folder: '', ...itsWindow(end) }, true);
     know(tab, row);
     ask(tab, end);
     return tab;
@@ -519,7 +530,7 @@ function createSharedTabs(view, { vscode, version, state, office, lists, meeting
   /** The tab of a chat that had one here as this window went, one of VS Code's or one made `behind`: it looks for the
    *  chat. */
   function comeBack(panel, record, behind = false) {
-    const tab = Object.assign(tabIn(panel, record), { behind, lost: { at: now(), end: itsWindow(record), dead: true, closed: false, held: false } });
+    const tab = Object.assign(tabIn(panel, record, panel.active && !behind), { behind, lost: { at: now(), end: itsWindow(record), dead: true, closed: false, held: false } });
     rest(tab);
     for (const x of lists()) find(tab, x);
     look();

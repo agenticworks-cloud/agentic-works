@@ -594,7 +594,10 @@ were his first answer's and are rejected: "it's hardly noticeable".
 
 Settled by the build:
 
-- How a window learns it is in front: VS Code's window state; the claims are files in Teams' shared state and, on the
+- How a window learns it is in front: VS Code's window state, corrected since 2026-12-30
+  ([note 150](150-window.in-front-and-keyboard.md)). The companion has VS Code's own word alone, which can be wrong for
+  as long as he stays there. So since its 1.1.2 Teams tells it whether he is here, with each reminder and each minute's
+  look at the answers; either word is enough for the dialog. The claims are files in Teams' shared state and, on the
   laptop, in `~/.config/agentic-works/notify`.
 - The notifier: `notify-send` on Linux with its buttons, the macOS notification centre without; the companion brings
   the button presses back.
@@ -656,8 +659,8 @@ The rest is mine:
 **Known limit.** A hover's card, its question with it, still goes when the mouse goes to another meeting.
 
 Tried in a VS Code of its own with made-up meetings, a real mouse and keyboard, a sidebar from 320 px down to 170, and
-light, dark and high contrast themes. Built on branch `bell-in-place`, from local main at `3c69ec25c`. Merged
-locally into main in `e695bdc7`.
+light, dark and high contrast themes. Built on branch `bell-in-place`, from local main at `3c69ec25c`. Merged locally
+into main in `e695bdc7` and included in 1.1.63.
 
 ## Diagrams
 

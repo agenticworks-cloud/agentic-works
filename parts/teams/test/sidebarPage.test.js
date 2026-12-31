@@ -32,14 +32,58 @@ test('asks for state when ready', () => { assert.deepStrictEqual(page().posted[0
 
 test('renders unread bold with count', () => {
   const p = page();
-  p.send(state({ chats: [row({ id: 'a', name: 'Design Team Chat', unread: true, unreadCount: 3 }), row({ id: 'b', name: 'Ted Tran' }), row({ id: 'c', name: 'Bold only', unread: true })] }));
+  p.send(state({ chats: [row({ id: 'a', name: 'Design Team Chat', unread: true, unreadCount: 3 }), row({ id: 'b', name: 'Ted Tran', unreadCount: 2 }), row({ id: 'c', name: 'Bold only', unread: true })] }));
   const rows = [...p.d.querySelectorAll('.chats .row')];
   assert.deepStrictEqual(rows.map((r) => r.querySelector('.name').textContent), ['Design Team Chat', 'Ted Tran', 'Bold only']);
   assert.deepStrictEqual(rows.map((r) => r.classList.contains('unread')), [true, false, true]);
   assert.strictEqual(rows[0].querySelector('.count').textContent, '3');
-  assert.strictEqual(rows[2].querySelector('.count'), null);
+  assert.deepStrictEqual([rows[1], rows[2]].map((r) => r.querySelector('.count')), [null, null], 'read, or not counted');
   assert.strictEqual(rows[0].querySelector('.preview'), null, 'chat rows show no last message, just the pic and name');
   assert.ok(/\.row\.unread[^{]*\{[^}]*font-weight:\s*(bold|[6-9]00)/.test(CSS), 'unread rows are bold');
+});
+
+// Sean, 2026-12-30: "when the user clicks on the button, instead of showing the chat in the main window, can we just clear
+// up the number?"
+const numbered = (p) => {
+  p.send(state({ chats: [row({ id: 'a', name: 'Design Team Chat', unread: true, unreadCount: 3, counted: '2026-11-17T11:00:00Z', time: '2026-11-17T11:05:00Z' }), row({ id: 'b', name: 'Ted Tran' })] }));
+  p.posted.length = 0;
+  return p.d.querySelector('.chats .row button.count');
+};
+const READ_IT = { type: 'markRead', id: 'a', at: '2026-11-17T11:00:00Z' };
+
+test("the number on a chat's line is a button: a click marks the chat read, up to the newest message the number counts, and opens nothing; the rest of the row opens the chat", () => {
+  const p = page(), count = numbered(p);
+  assert.deepStrictEqual([count.type, count.textContent, count.title, count.getAttribute('aria-label')], ['button', '3', 'Mark as read', '3 unread: mark as read']);
+  mouse(p, count);
+  assert.deepStrictEqual([p.posted, p.d.querySelector('.row.selected')], [[READ_IT], null]);
+  mouse(p, p.d.querySelector('.chats .row .name'));
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'open', ref: { kind: 'chat', id: 'a' } });
+  assert.ok(/\.row \.count\s*\{\s*position:\s*relative;\s*flex:\s*none;/.test(CSS) && /\.row \.count::after\s*\{\s*content:\s*'';\s*position:\s*absolute;\s*inset:\s*-4px -12px -4px -6px;/.test(CSS), "the place to hit is wider than the pill, out to the row's right edge, and no wider");
+});
+
+test('a chat with more unread than one look brings has "20+", said in words to a screen reader, and clicked as any number', () => {
+  const p = page();
+  p.send(state({ chats: [row({ id: 'a', name: 'Design Team Chat', unread: true, unreadCount: '20+', counted: '2026-11-17T11:00:00Z' })] }));
+  p.posted.length = 0;
+  const count = p.d.querySelector('.chats .row button.count');
+  assert.deepStrictEqual([count.textContent, count.title, count.getAttribute('aria-label')], ['20+', 'Mark as read', '20 or more unread: mark as read']);
+  mouse(p, count);
+  assert.deepStrictEqual(p.posted, [READ_IT]);
+});
+
+test('Enter on the number marks the chat read once, and opens nothing, though the row is selected', () => {
+  const p = page(), count = numbered(p);
+  p.key('ArrowDown'); assert.ok(p.d.querySelector('.row.selected'));
+  enter(p, count);
+  assert.deepStrictEqual(p.posted, [READ_IT]);
+});
+
+test('a double click on the number counts once: the chat does not open as its number goes from under the mouse', () => {
+  const p = page(), count = numbered(p); mouse(p, count);
+  p.send(state({ chats: [row({ id: 'a', name: 'Design Team Chat' })] }));
+  const line = p.d.querySelector('.chats .row');
+  mouse(p, line, 2); assert.deepStrictEqual(p.posted, [READ_IT]);
+  mouse(p, line); assert.deepStrictEqual(p.posted.length, 2, 'the next click opens it');
 });
 
 test('mention row pulses', () => {
@@ -106,6 +150,16 @@ test('arrow keys and Enter post open', () => {
   assert.deepStrictEqual(p.posted.at(-1), { type: 'open', ref: { kind: 'chat', id: 'a' } });
   p.d.querySelectorAll('.chats .row')[1].dispatchEvent(new p.w.MouseEvent('click', { bubbles: true }));
   assert.deepStrictEqual(p.posted.at(-1), { type: 'open', ref: { kind: 'chat', id: 'b' } });
+});
+
+test('Enter and Space on any button are that button\'s click, and open no selected row; Enter in the filter opens it', () => {
+  const p = page({ now: T(8, 0), saved: { foldOpen: true } });
+  // whether the page took the key: when it didn't, the browser makes the button's click
+  const press = (key, el) => { const e = new p.w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }); p.posted.length = 0; el.dispatchEvent(e); return [e.defaultPrevented, p.posted]; };
+  p.send(signedInWith(calendar(), { channels: 'off', needs: needs([need()], { folded: twoFolded() }), chats: [row({ id: 'a', unread: true, unreadCount: 3 })] }));
+  p.key('ArrowDown'); assert.ok(p.d.querySelector('.row.selected'));
+  for (const b of ['.needs .clear', '.needs-me', '.clear-all', '.count', '.today-calendar', '.join', '.channels-note button']) for (const key of ['Enter', ' ']) assert.deepStrictEqual(press(key, p.d.querySelector(b)), [false, []], `${key || 'Space'} on ${b}`);
+  assert.deepStrictEqual(press('Enter', p.d.querySelector('input.filter')), [true, [{ type: 'openMeeting', id: 'off' }]]);
 });
 
 test('slash focuses the filter, as does the host', () => {
@@ -1358,7 +1412,7 @@ test('no folded rows: no Not for you line', () => {
   assert.strictEqual(p.d.querySelector('.fold-list').hidden, true);
 });
 
-test("the host: clear, needsMe and clearAll reach their handlers; one without a key or a time doesn't", () => {
+test("the host: clear, needsMe, clearAll and markRead reach their handlers; one without a key, an id or a time doesn't", () => {
   require('./vscodeStub').install();
   const { Sidebar } = require('../src/sidebar');
   const sb = new Sidebar({ fsPath: '/x', path: '/x' });
@@ -1378,6 +1432,10 @@ test("the host: clear, needsMe and clearAll reach their handlers; one without a 
   sb.onClear((m) => got.push(m));
   for (const m of [{ key: 'chat:k', at: 'T' }, { key: 'chat:k' }, { at: 'T' }, { key: 1, at: 'T' }, { key: 'chat:k', at: 1 }]) web.fn(Object.assign({ type: 'clear' }, m));
   assert.deepStrictEqual(got, [{ key: 'chat:k', at: 'T' }]);
+  got.length = 0;
+  sb.onMarkRead((m) => got.push(m));
+  for (const m of [{ id: 'k', at: 'T' }, { id: 'k' }, { at: 'T' }, { id: 1, at: 'T' }, { id: 'k', at: 1 }]) web.fn(Object.assign({ type: 'markRead' }, m));
+  assert.deepStrictEqual(got, [{ id: 'k', at: 'T' }]);
 });
 
 // the side bar dragged closed (note 101, 2026-12-20): the host hears when the view is at the side bar's

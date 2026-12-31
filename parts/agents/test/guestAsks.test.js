@@ -102,7 +102,7 @@ const WHERE = {
     addProfile: 'page', openConnections: 'page', meterLogin: 'page', budgetSignIn: 'page', openPermissions: 'page', voiceStart: 'dictate', voiceStop: 'dictate', voiceCancel: 'dictate' },
   // what this window's own pages say of its tabs and its side bar: nothing comes of it
   notHere: ['activate', 'close', 'pastRefresh', 'skillChoice', 'catalogChoice', 'trimChoice', 'trimSettings', 'explorerTab', 'renamePast', 'forkPast', 'openPast', 'sideBarNarrow',
-    'ruleSwitch', 'ruleOpen', 'keepChoice', 'keepSettings'],
+    'ruleSwitch', 'ruleOpen', 'keepChoice', 'keepSettings', 'repoSwitch', 'repoServer', 'todo'],
 };
 // and each button under a note (noteAction)
 const NOTES = {
@@ -372,7 +372,7 @@ const same = (got, want, what) => {
     const t = await clicked({ options: { config: { newTabs: 'editor' } } }), { sid, g, perch, m } = t, two = t.tab(), v = fakeView(); two.s.agentSessionId = 's2'; await settle();
     m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); let shows = 0; v.view.show = () => { shows++; };
     m.changeConfig({ newTabs }); t.panel.show(true, true); perch.activeId = newTabs === 'sidebar' ? null : 'x';
-    if (newTabs === 'sidebar') { const side = perch.addSession('claude'); assert.strictEqual(perch.activeId, side.id); }
+    if (newTabs === 'sidebar') { const side = perch.addSession('claude'); assert.deepStrictEqual([perch.activeId, shows], [side.id, 1]); shows = 0; }
     const { activeId } = perch; await perch.sendAll(t.e); await settle(); g.sent.length = 0; const was = screen(t);
     t.say(g, 'k1', { type: 'openRecent', key: 'claude:s2' }); await settle();
     assert.deepStrictEqual([g.asks().splice(0), news(was, screen(t)), shows], [[['k1', 'showChat', { sid: two.sid }]], [], 0]); g.sent.length = 0;

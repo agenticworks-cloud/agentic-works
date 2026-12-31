@@ -30,7 +30,11 @@ body { padding: 0; margin: 0; font-family: var(--vscode-font-family); font-size:
 .row.unread .preview { font-weight: 600; color: var(--vscode-foreground); }
 /* the selected row takes the list's selection colors, name and message alike */
 .row.selected .name, .row.selected .preview { color: inherit; }
-.row .count { font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 8px; color: var(--vscode-badge-foreground); background: var(--vscode-badge-background); }
+/* a chat's number is a button (Mark as read) that looks as it did: the place to hit is wider than the pill, out to the
+   row's right edge, and the pointer on it draws a ring */
+.row .count { position: relative; flex: none; font-size: 11px; font-weight: 600; line-height: inherit; padding: 0 6px; border-radius: 8px; color: var(--vscode-badge-foreground); background: var(--vscode-badge-background); }
+.row .count::after { content: ''; position: absolute; inset: -4px -12px -4px -6px; }
+.row .count:hover { outline: 1px solid var(--vscode-foreground); outline-offset: 1px; }
 .row .at { color: var(--vscode-errorForeground); font-weight: 700; }
 .section.needs-head, .section.fold-head { cursor: pointer; }
 .section.needs-head.plain { cursor: default; }   /* with nothing under it to fold */

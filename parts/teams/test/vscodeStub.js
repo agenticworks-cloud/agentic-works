@@ -58,7 +58,8 @@ function install() {
     Uri, EventEmitter: Emitter, ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
     ViewColumn: { Active: -1, One: 1, Two: 2 },
     window: {
-      get state() { return { focused: ui.focused }; },
+      // ui.sure: as Agentic Works says it to its parts (note 150); VS Code's own word has none
+      get state() { return { focused: ui.focused, ...(ui.sure === undefined ? {} : { sure: ui.sure }) }; },
       onDidChangeWindowState: windowState.event,
       registerWebviewViewProvider: (id, provider) => { ui.providers[id] = provider; return { dispose() {} }; },
       // ui.serializers: by view type; ui.serializer: the conversation tabs', as the tests before the Calendar tab read it
@@ -112,7 +113,7 @@ function install() {
   ui.resetTabs = () => { group0.tabs = []; };
   /** Another extension came or went: ui.extraCommands changed. */
   ui.fireExtensionsChange = () => extensionsChange.fire();
-  ui.setFocus = (f) => { ui.focused = f; windowState.fire({ focused: f }); };
+  ui.setFocus = (f, sure) => { Object.assign(ui, { focused: f, sure }); windowState.fire(vscode.window.state); };
   ui.setConfig = (key, value) => { ui.config[key] = value; configChange.fire({ affectsConfiguration: (sec) => key === sec || key.startsWith(sec + '.') }); };
   /** Shows the sidebar: resolves the registered view provider with a fake view. view._setVisible(v) hides or shows it. */
   ui.resolveSidebar = () => {

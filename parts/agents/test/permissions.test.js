@@ -916,6 +916,29 @@ assert.strictEqual(P.describeAllowed('Bash', { command: 'git push' }, 'this copy
     await h9.refresh();
     assert.deepStrictEqual(h9.decide({ tool: 'Bash', input: { command: 'ls' }, mode: 'default', workdir: '/git' }), { from: 'everywhere', rows: ['shell'] });
   }
+  // what the answers stand on, but for the disk (note 253): who keeps an answer asks again only once this is another
+  {
+    const store = memOf(); let listed = ['/git'], tmpOn = false, calls = 0, clock = 0;
+    const s = P.createPermissionsHost({ memento: store, run: async () => { calls++; return listed; }, title: () => 'Claude', tmp: () => tmpOn, now: () => clock });
+    await s.refresh();
+    let last = s.stamp();
+    const gives = async (isOther, what, change) => { const was = last; await change(); last = s.stamp(); assert.strictEqual(last !== was, isOther, what); };
+    await gives(false, 'questions, and the same list again', async () => { s.copyView('/git/widgets'); s.view('/git'); s.decide({ tool: 'Bash', input: { command: 'ls' }, mode: 'default', workdir: '/git' }); await s.refresh(); });
+    await gives(true, 'a workspace\'s switch', () => s.set('/git', 'read', false));
+    await gives(false, 'set to what it is', () => s.set('/git', 'read', false));
+    await gives(true, 'a copy\'s', () => s.setCopy('/git/widgets', 'read', true));
+    await gives(true, 'a central one', () => s.setCentral('web', false));
+    for (const key of ['perch.permissions', 'perch.permissions.central', 'perch.permissions.copies']) {
+      await gives(true, `${key}: another window's change`, () => store.update(key, { '/work': { read: false } }));
+      await gives(true, `${key}: nothing kept`, () => store.update(key, undefined));
+      await gives(true, `${key}: what can't be read, which switches all off`, () => store.update(key, null));
+    }
+    await gives(true, 'another list', async () => { listed = ['/git', '/work']; await s.refresh(); });
+    await gives(true, 'in another order', async () => { listed = ['/work', '/git']; await s.refresh(); });
+    await gives(true, '/tmp\'s folders count', async () => { tmpOn = true; });
+    // as any other question it has a list that is old asked for again
+    calls = 0; clock = 20000; s.stamp(); s.stamp(); assert.strictEqual(calls, 1); await s.refresh();
+  }
   process.exitCode = 0;   // it got here: the 1 set at the top is cleared
   console.log('PERMISSIONS OK');
 })().catch(e => { console.error(e.stack || e.message); process.exit(1); });
@@ -927,4 +950,15 @@ assert.strictEqual(P.describeAllowed('Bash', { command: 'git push' }, 'this copy
   answer = ['/a']; await h.refresh(); assert.strictEqual(told, 1);
   await h.refresh(); assert.strictEqual(told, 1, 'the same list is no change');
   answer = ['/a', '/b']; await h.refresh(); assert.strictEqual(told, 2);
+})().catch((e) => { console.error(e); process.exit(1); });
+// each switch that is set tells it too, once it is kept; a row that isn't there is none
+(async () => {
+  const store = new Map(), seen = [];
+  const h = P.createPermissionsHost({ memento: { get: (k) => store.get(k), update: async (k, v) => { await null; store.set(k, v); }, keys: () => [] }, run: async () => [], title: () => 'T',
+    onSet: () => seen.push(store.size) });
+  await h.set('/git', 'read', false); assert.deepStrictEqual(seen, [1]);
+  await h.setCopy('/git/widgets', 'read', false); assert.deepStrictEqual(seen, [1, 2]);
+  await h.setCentral('web', false); assert.deepStrictEqual(seen, [1, 2, 3]);
+  await h.set('/git', 'web', false); await h.setCopy('/git/widgets', 'web', false); await h.setCopy('/git/widgets', 'read', 'no'); await h.setCentral('push', false);
+  assert.strictEqual(seen.length, 3);
 })().catch((e) => { console.error(e); process.exit(1); });

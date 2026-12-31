@@ -6,7 +6,8 @@ Built, 2026-12-05, on branch feat/agentic-works-audio, merged locally into main 
 included in 1.1.38, as Audio 1.0.0. Its icon, Sean's pick of four drafts, replaced Perch Audio's on 2026-12-06 (*The
 extension*). Released since, both on 2026-12-18: 1.0.1 with 1.1.47 (the folders of
 [note 131](131-folders-under-one-name.md)) and 1.1.0 with 1.1.48 (the desktop notifications of Teams' meeting
-reminders, [note 313](313-teams.calendar.md#reminders-designed-2026-12-18)). 1.1.1, its README's links alone, is in no
+reminders, [note 313](313-teams.calendar.md#reminders-designed-2026-12-18)). 1.1.1 (its README's links alone) and
+1.1.2 (Teams tells it whether the window is in front: [note 150](150-window.in-front-and-keyboard.md)) are in no
 release yet. A design,
 2026-12-05, from a conversation with Sean; he approved it the same day. The sections below say what was built, and
 *Settled while building* what the build decided; *What there is today* is the repo before the build. What Sean said is
@@ -128,7 +129,8 @@ perch-audio to agenticworks-cloud repo"; asked whether that meant its publisher 
   call: note 101's prefix for Agentic Works' commands)*. It activates on its own commands. What each command answers is
   unchanged, its `api` included. Since 1.1.0 it has two more, which the Teams part calls for its meeting reminders:
   `_agenticWorks.notify.remind` and `_agenticWorks.notify.answers`
-  ([note 313](313-teams.calendar.md#where-it-lives)).
+  ([note 313](313-teams.calendar.md#where-it-lives)). Since 1.1.2 both take whether he is in this window, for the
+  dialog; a Teams that doesn't say leaves it to VS Code's word.
 - **The old commands too, while the old one isn't installed** *(my call)*. It also registers each of the old one's
   commands, `_perch.audio.<command>` and `perchAudio.listDevices`, answering as the old one does, when
   `vscode.extensions.getExtension('seanahn.perch-audio')` finds nothing (both run in the same extension host, on the

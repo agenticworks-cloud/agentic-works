@@ -27,6 +27,7 @@ under home for a tab to read, are read as Jira, Confluence and Teams are.
 | [Per copy, central, and this tab](#split) | 2026-12-05, built: per-copy overrides on the GitHub side, the central switches, a tab's own view |
 | [In the repo's tab](#repotab) | 2026-12-06, built: a copy's switches in its repo's tab; one button on the repo row |
 | [A safety check's card](#safety) | 2026-12-10, built: the card says why Claude Code's safety check asked; no switch |
+| [An ask rule on a part of a command](#ask-rules) | 2026-12-30, built: no switch answers for one in Claude Code's settings |
 | [How a tab follows them](#apply) | Claude's callback; Codex's sandbox (stage 2, not started) |
 | [Which part does what](#parts) | |
 | [The flows](#flows) | Two diagrams |
@@ -96,10 +97,12 @@ teach clicking Allow without reading.
   install and in one updated from an earlier version alike: [Per copy, central, and this tab](#split) ended call 58,
   which kept sending, posting or changing in Jira, Confluence, Teams and the like asking in an updated install.
 - **Not:** Claude Code's own permission settings (`~/.claude/settings.json`, a repository's `.claude/settings.json`),
-  which Agentic Works neither reads nor writes for this; Claude Code's own panel; a `claude` or `codex` started in a
-  terminal *(Sean)*. Codex's own `~/.codex/config.toml`. Folders that are not in a workspace and not checkouts, but
-  for /tmp's ([/tmp's folders](#tmp)), reading Agentic Works' copies ([Agentic Works' copies](#copies)) and, since
-  1.1.38, the five central switches, which go by no folder ([Per copy, central, and this tab](#split)).
+  which Agentic Works neither reads nor writes for this (since 2026-12-30 a tab asks Claude Code which ask rules hold,
+  to leave those to the user: [An ask rule on a part of a command](#ask-rules)); Claude Code's own panel; a `claude` or
+  `codex` started in a terminal *(Sean)*. Codex's own `~/.codex/config.toml`. Folders that are not in a workspace and
+  not checkouts, but for /tmp's ([/tmp's folders](#tmp)), reading Agentic Works' copies ([Agentic Works'
+  copies](#copies)) and, since 1.1.38, the five central switches, which go by no folder ([Per copy, central, and this
+  tab](#split)).
 - **A failure, even if it works:** one of home's own dot folders (`~/.ssh`, `~/.claude`, `~/.config`) written to
   without a card *(Sean: "not ~/.ssh")*, or read without one by way of Agentic Works' copies; a file tool, or "Run
   shell commands", read off while the tab goes ahead anyway; Plan mode or a read-only Codex tab made able to write by
@@ -114,9 +117,12 @@ teach clicking Allow without reading.
   no switch answers: [How a tab follows them](#apply)). The callback is given the tool's name and input: a file tool
   names its file (`file_path`, `path`, `notebook_path`); `Bash` gives only the command's text. It is also told why
   Claude Code asks (`decisionReasonType`; `matchedAskRule`, `requiresUserInteraction` or `defaultToNo` when a person
-  must answer) and, for a command that reaches outside the working folders, the path it is held up on (`blockedPath`).
+  must answer; but not for a rule that caught one part of a command, [below](#ask-rules)) and, for a command that
+  reaches outside the working folders, the path it is held up on (`blockedPath`).
   Claude Code does not call it for what it allows by itself (a read inside a working directory) nor for what a deny
-  rule in its settings refuses. A Claude tab is started with no `additionalDirectories` today.
+  rule in its settings refuses. A Claude tab is started with `additionalDirectories` that are folders of Agentic Works'
+  own, holding copies of your repositories' skills and commands, never with a repository ([note
+  253](253-skills.from-repos.md#permissions)).
 - **Codex tabs** run through the Codex SDK (`codexAgent.js`), which cannot ask: what a command may do is set when
   the thread starts, by `sandboxMode`, `approvalPolicy`, `additionalDirectories` (the folders it may write besides
   its own), `networkAccessEnabled` and `webSearchEnabled`. A tab passes the window's other folders as
@@ -1111,6 +1117,164 @@ The builder's reasons, which Sean's "yes" took:
 - `~/works/CLAUDE.md`, Sean's own file outside the repository, says to write a file's content with Write or Edit, not
   with a shell here-document: Edit's text is never read as a command.
 
+<a id="ask-rules"></a>
+
+## An ask rule on a part of a command (2026-12-30)
+
+Built on `compound-asks`, from local main at `3c69ec25c`, merged locally into main in `ca10165f` and included
+in 1.1.63.
+
+The user can say in Claude Code's own settings what it must ask about (`permissions.ask`, with rules such as
+`Bash(git push:*)`). What such a rule asks is a person's to answer, and the Permissions tab says so: "Claude Code's own
+deny and ask rules still win over every switch." But when the rule caught one part of a longer command, such as
+`npm test && git push`, the switches answered yes to it, from 1.1.21 to 1.1.62. Now it shows its card, which names the
+rule.
+
+### Asked
+
+- Found while Bypass in a running chat was mended ([note 211](211-agents.architecture.md#bypass-in-a-chat-that-runs)).
+  Told that the switches "can say yes on their own to a combined command like `a && git push`, even if you have a rule
+  to ask before `git push`", and that the fix could come next: "fix" *(Sean, 2026-12-30)*.
+
+### What happened, and why
+
+- The switches leave an ask to a person by what Claude Code says of it: `matchedAskRule`, or the reason `rule`, when a
+  rule is behind it. It says `rule` of `git push` alone, and beside parts that only read (`ls && git push`). Of
+  `npm test && git push` it says only that the command has parts (`subcommandResults`), as it does of
+  `npm test && npm run build`, and nothing of the rule. So the switches took it for an ask of the kind that they may
+  answer.
+- Seven versions of Claude Code do so, from 2.1.112 to 2.1.358, the one that the tabs run now. Each was asked thousands
+  of commands offline, with a stand-in for the API and a shell that runs nothing, with every command allowed and one
+  such rule: some picked by hand, most made at random. What is asked about only with the rule is its doing, so those
+  picked by hand were put to it without the rule too, and a thousand of the others. For 12,020 of the 47,807 put to
+  2.1.358, a rule was at work and nothing said so. (2.1.112 never says what kind of reason it has for an ask.)
+- A value that it can't follow itself hides a rule as well: a variable in braces (`git push origin ${B}`), one set by a
+  loop (`for b in dev main; do git push origin $b; done`), one set twice. It asks about such a command because its
+  variable "can't be checked before it runs" (`other`), and says nothing of the rule that the value would match. The
+  switches answered that too. (With every command allowed in Claude Code's own settings, it doesn't ask about one at
+  all, so nothing comes to the tab.)
+- Only a rule about the words of a command is hidden so. A rule for every command (`Bash`), for another part of the call
+  (`Bash(run_in_background:true)`), or with a variable in it (`Bash(ls $HOME:*)`) is told with a longer command too. A
+  rule for files (`Edit(./secret/**)`) isn't applied to what a command reads or writes, whether it has parts or not.
+  `Monitor`'s command goes by the rules of `Bash`, and has the same gap.
+
+### What changed
+
+*(All builder's calls.)*
+
+- When the switches would say yes to a command (`Bash`, `Monitor`), the tab first asks Claude Code which ask rules hold
+  now, and looks for them in the command (`askRules.js`). When one may have caught a part of it, the card shows, and
+  says so: "The ask rule Bash(git push:*) may be about a part of this command, so the Permissions switches leave it to
+  you." Nothing else would tell the user why a switch that is on didn't answer.
+- **The rules** are Claude Code's own list of them, wherever they were written (`listPermissionRules`), or the settings
+  that it runs by, in a version too old for the list (`getSettings`). It answers both while its question is open, mostly
+  within 10 ms; the slowest answer, on a busy machine, took 179 ms. They are asked for each time, since a rule put into
+  the settings holds in a tab that runs. With no answer within 2 s, the card shows and says that.
+- **A rule is found** by its words, as Claude Code itself looks for them in a command that it can't take apart: the
+  text between the rule's stars, piece after piece. The first starts and the last ends at a word's edge as a shell has
+  them, so that `git` isn't found in `/git/widgets`, nor `sh` in `build.sh`. A blank before another piece is one in the
+  command too, so that `Bash(git * main)` isn't about `git diff origin/main`, and one behind a piece is a word's end.
+  Between slashes, `**` is any number of folders, none too. In the command, quotes and backslashes don't count, nor a
+  program's folder, nor an `.exe` that the program has and the rule hasn't.
+- **Variables are filled in** with the values that the command itself gives them: by a setting (`B=main`, `B+=in`,
+  `B=(dev main)`), by a loop's words (`for b in dev main`), by a default (`${B:-main}`). With
+  `B=main; git add .; git push origin $B` it pushes to `main`. A setting may be for one case, one round of a loop or one
+  command alone (`B=main; B=dev ./x; …`), or stand in a function that runs later, and what looks like one may be none
+  (`echo "B=dev"`). So a variable may have any value that stands anywhere in the command, beside any of the others'.
+  Any stretch of the value will do, from where one word starts to where one ends, as it may be a list: a word ends at a
+  blank, at a brace or a comma (`for b in {dev,main}`), at `:` or `=` (`${pair%%:*}`), and at a mark that ends one for a
+  shell. It may also be empty (`git push $FLAGS origin main`). `$HOME` may always be the home folder, and `$1` or `$@`
+  any stretch of the command itself, which a function or `set --` may be handed. `~` stays as it's written, as it does
+  for Claude Code, and a variable that is changed as it's used (`${B%.git}`) counts as it was.
+- **All these values are read at once** for a rule: where a variable stands, the look goes on from each of them, over
+  again until that leads no further, as a value may have its own variable in it (`B=$B-x`). The look has its limits:
+  1,000,000 characters read, as many places noted that it may have come to in the rule, and values that stand in each
+  other 100 deep (each `${B}` or `$1` counts as two, `${1}` as three). A command that takes more isn't read: with any
+  ask rule for commands, it shows its card.
+- **When the turn is stopped**, or the tab's process let go, while the rules are asked for, no switch says yes any
+  longer, and no card shows either: nobody waits for the answer.
+
+### What it costs
+
+- Each command that a switch allows waits for Claude Code to say its ask rules, some milliseconds, and is then read for
+  them: with ten rules, half of some 136,000 commands that agents had run on one machine within 0.5 ms, all but a
+  thousandth within 15 ms, the slowest in 0.1 s.
+- A card that the rule doesn't ask for, now and then: 29 times when 60 usual commands were each read under 42 usual
+  rules. The rule's words only stand in the command (`git commit -m "say when to git push"`, a here-document, a
+  comment); or more follows them than the rule has (`npm run build -- --watch`, for `Bash(npm run build)`); or a star
+  reaches into the next command; or a variable has another of its values there, or a part of one
+  (`IMAGE=node:20; docker pull $IMAGE`, for `Bash(node:*)`), or two like `"$1" "$2"` may be words that only stand apart
+  (`f() { cp "$1" "$2"; }; git status; docker push x`, for `Bash(git push:*)`); or Claude Code doesn't look there
+  (`ssh host git push`, `bash -c "git push"`, `find . -exec git push`), which does push, so that this card is no loss.
+  Of those 136,000 commands, 0.17% would show a card for `Bash(git push:*)`.
+- Not covered, so that a switch still says yes:
+  - a rule about a value that the command doesn't say outright: for `Bash(git push origin main:*)`, the branch in
+    `git push origin $(git branch --show-current)`. It may come from another command (`$(…)`, `read`, `xargs`) or from
+    outside, or be worked out as it's used (`${B%.git}`, `${B:0:4}`, `$((n+1))`, `{dev,main}`). 18% of those 136,000
+    commands have such a value somewhere, whatever it's for, 16% one from another command;
+  - a rule about a value given or used in a rarer way. Some 80 of those commands have one, whatever it's for:
+    - a variable that the shell sets itself (`$0`, `$_`, `$OPTARG`), a loop with no words of its own (`for b; do`),
+      `select b in dev main`, `printf -v B main`; one word of a list set by itself (`L[1]=main`); a
+      variable by another's name (`${!V}`, `declare -n`), or a map's keys (`${!M[@]}`);
+    - a list with a text right before or after it (`for b in v$LIST`), with a `)` in a comment between its words, or
+      parted by another sign (`IFS=/`); words behind a `$(…)` with a blank in quotes in it (`O="$(f "a b") --force"`),
+      or behind one within another in a list, or in a loop when the outer one has a `;` or a new line in it;
+    - an escape (`$'ma\x69n'`), a default with a `}` in it, a value with blanks in quotes that are escaped
+      (`bash -c "cd x; L=\"a b\"; …"`);
+    - an alias, and what only zsh has (`${=L}`, `$L[2]`);
+  - a rule whose words the command parts by something redirected (`touch a; aws s3 >x rm y`): 4 of them have that among
+    a command's first three words;
+  - a rule about a text that the command takes from a here-document of one line (for `Bash(git commit -m WIP*)`, the
+    one line `WIP: x` in `git commit -m "$(cat <<'EOF' …`): none of them does. Claude Code doesn't go by such a rule
+    itself when there are several lines;
+  - a switch turned off, or Plan picked, in the milliseconds while the rules are asked for;
+  - in a Claude Code as old as 2.1.112, a rule for another tool (`Edit`, `WebFetch`, an MCP tool): it says nothing of
+    one.
+
+### What else was looked at
+
+- *A card for every command of several parts that Claude Code gives no reason for.* 97% of those 136,000 commands have
+  several parts, so the switch for commands would be worth nothing.
+- *Going by the answers that Claude Code offers for the card (Always allow …).* 2.1.332 and later seldom offer one when
+  a rule is behind the ask, but offer none for a longer command that writes to a file either; 2.1.321 and earlier offer
+  them all the same.
+- *The rule's words anywhere in the command, in any order.* Three times as many commands hold both `git` and `push` as
+  hold `git push`.
+- *One value for a variable, its first or its last.* The first misses what a loop goes on to and what is set later on;
+  the last misses what was set before an `if`, or before a text that only looks like a setting.
+- *One reading of the command for each choice of the values*, with the settings and the uses found in one go, each
+  variable with the values set before that place. Built first, and a review found ordinary commands that it missed: it
+  passed over what it took for a value or a comment, with the settings in there (`./deploy "--env=$E"; B=main; …`), and
+  knew no value that is empty, set further on (a loop's next round, a function), or changed twice. A few variables with
+  a few values each came to more readings than it could make.
+- *A value whole, and its words one by one, taken apart before the look.* Built next, and a review found that it lost
+  the words of a list with a variable in braces in it (`IMAGES="app:${TAG} web:${TAG}"`), and such a default
+  (`: "${OUT:=${ROOT}/out}"`).
+- *Any stretch of the command for each variable that it gives no value, as for `$1`.* That finds the `main` of
+  `echo main | while read b; do git push origin $b; done`. At most some 120 of those 136,000 commands name such a value
+  themselves, and they would show 412 more cards under 42 usual rules, with 7 commands that aren't read any more.
+
+### How it was checked
+
+- By `askRules.test.js`, and by holding the tab's own check against what the seven versions answered. Of the 12,020 of
+  2.1.358 it finds all but 117: 115 with something redirected or a here-document of one line, as above, and two with a
+  quote that never ends, which no shell takes. The other six versions, asked fewer, show the same kinds.
+- By what a shell runs. Of 108,000 made-up commands that set, default, add to and loop over variables, in functions and
+  between texts in quotes too, a real bash whose programs only print their words ran 65,358 that a rule could name. The
+  check misses 2 of those, each with a loop over a list that has a text right before it. Of 20,500 others, made by two
+  reviewers with values within values, it ran 80,083 such, and the check misses 426, each in one of the ways above.
+- By the tab's own agent with every switch on and nothing allowed in Claude Code's settings, on 2.1.358: 9,000 made-up
+  commands with a part that an ask rule names, written in many ways. A shell ran that part of 8,872 of them, and the
+  switches said yes to none of those.
+- By the same agent on the seven programs in throwaway homes: `touch a && git push` shows its card with the rule in the
+  user's settings, and with one put in while the agent runs, and a rule in the repository's settings counts too; without
+  a rule, and for a command that none is about, the switches answer. On main as it was, the switches said yes in all
+  five places where a rule had caught a part.
+- By the same agent on a stand-in for Claude Code that answers late, refuses, ends or never answers as it is asked for
+  its rules, and with the turn stopped, the tab's process let go or the window held up meanwhile.
+- In a real VS Code window with 2.1.358, a rule for `touch`, and the switches as a fresh install has them:
+  `mkdir … && touch …` and `touch … 2>&1 | cat` show the card with the rule's name. On main as it was, both ran unasked.
+
 <a id="apply"></a>
 
 ## How a tab follows them
@@ -1131,10 +1295,13 @@ at once, and no card is shown; otherwise the card shows as today *(builder's cal
   forced, a hook's ask, a safety check, the classifier's hand-off, one that needs the user *(builder's call)*. But
   for Claude Code's two questions that name the file a tool writes, when its lists explain that file: the switches
   answer those ([Which folders a workspace covers](#cover)). A hook's card and a safety check's say why, in their
-  own words ([A safety check's card](#safety)).
+  own words ([A safety check's card](#safety)). Of a rule that caught one part of a command Claude Code may say
+  nothing, so the tab looks for it before a switch says yes, and its card names it ([An ask rule on a part of a
+  command](#ask-rules)).
 - **Deciding must not hold a question up.** The list of workspaces is the Repos part's last answer, asked again in
   the background when it is older than a few seconds; a question never waits on the Repos part. A store of switches
   that cannot be read counts as nothing covered, so every tab asks, and the tab's page says why *(builder's calls)*.
+  A command does wait for Claude Code to say its ask rules, some milliseconds, and 2 s at most.
 - **A yes that a switch gave** is one line in the chat, as a card's answer is today, so the user can see what went
   ahead without asking: `Edit /git/widgets/a.js — allowed (/git)` *(builder's call)*.
 - The tab is not given the workspaces as extra working directories: the callback is what decides, and an extra
@@ -1228,6 +1395,8 @@ background; a question never waits for it. A copy's own values are kept by the A
   they land] the central Read from Jira, Confluence, Teams, … decides, in every tab
  [Bash] sorted by its words; every kind it is needs its switch on: the central Run shell commands; delete, commit and
   push for the folder the command works in, else the tab's working folder
+ [Bash or Monitor, and the switches say yes] Claude Code is asked for the user's ask rules: one whose words are in the
+  command, or no answer in 2 s, gives the card, which says so; with its turn stopped meanwhile, there is none
  [Claude Code says it is in Plan, or routes the ask to a person] the switches are not asked: the card
  [Claude Code's safety check on the file Write, Edit, MultiEdit or NotebookEdit writes (.git/hooks/pre-commit),
   in one of its two texts, whole, with no link on the way] the switches decide, as for any other file
@@ -1322,7 +1491,8 @@ background; a question never waits for it. A copy's own values are kept by the A
      (`matchedAskRule`, or the reason `rule`), a hook's ask, a safety check (also one nested in a compound command,
      whose reason then has text), a sandbox override, the classifier's hand-off, one that needs the user
      (`requiresUserInteraction`) or opens on No (`defaultToNo`). The reasons `mode`, `workingDir`, `asyncAgent` and
-     `other`, or none, are left to the switches; any other reason asks.
+     `other`, or none, are left to the switches; any other reason asks. (A rule that caught one part of a command isn't
+     told so: since 2026-12-30 the tab looks for it, [An ask rule on a part of a command](#ask-rules).)
    - The path Claude Code says a call is held up on (`blockedPath`: `cat ~/.ssh/id_rsa` in a covered folder) must
      be covered too, as a path a tool names, by a workspace with the call's switches on.
    - A link that does not resolve (to nothing, or a loop), or a folder on the way that is one, is not covered. Only a
@@ -1411,6 +1581,10 @@ now. A `Glob` pattern with no wildcard and a trailing `/` had been judged by the
 central switch in place of the workspace's (1.1.38); the places under `~/.cache/agentic-works`, and the lists of what
 needs him (1.1.47).
 
+**An ask rule on a part of a command**, beside the stages: built 2026-12-30 on `compound-asks` *(Sean: "fix")*. When
+the user has a rule in Claude Code's settings to be asked before `git push`, no switch says yes to
+`npm test && git push` ([above](#ask-rules)). Agents only.
+
 <a id="open"></a>
 
 ## Still open
@@ -1461,7 +1635,9 @@ Every *(builder's call)* above, gathered, for Sean to check:
 16. A checkout's row says where its value comes from, with **Back to /git**.
 17. A removed workspace keeps its switches.
 18. A yes from a switch is a line in the chat.
-19. Claude tabs get no extra working directories; the callback decides.
+19. Claude tabs get no extra working directories; the callback decides. That holds for every repository; the folders
+    that a tab is given since 2026-12-30 are Agentic Works' own, with copies ([note
+    253](253-skills.from-repos.md#permissions)).
 20. Codex gets each covered folder by itself, not the workspace folder; network on by default.
 21. The Agents part keeps the switches, per machine, only where they differ from the default.
 22. With the Repos part off, nothing is covered (but /tmp's folders, call 49, and, since 1.1.38, a copy by its own
@@ -1574,4 +1750,9 @@ Every *(builder's call)* above, gathered, for Sean to check:
     `~/.cache` for `agentic-works`, and asks; `/git/widgets/` searches `/git`, and asks as a search of a
     workspace. Until 2026-12-03 a trailing `/` made it the folder named, everywhere (after review).
 65. A card shows the reason of a hook's ask and of a safety check only; a reason the switches may answer (`mode`,
-    `workingDir`, `other`, …) is not shown ([A safety check's card](#safety)).
+    `workingDir`, `other`, …) is not shown ([A safety check's card](#safety)). Since 2026-12-30 a card that shows
+    though a switch says yes gives the reason too (call 66).
+66. Before a switch says yes to a command, the tab asks Claude Code for the user's ask rules, each time, and looks for
+    their words in it: one that may have caught a part of it gives the card, which names the rule. No answer within 2 s
+    gives the card too, which says that. When the turn is stopped meanwhile there is no yes and no card. A card now and
+    then for a rule's words that only stand in a text is accepted ([An ask rule on a part of a command](#ask-rules)).

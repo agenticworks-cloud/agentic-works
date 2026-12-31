@@ -54,3 +54,26 @@ test('a body\'s text without its quote: Teams\' form and the older blockquote', 
   const plain = '<blockquote><p>a plain quote</p></blockquote>mine';
   assert.strictEqual(textWithoutQuote(plain), htmlToText(plain), 'other blockquotes stay text');
 });
+
+// ---- tables (note 310, "Message bodies")
+test('a table: a line a row, its cells between bars', () => {
+  // as Teams keeps one: a line break between any two tags
+  const table = "<table>\n<tbody>\n<tr>\n<th></th>\n<th>Oak</th>\n<th>Fir &amp; elm</th>\n</tr>\n<tr>\n<td><b>Height</b></td>\n<td>12 m</td>\n<td><p>20 m</p>\n<p>or more</p></td>\n</tr>\n</tbody>\n</table>";
+  assert.strictEqual(htmlToText(`<p>Two trees:</p>\n${table}\n<p>Which one?</p>`), "Two trees:\n\n| | Oak | Fir & elm |\n| Height | 12 m | 20 m or more |\n\nWhich one?");
+  assert.strictEqual(htmlToText("before<table><tr><td>a</td><td>b</td></tr></table>after"), "before\n| a | b |\nafter");
+});
+test('what a cell holds stays in its cell', () => {
+  const cell = (html) => htmlToText(`<table><tr><td>${html}</td><td>z</td></tr></table>`);
+  assert.strictEqual(cell("a<br>b<br><ul><li>c</li><li>d</li></ul>"), "| a b - c - d | z |");
+  assert.strictEqual(cell("x | y"), "| x \\| y | z |", "a bar of its own");
+  assert.strictEqual(cell("a &lt;td&gt; b"), "| a <td> b | z |");
+  assert.strictEqual(cell("&nbsp;"), "| | z |", "an empty cell keeps its place");
+  assert.strictEqual(cell("<at id=\"0\">Mia Torres</at>"), "| @Mia Torres | z |");
+  assert.strictEqual(cell("<table><tr><td>in</td><td>side</td></tr></table>"), "| \\| in \\| side \\| | z |", "a table in a cell");
+});
+test('a table with nothing in it, words outside its cells, or no end', () => {
+  assert.strictEqual(htmlToText("a<table><tr><td></td><td>&nbsp;</td></tr></table>b"), "a\nb");
+  assert.strictEqual(htmlToText("<table><caption>Trees</caption><tr><td>oak</td></tr></table>"), "Trees\n| oak |");
+  assert.strictEqual(htmlToText("<table><tr><td>oak</td></tr>"), "| oak |");
+  assert.strictEqual(htmlToText("<TABLE class=\"t\"><TR><TD colspan=\"2\">oak</TD></TR></TABLE>"), "| oak |");
+});

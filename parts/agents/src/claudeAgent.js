@@ -18,6 +18,7 @@ const { claudeFiles } = require('./sessionStore');
 const { trim, keptOf, told, MB } = require('./trimTranscripts');
 const { limitSaid, refusalOf } = require('./limitRefusal');
 const { grantedPermissions } = require('./sessionGrants');
+const { askRules, ruleThatMayCatch } = require('./askRules');
 // the look for held values (note 721), in the windows' sockets. A module that fails to load, or has no look, leaves the
 // check to its rules; each tab says so, and why (secretHooks), as nothing else would show it
 let lookForHeld = null, lookMissing = '';
@@ -26,17 +27,28 @@ try {
   if (typeof lookForHeld !== 'function') { lookForHeld = null; lookMissing = 'secretWindows.js has no lookForHeld'; }
 } catch (e) { lookMissing = String((e && e.message) || e).split('\n')[0]; }
 
+/**
+ * What is pushed, given out one by one. With a `gate`, which is awaited before each, an item stays in `items` till the
+ * gate has opened for it, so that it can still be taken back, and nothing is given out once the queue is closed.
+ */
 class AsyncQueue {
-  constructor() { this.items = []; this.waiters = []; this.closed = false; }
-  push(item) { if (this.closed) return; const w = this.waiters.shift(); if (w) w({ value: item, done: false }); else this.items.push(item); }
-  close() { this.closed = true; for (const w of this.waiters.splice(0)) w({ value: undefined, done: true }); }
+  constructor({ gate } = {}) { this.items = []; this.waiters = []; this.closed = false; this.gate = gate; }
+  /** What still waits for the gate. */
+  get held() { return this.gate ? this.items : []; }
+  push(item) { if (this.closed) return; this.items.push(item); this._wake(); }
+  close() { this.closed = true; this._wake(); }
+  _wake() { for (const wake of this.waiters.splice(0)) wake(); }
+  async _next() {
+    for (;;) {
+      while (!this.items.length && !this.closed) await new Promise((wake) => this.waiters.push(wake));
+      if (this.gate && !this.closed) await this.gate();
+      if (this.closed && (this.gate || !this.items.length)) return { value: undefined, done: true };
+      if (this.items.length) return { value: this.items.shift(), done: false };
+    }
+  }
   [Symbol.asyncIterator]() {
     return {
-      next: () => {
-        if (this.items.length) return Promise.resolve({ value: this.items.shift(), done: false });
-        if (this.closed) return Promise.resolve({ value: undefined, done: true });
-        return new Promise((resolve) => this.waiters.push(resolve));
-      },
+      next: () => this._next(),
       return: () => { this.close(); return Promise.resolve({ value: undefined, done: true }); },
     };
   }
@@ -76,7 +88,8 @@ class AsyncQueue {
  *   the tab's permission switches: a non-null answer allows the tool without a card (an event of kind `allowed` says so); null, or a
  *   throw, asks as usual. Given the path Claude Code says the call is held up on, when it says one, and where the tab's environment
  *   puts Claude Code's own folder (CLAUDE_CONFIG_DIR, as set: unset, empty or relative included). Never asked of a question, nor of an
- *   ask Claude Code routes to a person (personOnly), nor while Claude Code says it is in plan.
+ *   ask Claude Code routes to a person (personOnly), nor while Claude Code says it is in plan. Its answer to a command that an ask rule
+ *   of the user's may catch a part of is not taken (askRules.js).
  * @param {{config: () => import('./toolSecrets').CheckConfig, dir?: string, hide?: (texts: string[], o: object) => object|null,
  *   exceptions?: () => {ignore: string[], allowed: string[]}}} [opts.toolCheck]  the secret check on tools (note 720), as
  *   this tab's own hooks (secretHooks), with the settings `config()` gives on each call: events of kind `secretFound` say what it found,
@@ -94,6 +107,17 @@ class AsyncQueue {
  * @param {boolean} [opts.mayBypass]                  it may be put in Bypass later, whatever mode it starts in
  * @param {{config: () => {enabled: boolean, days: number, megabytes: number}}} [opts.trim]  a big old session's transcript is
  *   trimmed before the process starts on it (note 280, trimFirst), by the settings `config()` gives then
+ * @param {{start: () => Promise<import('./repoHost').Given>, look: () => Promise<{stamp: string, servers?: object}>,
+ *   hasServers?: () => boolean}} [opts.repos]  the user's repos (note 253): `start` gives what the process is started
+ *   with of them, our folders with copies of their skills, their sub-agents and the settings that go with these;
+ *   `look`, before each message, gives another `stamp` than the last one where the copies are others, and as `servers`
+ *   their MCP servers ({ name: McpServerConfig }, the same JSON while nothing changed; none when not said), which the
+ *   process is only ever given this way (_look); `hasServers` says at once, without asking the disk, whether this chat
+ *   could get one
+ * @param {number} [opts.lookMs]                      how long a message waits for that look at most, 2000 when not said
+ * @param {{tool: string, line: (texts: string[]) => string}} [opts.skillSearch]  the company's search for skills (note
+ *   253): its tool as Claude Code calls it, and what Claude is told beside an answer of it that has these texts, '' for
+ *   nothing (searchHooks)
  * @param {(line: string) => void} [opts.trace]       a line for the output, with no words of the conversation
  * @param {object} [opts.sdk]                         stands in for the Agent SDK (the tests', which start no claude)
  */
@@ -101,7 +125,11 @@ class ClaudeAgent {
   constructor(opts) {
     this.opts = opts;
     this.emit = opts.emit;
-    this.queue = new AsyncQueue();
+    this.queue = new AsyncQueue({ gate: opts.repos && (() => this._look()) });
+    this.folders = [];               // our folders with the repos' skills that the process was given (opts.repos)
+    this.skillsRead = null;          // the stamp of what Claude Code has read of them; null while nobody knows (_look)
+    this.serversRead = '{}';         // the JSON of the repos' MCP servers that the process has; null while nobody knows
+    this.serverAsks = 0;             // how many times it was given others
     this.query = null;
     this.alive = false;              // the process is up, between turns too (running is a turn in progress)
     this.ended = false;              // the run is over (the process ended, or never started): it reads no more messages
@@ -143,8 +171,10 @@ class ClaudeAgent {
     // on or not, as the filter runs either way
     env.AW_SECRET_WINDOW = String(process.pid);
     if (this.opts.toolCheck) env.PERCH_SECRET_CHECK_HOST = String(process.pid);
+    const starting = this.opts.repos && startRepos(this);   // beside the trim: neither waits for the other
     const older = this.opts.trim ? await trimFirst(this, env) : {};
-    if (this.abort.signal.aborted) { this.emit({ kind: 'busy', busy: false }); return; }   // the tab closed while its transcript was trimmed
+    const { folders, agents, settings: forRepos, stamp } = starting ? await starting : NO_REPOS;
+    if (this.abort.signal.aborted) { this.emit({ kind: 'busy', busy: false }); return; }   // the tab closed meanwhile
     if (this.opts.gateway) {
       // through the relay, which forwards to the gateway and reads which model each response came from
       // a company's gateway can have more than one address (one on the VPN, one off it): the first that answers now
@@ -158,7 +188,7 @@ class ClaudeAgent {
     // a usage limit
     const launch = launchSettings(this.opts, env.ANTHROPIC_BASE_URL);
     const own = { ...(this.fastFlag ? { fastMode: true } : {}), ...(this.opts.noLimitWait ? { autoContinueAtUsageLimit: false } : {}) };
-    const settings = Object.keys(own).length ? Object.assign({}, launch, own) : launch;
+    const settings = mergeSettings(Object.keys(own).length ? Object.assign({}, launch, own) : launch, forRepos);
     const options = {
       cwd: this.opts.cwd,
       permissionMode: this.opts.permissionMode || 'default',
@@ -174,7 +204,13 @@ class ClaudeAgent {
       options.mcpServers = { codebase: Object.assign({ type: 'stdio' }, this.opts.search, { alwaysLoad: true }) };
       options.allowedTools = ['mcp__codebase__codebase_search', 'mcp__codebase__codebase_status'];   // read-only: no permission card per search
     }
-    const { hooks } = mergeSettings({ hooks: this.opts.toolCheck ? secretHooks(this) : {} }, { hooks: older });
+    // of the user's repos: our folders with copies of their skills and commands, which it reads as it starts, never a
+    // repo itself; and their sub-agents
+    if (folders.length) options.additionalDirectories = folders;
+    if (Object.keys(agents).length) options.agents = agents;
+    this.folders = folders; this.skillsRead = stamp;
+    const { hooks } = [this.opts.toolCheck && secretHooks(this), this.opts.skillSearch && searchHooks(this.opts), older]
+      .reduce((all, more) => mergeSettings(all, more && { hooks: more }), { hooks: {} });
     if (Object.keys(hooks).length) options.hooks = hooks;
     if (this.opts.model) options.model = this.opts.model;
     if (this.opts.effort) options.effort = this.opts.effort;
@@ -192,6 +228,7 @@ class ClaudeAgent {
     this.emit({ kind: 'status', text: 'ready' });
     try {
       this.query = sdk.query({ prompt: this.queue, options });
+      try { this.opts.spawned?.(); } catch (_) { /* ownGroup.js: the tab goes on without */ }
       this.alive = true;
       this._grant(settings);   // before anything else is asked of it, so that it holds from the first tool call
       this._commands(); this._context();
@@ -226,6 +263,74 @@ class ClaudeAgent {
   }
 
   /**
+   * The look before each message (the queue's gate, note 253): where the copies of the repos' skills are others than
+   * those that Claude Code has read, it is asked to read them again, and where the repos' MCP servers are others than
+   * those that its process has, it is given these. The message goes after both, `lookMs` later at the latest. Only an
+   * answer tells what it has: once asked, it is asked before each message until it answers. In a chat that was given no
+   * folder and no server, and could get none, nothing can change, and no message waits: there the look is only for the
+   * lists in the sidebar.
+   */
+  async _look() {
+    const { repos, lookMs = 2000, trace = () => {} } = this.opts;
+    // where it can't say whether this chat could get a server, the look is waited for
+    const couldGet = () => { try { return !!repos.hasServers?.(); } catch (_) { return true; } };
+    const isWaited = this.folders.length > 0 || this.serversRead !== '{}' || couldGet();
+    let hasGone = false, timer, isSkillsLate = true, isServersLate = false;
+    const failed = (err) => { trace(`the look at the repos' skills failed: ${String((err && err.message) || err)}`); };
+    const look = async () => {
+      const { stamp, servers = {} } = await repos.look();
+      if (hasGone || this.queue.closed) return;
+      // neither waits for the other
+      isServersLate = true;
+      await Promise.all([this._readSkills(stamp).catch(failed).then(() => { isSkillsLate = false; }),
+        this._setServers(servers).then(() => { isServersLate = false; })]);
+    };
+    const looked = look().catch(failed);
+    if (isWaited) {
+      const isLate = await Promise.race([looked, new Promise((resolve) => { timer = setTimeout(resolve, lookMs, true); })]);
+      clearTimeout(timer);
+      if (isLate && !this.queue.closed) {
+        if (isSkillsLate) trace(`the look at the repos' skills took longer than ${lookMs / 1000} s: the message goes without it`);
+        // not without them: Claude Code itself holds a message until the call is answered
+        if (isServersLate) trace(`the repos' MCP servers weren't set within ${lookMs} ms: the message goes, and Claude Code holds it until they are`);
+      }
+    }
+    hasGone = true;
+  }
+
+  async _readSkills(stamp) {
+    // a chat that was given no folder of ours has none of the skills to read again
+    if (!this.folders.length || stamp === this.skillsRead || typeof this.query.reloadSkills !== 'function') return;
+    this.skillsRead = null;
+    await this.query.reloadSkills();
+    this.skillsRead = stamp;
+  }
+
+  /**
+   * Gives the process the repos' MCP servers. Only so, and never as it starts: a server given at the start can't be
+   * taken away again (tried with Claude Code 2.1.351). For the same reason `codebase`, given at the start, is never
+   * named here: it stays without that. Never rejects. The output has the servers' names alone: an error's words may
+   * quote a server's definition.
+   */
+  async _setServers(given) {
+    const { codebase, ...servers } = given;
+    const { trace = () => {} } = this.opts, json = JSON.stringify(servers);
+    if (json === this.serversRead || typeof this.query.setMcpServers !== 'function') return;
+    const asked = ++this.serverAsks;
+    this.serversRead = null;
+    try {
+      const answer = await this.query.setMcpServers(servers);
+      // one that comes after a newer call says nothing of what the process has
+      if (asked === this.serverAsks) this.serversRead = json;
+      const failed = Object.keys(answer?.errors ?? {});
+      if (failed.length) trace(`the repos' MCP servers that didn't start: ${failed.join(', ')}`);
+    } catch (_) {
+      // nothing to say of a closed tab, or of a process that has ended, which is known a moment after its refusal
+      setImmediate(() => { if (!this.queue.closed && !this.ended) trace(`the repos' MCP servers could not be set: ${Object.keys(servers).join(', ') || 'none'}`); });
+    }
+  }
+
+  /**
    * Claude Code asks whether a tool may run (canUseTool), and the user's card decides. A question for the user is such a
    * call too: its answers go back as part of the tool's input.
    *
@@ -238,21 +343,31 @@ class ClaudeAgent {
    * stops nothing, since whatever runs by then is not what it asked about.
    *
    * The tab's switches answer first (note 710), but never a question, nor while Claude Code says it is in plan (whatever
-   * the tab's own mode says), nor an ask Claude Code routes to a person.
+   * the tab's own mode says), nor an ask Claude Code routes to a person. It may not say so of an ask rule of the
+   * user's that caught a part of a command, so before a switch's yes to one the rules are looked for in it (askRules),
+   * and the card names the one that may be about it.
    */
   async _ask(toolName, input, o) {
     const { suggestions, signal } = o;
+    // why it asks, for the card to show, where it is a person's to judge (SAYS_WHY)
+    let why = SAYS_WHY.has(o.decisionReasonType) && typeof o.decisionReason === 'string' ? o.decisionReason : '';
     if (toolName !== 'AskUserQuestion' && typeof this.opts.autoAllow === 'function' && this.reportedMode !== 'plan' && !personOnly(o, toolName, input)) {
       let by = null;
       const claudeDir = Object.assign({}, process.env, this.opts.env || {}).CLAUDE_CONFIG_DIR;   // as the tab's process has it (_run)
       try { by = this.opts.autoAllow(toolName, input, { blockedPath: o.blockedPath, claudeDir }); } catch (_) { /* a failing switch asks, as before */ }
+      if (by && (toolName === 'Bash' || toolName === 'Monitor')) {
+        const rules = await askRules(this.query), rule = rules && ruleThatMayCatch(rules, input.command);
+        // its turn was stopped meanwhile, or its process let go: nobody waits for an answer, and a card would ask for one
+        if (signal && signal.aborted) return { behavior: 'deny', message: 'The turn was stopped.' };
+        if (rule) why = `The ask rule ${rule} may be about a part of this command, so the Permissions switches leave it to you.`;
+        if (!rules) why = "Claude Code didn't say what its ask rules are, so the Permissions switches leave this command to you.";
+        if (why) by = null;
+      }
       if (by) { this.emit({ kind: 'allowed', tool: toolName, input, from: by.from }); return { behavior: 'allow', updatedInput: input }; }
     }
     const id = randomUUID();
     if (toolName === 'AskUserQuestion' && input && Array.isArray(input.questions)) this.emit({ kind: 'question', id, questions: input.questions });
-    // why it asks, for the card to show, where it is a person's to judge (SAYS_WHY)
-    else this.emit(Object.assign({ kind: 'permission', id, tool: toolName, input, hasSuggestions: !!(suggestions && suggestions.length) },
-      SAYS_WHY.has(o.decisionReasonType) && typeof o.decisionReason === 'string' && o.decisionReason ? { reason: o.decisionReason } : {}));
+    else this.emit(Object.assign({ kind: 'permission', id, tool: toolName, input, hasSuggestions: !!(suggestions && suggestions.length) }, why ? { reason: why } : {}));
     const wait = this.opts.askPermission({ id, tool: toolName, input });
     // Claude Code takes the card back when its turn is stopped while the card is open, and says so through `signal`. The
     // tab settles the card, and its own refusal ends this wait. Reported once the wait is the tab's, so it has the card.
@@ -291,7 +406,13 @@ class ClaudeAgent {
   _state(state) {
     this.stated = (this.stated || 0) + 1;    // how many times the CLI has said; the live test checks the signal arrives at all
     this.said = state;                        // its latest word: while it says running, a result does not end the work
-    if (state === 'idle') { this._settle(); if (this.running || this.pending) { this.running = false; this.pending = 0; this.emit({ kind: 'busy', busy: false }); } }
+    if (state === 'idle') {
+      // a message that waits for the look before it isn't with Claude Code yet: the tab goes on with that one
+      const held = this.queue ? this.queue.held : [];
+      this._settle(held);
+      if (held.length) this.pending = held.length;
+      else if (this.running || this.pending) { this.running = false; this.pending = 0; this.emit({ kind: 'busy', busy: false }); }
+    }
     else if (state === 'running' && !this.running) { this.running = true; this.pending = Math.max(1, this.pending); this.emit({ kind: 'busy', busy: true }); }
     if (state === 'running' && this.stopAsked) { this.stopAsked = false; this.interrupt(); }
   }
@@ -317,7 +438,6 @@ class ClaudeAgent {
     if (!ids.size) return;
     this.waiting = this.waiting.filter((q) => { if (!ids.has(this.sentAs.get(q))) return true; this.emit({ kind: 'dequeued', qid: q }); return false; });
   }
-  /** Nothing is queued any more (the session is idle, or its process ended): any bubble still marked queued is not. */
   /**
    * The tasks that run on in the background, between turns too (a command started in the background, a backgrounded agent),
    * as Claude Code lists them each time the set changes: the whole set, replacing the last. Housekeeping it marks `ambient`
@@ -333,7 +453,15 @@ class ClaudeAgent {
     this.emit({ kind: 'background', tasks });
   }
 
-  _settle() { for (const q of this.waiting.splice(0)) this.emit({ kind: 'dequeued', qid: q }); }
+  /**
+   * Nothing is queued any more (the session is idle, or its process ended): any bubble still marked queued is not, but
+   * for those of messages `held` in the tab's own queue.
+   */
+  _settle(held = []) {
+    for (const q of this.waiting.splice(0)) {
+      if (held.some((m) => m.uuid === this.sentAs.get(q))) this.waiting.push(q); else this.emit({ kind: 'dequeued', qid: q });
+    }
+  }
 
   /**
    * A response of the main conversation, by the model that gave it, as the API named it (`message.model`): the turn's
@@ -390,6 +518,8 @@ class ClaudeAgent {
         else if (m.subtype === 'compact_boundary') { compacting(this, false); this.emit({ kind: 'status', text: 'context compacted' }); }
         else if (m.subtype === 'session_state_changed') this._state(m.state);
         else if (m.subtype === 'background_tasks_changed') this._tasks(m.tasks);
+        // its commands and skills are others than at its start: the whole list, as _commands gives it
+        else if (m.subtype === 'commands_changed' && Array.isArray(m.commands)) this.emit({ kind: 'commands', list: m.commands });
         else if (m.subtype === 'model_refusal_fallback') this._fellBack(m);
         // usage credits that run out in a fast turn: Claude Code runs each refused request again at standard speed and,
         // in a session of the Agent SDK, keeps fast mode on and goes on saying so (fastSaid): this notice, once a turn,
@@ -538,24 +668,35 @@ class ClaudeAgent {
   async unqueue(qid) {
     if (!this.waiting.includes(qid)) return { ok: false, why: 'taken' };
     let ok = false, why = 'taken';
-    const id = this.sentAs.get(qid), k = this.queue.items.findIndex((x) => x && x.uuid === id);
-    if (k >= 0) { this.queue.items.splice(k, 1); ok = true; }
+    const { items } = this.queue, id = this.sentAs.get(qid), k = items.findIndex((x) => x && x.uuid === id);
+    if (k >= 0) {
+      // the next turn was to be this message's, as Claude Code has none unanswered: a Stop kept for that turn goes too
+      if (k === 0 && this.pending === items.length) this.stopAsked = false;
+      items.splice(k, 1); ok = true;
+    }
     else if (this.query && typeof this.query.cancelAsyncMessage === 'function') { try { ok = !!(await this.query.cancelAsyncMessage(id)); } catch (_) { why = 'unsupported'; } }
     else why = 'unsupported';
     const i = this.waiting.indexOf(qid);
     if (i >= 0 && (ok || why === 'taken')) this.waiting.splice(i, 1);   // either way it waits no longer; an unsupported cancel leaves it waiting
-    if (ok) this.pending = Math.max(this.running ? 1 : 0, this.pending - 1);
+    if (ok) {
+      // one that Claude Code never had leaves no turn, unless it says that one runs
+      this.pending = Math.max((k < 0 ? this.running : hasTurn(this)) ? 1 : 0, this.pending - 1);
+      // was it all there was to do, no turn's end will say that the tab is idle. Said once whoever took it back has the
+      // answer, unless something has begun by then
+      setImmediate(() => { if (this.running && !this.pending && !hasTurn(this)) { this.running = false; this.emit({ kind: 'busy', busy: false }); } });
+    }
     return ok ? { ok } : { ok, why };
   }
 
   /**
    * Stops the current turn, and the tasks running in the background with it. A message queued in Claude Code is not
-   * dropped: it runs next (the answer to the stop lists it, `still_queued`). Asked before the process is there, the turn
-   * is stopped as it starts (_state).
+   * dropped: it runs next (the answer to the stop lists it, `still_queued`). Claude Code has nothing to stop yet before
+   * its process is there, nor while no turn runs and the next one's message waits for the look before it: that turn is
+   * stopped as it starts (_state).
    */
   async interrupt() {
     if (!this.running) return;
-    if (!this.query) { this.stopAsked = true; return; }
+    if (!this.query || (this.queue.held.length && !hasTurn(this))) { this.stopAsked = true; return; }
     try { await this.query.interrupt(); } catch (_) { /* older CLI */ }
   }
   /**
@@ -710,6 +851,32 @@ async function trimFirst(agent, env) {
   };
 }
 
+const NO_REPOS = { folders: [], agents: {}, settings: null, stamp: '' };
+/**
+ * What the process is given of the user's repos (opts.repos), whose `start` keeps to a limit of its own. Where that
+ * can't be had the tab starts without it, and the output says why.
+ */
+async function startRepos({ opts: { repos, trace = () => {} } }) {
+  try { return await repos.start(); }
+  catch (err) { trace(`this chat starts without the repos' skills: ${String((err && err.message) || err)}`); return NO_REPOS; }
+}
+
+/**
+ * What Claude is told beside an answer of the company's search for skills (opts.skillSearch): the answer stays as it
+ * is. Where that can't be said, the output says why.
+ */
+function searchHooks({ skillSearch: { tool, line }, trace = () => {} }) {
+  const beside = async ({ tool_response: response }) => {
+    let text = '';
+    try {
+      const { texts, fields } = answerParts(response);
+      text = line(texts.filter((_, i) => fields[i] !== 'type'));
+    } catch (err) { trace(`which of the company's skills this chat has itself can't be said: ${String((err && err.message) || err)}`); }
+    return text ? { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: text } } : {};
+  };
+  return { PostToolUse: [{ matcher: `^${tool}$`, hooks: [beside] }] };
+}
+
 /**
  * Fast mode as Claude Code says it stands, at a turn's start (init) and at its end (result): an event of kind `fast`,
  * `state` 'on', 'cooldown' (paused after a rate limit, back by itself) or 'off', and `why` its reason for off, when it
@@ -729,6 +896,12 @@ function fastSaid(agent, m) {
   if (typeof m.fast_mode_state !== 'string') return;
   agent.emit({ kind: 'fast', state: m.fast_mode_state, why: typeof m.fast_mode_disabled_reason === 'string' ? m.fast_mode_disabled_reason : '' });
 }
+
+/**
+ * Whether a turn runs, by Claude Code's last word; one that waits for the user's answer does. The agent's own `running`
+ * is true from the moment a message is sent.
+ */
+function hasTurn(agent) { return agent.said === 'running' || agent.said === 'requires_action'; }
 
 /** Whether Claude Code compacts the conversation now: the tab is told once as it starts and once as it ends. */
 function compacting(agent, on) {
@@ -758,7 +931,8 @@ function permissionResult(toolName, input, ans, suggestions) {
  * Whether Claude Code routes this ask to a person, so that no switch may answer it (note 710), from canUseTool's options:
  * an ask rule of the user's (`matchedAskRule`, or reason `rule`), a hook's ask, a safety check, a sandbox override, the
  * classifier's hand-off, or an ask that needs the user or opens on No. A compound command's reason has text only when a
- * safety check is nested in it. A reason not known to be answerable asks too: a wrong ask only shows the card.
+ * safety check is nested in it, and says nothing of an ask rule that caught one of its parts: `_ask` looks for that itself
+ * (askRules.js). A reason not known to be answerable asks too: a wrong ask only shows the card.
  * But Claude Code's check of which file `tool` writes (Edit, Write, MultiEdit, NotebookEdit) is the switches' (Sean,
  * 2026-12-01: "we have our own permission configuration screen") when its lists alone explain that file: its two texts
  * (WRITE_CHECKS, Claude Code 2.1.332), whole, about a file in `input` they name. Whether that file is covered is what the

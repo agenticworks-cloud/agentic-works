@@ -9,6 +9,9 @@ Code of its own*).
 **The dock** (Linux, built 2026-11-29, 1.1.22): its windows show under its own icon in the dock, apart from VS Code's,
 with no copy of the program: *The dock*, after *Built*.
 
+**Out of memory** (Linux, built 2026-12-31): when Linux stops one program of a tab, VS Code and the other tabs stay
+open: *When the memory runs out*, after *The dock*.
+
 **Follow-up, designed and parked:** a copy of the VS Code program on Linux, so that its title bar and empty editor
 could show its own picture (AW, or a company's logo) instead of VS Code's logo. A copy breaks the agent tabs' own
 sandboxes on Ubuntu, so VS Code keeps its logo: *Its own picture*, at the end.
@@ -183,8 +186,8 @@ Settled while writing this note (Claude's calls, for Sean to check):
   written by the installer; anything else (`--name Claude` meeting Claude Code's command) is `✗ Launcher: … is
   another command; run the installer with another --name`. So a company whose own command is called like the slug
   (`acme-works` for "Acme Works") puts its command elsewhere or names it otherwise (final review).
-- **Not built:** an uninstall. Removing `<root>`, the launcher and the icon is enough; the note says how when
-  it is built.
+- **Not built:** an uninstall. Removing `<root>`, the launcher, the icon and the folders of *When the memory runs
+  out* is enough; the note says how when it is built.
 
 ## Left to the builder
 
@@ -330,6 +333,98 @@ icon: one dock item for both VS Codes, and its own icon never showed while it ra
   review found `CHROME_DESKTOP` gets through, which the checks above bore out.
 - **The quit line** is said only once the new launcher is written and only while its VS Code runs; it takes the
   reload line's place, as a quit and start does what a reload would.
+
+## When the memory runs out (Linux)
+
+*Built 2026-12-31 (branch `memory-rule`).*
+Merged locally into main in `58bd1726` and
+included in 1.1.63.
+
+### Asked
+
+*(Sean, 2026-12-31)* His VS Code of its own closed by itself, with every tab: "it seems work has crashed. maybe oom?" It
+was. Offered a setting that leaves the rest open, tried on his computer first: "do as you suggest". Offered the same in
+the installer, for everybody on Linux: "yes".
+
+### What it is for
+
+A test in one tab started programs that grew until the computer had no memory left. Linux stopped one of them, as it
+should. systemd then closed the whole group that program was in: VS Code, with every tab and what each was doing. That
+is its default for an app (`OOMPolicy=stop`), and nothing on the screen says why the window went.
+
+### How it works
+
+```
+ a tab's command       Linux                 systemd (the user's)            VS Code and the other tabs
+   |-- grows ---------->|                       |                                  |
+   |<-- stopped --------| [no memory left]      |                                  |
+   |                    |-- one was stopped --->|                                  |
+   |                    |                       | [OOMPolicy=stop, its default]    |
+   |                    |                       |-- closes the whole group ------->| all gone
+   |                    |                       | [OOMPolicy=continue, this rule]  |
+   |                    |                       |-- notes it in the journal        | still open
+```
+
+- **The groups.** An own VS Code is two of systemd's groups. Electron makes one for its main program, which has the
+  tabs and their commands. The other is the one that the desktop started the icon in, which keeps the windows' pages.
+- **The rule** is a small file, `50-out-of-memory.conf`, in a folder named after each group's name up to the number that
+  changes with each start. systemd reads it for every such group. A dash in the slug is `\x2d` there. For "Acme Works"
+  (a slug with no dash has one folder fewer: the first two are the same):
+
+  | Folder | The group |
+  | --- | --- |
+  | `app-acme\x2dworks_code-.scope.d` | VS Code, its tabs and their commands |
+  | `app-acme-works_code-.scope.d` | the same, from an Electron before September 2026, which left the dash as it was |
+  | `app-gnome-acme\x2dworks-.scope.d` | the windows' pages, started from the icon in GNOME |
+  | `app-acme\x2dworks@.service.d` | the same in KDE Plasma |
+
+- **Where:** `${XDG_DATA_HOME:-~/.local/share}/systemd/user/`, systemd's place for what a program installed in the home
+  folder brings. A file of the same name in the same folder in `~/.config/systemd/user/` is the user's, and wins. A
+  link in the file's place (one to `/dev/null` switches it off) is the user's too, and stays.
+- **When:** in the launcher step, each file only when it differs, then `systemctl --user daemon-reload` once. It counts
+  at once, also for a VS Code that is open.
+
+### Checked
+
+*(2026-12-31, Ubuntu 24.04, systemd 255, VS Code 1.148)*
+
+- **A real VS Code**, set up by this installer under a made-up name on a virtual display, its group limited to 3 GB,
+  with an extension that starts a program that grows. Without the rule VS Code closed, both times; with it, it stayed
+  open and only that program was stopped, all three times.
+- **The four names:** systemd took the rule for a group of each, at once for groups already running; another app's group
+  kept its default. GNOME's and VS Code's names are those seen on Sean's computer, KDE's is from its source (KIO).
+
+### Not covered
+
+- **systemd-oomd**, which Ubuntu and Fedora run beside the kernel: when memory stays short for a while it stops a whole
+  group itself, and this rule doesn't change that. Since 2026-12-31 each tab's agent has a group of its own
+  ([note 211](211-agents.architecture.md#a-group-for-each-tab-linux)), so that a tab which fills the memory goes alone.
+- **The reload switches systemd-oomd's watch off** on Ubuntu 24.04, until the next login or `systemctl daemon-reload` of
+  the system. Any `systemctl --user daemon-reload` does, whoever runs it: the user's systemd then reports its root
+  group, which has the same path as the one Ubuntu has watched, as not to be watched. *(systemd 255: its source, and
+  seen in a container)* The step reloads only when it has written a rule, so at the first install, not at each update.
+- **VS Code started from a terminal:** its windows' pages stay in the terminal's group, which has the default. Its tabs
+  and their commands are covered. Not tried.
+- **Another desktop**, or a KDE that starts its apps in a group named another way: the windows' pages stay in a group
+  with the default.
+- **`XDG_DATA_HOME` set in the shell's own files only:** the rule goes where that says, and systemd, which doesn't know
+  of it, looks in `~/.local/share`.
+- **systemd 252 without the setting** (Debian 12, say) closes the group all the same; systemd has it since 253, and Red
+  Hat put it into its 252. Older ones (Ubuntu 22.04) close nothing. *(from systemd's source; not tried)*
+- **The user's own VS Code** is not touched, here either. Only with the name "Code", whose launcher and icon would
+  already take its place, would its groups have the rule too.
+
+### The builder's calls
+
+*(Claude's, for Sean to check)*
+
+- **It never fails the step.** The launcher works without the rule, so a file that can't be written is a line under the
+  step (the others are written, and count), and a reload that fails (no user session) is only in the log:
+  systemd reads the files at the next sign-in.
+- **No check of systemd's version:** one that doesn't know the setting ignores it, and the file is there after an
+  upgrade.
+- **It can go one day.** Chromium's main program asks for such a group by itself since November 2026, and takes the
+  windows' pages into it. VS Code 1.151 has a Chromium from before that.
 
 ## Its own picture: a copy of the program (Linux)
 

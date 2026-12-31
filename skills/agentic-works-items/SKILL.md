@@ -76,7 +76,8 @@ badge. Each entry there is its name as a `## ` heading, then, indented beneath i
 the model gave, such as "a file-share notice" or "an FYI". It has no newest message and no TL;DR.
 
 A list may have a line `# Switched off: one-to-one chats, @mentions of you in channels` near its top: the rules for it
-that the user switched off, in the Rules tab of AI: Sessions. What only those let in may be waiting, but isn't listed.
+that the user switched off, in the Rules tab of Agentic Development. What only those let in may be waiting, but isn't
+listed.
 
 - For "what needs me?", answer from the entries in Needs you, the part before `# Not for you`. Then say in one line
   how many are in Not for you, and of what kinds: "Also 3 not for you: 2 newsletters and a file-share notice." Name

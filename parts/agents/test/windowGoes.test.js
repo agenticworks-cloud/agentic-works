@@ -237,14 +237,16 @@ async function plainOne() {
   });
 
   // its window was only slow: the words go to its page once that is there, and the keyboard with them, if he was typing
+  // there and hasn't gone to another tab since
   await check('its page comes after all', async () => {
     const HTML = '<textarea id="input"></textarea>', focus = (p, yes) => { p.$('body').ownerDocument.hasFocus = () => yes; };
-    for (const [how, does, typing] of [['he types', () => {}, true], ['he has clicked in another part of VS Code', (p) => focus(p, false), false], ['in the page, and not in its box', (p) => { p.$('#input').blur(); focus(p, true); }, false]]) {
+    const goes = (panel) => panel.show(true, false), back = (p, panel) => { goes(panel); panel.show(true, true); };
+    for (const [how, does, typing, then = () => {}] of [['he types', () => {}, true], ['he types, back from another tab', back, true], ['he types, and goes to another tab then', back, false, goes], ['he has clicked in another part of VS Code', (p) => focus(p, false), false], ['in the page, and not in its box', (p) => { p.$('#input').blur(); focus(p, true); }, false]]) {
       const a = await alone({ ...ownRecords(), at: AT }), o = a.office(); a.others.open(4711, 's1', { fill: 'for DEMO-1' }); const { panel } = a.tabs.get('s1'), p = await pageOf(panel);
-      a.quiet(o, true); await now(a, p); p.type('and so on'); does(p); a.quiet(o, false); await now(a, p); same(p.strip(), null); panel.got.length = 0;
+      a.quiet(o, true); await now(a, p); p.type('and so on'); does(p, panel); a.quiet(o, false); await now(a, p); same(p.strip(), null); panel.got.length = 0;
       const key = a.pageCame(o, 's1', { html: HTML }); o.sent.length = 0; same(p.$('#strip') && panel.webview.html !== HTML, true, 'not before the box is given'); await now(a, p); same([how, p.loads, panel.webview.html], [how, 2, HTML]);
       // to the page as it gets ready, once; and what was put in its box from here goes by that window, as ever
-      const frames = () => panel.got.splice(0).filter((x) => !('giveBox' in x)); same([frames(), o.sent.splice(0)], [[], [{ t: 'seen', page: key, visible: true, active: true }]]); a.starts(o);
+      const frames = () => panel.got.splice(0).filter((x) => !('giveBox' in x)); same([frames(), o.sent.splice(0)], [[], [{ t: 'seen', page: key, visible: true, active: true }]]); then(panel); o.sent.length = 0; a.starts(o);
       same([how, ...frames()], [how, { type: 'frame', takeBox: { text: 'and so on', shots: [] }, ...(typing ? { caret: true } : {}) }]); same(o.sent.map((x) => [x.t, x.page, x.text]), [['say', key, undefined], ['add', key, 'for DEMO-1']]);
       panel.fire({ type: 'ready' }); same(frames(), []); a.perch.dispose();
     }
@@ -268,6 +270,11 @@ async function plainOne() {
     for (const first of [true, false]) { const x = asked(); await a.later(); same(x.came(), false); await waited(); same(x.came(), true); if (first) x.ready(); same(x.got(), NOTHING); x.says(); if (!first) x.ready(); same(x.got(), taken()); x.says(); same(x.got(), NOTHING); }
     // the keyboard is for the box as he clicked on the chat's row meanwhile, whatever the page before says of its own
     const two = asked(); await waited(); a.others.open(4711, two.sid); two.says(); two.ready(); same(two.got(), taken({ caret: true }));
+    // it says so late too, or of a box that waited for it alone: he has gone to another tab by then, and it isn't taken there
+    const away = asked(); away.panel.show(true, false); away.got(); away.says({ caret: true }); away.ready(); same(away.got(), taken());
+    // nor is he back, for a box without the keyboard, as VS Code puts the tab in front by itself: the focus of the page
+    // that has its place isn't his (note 221)
+    const back = asked(); for (const active of [false, true]) back.panel.show(true, active); back.says(); back.ready(); back.got(); back.panel.fire({ type: 'frame', focused: 1 }); same(back.got(), NOTHING);
     // nothing but its own answer is one, and what doesn't fit is none
     const three = asked(); a.logged(); three.says({ id: three.id - 1 }); three.says({ id: undefined }); same([three.came(), a.logged()], [false, []]);
     for (const [k, values] of Object.entries({ text: [undefined, null, 7], shots: [undefined, 'x', [7], [{ mime: 'image/png' }], [{ data: 'AA==' }]], files: [undefined, [7], 'x'], caret: ['yes'] })) for (const v of values) { three.says({ [k]: v }); same([three.came(), a.logged()], [false, [`left what is in the box of a page here: its ${k} doesn't fit`]]); }
@@ -789,7 +796,7 @@ async function itsTabsComeBack() {
   await check('tabs that VS Code has lost', async () => {
     const a = await again(two, { waits: [] }), o = a.office(4711, { list: LIST }), HTML = '<p>two</p>', made = [], { window } = a.m.vscode, { createWebviewPanel } = window;
     const chats = [[3, true], [3, true], [3, false], [1, true]].map(([viewColumn, visible]) => Object.assign(a.perch.panels.get(a.perch.addSession('claude').id).panel, { viewColumn, visible }));
-    window.createWebviewPanel = (...x) => { made.push([...x, chats[1].reveals]); return Object.assign(createWebviewPanel(...x), { active: true }); };   // so it says, until VS Code has told it better
+    window.createWebviewPanel = (...x) => { made.push([...x, chats[1].reveals]); return createWebviewPanel(...x); };
     // in the order of their records, where a new chat opens, and behind the chat that is in front there: VS Code shows
     // each as it is made. None takes the keyboard
     const as = (title) => ['perch.shared', title, { viewColumn: 3, preserveFocus: true }, { enableScripts: true, retainContextWhenHidden: true }, 0];
@@ -800,8 +807,8 @@ async function itsTabsComeBack() {
     a.perch.dispose();
     // the chat's window hears that he doesn't see it: with a prompt that waits for him, the tab has its mark so. Once
     // VS Code has told better, or that window's page is there, it hears what the tab says
-    const c = await again([RECORD], { waits: [] }), o2 = c.office(4711, { list: LIST }), seen = (x) => x.sent.splice(0).map((m) => [m.t, m.seen || { visible: m.visible, active: m.active }]); c.restored(); same(seen(o2), [['open', { visible: false, active: false }]]); c.pageCame(o2, 's1'); same(seen(o2), [['seen', { visible: true, active: false }]]);
-    c.perch.dispose(); const d = await again([RECORD], { waits: [] }); d.restored(); d.ui.panels[0].show(true, true); same(seen(d.office(4711, { list: LIST })), [['open', { visible: true, active: true }]]); d.perch.dispose();
+    const c = await again([RECORD], { waits: [] }), o2 = c.office(4711, { list: LIST }), seen = (x) => x.sent.splice(0).map((m) => [m.t, m.seen || { visible: m.visible, active: m.active }]); c.restored(); same(seen(o2), [['open', { visible: false, active: false }]]); await flush(); c.pageCame(o2, 's1'); same(seen(o2), [['seen', { visible: true, active: false }]]);
+    c.perch.dispose(); const d = await again([RECORD], { waits: [] }); d.restored(); await flush(); d.ui.panels[0].show(true, true); same(seen(d.office(4711, { list: LIST })), [['open', { visible: true, active: true }]]); d.perch.dispose();
     // a shared tab stays in front as well
     const b = await again([...two, { ...RECORD, sid: 's3', title: 'Tidy the tests' }], { waits: ['Tidy the tests'] }), page = brings(b, 's3', { active: true }); b.restored(); same([sids(b.tabs.all()), page.reveals, b.tabs.last().sid], [['s1', 's2', 's3'], 1, 's3']);
     b.perch.dispose();
@@ -824,7 +831,7 @@ async function itsTabsComeBack() {
       ['none is lost', [RECORD], (a) => [own(a, 0), own(a, 1), brings(a)], [], [0, 0, 0]],
     ]) {
       const a = await again(records, { state: { ...saved, [KEPT]: records }, waits: [] }), had = back(a); a.restored(); const made = a.ui.panels.filter((p) => !had.includes(p));
-      same([name, made.map((p) => p.title), had.map((p) => p.reveals)], [name, opens, reveals]); same([name, made.map((p) => p.reveals), a.ui.panels.filter((p) => p.active)], [name, opens.map(() => 0), []]); a.perch.dispose();
+      same([name, made.map((p) => p.title), had.map((p) => p.reveals)], [name, opens, reveals]); await flush(); same([name, made.map((p) => p.reveals), a.ui.panels.filter((p) => p.active)], [name, opens.map(() => 0), []]); a.perch.dispose();
     }
   });
 
@@ -999,7 +1006,7 @@ async function itsOpening() {
     for (const [conversation, location] of [['sess-1', 'editor'], ['sess-1', 'sidebar'], ['sess-9', 'editor']]) {
       const { a, page } = await lost(), mine = a.perch.addSession('claude', { resume: conversation, title: 'Notes', location }); a.office(12, { list: theirs }); mine.send('look'); await flush();
       const anyway = mine.anyway = location === 'sidebar'; if (conversation === 'sess-9') mine.periods.unshift({ kind: 'claude', resume: 'sess-1', said: true });   // one that it had before
-      const tab = a.perch.panels.get(mine.id)?.panel; if (tab) { tab.fire({ type: 'ready' }); tab.show(false, false); tab.got.length = 0; }
+      const tab = a.perch.panels.get(mine.id)?.panel; if (tab) { tab.fire({ type: 'ready' }); tab.fire({ type: 'frame', focused: 1 }); tab.show(false, false); tab.got.length = 0; }
       await presses(page, HERE); same([a.perch.sessions.length, a.tabs.all(), page.disposed, a.perch.active()?.id === mine.id, mine.anyway, mine.chips.map((c) => c.path)], [1, [], true, true, anyway, [NOTES]]);
       const told = tab ? tab.got.map((m) => m.ev || m).filter(({ kind, type }) => type === 'frame' || ['fill', 'line', 'caret'].includes(kind)) : [mine.prefill]; same(told, tab ? [{ kind: 'line', text: 'one' }, { kind: 'caret' }, { type: 'frame', takeBox: { text: '', shots: [SHOT] } }] : ['one']);
       a.perch.dispose();

@@ -328,8 +328,8 @@ page of its own, `agentic-works:/needs-you-code/<its line>.md` *(my call, at the
   to begin with, nor a rule that would let nothing in anyway: Confluence's two while Confluence is off, the channels'
   one while channels aren't on. Jira and Confluence share one Needs you, so theirs are "mentions of you in Jira" and
   "mentions of you in Confluence".
-- **Both hovers say where the switches are:** in the Rules tab of AI: Sessions, or in Settings, as the Agents part may
-  be off.
+- **Both hovers say where the switches are:** in the Rules tab of Agentic Development, or in Settings, as the Agents
+  part may be off.
 - **The lists agents read** (`needs-you.teams`, `needs-you.email`) have a line `# Switched off: …`, also when they
   aren't empty, and the items skill passes it on *(my call)*. Asked "what needs me?", an agent would otherwise answer as
   if nothing else waited. There is such a list only for Teams and Email, while the TL;DRs and the copies are on. Without

@@ -1,12 +1,11 @@
 'use strict';
 // A restored page that VS Code draws over the expanded group (src/strayPage.js, note 116). The page's check is run here as
 // a window would, against a fake editor area with VS Code's toggle and layout.
-const test = require('node:test'); const assert = require('node:assert'); const vm = require('node:vm');
+const test = require('node:test'); const assert = require('node:assert');
 const { createStrayPage } = require('../src/strayPage');
+const { Webview, PAGE, openPage } = require('./webviewPage');
 
 const TOGGLE = 'workbench.action.toggleMaximizeEditorGroup';
-const PAGE = '<html><head><style nonce="abc"></style></head><body><script nonce="abc">const api = acquireVsCodeApi(); api.postMessage({ type: "ready" });</script>'
-  + '<script nonce="abc">second()</script></body></html>';
 
 function setup({ fail = false } = {}) {
   const s = { ran: [], logged: [], expanded: true };
@@ -20,30 +19,13 @@ function setup({ fail = false } = {}) {
   s.stray = createStrayPage({ vscode, log: (e) => s.logged.push(e.message) });
   return s;
 }
-/** A panel whose html is an accessor of its class, as VS Code's is. */
-class Webview {
-  constructor() { this.set = []; this.heard = []; }
-  get html() { return this.set[this.set.length - 1] || ''; }
-  set html(v) { this.set.push(v); }
-  onDidReceiveMessage(f) { this.heard.push(f); return { dispose: () => { this.heard = this.heard.filter((x) => x !== f); } }; }
-}
 const panelOf = () => ({ webview: new Webview() });
 
 /** The page's scripts run in a window of this size, which `later` may change before its timers do. Its messages go to the panel. */
 function open(panel, { width, height, later }) {
-  const html = panel.webview.set[panel.webview.set.length - 1], timers = [], sent = [];
-  let taken = false;
-  const w = { innerWidth: width, innerHeight: height, setTimeout: (f) => timers.push(f), second() {},
-    acquireVsCodeApi() {
-      if (taken) throw new Error('An instance of the VS Code API has already been acquired');
-      taken = true;
-      return { postMessage: (sentHere) => { const m = JSON.parse(JSON.stringify(sentHere)); sent.push(m); for (const f of panel.webview.heard) f(m); } };
-    } };
-  w.window = w;
-  vm.createContext(w);
-  for (const m of html.matchAll(/<script nonce="abc">([\s\S]*?)<\/script>/g)) vm.runInContext(m[1], w);
+  const timers = [], { w, sent } = openPage(panel.webview, { innerWidth: width, innerHeight: height, second() {}, setTimeout: (...a) => timers.push(a) });
   Object.assign(w, later);
-  for (const f of timers) f();
+  for (const [f, ms] of timers) { assert.strictEqual(ms, 500, 'VS Code lays a page out a moment after it opens'); f(); }
   return sent;
 }
 const settle = () => new Promise((r) => setTimeout(r, 5));
@@ -97,7 +79,7 @@ test('a page that lets no script run is set as it is', () => {
 test('the parts\' own messages do nothing here', async () => {
   const s = setup(), p = panelOf();
   s.stray.watch(p);
-  for (const m of [{ type: 'ready' }, null, undefined, 'text']) for (const f of p.webview.heard) f(m);
+  for (const m of [{ type: 'ready' }, null, undefined, 'text']) p.webview.receive(m);
   await settle();
   assert.deepStrictEqual(s.ran, []);
 });

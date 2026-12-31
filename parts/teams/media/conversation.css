@@ -17,6 +17,14 @@ body { margin: 0; padding: 0; display: flex; flex-direction: column; font-family
 .msg .body p { margin: 0 0 4px; }
 .msg .body pre { white-space: pre-wrap; }
 .msg .body.clamped { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+/* A table (note 310, "Message bodies"): words stay whole, so a wide one scrolls in its own box. Line clamping counts no
+   line inside a table, so a long body with one is cut at the height of six lines. */
+.msg .body.clamped:has(table) { display: block; max-height: 8.4em; }
+.msg .body .table { overflow-x: auto; margin: 4px 0; }
+.msg .body table { border-collapse: collapse; overflow-wrap: break-word; }
+.msg .body th, .msg .body td { border: 1px solid color-mix(in srgb, var(--vscode-foreground) 25%, transparent); padding: 3px 8px; text-align: left; vertical-align: top; }
+.msg .body th { font-weight: 600; background: color-mix(in srgb, var(--vscode-foreground) 6%, transparent); }
+.msg .body caption { text-align: left; color: var(--vscode-descriptionForeground); }
 .msg .body .mention { color: var(--vscode-textLink-foreground); font-weight: 600; }
 .msg a { color: var(--vscode-textLink-foreground); }
 .msg .more { font-size: 11px; }

@@ -173,6 +173,7 @@ function start(world, o = {}) {
   const watched = [];
   const context = { extensionUri: { fsPath: path.join(__dirname, '..') }, globalState: o.memento || memento(), workspaceState: o.workspaceState || memento(), subscriptions: [] };
   if (o.services) context.services = o.services;
+  if (o.storage) context.globalStorageUri = { fsPath: o.storage };   // the photos are kept in it
   // the 0.1.x tests run under the token-file method; o.method picks another, with no token file configured
   ui.config['teams.signIn.method'] = o.method || 'auto';
   ui.config['teams.signIn.tokenFile'] = o.method && o.method !== 'tokenFile' ? '' : tokenFile;
@@ -278,7 +279,7 @@ test('mentions only: an unread group mention counts, plain unread messages do no
   const world = { chats: [chat('a', { lastMessagePreview: msg('pa', 'b', at('11:00')) }), chat('b', { lastMessagePreview: msg('pb', 'b', at('11:30')) }), chat('c')],
     messages: { a: [msg('pa', 'b', at('11:00'), 'hi Sean', MENTION), msg('a0', 'b', at('09:00'))], b: [msg('pb', 'b', at('11:30')), msg('b1', 'b', at('11:15'))], c: [msg('p-c', 'b', at('09:00'))] } };
   const h = start(world, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
-  assert.deepStrictEqual(lastState(view).chats.map((r) => [r.id, r.unread, r.unreadCount, r.mention]), [['a', true, 1, true], ['b', true, null, false], ['c', false, null, false]], 'Chats as before');
+  assert.deepStrictEqual(lastState(view).chats.map((r) => [r.id, r.unread, r.unreadCount, r.mention]), [['a', true, 1, true], ['b', true, 2, false], ['c', false, null, false]], 'Chats as before');
   assert.deepStrictEqual(badge(), { value: 1, tooltip: '1 chat needs you: Chat a' });
   assert.deepStrictEqual([reads(h, 'a'), reads(h, 'b'), reads(h, 'c')], [1, 1, 1], 'c too: read or not, it is new to Needs you');
   await h.api.refresh();
@@ -865,17 +866,566 @@ test('opening clears the chat mention', async () => {
   ui.panels.at(-1).dispose(); h.api.dispose();
 });
 
-test('no read mark when unfocused or hidden', async () => {
-  ui.focused = false; ui.panels.length = 0;
+/** Someone's next message in a chat: in its messages, and the last one in the list. */
+function says(h, id, m) {
+  h.world.messages[id].unshift(m);
+  h.world.chats = h.world.chats.map((c) => (c.id === id ? Object.assign({}, c, { lastMessagePreview: m }) : c));
+}
+const boldAt = (id = PLAT) => lastState(ui.view).chats.find((c) => c.id === id).unread;
+
+test('no read mark for a message that comes while the window has no focus, or the tab is hidden, until he is back in it', async () => {
+  ui.focused = true; ui.panels.length = 0;
   const h = start(chatWorld()); ui.resolveSidebar(); await settle();
-  const panel = await openTab(h, PLAT);
-  assert.deepStrictEqual(h.world.marked, [], 'window not focused');
+  const panel = await openTab(h, PLAT); h.world.marked.length = 0;
+  const comes = async (id, hm) => { says(h, PLAT, msg(id, 'b', at(hm), id)); await h.api.conversations.poll('chat:' + PLAT); await h.api.refresh(); await settle(); };
+  ui.setFocus(false); await comes('m3', '12:00');
+  assert.deepStrictEqual([h.world.marked, boldAt()], [[], true], 'window not focused');
   panel._setView(false, false);
-  ui.setFocus(true); await settle();
-  assert.deepStrictEqual(h.world.marked, [], 'focused, but the tab is hidden');
+  ui.setFocus(true); await comes('m4', '12:01');
+  assert.deepStrictEqual([h.world.marked, boldAt()], [[], true], 'focused, but the tab is hidden');
   panel._setView(true, true); await settle();
-  assert.deepStrictEqual(h.world.marked, [PLAT], 'visible and focused');
-  assert.strictEqual(lastState(ui.view).chats[0].unread, false, 'the sidebar un-bolds at once');
+  assert.deepStrictEqual([h.world.marked, boldAt()], [[PLAT], false], 'visible and focused: the sidebar un-bolds at once');
+  panel.dispose(); h.api.dispose();
+});
+
+// Sean, 2026-12-30: "i moved out of the chat many times, but it does not get cleared up, check why". VS Code had said for 27
+// minutes that its window had no focus, while he worked in it (note 620, "A visit clears the number")
+test('in a window that VS Code says has no focus, a chat he opens is read as it loads, for his click there shows that it has; not once a try to load it has failed, nor one he left with VS Code right, nor one whose tab VS Code brings back or makes the active one', async () => {
+  const READ = /^\/chats\/[^/]+\/messages\?/;
+  for (const [what, his, right, late, marked] of [
+    ['opened', true, false, false, true], ['opened, and it loads at a later try', true, false, true, false], ['opened, and left at once, as VS Code says', true, true, false, false],
+    ['brought back, and active since', false, false, false, false], ['brought back, active since, and it loads at a later try', false, false, true, false],
+  ]) {
+    ui.focused = right; ui.panels.length = 0;
+    const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+    if (late) h.world.fail = (p) => (READ.test(p) ? new Response('{}', { status: 404 }) : undefined);
+    let panel;
+    if (his) { ui.view.webview._receive({ type: 'open', ref: { kind: 'chat', id: PLAT } }); panel = ui.panels.at(-1); } else panel = await restoredTab(PLAT, false);
+    ui.setFocus(false); panel.webview._receive({ type: 'ready' });
+    if (!his) panel._setView(true, true);   // the tab over it is closed
+    await settle();
+    if (late) {
+      delete h.world.fail; says(h, PLAT, msg('m3', 'b', at('12:00'), 'while he is away'));
+      await h.api.conversations.poll('chat:' + PLAT); await h.api.refresh(); await settle();
+    }
+    assert.ok(panel.webview.posted.some((x) => x.type === 'messages'), what + ': loaded');
+    assert.deepStrictEqual([h.world.marked, boldAt()], marked ? [[PLAT], false] : [[], true], what);
+    if (!marked) { panel.webview._receive({ type: 'focus', on: true }); await settle(); assert.deepStrictEqual([h.world.marked, boldAt()], [[PLAT], false], what + '; then he goes to it'); }
+    panel.dispose(); h.api.dispose();
+  }
+});
+
+test('one visit is one mark, though the window and the page both say that he is there; what comes while the mark is out has its own', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT), poll = () => h.api.conversations.poll('chat:' + PLAT);
+  ui.setFocus(false); says(h, PLAT, msg('m3', 'b', at('12:00'))); await poll(); await h.api.refresh(); await settle();
+  h.world.marked.length = 0; let release; const gate = new Promise((r) => { release = r; });
+  const marks = () => h.fetch.calls.filter((c) => MARK.test(c.path)).length, before = marks();
+  h.world.fail = (p) => (MARK.test(p) ? gate.then(() => undefined) : undefined);
+  ui.setFocus(true); panel.webview._receive({ type: 'focus', on: true }); await settle();
+  assert.strictEqual(marks() - before, 1);
+  says(h, PLAT, msg('m4', 'b', at('12:01'))); const polled = poll(); await settle();
+  assert.strictEqual(marks() - before, 2);
+  release(); await polled; await settle();
+  assert.deepStrictEqual([h.world.marked, boldAt()], [[PLAT, PLAT], false]);
+  panel.dispose(); h.api.dispose();
+});
+
+test("in a window that VS Code says has no focus, the chat whose own page has the keyboard is read, as he goes to it and as messages come; not once the page loses it, nor beside the tab he is in, nor by an earlier page's word", async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT); ui.setFocus(false); marksMove(h.world);
+  const marks = () => h.fetch.calls.splice(0).filter((c) => MARK.test(c.path)).length;
+  let n = 2;
+  const comes = async () => { n++; says(h, PLAT, msg('m' + n, 'b', at(`12:${String(n).padStart(2, '0')}`), 'm' + n)); await h.api.conversations.poll('chat:' + PLAT); await h.api.refresh(); await settle(); };
+  const page = async (on) => { panel.webview._receive({ type: 'focus', on }); await settle(); };
+  marks(); await comes();
+  assert.deepStrictEqual([marks(), boldAt()], [0, true], 'its tab is the active one, and he may be away');
+  await page(true);
+  assert.deepStrictEqual([marks(), boldAt()], [1, false], 'a click in it, its tab active all along');
+  await page(true); assert.strictEqual(marks(), 0, 'nothing new: no more marks');
+  await comes(); assert.deepStrictEqual([marks(), boldAt()], [1, false], 'and what comes while he is there');
+  await page(false); await comes(); assert.deepStrictEqual([marks(), boldAt()], [0, true], 'he has left it');
+  panel._setView(true, false); await page(true);
+  assert.deepStrictEqual([marks(), boldAt()], [0, true], 'VS Code has it beside the active tab still');
+  panel._setView(true, true); await settle();
+  assert.deepStrictEqual([marks(), boldAt()], [1, false], 'whichever of the two is heard first');
+  panel._setView(false, false); await comes(); panel._setView(true, true); await settle();
+  assert.deepStrictEqual([marks(), boldAt()], [0, true], 'hidden meanwhile, and in front again without him');
+  await page(true); assert.deepStrictEqual([marks(), boldAt()], [1, false]);
+  panel.webview._receive({ type: 'ready' }); await settle(); marks();   // moved to another group: its page loads again
+  await comes(); assert.deepStrictEqual([marks(), boldAt()], [0, true], 'the new page has not said so');
+  panel.dispose(); h.api.dispose();
+});
+
+test("going to a chat ends its number whatever gave it that: an event or a deleted message, which its tab doesn't show, or his marking it unread in Teams; not a message's that the tab hasn't got yet", async () => {
+  const event = sys('e1', at('12:00')), gone = Object.assign(msg('m3', 'b', at('12:00')), { isDeleted: true, deletedDateTime: at('12:01'), from: null });
+  const cases = [
+    ['a call that ended', event, true, 1], ['a deleted message', gone, true, 1], ['marked unread in Teams', null, true, 1],
+    ['an event the tab has not heard of yet', event, false, 0], ['a message it has not got yet', msg('m3', 'b', at('12:00')), false, 0],
+    ['his own message', msg('m3', 'me', at('12:00')), true, 0],
+  ];
+  for (const [what, m, polled, marks] of cases) {
+    ui.focused = true; ui.panels.length = 0;
+    const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+    const panel = await openTab(h, PLAT);
+    panel._setView(true, false);   // he goes to the tab beside it
+    h.world.marked.length = 0;
+    // Teams has the mark of his first visit; then what gives the chat its number, or he marks it unread there
+    h.world.chats = [Object.assign({}, h.world.chats[0], { viewpoint: { lastMessageReadDateTime: m ? at('11:30') : at('10:00') } })];
+    if (m) says(h, PLAT, m);
+    if (polled) await h.api.conversations.poll('chat:' + PLAT);
+    await h.api.refresh(); await settle();
+    const his = what === 'his own message';
+    assert.deepStrictEqual([boldAt(), h.world.marked], [!his, []], what + ': in the list, and he has not gone to it since');
+    panel._setView(true, true); await settle();
+    assert.deepStrictEqual([h.world.marked.length, boldAt()], [marks, !marks && !his], what);
+    panel._setView(true, false); panel._setView(true, true); await settle();
+    assert.strictEqual(h.world.marked.length, marks, what + ': once');
+    panel.dispose(); h.api.dispose();
+  }
+});
+
+test('an event that comes while he is in the chat is read as its tab hears of it, once; his own message, sent on his phone, is nothing to mark', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT); h.world.marked.length = 0;
+  const poll = async () => { await h.api.conversations.poll('chat:' + PLAT); await settle(); return h.world.marked.splice(0).length; };
+  says(h, PLAT, sys('e1', at('12:00'))); await h.api.refresh(); await settle();
+  assert.deepStrictEqual([boldAt(), h.world.marked], [true, []], 'the list has it first');
+  assert.deepStrictEqual([await poll(), boldAt(), await poll()], [1, false, 0]);
+  says(h, PLAT, msg('m3', 'me', at('12:05')));
+  assert.strictEqual(await poll(), 0);
+  panel._setView(true, false); says(h, PLAT, sys('e2', at('12:10')));
+  assert.strictEqual(await poll(), 0, 'not while he is in the tab beside it');
+  panel.dispose(); h.api.dispose();
+});
+
+test('the first message of a chat that had none when he opened it is read as it comes', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = chatWorld(); w.messages[PLAT] = []; w.chats[0].lastMessagePreview = null; marksMove(w);
+  const h = start(w); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  assert.deepStrictEqual(w.marked, [], 'nothing to read yet');
+  says(h, PLAT, msg('m1', 'b', at('12:00')));
+  await h.api.conversations.poll('chat:' + PLAT); await h.api.refresh(); await settle();
+  assert.deepStrictEqual([w.marked, boldAt()], [[PLAT], false]);
+  panel.dispose(); h.api.dispose();
+});
+
+test('a mark that Teams refused goes again at his next visit, though the chat list is behind and has nothing new', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = chatWorld(); w.chats[0].viewpoint = { lastMessageReadDateTime: at('11:00') };
+  const h = start(w); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  w.messages[PLAT].unshift(msg('m3', 'b', at('12:00')));
+  w.fail = (p) => (MARK.test(p) ? new Response('{}', { status: 500 }) : undefined);
+  await h.api.conversations.poll('chat:' + PLAT);
+  assert.deepStrictEqual([marksAsked(h), w.marked, boldAt()], [1, [], false]);
+  delete w.fail; ui.setFocus(false); ui.setFocus(true); await settle();
+  assert.deepStrictEqual(w.marked, [PLAT]);
+  panel.dispose(); h.api.dispose();
+});
+
+// Until 2026-12-31 the whole opening counted as failed: "Couldn't load this conversation. Retrying." over the messages, and
+// nothing was tried again (note 620, "A visit clears the number")
+/** Teams' answer to a read mark: made (204), or refused, asking for a minute if it is too busy, or no network at all (0). */
+const markAnswer = (status) => {
+  if (!status) throw new TypeError('fetch failed');
+  return new Response(status === 204 ? null : '{}', { status, headers: status === 429 || status === 503 ? { 'retry-after': '60' } : {} });
+};
+const refuseMarks = (w, status) => { w.fail = (p) => (MARK.test(p) ? markAnswer(status) : undefined); };
+/** The answer is out until it is let go. */
+const holdMarks = (w, status) => {
+  let letGo; const gate = new Promise((r) => { letGo = r; });
+  w.fail = (p) => (MARK.test(p) ? gate.then(() => markAnswer(status)) : undefined);
+  return letGo;
+};
+/** He goes to the tab beside and comes back, and to another window and back. */
+const outAndIn = async (panel) => { panel._setView(true, false); panel._setView(true, true); ui.setFocus(false); ui.setFocus(true); await settle(); };
+
+test("a chat he opens, its read mark refused, is open all the same, and counts as one whose number he clicked: its line is quiet at once, and the mark goes with the list's next poll that isn't inside a wait Teams asked for, once, though he has left it by then", async () => {
+  for (const status of [429, 500, 0]) for (const left of [false, true]) {
+    ui.focused = true; ui.panels.length = 0;
+    const what = `${status || 'offline'}, left: ${left}`; let t = Date.parse(at('12:30'));
+    const w = chatWorld(), h = start(w, { now: () => t }), view = ui.resolveSidebar(); await settle();
+    assert.deepStrictEqual(chatLine(view, PLAT), [true, 1, false], what);
+    refuseMarks(w, status);
+    const logged = ui.out.length, panel = await openTab(h, PLAT), said = panel.webview.posted.map((m) => m.type);
+    assert.deepStrictEqual([said.includes('messages'), said.includes('error')], [true, false], what);
+    assert.deepStrictEqual([marksAsked(h), chatLine(view, PLAT)], [1, QUIET], what + ': at once');
+    assert.deepStrictEqual(ui.out.slice(logged).map((l) => /Graph error \d+|Offline|undefined/.exec(l)[0]), [status ? `Graph error ${status}` : 'Offline'], 'logged');
+    if (left) panel.dispose();
+    marksMove(w); t += 59999; await h.api.refresh(); await settle();
+    assert.deepStrictEqual([w.marked, chatLine(view, PLAT)], [status === 429 ? [] : [PLAT], QUIET], what + ': the minute not over yet');
+    t += 1; await h.api.refresh(); await settle();
+    assert.deepStrictEqual([w.marked, chatLine(view, PLAT)], [[PLAT], QUIET], what);
+    await h.api.refresh(); await settle();
+    const asked = h.fetch.calls.filter((c) => MARK.test(c.path)).map((c) => JSON.parse(c.body));
+    assert.deepStrictEqual(asked, [1, 2].map(() => ({ user: { id: 'me', tenantId: 'tid' } })), what + ': once');
+    h.api.dispose();
+  }
+});
+
+test('a visit whose mark Teams goes on refusing is tried three times more, or once when it refuses for another reason than being too busy, the line quiet meanwhile; then the chat has its number again, and his next visit marks it', async () => {
+  for (const [status, more] of [[503, 3], [403, 1]]) {
+    ui.focused = true; ui.panels.length = 0; let t = Date.parse(at('12:30'));
+    const w = chatWorld(), h = start(w, { now: () => t }), view = ui.resolveSidebar(); await settle();
+    refuseMarks(w, status);
+    const panel = await openTab(h, PLAT);
+    for (let n = 1; n <= more; n++) {
+      assert.deepStrictEqual([marksAsked(h), chatLine(view, PLAT)], [n, QUIET], String(status));
+      t += 60000; await h.api.refresh(); await settle();
+    }
+    t += 60000; await h.api.refresh(); await settle();
+    assert.deepStrictEqual([marksAsked(h), w.marked, chatLine(view, PLAT)], [more + 1, [], [true, 1, false]], `${status}: as Teams has it`);
+    delete w.fail; panel._setView(true, false); panel._setView(true, true); await settle();
+    assert.deepStrictEqual([w.marked, chatLine(view, PLAT)], [[PLAT], QUIET], `${status}: gone to again`);
+    panel.dispose(); h.api.dispose();
+  }
+});
+
+test('a visit that Teams refuses again, after the list has tried twice: it is tried three times more, and never inside the wait that Teams asks for now', async () => {
+  ui.focused = true; ui.panels.length = 0; let t = Date.parse(at('12:30'));
+  const w = chatWorld(), h = start(w, { now: () => t }), view = ui.resolveSidebar(); await settle();
+  refuseMarks(w, 429);
+  const panel = await openTab(h, PLAT), after = async (ms) => { t += ms; await h.api.refresh(); await settle(); return marksAsked(h); };
+  assert.deepStrictEqual([await after(60000), await after(60000)], [2, 3]);
+  t += 60000; await outAndIn(panel);
+  assert.strictEqual(marksAsked(h), 4, 'his visit, as that wait is over');
+  assert.deepStrictEqual([await after(59999), await after(1), await after(60000)], [4, 5, 6]);
+  assert.deepStrictEqual(chatLine(view, PLAT), QUIET);
+  assert.strictEqual(await after(60000), 7);
+  await after(60000);
+  assert.deepStrictEqual([marksAsked(h), chatLine(view, PLAT)], [7, [true, 1, false]]);
+  panel.dispose(); h.api.dispose();
+});
+
+test('somebody writes after he has left a chat whose mark was refused: it stays unread, and its number counts them all', async () => {
+  ui.focused = true; ui.panels.length = 0; let t = Date.parse(at('12:30'));
+  const w = chatWorld(), h = start(w, { now: () => t }), view = ui.resolveSidebar(); await settle();
+  refuseMarks(w, 503);
+  (await openTab(h, PLAT)).dispose(); t += 60000;
+  delete w.fail; says(h, PLAT, msg('m3', 'b', at('12:00')));
+  const shown = view.webview.posted.length; await h.api.refresh(); await settle();
+  assert.deepStrictEqual([marksAsked(h), chatLine(view, PLAT)], [1, [true, 2, false]]);
+  assert.ok(!view.webview.posted.slice(shown).some((m) => m.type === 'state' && m.chats[0].unreadCount === 1), 'nor the number of before, for a moment');
+  h.api.dispose();
+});
+
+test("a message that comes while he is in the chat, its mark refused: the tab looks for more at its own pace, and the mark goes once the list has the message too, whose line never shows a number", async () => {
+  ui.focused = true; ui.panels.length = 0; let t = Date.parse(at('12:30'));
+  const w = chatWorld(), h = startWithTicks(w, { now: () => t }), view = ui.resolveSidebar(); await settle();
+  w.chats[0].viewpoint = { lastMessageReadDateTime: at('11:00') }; await h.api.refresh(); await settle();
+  const panel = await openTab(h, PLAT); refuseMarks(w, 429);
+  assert.deepStrictEqual([marksAsked(h), chatLine(view, PLAT)], [0, QUIET], 'nothing to read yet');
+  const next = msg('m3', 'b', at('12:00')), shown = view.webview.posted.length, poll = h.soon.splice(0).findLast((t) => t.ms === 5000);
+  w.messages[PLAT].unshift(next); poll.fn(); await settle();
+  assert.deepStrictEqual(panel.webview.posted.at(-1).messages.map((m) => m.id), ['m3']);
+  assert.deepStrictEqual([marksAsked(h), h.soon.map((t) => t.ms), lastState(view).status], [1, [5000], null], 'not after the minute that Teams asked for');
+  w.chats = [Object.assign({}, w.chats[0], { lastMessagePreview: next })]; marksMove(w);
+  await h.api.refresh(); t += 60000; await h.api.refresh(); await settle();
+  assert.deepStrictEqual([w.marked, view.webview.posted.slice(shown).filter((m) => m.type === 'state' && m.chats[0].unread)], [[PLAT], []]);
+  panel.dispose(); h.api.dispose();
+});
+
+test('he leaves a chat while its read mark is out, somebody writes, and only then does Teams refuse: the mark that waits goes no further than he saw, so the chat stays unread', async () => {
+  for (const status of [503, 500]) {
+    ui.focused = true; ui.panels.length = 0; let t = Date.parse(at('12:30'));
+    const w = chatWorld(), h = start(w, { now: () => t }), view = ui.resolveSidebar(); await settle();
+    const letGo = holdMarks(w, status), panel = await openTab(h, PLAT); panel._setView(true, false);
+    says(h, PLAT, msg('m3', 'b', at('12:00'))); await h.api.conversations.poll('chat:' + PLAT);
+    letGo(); await settle();
+    delete w.fail; t += 60000; await h.api.refresh(); await settle();
+    assert.deepStrictEqual([w.marked, chatLine(view, PLAT)], [[], [true, 2, false]], String(status));
+    panel.dispose(); h.api.dispose();
+  }
+});
+
+test("he leaves a chat while its read mark is out, and somebody writes: Needs you's record has the chat read as far as he saw", async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = opsWorld(), h = start(w, { now: nowAt }); ui.resolveSidebar(); await settle();
+  const letGo = holdMarks(w, 204), panel = await openTab(h, 'g'); panel._setView(true, false);
+  says(h, 'g', msg('g3', 'b', at('11:58'))); await h.api.conversations.poll('chat:g');
+  letGo(); await settle();
+  assert.strictEqual(folderOf(h).get('chat:g').read, at('11:55'));
+  panel.dispose(); h.api.dispose();
+});
+
+test("inside the minute that Teams asked for, nothing more is asked of a chat's mark, whatever comes while he is in it and however often he goes out and in; then it goes once, as far as he saw last, and his next visit has nothing to ask", async () => {
+  ui.focused = true; ui.panels.length = 0; let t = Date.parse(at('12:30'));
+  const w = chatWorld(), h = start(w, { now: () => t }), view = ui.resolveSidebar(); await settle();
+  refuseMarks(w, 429);
+  const panel = await openTab(h, PLAT);
+  for (const [id, minute] of [['m3', '10'], ['m4', '11']]) {
+    t += 5000; says(h, PLAT, msg(id, 'b', at('12:' + minute)));
+    await h.api.conversations.poll('chat:' + PLAT); await outAndIn(panel); await h.api.refresh(); await settle();
+    assert.deepStrictEqual([marksAsked(h), chatLine(view, PLAT)], [1, QUIET], id);
+  }
+  marksMove(w); t += 50000; await h.api.refresh(); await settle();
+  assert.deepStrictEqual([w.marked, chatLine(view, PLAT)], [[PLAT], QUIET]);
+  await outAndIn(panel);
+  assert.strictEqual(marksAsked(h), 2);
+  panel.dispose(); h.api.dispose();
+});
+
+test("a mark refused while the list is behind what he saw, the message or the chat itself missing there: it waits for the list, three polls in all, and asks Teams nothing meanwhile", async () => {
+  for (const [listed, status] of [[true, 500], [true, 429], [false, 500]]) for (const behind of [1, 2, 3]) {
+    ui.focused = true; ui.panels.length = 0; let t = Date.parse(at('12:30'));
+    const what = `${listed ? 'the message' : 'the chat'}, ${status}, ${behind}`, w = chatWorld(), its = w.chats[0], next = msg('m3', 'b', at('12:00'));
+    its.viewpoint = { lastMessageReadDateTime: at('11:00') }; if (!listed) w.chats = [];
+    const h = start(w, { now: () => t }), view = ui.resolveSidebar(); await settle();
+    const panel = await openTab(h, PLAT); w.marked.length = 0; refuseMarks(w, status);
+    w.messages[PLAT].unshift(next); await h.api.conversations.poll('chat:' + PLAT);
+    const asked = h.fetch.calls.length; delete w.fail; t += 60000;
+    for (let n = 0; n < behind; n++) await h.api.refresh();
+    assert.deepStrictEqual(h.fetch.calls.slice(asked).filter((c) => /messages|mark/i.test(c.path)), [], what);
+    w.chats = [Object.assign({}, its, { lastMessagePreview: next })]; await h.api.refresh(); await settle();
+    // three polls on he may as well have marked it unread himself, in Teams
+    assert.deepStrictEqual([w.marked, chatLine(view, PLAT)], behind < 3 ? [[PLAT], QUIET] : [[], [true, 1, false]], what);
+    panel.dispose(); h.api.dispose();
+  }
+});
+
+test("a mark refused where the chat's line has a message that the tab hasn't got yet: the line keeps its number, until the tab has it too", async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = chatWorld(), h = start(w, { now: nowAt }), view = ui.resolveSidebar(); await settle();
+  marksMove(w); const panel = await openTab(h, PLAT); panel._setView(true, false);
+  says(h, PLAT, msg('m3', 'b', at('11:50'))); await h.api.conversations.poll('chat:' + PLAT);
+  says(h, PLAT, msg('m4', 'b', at('11:51'))); await h.api.refresh(); await settle();
+  assert.deepStrictEqual(chatLine(view, PLAT), [true, 2, false]);
+  refuseMarks(w, 429); panel._setView(true, true); await settle();
+  assert.deepStrictEqual([marksAsked(h), chatLine(view, PLAT)], [2, [true, 2, false]]);
+  await h.api.conversations.poll('chat:' + PLAT);
+  assert.deepStrictEqual([marksAsked(h), chatLine(view, PLAT)], [2, QUIET]);
+  panel.dispose(); h.api.dispose();
+});
+
+test("a row's ✓, a click on the number and a visit while a mark that Teams refused waits: nothing is asked inside the minute, and then one mark goes, as far as he has seen", async () => {
+  const more = msg('g3', 'b', at('11:58'), 'the logs are in the channel');
+  for (const [first, then] of [['visit', '✓'], ['visit', 'number'], ['✓', 'visit']]) {
+    ui.focused = true; ui.panels.length = 0; let t = nowAt();
+    const what = `${first}, then ${then}`, w = opsWorld(), h = start(w, { now: () => t }), view = ui.resolveSidebar(); await settle();
+    const go = { visit: async () => { (await openTab(h, 'g')).dispose(); }, '✓': () => clearRow(view, 'chat:g'), number: () => clickNumber(view, 'g') };
+    const listed = async () => { w.chats = [opsChat(more)]; await h.api.refresh(); await settle(); };
+    refuseMarks(w, 429);
+    // before a ✓, he saw it at his visit, and the list has it only later; else it comes between the two
+    if (then === '✓') w.messages.g.unshift(more);
+    await go[first](); await settle();
+    if (then !== '✓') { w.messages.g.unshift(more); await listed(); }
+    await go[then](); await settle();
+    if (then === '✓') await listed();
+    assert.deepStrictEqual([marksAsked(h), chatLine(view, 'g')], [1, QUIET], what);
+    marksMove(w); t += 60000; h.api.chatPoller.kick(); await settle(60);
+    assert.deepStrictEqual([w.marked, chatLine(view, 'g')], [['g'], QUIET], what);
+    h.api.dispose();
+  }
+});
+
+test("a row's ✓ while a refused visit's mark waits covers the event that came since, as the chat's line shows it: the chat is marked", async () => {
+  ui.focused = true; ui.panels.length = 0; let t = nowAt();
+  const w = opsWorld(), h = start(w, { now: () => t }), view = ui.resolveSidebar(); await settle();
+  refuseMarks(w, 429); (await openTab(h, 'g')).dispose();
+  says(h, 'g', sys('e1', at('11:58'))); await h.api.refresh(); await settle();
+  assert.strictEqual(chatLine(view, 'g')[0], true, 'he has not seen that one');
+  clearRow(view, 'chat:g'); marksMove(w); await settle();
+  assert.deepStrictEqual(chatLine(view, 'g'), QUIET);
+  t += 60000; h.api.chatPoller.kick(); await settle(60);
+  assert.deepStrictEqual([w.marked, chatLine(view, 'g')], [['g'], QUIET]);
+  h.api.dispose();
+});
+
+test('a refused mark waits no longer once the chat is read otherwise, by his next visit or on his phone: one he then marks unread in Teams stays so', async () => {
+  for (const phone of [false, true]) {
+    ui.focused = true; ui.panels.length = 0;
+    const w = chatWorld(), h = start(w), view = ui.resolveSidebar(); await settle();
+    refuseMarks(w, 500);
+    const panel = await openTab(h, PLAT); marksMove(w);
+    if (phone) { w.chats[0].viewpoint = { lastMessageReadDateTime: at('11:00') }; await h.api.refresh(); } else { panel._setView(true, false); panel._setView(true, true); }
+    await settle(); assert.deepStrictEqual([w.marked, chatLine(view, PLAT)], [phone ? [] : [PLAT], QUIET], String(phone));
+    panel.dispose(); w.chats[0].viewpoint = { lastMessageReadDateTime: READ }; await h.api.refresh(); await settle();
+    assert.deepStrictEqual([w.marked, chatLine(view, PLAT)[0]], [phone ? [] : [PLAT], true], String(phone));
+    h.api.dispose();
+  }
+});
+
+test('he sees more of a chat while an earlier mark of it is still out, and Teams refuses that visit: what he saw then is marked too, whatever comes of the first; and if the first is told to wait, his visits wait with it', async () => {
+  for (const first of [204, 429]) {
+    ui.focused = true; ui.panels.length = 0; let t = Date.parse(at('12:30'));
+    const w = chatWorld(), h = start(w, { now: () => t }), view = ui.resolveSidebar(); await settle();
+    const letGo = holdMarks(w, first); clickNumber(view, PLAT); await settle();
+    says(h, PLAT, msg('m3', 'b', at('12:00'))); refuseMarks(w, 500);
+    const panel = await openTab(h, PLAT); marksMove(w); letGo(); await settle();
+    if (first === 429) await outAndIn(panel);
+    assert.deepStrictEqual([marksAsked(h), w.marked], [2, []], String(first));
+    t += 60000; h.api.chatPoller.kick(); await settle(60);
+    assert.deepStrictEqual([marksAsked(h), w.marked, chatLine(view, PLAT)], [3, [PLAT], QUIET], String(first));
+    panel.dispose(); h.api.dispose();
+  }
+});
+
+test('his visit marks a chat while an earlier mark of it is still out, which Teams then refuses: that one goes no more', async () => {
+  ui.focused = true; ui.panels.length = 0; let t = Date.parse(at('12:30'));
+  const w = chatWorld(), h = start(w, { now: () => t }), view = ui.resolveSidebar(); await settle();
+  const letGo = holdMarks(w, 429); clickNumber(view, PLAT); await settle(); marksMove(w);
+  const panel = await openTab(h, PLAT), logged = ui.out.length;
+  assert.deepStrictEqual([marksAsked(h), w.marked], [2, [PLAT]]);
+  letGo(); await settle();
+  t += 60000; w.chats[0].viewpoint = { lastMessageReadDateTime: READ }; h.api.chatPoller.kick(); await settle(60);
+  assert.deepStrictEqual([marksAsked(h), chatLine(view, PLAT)[0], ui.out.slice(logged)], [2, true, []], 'he has marked it unread in Teams');
+  panel.dispose(); h.api.dispose();
+});
+
+test('a message that comes into the tab beside while the mark of those before it is out is marked as he goes to it, before the list has it', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = chatWorld(), h = start(w, { now: nowAt }), view = ui.resolveSidebar(); await settle();
+  marksMove(w); const panel = await openTab(h, PLAT); panel._setView(true, false);
+  says(h, PLAT, msg('m3', 'b', at('11:50'))); await h.api.conversations.poll('chat:' + PLAT); await h.api.refresh(); await settle();
+  const letGo = holdMarks(w, 204); clickNumber(view, PLAT); await settle();
+  w.messages[PLAT].unshift(msg('m4', 'b', at('11:51'))); await h.api.conversations.poll('chat:' + PLAT);
+  letGo(); await settle(); w.marked.length = 0; marksMove(w);
+  panel._setView(true, true); await settle();
+  assert.deepStrictEqual(w.marked, [PLAT]);
+  panel.dispose(); h.api.dispose();
+});
+
+test("a mark that went well whose record can't be written is no refused one: the chat is open, its tab goes on looking for more, and his next visit asks nothing", async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = chatWorld(); marksMove(w);
+  const h = start(w); ui.resolveSidebar(); await settle();
+  const base = h.api.pollers.length, logged = ui.out.length;
+  h.api.needs.read = () => { throw new Error('no space left'); };
+  const panel = await openTab(h, PLAT);
+  says(h, PLAT, msg('m3', 'b', at('12:00'))); await h.api.conversations.poll('chat:' + PLAT);
+  assert.deepStrictEqual([h.api.pollers.length - base, panel.webview.posted.filter((m) => m.type === 'error')], [1, []]);
+  assert.strictEqual(ui.out.slice(logged).filter((l) => /no space left/.test(l)).length, 2, 'logged');
+  await outAndIn(panel); await h.api.refresh(); await settle();
+  assert.strictEqual(marksAsked(h), 2);
+  panel.dispose(); h.api.dispose();
+});
+
+test("a Sign Out while a visit's mark is out, which Teams then refuses: signed in again, nothing waits to be marked", async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = chatWorld(), h = start(w), view = ui.resolveSidebar(); await settle();
+  const letGo = holdMarks(w, 500); await openTab(h, PLAT);
+  await ui.commands['chirp.signOut'](); await settle();
+  letGo(); await settle(); delete w.fail;
+  await ui.commands['chirp.signIn'](); await settle(60);
+  assert.deepStrictEqual([marksAsked(h), w.marked, chatLine(view, PLAT)], [1, [], [true, 1, false]]);
+  h.api.dispose();
+});
+
+test('a chat closed while its read mark is out leaves no poller behind, nor a second one where it is open again by then', async () => {
+  for (const status of [204, 503]) for (const again of [false, true]) {
+    ui.focused = true; ui.panels.length = 0;
+    const w = chatWorld(), h = start(w); ui.resolveSidebar(); await settle();
+    const base = h.api.pollers.length, letGo = holdMarks(w, status);
+    (await openTab(h, PLAT)).dispose();
+    if (again) await openTab(h, PLAT);
+    letGo(); await settle();
+    assert.strictEqual(h.api.pollers.length - base, again ? 1 : 0, `${status}, again: ${again}`);
+    h.api.dispose();
+  }
+});
+
+test("a chat that the list doesn't have, its mark refused, is open all the same; the list's polls have nothing to mark, and his next visit marks it", async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = chatWorld(); w.chats = [];
+  const h = start(w); ui.resolveSidebar(); await settle();
+  refuseMarks(w, 500);
+  const logged = ui.out.length, panel = await openTab(h, PLAT);
+  assert.deepStrictEqual([marksAsked(h), panel.webview.posted.filter((m) => m.type === 'error'), ui.out.length - logged], [1, [], 1]);
+  delete w.fail; await h.api.refresh(); await settle();
+  assert.strictEqual(marksAsked(h), 1, 'not by the list');
+  ui.setFocus(false); ui.setFocus(true); await settle();
+  assert.deepStrictEqual(w.marked, [PLAT]);
+  panel.dispose(); h.api.dispose();
+});
+
+test('going back to an open chat that mentions him, its mark refused: its line loses its @ with its number, as by a click on that, wherever it stands in the list', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = twoChats(); w.chats.reverse();
+  const h = start(w), view = ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT); panel._setView(true, false);
+  says(h, OTHER, msg('o2', 'b', at('11:59')));
+  says(h, PLAT, msg('m3', 'b', at('12:00'), '@Sean can you check?', MENTION));
+  await h.api.conversations.poll('chat:' + PLAT); await h.api.refresh(); await settle();
+  assert.deepStrictEqual([chatLine(view, PLAT)[2], chatLine(view, OTHER)], [true, [true, 1, false]]);
+  refuseMarks(w, 429); panel._setView(true, true); await settle();
+  assert.deepStrictEqual([chatLine(view, PLAT), chatLine(view, OTHER)], [QUIET, [true, 1, false]]);
+  panel.dispose(); h.api.dispose();
+});
+
+test("a chat that ends with an event, which its tab doesn't show, its mark refused: its line is quiet at once, and the mark goes as far as the event, and as far as one that comes inside the wait", async () => {
+  ui.focused = true; ui.panels.length = 0; let t = Date.parse(at('12:30'));
+  const w = chatWorld(), h = start(w, { now: () => t }), view = ui.resolveSidebar(); says(h, PLAT, sys('e1', at('12:00'))); await settle();
+  assert.strictEqual(chatLine(view, PLAT)[0], true);
+  refuseMarks(w, 429); const panel = await openTab(h, PLAT);
+  assert.deepStrictEqual([marksAsked(h), chatLine(view, PLAT)], [1, QUIET]);
+  says(h, PLAT, sys('e2', at('12:10'))); await h.api.conversations.poll('chat:' + PLAT); await h.api.refresh(); await settle();
+  assert.deepStrictEqual([marksAsked(h), chatLine(view, PLAT)], [1, QUIET], 'the next one');
+  marksMove(w); t += 60000; await h.api.refresh(); await settle();
+  assert.deepStrictEqual([w.marked, chatLine(view, PLAT)], [[PLAT], QUIET]);
+  panel.dispose(); h.api.dispose();
+});
+
+test('a mark that waits as Teams asked holds up no other: a chat whose number he clicks meanwhile is marked at once', async () => {
+  ui.focused = true; ui.panels.length = 0; const t = Date.parse(at('12:30'));
+  const w = twoChats(), h = start(w, { now: () => t }), view = ui.resolveSidebar(); says(h, OTHER, msg('o2', 'b', at('11:59'))); await settle();
+  refuseMarks(w, 429); (await openTab(h, PLAT)).dispose(); marksMove(w);
+  assert.deepStrictEqual([marksAsked(h), chatLine(view, OTHER)], [1, [true, 1, false]]);
+  clickNumber(view, OTHER); await settle(60);
+  assert.deepStrictEqual([w.marked, chatLine(view, PLAT), chatLine(view, OTHER)], [[OTHER], QUIET, QUIET]);
+  h.api.dispose();
+});
+
+test("a chat he opens is read when the list or the chat's messages are behind, or the list doesn't have it; one with nothing newer than he has read isn't marked", async () => {
+  const theirs = msg('m3', 'b', at('12:00')), his = msg('m3', 'me', at('12:00'));
+  // what came since he read it, whether opening it marks it, and what the list has of it
+  for (const [what, came, marked, list = {}] of [
+    ['theirs', [theirs], true], ['theirs, and his own after it', [msg('m4', 'me', at('12:01')), theirs], true], ['an event', [sys('e1', at('12:00'))], true],
+    ['theirs, which only the list has yet', [], true, { lastMessagePreview: theirs }], ["theirs, and the list doesn't have the chat", [theirs], true, null],
+    ['his own', [his], false], ['his own, which the list has too', [his], false, { lastMessagePreview: his }], ['nothing', [], false],
+  ]) {
+    ui.focused = true; ui.panels.length = 0;
+    const w = chatWorld(); w.chats = list ? [Object.assign(w.chats[0], { viewpoint: { lastMessageReadDateTime: at('11:00') } }, list)] : [];
+    const h = start(w); ui.resolveSidebar(); await settle();
+    w.messages[PLAT].unshift(...came);
+    const panel = await openTab(h, PLAT);
+    assert.deepStrictEqual(h.world.marked, marked ? [PLAT] : [], what);
+    const logged = ui.out.length; ui.setFocus(false); ui.setFocus(true); await settle();
+    assert.deepStrictEqual([h.world.marked.length, ui.out.slice(logged)], [marked ? 1 : 0, []], what + ': back in the window, with nothing new');
+    panel.dispose(); h.api.dispose();
+  }
+});
+
+test("a visit quiets the chat's own line at once, wherever it is in the list; when more comes and can't be counted, the number it had stays away", async () => {
+  ui.focused = true; ui.panels.length = 0;
+  // an event in the second: Needs you has nothing of it that would quiet the line as well
+  const w = twoChats(), end = sys('o1', at('10:00')); w.messages[OTHER] = [end, msg('o0', 'b', at('09:00'))]; w.chats[1].lastMessagePreview = end;
+  for (const c of w.chats) c.viewpoint = { lastMessageReadDateTime: at('09:30') };
+  const h = start(w); const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual([chatLine(view, PLAT), chatLine(view, OTHER)], [[true, 1, false], [true, 1, false]]);
+  const panel = await openTab(h, OTHER);
+  assert.deepStrictEqual([w.marked, chatLine(view, PLAT), chatLine(view, OTHER)], [[OTHER], [true, 1, false], QUIET]);
+  panel.dispose();
+  says(h, OTHER, msg('o2', 'b', at('12:00'))); says(h, OTHER, msg('o3', 'b', at('12:01')));
+  w.fail = (p) => (PLAIN_READ.test(p) ? new Response('{}', { status: 500 }) : undefined);
+  await h.api.refresh(); await settle();
+  assert.deepStrictEqual(chatLine(view, OTHER), [true, null, false]);
+  h.api.dispose();
+});
+
+test('a chat he opened that another tab covers before it has loaded stays unread until he goes back to it', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  ui.view.webview._receive({ type: 'open', ref: { kind: 'chat', id: PLAT } });
+  const panel = ui.panels.at(-1); panel._setView(false, false);
+  panel.webview._receive({ type: 'ready' }); await settle();
+  assert.deepStrictEqual([h.world.marked, boldAt()], [[], true]);
+  panel._setView(true, true); await settle();
+  assert.deepStrictEqual([h.world.marked, boldAt()], [[PLAT], false]);
   panel.dispose(); h.api.dispose();
 });
 
@@ -958,6 +1508,24 @@ test("a chat gone to before it has loaded keeps its @ until its messages are the
   assert.deepStrictEqual([opened, h.world.marked], [[], []]);
   panel.webview._receive({ type: 'ready' }); await settle();
   assert.deepStrictEqual([opened, h.world.marked], [['chat:' + PLAT], [PLAT]]);
+  panel.dispose(); h.api.dispose();
+});
+
+// `focused` as Agentic Works says it (note 150) stays on for a minute after he clicked in a terminal, he there or not
+test('only a click elsewhere in the window says that he is there: news is looked for as if he were, but what comes into the chat in front is unread till he goes to it, and the chat isn\'t the last one looked at', async (t) => {
+  t.after(() => { delete ui.sure; });
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT); h.world.marked.length = 0;
+  const file = path.join(h.cacheDir, 'current.teams'), last = () => fs.readFileSync(file, 'utf8'), OTHER_WINDOWS = 'the chat of another window\n';
+  fs.writeFileSync(file, OTHER_WINDOWS);
+  ui.setFocus(true, false); await settle();
+  says(h, PLAT, msg('m3', 'b', at('12:00'))); await h.api.conversations.poll('chat:' + PLAT); await h.api.refresh(); await settle();
+  assert.deepStrictEqual([h.api.isFocused(), h.world.marked, boldAt(), last()], [true, [], true, OTHER_WINDOWS]);
+  panel.webview._receive({ type: 'focus', on: true }); await settle();
+  assert.deepStrictEqual([h.world.marked, boldAt()], [[PLAT], false]);
+  ui.setFocus(true, true); await settle();
+  assert.ok(last().includes(PLAT));
   panel.dispose(); h.api.dispose();
 });
 
@@ -2769,6 +3337,7 @@ test('a tab whose first load fails says so and loads later', async () => {
   ui.focused = true; ui.panels.length = 0;
   const w = chatWorld();
   const h = start(w); ui.resolveSidebar(); await settle();
+  const pollers = h.api.pollers.length;
   w.fail = (p) => (p.startsWith(`/chats/${PLAT}/messages`) ? new Response('{}', { status: 500 }) : undefined);
   const panel = await openTab(h, PLAT);
   const err = panel.webview.posted.find((x) => x.type === 'error');
@@ -2776,6 +3345,7 @@ test('a tab whose first load fails says so and loads later', async () => {
   delete w.fail;
   await h.api.conversations.poll('chat:' + PLAT);
   assert.ok(panel.webview.posted.some((x) => x.type === 'messages'), 'the next poll loads it');
+  assert.strictEqual(h.api.pollers.length - pollers, 1, 'the poller that loaded it goes on alone');
 });
 
 test('sign-in comes back even if the token file does not change again', async () => {
@@ -3177,7 +3747,7 @@ function startWithTicks(world, o = {}) {
   const api = ext.activate(context, { fetch, cacheDir: path.join(dir, 'cache'), downloadsDir: path.join(dir, 'Downloads'), tempDir: path.join(dir, 'tmp'), watchFile: () => {}, unwatchFile: () => {},
     setInterval: (fn, ms) => { ticks.push(fn); every.push(ms); return ticks.length; }, clearInterval: (t) => { cleared.push(t); },
     setTimeout: (fn, ms) => { const t = { fn, ms }; soon.push(t); return t; }, clearTimeout: (t) => { cleared.push(t); },
-    secrets: o.secrets || secrets(), sleep: async () => {}, clientId: 'cid', configDir: path.join(dir, 'config') });
+    secrets: o.secrets || secrets(), sleep: async () => {}, clientId: 'cid', configDir: path.join(dir, 'config'), now: o.now });
   const h = { api, fetch, dir, context, world, ticks, every, soon, cleared, tokenFile };
   running.push(h);
   return h;
@@ -5134,11 +5704,12 @@ test('at midnight Today reads the new day', async () => {
 // ---- Reminders (note 313): the badge's share, Join from Today, the account's state
 const { createReminderStore } = require('../src/reminderStore');
 const COMPANION = ['_agenticWorks.notify.remind', '_agenticWorks.notify.answers'];
-/** Agentic Works Audio's commands, as another extension's: the reminders handed to it, never answered. */
+/** Agentic Works Audio's commands, as another extension's: the reminders handed to it, never answered, but for those that
+ *  `held` has the answer to, as of another window. */
 function fakeCompanion() {
   const asked = [];
   ui.commands[COMPANION[0]] = (r) => { asked.push(r); return new Promise(() => {}); };
-  ui.commands[COMPANION[1]] = async () => ({});
+  ui.commands[COMPANION[1]] = async (keys, here) => { Object.assign(asked, { keys, here }); return asked.held; };
   return asked;
 }
 const dropCompanion = () => { for (const c of COMPANION) delete ui.commands[c]; };
@@ -5149,7 +5720,7 @@ test('the badge adds needs and reminders and joins their tooltips', async () => 
   try {
     start(calWorld(), { now: () => CAL_NOW, configDir: folderWith([BEN_REC]), memento: await cachedMe(), remind: true }); const view = ui.resolveSidebar(); await settle();
     assert.deepStrictEqual(badge(), { value: 2, tooltip: '1 chat needs you: Ben Carter\nOKR weekly review now' });
-    assert.deepStrictEqual(asked.map((r) => [r.key, r.text]), [[`okr@${local(10).getTime()}:now:0`, 'OKR weekly review starts now · Room 4B']]);
+    assert.deepStrictEqual([asked.here, asked.map((r) => [r.key, r.text, r.here])], [true, [[`okr@${local(10).getTime()}:now:0`, 'OKR weekly review starts now · Room 4B', true]]]);
     // the setting off: Needs you's share only
     ui.setConfig('teams.calendar.remind', false); await settle();
     assert.deepStrictEqual(badge(), { value: 1, tooltip: '1 chat needs you: Ben Carter' });
@@ -5159,6 +5730,16 @@ test('the badge adds needs and reminders and joins their tooltips', async () => 
     await clickMeeting(view, 'okr', 'joinMeeting');
     assert.deepStrictEqual([ui.opened, badge()], [[THREAD_JOIN], { value: 1, tooltip: '1 chat needs you: Ben Carter' }]);
   } finally { dropCompanion(); delete ui.config['teams.calendar.remind']; }
+});
+
+test('an answer that the companion holds, given in another window, counts here too', async () => {
+  ui.focused = true;
+  const asked = fakeCompanion(), key = `okr@${local(10).getTime()}:now:0`;
+  asked.held = { [key]: 'dismiss' };
+  try {
+    start(calWorld(), { now: () => CAL_NOW, remind: true }); ui.resolveSidebar(); await settle();
+    assert.deepStrictEqual([asked.keys, asked.length, badge().value], [[key], 0, 0]);
+  } finally { dropCompanion(); }
 });
 
 test('his own out-of-office entry for a day off has no reminder (note 314)', async () => {
@@ -5290,6 +5871,20 @@ test('a conversation tab may read the photos folder, and a photo arriving re-pos
   c.dispose();
 });
 
+test('a chat he opens has its people\'s photos: initials at first, and the photo once Microsoft has sent it', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = chatWorld(), storage = fs.mkdtempSync(path.join(os.tmpdir(), 'chirp-photos-')), photo = gate();
+  w.fail = (p) => (p === '/users/b/photo/$value' ? photo.p.then(() => new Response(PNG, { headers: { 'content-type': 'image/png' } })) : undefined);
+  const h = start(w, { storage }); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  const src = () => panel.webview.posted.filter((x) => x.type === 'messages').at(-1).messages.find((m) => m.id === 'm2').faceSrc;
+  assert.match(src(), /[\\/]photos[\\/]\w+\.i\.svg$/);
+  assert.ok(panel.webview.options.localResourceRoots.some((r) => r.fsPath === path.join(storage, 'photos')));
+  photo.open(); await settle(150);
+  assert.match(src(), /[\\/]photos[\\/]\w+\.p\.svg\b.*v=1/);
+  h.api.dispose();
+});
+
 test('the sidebar redraws once per burst of photos, and dispose cancels a pending redraw', async () => {
   const { Sidebar } = require('../src/sidebar');
   const vscode = require('vscode');
@@ -5360,6 +5955,19 @@ test('the saved chat list is marked, and hides the topic and the last message', 
   assert.ok(!JSON.stringify(saved).includes(KEY));
   assert.ok(saved.chats[0].topic.includes(SHORT));
   h.api.dispose();
+});
+
+test('a chat opened from the tab of a conversation: a secret in the topic is hidden in its name and in its first words', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const specs = [], w = chatWorld(); w.chats[0].topic = 'Keys ' + KEY;
+  ui.commands['perch.openItemChat'] = (spec) => { specs.push(spec); return { result: 'opened' }; };
+  try {
+    const h = start(w); ui.resolveSidebar(); await settle();
+    const panel = await openTab(h, PLAT);
+    panel.webview._receive({ type: 'openChat' }); await settle();
+    assert.deepStrictEqual(specs.map((s) => s.about), [`This chat is about the Teams chat Keys ${SHORT} (chat id ${PLAT}).`]);
+    assert.ok(!JSON.stringify(specs).includes(KEY));
+  } finally { delete ui.commands['perch.openItemChat']; }
 });
 
 test("the saved last message is hidden as it reads, a value in a code span too, and shows as it did", async () => {
@@ -6003,8 +6611,9 @@ test('Needs you ahead: a mention he has cleared, under a plain newer message, ha
   try {
     const h = start(w, { now: nowAt, configDir: folderWith([rec]) }); const view = ui.resolveSidebar();
     await settle(60);
-    ui.focused = false;   // so the tab doesn't mark the chat read, which would end the row of a new message
-    const panel = await openTab(h, 'g');
+    // brought back in a window without the focus, so the tab doesn't mark the chat read, which would end the row of a new message
+    ui.focused = false;
+    const panel = await restoredTab('g', true); panel.webview._receive({ type: 'ready' }); await settle();
     const got = async () => {
       panel.webview._receive({ type: 'openChat' }); await settle(60);
       return [keys(view), specs.at(-1).tldr, fs.readFileSync(h.api.mirror.pathFor('g'), 'utf8').includes('TL;DR')];
@@ -7236,7 +7845,7 @@ test("One alert: a message he never saw, under an app's post that is last in the
 });
 
 test("One alert: a chat is marked only when the last look at it goes back to the message he cleared: what lies between is not known otherwise", async () => {
-  for (const [posts, marked, line] of [[49, ['g'], QUIET], [50, [], [true, null, false]]]) {
+  for (const [posts, marked, line] of [[49, ['g'], QUIET], [50, [], [true, '20+', false]]]) {
     ui.focused = true;
     const ask = ana('g1', at('11:00'), '@Sean the build?', MENTION);
     const w = { chats: [opsChat(ask)], messages: { g: [ask, msg('g0', 'b', at('09:00'), 'morning')] } };
@@ -7390,10 +7999,10 @@ test('One alert: a mark that Teams is too busy for, or that finds no network, go
 });
 
 test('One alert: a mark Teams throttles stops those after it, and says so; what he clears meanwhile asks nothing before the wait Teams asked for is over, and the one refused goes last then', async () => {
-  ui.focused = true;
+  ui.focused = true; let t = nowAt();
   const w = opsWorld(), k = kimWorld(), bens = msg('b2', 'b', at('11:45'), 'Can you call me?');
   w.chats.push(...k.chats, one('b', bens)); Object.assign(w.messages, k.messages, { b: [bens] });
-  const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  const h = start(w, { now: () => t }); const view = ui.resolveSidebar(); await settle();
   const order = () => h.fetch.calls.map((c) => MARK.exec(c.path)).filter(Boolean).map((m) => m[1]);
   w.fail = (p) => (MARK.test(p) ? new Response('{}', { status: 429, headers: { 'retry-after': '60' } }) : undefined);
   view.webview._receive({ type: 'clear', key: 'chat:g', at: at('11:55') }); clearRow(view, 'chat:k'); await settle();
@@ -7402,7 +8011,7 @@ test('One alert: a mark Teams throttles stops those after it, and says so; what 
   const calls = h.fetch.calls.length;
   clearRow(view, 'chat:b'); await settle();
   assert.deepStrictEqual([h.fetch.calls.length, chatLine(view, 'b')], [calls, QUIET]);
-  h.api.chatPoller.kick(); await settle(60);
+  t += 60000; h.api.chatPoller.kick(); await settle(60);
   assert.deepStrictEqual([order(), w.marked, lastState(view).status], [['g', 'k', 'g', 'b'], ['k', 'g', 'b'], null]);
 });
 
@@ -7631,10 +8240,10 @@ test('One alert: Clear all ends the alert on the line of each chat it clears, an
   } finally { agents.off(); }
 });
 
-test('One alert: a chat he opens, or reads elsewhere, leaves Needs you too when its message asks nothing of him, or the model is unsure; one that asks stays', async () => {
+test('One alert: a chat he opens, reads elsewhere, or marks read by its number, leaves Needs you too when its message asks nothing of him, or the model is unsure; one that asks stays', async () => {
   const cases = [['a sure no', { asks: false, kind: 'thanks' }, 'Thanks, that works', 'fold'], ['unsure', { asks: null, kind: null }, 'I moved the deploy', 'up'],
     ['it asks', { asks: true, kind: null }, 'Please check the keys', null], ['a question, whatever the verdict', { asks: false, kind: 'thanks' }, 'Can you check the keys?', null]];
-  for (const how of ['opened', 'read elsewhere']) {
+  for (const how of ['opened', 'read elsewhere', 'its number clicked']) {
     for (const [name, verdict, text, left] of cases) {
       ui.focused = true; ui.panels.length = 0;
       const agents = agentsStandIn({ answer: judged(verdict) });
@@ -7643,6 +8252,7 @@ test('One alert: a chat he opens, or reads elsewhere, leaves Needs you too when 
         await until(() => (folderOf(h).get('chat:k') || {}).verdict); await settle();
         assert.strictEqual(upKeys(view).length + foldKeys(view).length, 1, `${name}: there until he reads it`);
         if (how === 'opened') await openTab(h, 'k');
+        else if (how === 'its number clicked') { clickNumber(view, 'k'); await settle(); }
         else { w.chats = [Object.assign({}, w.chats[0], { viewpoint: { lastMessageReadDateTime: at('11:52') } })]; await h.api.refresh(); await settle(); }
         assert.deepStrictEqual([upKeys(view), foldKeys(view), badge().value, chatLine(view, 'k')], [left ? [] : ['chat:k'], [], left ? 0 : 1, QUIET], `${how}: ${name}`);
         assert.deepStrictEqual(Object.keys(countsIn(h)).filter((n) => n.includes('.read.')), left ? [`teams.oneOnOne.read.${left}`] : [], `${how}: ${name}`);
@@ -7873,8 +8483,8 @@ test("One alert: a reply that mentions him, among the two its post's card shows,
   } finally { agents.off(); }
 });
 
-test('One alert: a mention that comes into the channel tab in front of him is read, whether the tab or the search has it first; in a window without focus, once that has it back', async () => {
-  for (const first of ['the tab', 'the search', 'no focus']) {
+test("One alert: a mention that comes into the channel tab in front of him is read, whether the tab or the search has it first; in a window without focus, once that has it back, or the tab's page says it has the keyboard", async () => {
+  for (const first of ['the tab', 'the search', 'no focus', "the page's word"]) {
     ui.focused = true; ui.panels.length = 0;
     const agents = agentsStandIn({ answer: unsure });
     try {
@@ -7884,16 +8494,17 @@ test('One alert: a mention that comes into the channel tab in front of him is re
       view.webview._receive({ type: 'open', ref: { kind: 'channel', teamId: TEAM, id: 'C2' } });
       const beside = ui.panels.at(-1);
       for (const m of [{ type: 'ready' }, { type: 'dirty', on: true }]) { beside.webview._receive(m); await settle(); }
-      await openChannel(h);
+      const panel = await openChannel(h), away = first === 'no focus' || first === "the page's word";
       assert.strictEqual(beside.disposed, false);
-      if (first === 'no focus') ui.focused = false;
+      if (away) ui.focused = false;
       w.posts[CHAN].unshift(msg('p3', 'b', '2026-11-18T11:00:00Z', 'Sean, it is out', Object.assign({ replies: [] }, MENTION)));
       w.search = [{ resource: { id: 'p3', createdDateTime: new Date(Date.now() + 60000).toISOString(), channelIdentity: { teamId: TEAM, channelId: CHAN } } }];
       const tabPoll = () => h.api.conversations.poll(CHAN_KEY);
       if (first === 'the tab') { await tabPoll(); await pass(h); } else { await pass(h); await tabPoll(); }
-      if (first === 'no focus') {
+      if (away) {
         assert.deepStrictEqual([channelAt(view), !!folderOf(h).get(CHAN_KEY).read], [true, false], 'not seen yet');
-        ui.setFocus(true); await settle(60);
+        if (first === 'no focus') ui.setFocus(true); else panel.webview._receive({ type: 'focus', on: true });
+        await settle(60);
       }
       assert.deepStrictEqual([channelAt(view), folderOf(h).get(CHAN_KEY).read], [false, '2026-11-18T11:00:00Z'], first);
       await until(() => chanVerdict(h)); await settle();
@@ -7925,6 +8536,107 @@ test('One alert: a mention in a channel on screen beside the tab he is in keeps 
       assert.deepStrictEqual([channelAt(view), upKeys(view)], [false, []], how + ': gone to');
       h.api.dispose();
     } finally { agents.off(); }
+  }
+});
+
+// ---- The number on a chat's line, clicked (note 620, "A visit clears the number"; Sean, 2026-12-30: "when the user clicks
+// on the button, instead of showing the chat in the main window, can we just clear up the number?"): the chat is read
+/** A click on a chat's number, as the page posts it: for the newest message it counts. */
+const clickNumber = (view, id) => view.webview._receive({ type: 'markRead', id, at: lastState(view).chats.find((c) => c.id === id).counted });
+
+test("the number: a click ends the alert on the chat's line at once and opens nothing, whatever the line ends with; the poll that follows marks the chat read in Teams, once; its row stays in Needs you, as it asks him something", async () => {
+  for (const last of [null, sys('g3', at('11:58')), app('g3', at('11:58'))]) {
+    const what = last ? last.messageType + (last.from ? ' of an app' : '') : 'a message';
+    ui.focused = true; ui.panels.length = 0;
+    const w = opsWorld(); marksMove(w);
+    if (last) { w.chats = [opsChat(last)]; w.messages.g.unshift(last); }
+    w.messages.g.unshift(w.messages.g.pop());   // Teams gives those changed last first: the oldest has just got a like
+    const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+    assert.deepStrictEqual([chatLine(view, 'g'), keys(view)], [[true, last ? 3 : 2, true], ['chat:g']], what);
+    const polls = listReads(h), stale = { type: 'markRead', id: 'g', at: at('11:58') };
+    view.webview._receive(Object.assign({}, stale, { type: 'other' }));
+    assert.strictEqual(chatLine(view, 'g')[0], true, 'only the number marks it');
+    clickNumber(view, 'g');
+    assert.deepStrictEqual([chatLine(view, 'g'), w.marked], [QUIET, []], what + ': at once, before Teams is asked anything');
+    await settle();
+    assert.deepStrictEqual([w.marked, listReads(h) - polls, chatLine(view, 'g'), keys(view)], [['g'], 1, QUIET, ['chat:g']], what);
+    const { cleared, read } = folderOf(h).get('chat:g');
+    assert.deepStrictEqual([cleared, read], [null, at(last ? '11:58' : '11:55')], "read, not cleared, and by Teams' time");
+    view.webview._receive(stale); await h.api.refresh(); await settle();
+    assert.deepStrictEqual([w.marked, listReads(h) - polls, chatLine(view, 'g')], [['g'], 2, QUIET], what + ': a second click has nothing to do');
+    assert.strictEqual(ui.panels.length, 0);
+    h.api.dispose();
+  }
+});
+
+test('the number: "20+" for more unread than a look at the chat brings; a click clears it as any other, and what the longer look right before the mark counts reads the same', async () => {
+  ui.focused = true;
+  const many = Array.from({ length: 24 }, (_, i) => msg(`m${i}`, 'b', new Date(Date.parse(at('11:50')) - i * 1000).toISOString()));
+  const w = { chats: [opsChat(many[0])], messages: { g: [...many, msg('g0', 'b', at('09:00'), 'morning')] } }; marksMove(w);
+  const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual(chatLine(view, 'g'), [true, '20+', false]);
+  const { fail } = w, came = msg('g3', 'b', at('11:58'));
+  w.fail = (p) => { if (LAST_LOOK.test(p) && w.messages.g[0] !== came) { w.messages.g.unshift(came); w.chats = [opsChat(came)]; } return fail(p); };
+  clickNumber(view, 'g'); await settle();
+  assert.deepStrictEqual([w.marked, chatLine(view, 'g')], [[], [true, '20+', false]], 'somebody has written since: 25 by that look');
+  await h.api.refresh(); await settle(); assert.deepStrictEqual(chatLine(view, 'g'), [true, '20+', false], 'and 20 of them by the next');
+  clickNumber(view, 'g'); assert.deepStrictEqual(chatLine(view, 'g'), QUIET);
+  await settle(); assert.deepStrictEqual([w.marked, chatLine(view, 'g')], [['g'], QUIET]);
+});
+
+test('the number: "1+" where the looks bring mostly his own messages, and there are more', async () => {
+  ui.focused = true;
+  const all = Array.from({ length: 60 }, (_, i) => msg(`m${i}`, i ? 'me' : 'b', new Date(Date.parse(at('11:50')) - i * 1000).toISOString()));
+  const w = { chats: [opsChat(all[0])], messages: { g: all } }; marksMove(w);
+  const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual(chatLine(view, 'g'), [true, '1+', false]);
+  const { fail } = w, came = msg('g3', 'b', at('11:58'));
+  w.fail = (p) => { if (LAST_LOOK.test(p) && w.messages.g[0] !== came) { w.messages.g.unshift(came); w.chats = [opsChat(came)]; } return fail(p); };
+  clickNumber(view, 'g'); await settle();
+  assert.deepStrictEqual([w.marked, chatLine(view, 'g')], [[], [true, '2+', false]], 'by the longer look right before the mark, too');
+  h.api.dispose();
+});
+
+test('the number: a click covers what the number counts: a message that comes before the mark, whether his line has it by the click or not, leaves the chat unread, and the number counts them all; one already counted that the list has not got yet is covered, and one of his own changes nothing', async () => {
+  const next = ana('g3', at('11:58'), '@Sean and the logs?', MENTION);
+  for (const when of ['on the line, not counted yet', 'after the click', 'after the click, his own', 'counted, not in the list yet']) {
+    ui.focused = true;
+    const w = opsWorld();
+    if (when.startsWith('counted')) w.messages.g.unshift(next);
+    const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+    let release; const gate = new Promise((r) => { release = r; });
+    if (when.startsWith('on the line')) {
+      says(h, 'g', next);
+      w.fail = (p) => (PLAIN_READ.test(p) ? gate.then(() => undefined) : undefined);
+      h.api.chatPoller.kick(); await settle();
+      assert.deepStrictEqual([chatLine(view, 'g'), lastState(view).chats[0].time], [[true, 2, true], at('11:58')], 'the number of before, for the moment');
+    }
+    const came = when.endsWith('his own') ? msg('g3', 'me', at('11:58')) : next;
+    if (when.startsWith('after')) w.fail = (p) => { if (LAST_LOOK.test(p) && w.messages.g[0] !== came) w.messages.g.unshift(came); return undefined; };
+    clickNumber(view, 'g');
+    assert.deepStrictEqual(chatLine(view, 'g'), when.startsWith('on the line') ? [true, null, true] : QUIET, when);
+    release(); await settle(60);
+    assert.deepStrictEqual([w.marked, chatLine(view, 'g')], when.startsWith('counted') || when.endsWith('his own') ? [['g'], QUIET] : [[], [true, 3, true]], when);
+    h.api.dispose();
+  }
+});
+
+test('the number: a mark, or the look before it, that Teams is too busy for goes again at the next polls, three times in all, the line quiet meanwhile; then, or refused otherwise, the chat has its number and its @ again', async () => {
+  for (const [held, status, tries] of [[MARK, 503, 3], [MARK, 500, 1], [LAST_LOOK, 503, 3], [LAST_LOOK, 500, 1]]) {
+    ui.focused = true;
+    const what = `${status} to ${held === MARK ? 'the mark' : 'the look before it'}`;
+    const w = opsWorld(); const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+    let asked = 0;
+    w.fail = (p) => { if (!held.test(p)) return undefined; asked += 1; return new Response('{}', { status }); };
+    clickNumber(view, 'g'); await settle();
+    for (let n = 1; n < tries; n++) {
+      assert.deepStrictEqual([asked, chatLine(view, 'g')], [n, QUIET], what);
+      await h.api.refresh(); await settle();
+    }
+    assert.deepStrictEqual([asked, chatLine(view, 'g')[0]], [tries, true], `${what}: as Teams has it`);
+    await h.api.refresh(); await settle();
+    assert.deepStrictEqual([asked, w.marked, chatLine(view, 'g')], [tries, [], [true, 2, true]], what);
+    h.api.dispose();
   }
 });
 

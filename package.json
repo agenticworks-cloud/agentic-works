@@ -2,7 +2,7 @@
   "name": "agentic-works",
   "displayName": "Agentic Works",
   "publisher": "agenticworks",
-  "version": "1.1.62",
+  "version": "1.1.63",
   "agenticWorksFolders": 2,
   "description": "Claude Code and Codex tabs, Teams, email, Jira & Confluence, pull requests and GitHub repos in one extension.",
   "engines": {
@@ -47,7 +47,7 @@
       "activitybar": [
         {
           "id": "perch",
-          "title": "AI",
+          "title": "Agentic Development",
           "icon": "parts/agents/media/ai.svg"
         },
         {
@@ -84,7 +84,7 @@
         {
           "type": "webview",
           "id": "perch.main",
-          "name": "Sessions",
+          "name": "Agentic Development",
           "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
@@ -1973,7 +1973,7 @@
             "default": "editor",
             "enumDescriptions": [
               "Each session is an editor tab, like a file. No sidebar title rows; tabs can be dragged, split, and reordered.",
-              "Sessions are tabs inside the AI sidebar view."
+              "Sessions are tabs inside the Agentic Development sidebar."
             ],
             "description": "Where Perch opens new tabs. Tabs saved before this setting existed follow it too."
           },

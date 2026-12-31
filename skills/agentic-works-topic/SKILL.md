@@ -55,14 +55,14 @@ neither.
 
 Then tell the user in one line that the rule is off, or on again, from their next message.
 
-Two more switches are lines under *Topic* in the Rules tab of AI: Sessions: *Names each tab's work*, for topics
-altogether, and the company's rule for them. When the user wants one of those off or on, name the line and leave the
-click to them: write no setting for it.
+Two more switches are lines under *Topic* in the Rules tab of Agentic Development: *Names each tab's work*, for
+topics altogether, and the company's rule for them. When the user wants one of those off or on, name the line and leave
+the click to them: write no setting for it.
 
 ## Show the rule
 
 Say the rule, its length if it has one, and that it is switched off when it is. With no file, this tab has no rule of
-its own. The Rules tab of AI: Sessions shows it too, and the company's, each with its switch.
+its own. The Rules tab of Agentic Development shows it too, and the company's, each with its switch.
 
 ## Drop the rule
 

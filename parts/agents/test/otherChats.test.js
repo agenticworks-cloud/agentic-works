@@ -613,9 +613,17 @@ async function askOnAnItem() {
     same(added(a, o, 'a3'), [[LINE, 'fill']]); const asked = () => o.sent.filter((x) => x.t === 'do'); same(asked(), [{ t: 'do', chat: 'a3', run: 'tldr', args: { tldr: TLDR } }], 'only its own window draws it');
     // its tab in front already is named, as showing it changes little; with nothing to put there, nothing goes
     same([await a.ask(), sharedIn(a)], [{ result: 'opened', inFront: 'DEMO-1' }, [['a3', 1]]]); a.tabs.get('a3').panel.show(false, false); same([await a.ask({ tldr: { ...TLDR, count: 0 } }), sharedIn(a), asked().length], [{ result: 'opened' }, [['a3', 2]], 1]);
-    assert(!a.ui.traces.some((l) => /one review|10:41/.test(l)), 'nothing of what they say is in the log');
+    assert(!a.ui.traces.some((l) => /one review|Kim's message/.test(l)), 'nothing of what they say is in the log');
     // one that waits there for its first message
     const b = await asker(); b.office(11, { list: [row({ sid: 'a4', title: 'DEMO-1', item: KEY, blank: true })] }); same([await b.ask(), sharedIn(b), b.perch.sessions.length], [{ result: 'opened' }, [['a4', 0]], 0]);
+  });
+
+  await check('Ask, and the page that he asks from is in front of it again', async () => {
+    // VS Code's own doing, seconds later still on a busy machine (note 221): the focus of the chat's page is his all the same
+    for (const [input, his] of [[{ viewType: 'mainThreadWebview-acme.ticket' }, [{ type: 'frame', inFront: 1 }]], [{ uri: {} }, []]]) {
+      const a = await asker(); let on = 0; a.perch.now = () => AT + on; a.office(11, { list: [ITS] }); await a.ask(); const { panel } = a.tabs.get('a3');
+      on = 4999; a.ui.group = () => ({ activeTab: { input } }); panel.show(true, false); panel.fire({ type: 'frame', focused: 1 }); same(panel.got.filter((x) => x.inFront), his);
+    }
   });
 
   await check("which of an item's chats Ask shows", async () => {

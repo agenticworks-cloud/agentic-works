@@ -192,6 +192,7 @@ for a new meeting (`outlook.office.com`), its time in the link; and your company
 | `kubernetes.io` | Part of a file path the secret check recognises. |
 | `prosemirror.net` | A link in an error message of the bundled ProseMirror editor. |
 | `github.com.helper` | Part of git's setting `credential.https://github.com.helper`, not a host. |
+| `ssh.github.com` | GitHub's own host for ssh over port 443: a copy whose address has it is recognised as GitHub's. |
 | `code.visualstudio.com` | Printed by the installer, as where to get VS Code. |
 | `example.atlassian.net`, `your-site.atlassian.net`, `yourcompany.atlassian.net`, `contoso.onmicrosoft.com` | Examples and placeholders. |
 

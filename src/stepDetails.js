@@ -1,6 +1,7 @@
 'use strict';
-// The Get started page's step details: the longer text shown beside the steps (src/getStartedPage.js), one markdown
-// file per step in media/getstarted/, rendered here in the extension host and sent in the page's state. The gateway
+// The Get started page's step details: the longer text shown beside the steps, or in the open one in a narrow window
+// (src/getStartedPage.js), one markdown file per step in media/getstarted/, rendered here in the extension host and sent
+// in the page's state. The gateway
 // step has two: the company's gateway alone (claude-company-gateway.md), or every way Claude can run
 // (claude-every-way.md); the page shows the first while a company gateway is named, as its controls do. The company's
 // tools share one, tools.md, each tool's step with the paragraphs that are true of it ({{if ...}}, paragraphsFor).

@@ -13,8 +13,8 @@ build)*, and what it leaves open is under [Known limits](#known-limits). A revie
 would; what it asked is settled below, one point by Sean and the rest marked as my calls. How it reads for a company:
 the README's [For a company's installer](../../README.md#for-a-companys-installer) (`signIn`) and
 [First start](../../README.md#first-start). The step in a browser window, whose page ends with a code, was added on
-2026-12-28 on branch `web-sign-in`, merged locally into main in `6d368bad` (note 230, [A sign-in in a browser
-window](230-profiles.how-a-tab-connects.md#a-sign-in-in-a-browser-window)).
+2026-12-28 on branch `web-sign-in`, merged locally into main in `6d368bad` and included in 1.1.63 (note 230,
+[A sign-in in a browser window](230-profiles.how-a-tab-connects.md#a-sign-in-in-a-browser-window)).
 
 ## Why
 

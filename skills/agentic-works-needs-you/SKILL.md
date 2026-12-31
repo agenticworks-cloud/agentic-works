@@ -61,8 +61,8 @@ The model sees only what the code lets in, so no line of the rule brings a messa
 switch a rule of the code's off: in Teams and Email, the model would still read each of its messages, and at most move
 the row to Not for you. When the user asks for one of these, write no line for it, and say what does it:
 
-- **One of the code's own rules, all of it, off or on:** these are lines in the Rules tab of AI: Sessions, each with a
-  switch.
+- **One of the code's own rules, all of it, off or on:** these are lines in the Rules tab of Agentic Development, each
+  with a switch.
   - *Needs you in Teams:* One-to-one chats; @mentions of you in group chats; Every new message in group chats; @mentions
     of you in channels.
   - *Needs you in Email:* Email to you from a person.
@@ -91,8 +91,8 @@ the company's off, on its line in the Rules tab.
 ## Show the rule
 
 Say its lines, and that the rule is switched off when `<!-- off -->` is ahead of them, so the model gets none of them.
-With no file, or only a comment in it, the user has no rule of their own. The Rules tab of AI: Sessions shows it too,
-and the company's, each with its switch.
+With no file, or only a comment in it, the user has no rule of their own. The Rules tab of Agentic Development shows it
+too, and the company's, each with its switch.
 
 ## Drop the rule
 

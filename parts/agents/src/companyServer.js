@@ -62,8 +62,8 @@ function writeList(file, { url, instructions, tools }, at = Date.now()) {
 }
 
 /**
- * Whether a Codex tab has the company's server now: the company file gives it to them, the user is signed in to it, it is
- * on in the Skills list, and its tools are saved. Read from files, at once.
+ * Whether a Codex tab has the company's server now: the company file gives it to them, the user is signed in to it, its
+ * switch is on, and its tools are saved. Read from files, at once.
  * @returns {{ settings: object|null, want: boolean }}  settings: the bridge's, null when the tab goes without; want: the
  *   list is to be asked for (none, another address's, or over a day old)
  */

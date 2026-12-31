@@ -903,7 +903,7 @@ assert.ok(!d.querySelectorAll('input[type=password]').length || [...d.querySelec
 {
   assert.match(raw, /\.layout \{[^}]*display: grid; grid-template-columns: minmax\(300px, 440px\) minmax\(0, 640px\)/, 'wide: the steps, narrow (Sean: \"the description becomes so squeezed\"), then the details beside them');
   assert.match(raw, /\.details \{[^}]*position: sticky; top: 16px;/, 'the details stay in view while the page scrolls');
-  assert.match(raw, /@media \(max-width: 760px\) \{ \.layout \{ grid-template-columns: minmax\(0, 680px\); \} \.details \{ position: static;/, 'narrow: the details under the steps');
+  assert.match(raw, /@media \(max-width: 760px\) \{ \.layout \{ grid-template-columns: minmax\(0, 680px\); \} \.details \{ position: static;/, 'narrow: one column, and no details of a height of their own');
   assert.match(raw, /--vscode-panel-border/);
   const sent = [];
   const page = new JSDOM(html, { runScripts: 'dangerously', virtualConsole, beforeParse(win) { win.acquireVsCodeApi = () => ({ postMessage: (m) => sent.push(JSON.parse(JSON.stringify(m))) }); } });
@@ -913,7 +913,7 @@ assert.ok(!d.querySelectorAll('input[type=password]').length || [...d.querySelec
   const aside = pd.getElementById('details');
   const heading = () => aside.querySelector('.detailsTitle').textContent;
   const D = (id, name, done = false, details = `<p>${id} text</p>`) => ({ id, name, done, waiting: '', details });
-  assert.deepStrictEqual([...pd.querySelector('.layout').children].map((e) => e.id || e.firstElementChild.id), ['steps', 'details'], 'the details after the steps: under them when narrow');
+  assert.deepStrictEqual([...pd.querySelector('.layout').children].map((e) => e.id || e.firstElementChild.id), ['steps', 'details'], 'the details after the steps');
   assert.ok(!shown(aside), 'no state yet: no details');
   const three = (o = {}) => st({ steps: [D('github', 'Sign in to GitHub', true, '<p>github text <a href="https://cli.github.com/">cli.github.com</a></p>'),
     { ...D('tool:docs', o.docsName || 'Connect Example Docs', !!o.docsDone, '<p>docs text</p>'), tool: 'docs' }, D('parts', 'Choose your parts')] });
@@ -961,6 +961,78 @@ assert.ok(!d.querySelectorAll('input[type=password]').length || [...d.querySelec
   assert.ok(!shown(aside));
 }
 
+// ---- the details in a narrow window: in each open step, under its controls, as long as it is open, and no column. Until
+// 2026-12-31 the column went under all the steps there, out of sight. A wide window has the column alone. jsdom knows no
+// width: a page is narrow here once its rules for a narrow window hold for any screen
+{
+  const NARROW = '@media (max-width: 760px)';
+  const D = (id, name, done = false, details = `<p>${id} <a href="https://${id}.example/">text</a></p>`) => ({ id, name, done, waiting: '', details });
+  const fresh = (css, ...steps) => {
+    const page = new JSDOM(css, { runScripts: 'dangerously', virtualConsole, beforeParse(win) { win.acquireVsCodeApi = () => ({ postMessage: () => {} }); } });
+    const pw = page.window, pd = pw.document;
+    const inSight = (e) => { for (let x = e; x; x = x.parentElement) if (x.hidden || pw.getComputedStyle(x).display === 'none') return false; return true; };
+    const send = (m) => pw.dispatchEvent(new pw.MessageEvent('message', { data: m }));
+    const show = (...xs) => send({ type: 'state', state: st({ steps: xs }) });
+    const at = (id) => pd.querySelector(`.step[data-id="${id}"]`);
+    show(...steps);
+    return { send, show, at, press: (id) => at(id).querySelector('.name').click(), look: (e) => pw.getComputedStyle(e),
+      // what is in sight: each step's own details, as the host's HTML, then the column's heading
+      seen: () => [...[...pd.querySelectorAll('.step .details')].filter(inSight).map((e) => [e.closest('.step').dataset.id, e.innerHTML]),
+        ...[...pd.querySelectorAll('#details .detailsTitle')].filter(inSight).map((e) => e.textContent)] };
+  };
+  const GITHUB = D('github', 'Sign in to GitHub'), JIRA = D('jira', 'Sign in to Jira'), PARTS = D('parts', 'Choose your parts');
+  const done = (x) => ({ ...x, done: true }), own = (x) => [x.id, x.details];
+  assert.ok(html.includes(NARROW));
+  const narrow = (...steps) => fresh(html.replaceAll(NARROW, '@media screen'), ...steps);
+
+  let p = narrow(GITHUB, JIRA, PARTS);
+  assert.deepStrictEqual(p.seen(), [own(GITHUB)], 'the step opened for being the first not done has its own, and there is no column');
+  p.press('jira');
+  assert.deepStrictEqual(p.seen(), [own(GITHUB), own(JIRA)], 'two open: each its own, so nothing moves as he goes from one to the other');
+  p.at('github').click();
+  assert.deepStrictEqual(p.seen(), [own(GITHUB), own(JIRA)]);
+  p.press('github');
+  assert.deepStrictEqual(p.seen(), [own(JIRA)], 'closed: its details go with it');
+  // a state that changes nothing in them leaves them as they are, with what is chosen in them; one that does shows it
+  const link = p.at('jira').querySelector('.details a');
+  p.show(GITHUB, JIRA, PARTS);
+  assert.strictEqual(p.at('jira').querySelector('.details a'), link);
+  p.show(GITHUB, { ...JIRA, details: '<p>other text</p>' }, PARTS);
+  assert.deepStrictEqual(p.seen(), [['jira', '<p>other text</p>']]);
+  // done: the step closes with its details, and the next one opens with its own
+  p = narrow(GITHUB, JIRA, PARTS);
+  p.show(done(GITHUB), JIRA, PARTS);
+  assert.deepStrictEqual(p.seen(), [own(JIRA)]);
+  p.show(done(GITHUB), done(JIRA), done(PARTS));
+  assert.deepStrictEqual(p.seen(), [], 'all done, none open: none');
+  p.send({ type: 'openStep', step: 'github' });
+  assert.deepStrictEqual(p.seen(), [own(GITHUB)], 'the step the host opens has them, too');
+  // a step with none, and one whose text goes: no empty box
+  p = narrow({ ...GITHUB, details: '' }, JIRA);
+  assert.deepStrictEqual(p.seen(), []);
+  p = narrow(GITHUB, JIRA);
+  p.show({ ...GITHUB, details: undefined }, JIRA);
+  assert.deepStrictEqual(p.seen(), []);
+  // under the controls, and under what a step keeps in sight below them
+  p = narrow(D('email', 'Your email'), D('claude', 'Connect Claude'));
+  assert.deepStrictEqual(['email', 'claude'].map((id) => [...p.at(id).children].map((e) => e.className)), [['head', 'body', 'muted gitLine', 'details'], ['head', 'body', 'muted fitNote', 'details']]);
+  // at their full height, going along with the page, and a long address in them broken where the step ends
+  const { position, maxHeight, overflowWrap } = p.look(p.at('email').querySelector('.details'));
+  assert.deepStrictEqual([position, maxHeight, overflowWrap], ['static', 'none', 'anywhere']);
+  // no heading says there which step they are of, or which has opened: the step itself is a group of that name, which a
+  // screen reader says as the keyboard comes into it
+  const named = () => [...p.at('email').parentElement.children].map((e) => [e.getAttribute('role'), e.getAttribute('aria-label')]);
+  assert.deepStrictEqual(named(), [['group', 'Your email'], ['group', 'Connect Claude']]);
+  p.show(D('email', 'Your email at work'), D('claude', ''));
+  assert.deepStrictEqual(named(), [['group', 'Your email at work'], ['group', 'claude']], 'by the name it has now, as its heading');
+
+  // wide: the column alone, whichever steps are open
+  p = fresh(html, GITHUB, JIRA, PARTS);
+  assert.deepStrictEqual(p.seen(), ['Sign in to GitHub']);
+  p.press('jira');
+  assert.deepStrictEqual(p.seen(), ['Sign in to Jira']);
+}
+
 // ---- a fresh page, before Agents answers anything: Log In, and Log In in a Private Window not until Agents offers it
 // (note 230)
 {
@@ -999,10 +1071,11 @@ assert.ok(!d.querySelectorAll('input[type=password]').length || [...d.querySelec
   const done = (x) => ({ ...x, done: true });
   const three = [docs, row({ id: 'mail', name: 'Example Mail', kind: 'mcpTool', button: 'Sign in with Example' }), row({ id: 'tickets', name: 'Example Tickets', kind: 'command' })];
   // a page of its own, its rows there before its steps; `went`: the steps brought into view, and how (the focus itself
-  // scrolls nothing, which would cut the smooth scroll short: `jumped`)
-  const fresh = (steps, { focused = true, rows = three } = {}) => {
+  // scrolls nothing, which would cut the smooth scroll short: `jumped`); `more`: how much higher a step is than the window
+  const fresh = (steps, { focused = true, rows = three, more = -1 } = {}) => {
     const page = new JSDOM(html, { runScripts: 'dangerously', virtualConsole, beforeParse(win) { win.acquireVsCodeApi = () => ({ postMessage: () => {} }); } });
     const pw = page.window, pd = pw.document, went = [], jumped = [];
+    Object.defineProperty(pw.HTMLElement.prototype, 'offsetHeight', { get() { return this.classList.contains('step') ? pw.innerHeight + more : 0; } });
     pw.HTMLElement.prototype.scrollIntoView = function (o) { went.push([this.dataset.id, `${o.block}, ${o.behavior}`]); };
     const focus = pw.HTMLElement.prototype.focus;
     pw.HTMLButtonElement.prototype.focus = function (o) { if (!o || !o.preventScroll) jumped.push(this.textContent); focus.call(this, o); };
@@ -1029,6 +1102,13 @@ assert.ok(!d.querySelectorAll('input[type=password]').length || [...d.querySelec
   // the last of them: the next step is no tool's. It comes into view; its box or button isn't taken for the user
   p.show(done(DOCS), done(MAIL), done(TICKETS), PARTS);
   assert.deepStrictEqual([p.opened(), p.went[2], p.at('parts').contains(p.focus())], [['parts'], ['parts', 'nearest, smooth'], false]);
+  // one higher than the window, its details in it, comes in by its top: scrolled down in the step before, he would
+  // otherwise have its end in sight, and its name and its button above that. One just as high is in sight whole
+  for (const [more, block] of [[1, 'start'], [0, 'nearest']]) {
+    p = fresh([DOCS, MAIL, TICKETS, PARTS], { more });
+    p.show(done(DOCS), MAIL, TICKETS, PARTS);
+    assert.deepStrictEqual(p.went, [['tool:mail', `${block}, smooth`]], `${more} px higher than the window`);
+  }
   // the last step of all: nowhere to go
   p = fresh([DOCS]);
   p.show(done(DOCS));
@@ -1087,7 +1167,7 @@ assert.ok(!d.querySelectorAll('input[type=password]').length || [...d.querySelec
   show(S('github', 'Sign in to GitHub', true), S('parts', 'Choose your parts'));
   assert.strictEqual(inSight(), true, 'one done, one left');
   assert.ok(page.document.getElementById('steps').compareDocumentPosition(link) & page.Node.DOCUMENT_POSITION_FOLLOWING, 'under the steps');
-  assert.ok(link.compareDocumentPosition(page.document.getElementById('details')) & page.Node.DOCUMENT_POSITION_FOLLOWING, 'and before the details, which go below in a narrow window');
+  assert.ok(link.compareDocumentPosition(page.document.getElementById('details')) & page.Node.DOCUMENT_POSITION_FOLLOWING, 'and before the details beside them');
   sent.length = 0;
   link.click();
   assert.deepStrictEqual(JSON.parse(JSON.stringify(sent)), [{ type: 'doneForNow' }]);

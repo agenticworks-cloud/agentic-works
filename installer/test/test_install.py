@@ -1629,6 +1629,136 @@ class TestOwnVSCode(_Served):
         self.assertFalse(self.launcher().exists())
         self.assertFalse(self.own_root().exists())
 
+    # ---- when the memory runs out (note 811): systemd leaves the rest of its VS Code open
+
+    # systemctl fails when $SYSTEMCTL_FAIL is set (no user session), and notes how many of the rule's files are there.
+    SYSTEMCTL = ('n=0; for f in "$HOME"/.local/share/systemd/user/*/50-out-of-memory.conf; do [ -f "$f" ] && n=$((n + 1)); done\n'
+                 'printf \'rule files %s\\n\' "$n" >> "$STUB_LOG"\n[ -z "${SYSTEMCTL_FAIL:-}" ] || exit 1\n')
+
+    def systemd_env(self, **extra: str) -> dict[str, str]:
+        """own_env, on a system with systemd."""
+        env = self.own_env(**extra)
+        stub = self.tmp / "stubs" / "systemctl"
+        stub.write_text(STUB.format(name="systemctl", extra=self.SYSTEMCTL))
+        stub.chmod(0o755)
+        return env
+
+    def rules(self, base: Path | None = None) -> dict[str, str]:
+        """The rule's files: each folder's name, and what its file says, without comments."""
+        user = (base or self.home / ".local" / "share") / "systemd" / "user"
+        return {f.parent.name: "".join(l for l in f.read_text().splitlines(keepends=True) if not l.startswith("#"))
+                for f in user.glob("*/*")}
+
+    SCOPE, SERVICE = "[Scope]\nOOMPolicy=continue\n", "[Service]\nOOMPolicy=continue\n"
+    ACME_RULES = {"app-acme\\x2dworks_code-.scope.d": SCOPE, "app-acme-works_code-.scope.d": SCOPE,
+                  "app-gnome-acme\\x2dworks-.scope.d": SCOPE, "app-acme\\x2dworks@.service.d": SERVICE}
+
+    def test_one_program_out_of_memory_leaves_the_rest_open(self) -> None:
+        """A rule for each name its groups of programs can have, then one reload, once all are written; a rerun writes
+        and reloads nothing, and one that differs is written again."""
+        name = ("--no-open", "--name", "Acme Works")
+        rc, out = self.run_pipe(self.systemd_env(), *name)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("  ✓ Launcher (acme-works and its icon)", out)
+        self.assertEqual(self.rules(), self.ACME_RULES)
+        self.assertEqual([l for l in self.raw_log() if l.startswith(("systemctl", "rule files"))],
+                         ["systemctl --user daemon-reload", "rule files 4"])
+        self.log.write_text("")
+        rc, out = self.run_pipe(self.systemd_env(), *name)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("  ✓ Launcher (already)", out)
+        self.assertEqual(self.logged("systemctl"), [])
+        for folder in self.ACME_RULES:
+            with self.subTest(folder=folder):
+                (self.home / ".local/share/systemd/user" / folder / "50-out-of-memory.conf").write_text("[Scope]\n")
+                self.log.write_text("")
+                rc, out = self.run_pipe(self.systemd_env(), *name)
+                self.assertEqual(rc, 0, out)
+                self.assertIn("  ✓ Launcher (acme-works and its icon)", out)
+                self.assertEqual(self.rules(), self.ACME_RULES)
+                self.assertEqual(self.logged("systemctl"), ["systemctl --user daemon-reload"])
+
+    def test_every_dash_of_the_name_is_escaped_in_the_rule(self) -> None:
+        rc, out = self.run_pipe(self.systemd_env(), "--no-open", "--name", "A B 2")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(sorted(self.rules()), sorted(("app-a\\x2db\\x2d2_code-.scope.d", "app-a-b-2_code-.scope.d",
+                                                       "app-gnome-a\\x2db\\x2d2-.scope.d", "app-a\\x2db\\x2d2@.service.d")))
+
+    def test_the_rule_goes_where_the_desktop_entry_goes(self) -> None:
+        rc, out = self.run_pipe(self.systemd_env(XDG_DATA_HOME=str(self.tmp / "xdg")), "--no-open", "--name", "Acme Works")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.rules(self.tmp / "xdg"), self.ACME_RULES)
+        self.assertEqual(self.rules(), {})
+
+    def test_the_rule_never_fails_the_step(self) -> None:
+        """No user session to reload: the files count from the next sign-in. A folder that can't be written is said."""
+        rc, out = self.run_pipe(self.systemd_env(SYSTEMCTL_FAIL="1"), "--no-open", "--name", "Acme Works")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("  ✓ Launcher (acme-works and its icon)", out)
+        self.assertNotIn("couldn't write", out)
+        self.assertEqual(self.rules(), self.ACME_RULES)
+        shutil.rmtree(self.home / ".local/share/systemd")
+        (self.home / ".local/share/systemd").write_text("a file, not a folder")
+        self.log.write_text("")
+        rc, out = self.run_pipe(self.systemd_env(), "--no-open", "--name", "Acme Works")
+        self.assertEqual(rc, 0, out)
+        said = f"couldn't write systemd's rule in {self.home}/.local/share/systemd/user: out of memory, all of Acme Works may close"
+        self.assertEqual(out.count(said), 1, out)
+        self.assertIn("  ✓ Launcher (already)", out)
+        self.assertEqual(self.logged("systemctl"), [])
+
+    def test_one_rule_that_cant_be_written_keeps_none_of_the_others_back(self) -> None:
+        user = self.home / ".local/share/systemd/user"
+        user.mkdir(parents=True)
+        (user / "app-acme-works_code-.scope.d").write_text("a file, not a folder")
+        name = ("--no-open", "--name", "Acme Works")
+        rest = {k: v for k, v in self.ACME_RULES.items() if k != "app-acme-works_code-.scope.d"}
+        for reloads in (["systemctl --user daemon-reload"], []):  # the first run, and a rerun
+            self.log.write_text("")
+            rc, out = self.run_pipe(self.systemd_env(), *name)
+            self.assertEqual(rc, 0, out)
+            self.assertEqual(out.count("couldn't write systemd's rule"), 1, out)
+            self.assertEqual(self.rules(), rest)
+            self.assertEqual(self.logged("systemctl"), reloads)
+
+    def test_a_rule_the_user_switched_off_stays_off(self) -> None:
+        """A link to /dev/null, systemd's way to switch a file off: nothing to write, on every run."""
+        name = ("--no-open", "--name", "Acme Works")
+        self.run_pipe(self.systemd_env(), *name)
+        file = self.home / ".local/share/systemd/user/app-acme\\x2dworks_code-.scope.d/50-out-of-memory.conf"
+        file.unlink()
+        file.symlink_to("/dev/null")
+        self.log.write_text("")
+        rc, out = self.run_pipe(self.systemd_env(), *name)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("  ✓ Launcher (already)", out)
+        self.assertEqual(self.logged("systemctl"), [])
+        self.assertTrue(file.is_symlink())
+
+    def test_a_name_with_no_dash_has_three_rules(self) -> None:
+        rc, out = self.run_pipe(self.systemd_env(), "--no-open", "--name", "Acme")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.rules(), {"app-acme_code-.scope.d": self.SCOPE, "app-gnome-acme-.scope.d": self.SCOPE,
+                                        "app-acme@.service.d": self.SERVICE})
+
+    def test_no_rule_without_systemd_or_on_a_mac(self) -> None:
+        rc, out = self.run_pipe(self.own_env(), "--no-open")
+        self.assertEqual(rc, 0, out)
+        self.assertFalse((self.home / ".local/share/systemd").exists())
+        rc, out = self.run_pipe({**self.systemd_env(), "AGENTIC_WORKS_INSTALL_FAKE_OS": "macos"}, "--no-open")
+        self.assertEqual(rc, 0, out)
+        self.assertFalse((self.home / ".local/share/systemd").exists())
+        self.assertEqual(self.logged("systemctl"), [])
+
+    def test_dry_run_names_the_rule_and_writes_none(self) -> None:
+        rc, out = self.run_pipe(self.systemd_env(), "--dry-run")
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"would write systemd's rule for when the memory runs out in {self.home}/.local/share/systemd/user", out)
+        self.assertFalse((self.home / ".local/share/systemd").exists())
+        self.assertEqual(self.logged("systemctl"), [])
+        rc, out = self.run_pipe(self.own_env(), "--dry-run")
+        self.assertNotIn("systemd's rule", out)
+
     # ---- opening it (Task 4)
 
     def test_first_install_opens_through_the_launcher(self) -> None:

@@ -32,7 +32,7 @@ const HOWS = ['insert', 'append', 'line', 'fill'];   // how words go in a box: P
 const isForBox = ({ type, ev }) => type === 'event' && (HOWS.includes(ev.kind) || (ev.kind === 'unqueued' && ev.ok && !ev.quiet));
 // what only this window's own pages say, of its tabs and its side bar: from another window's page nothing comes of it
 const NOT_HERE = new Set(['activate', 'close', 'sideBarNarrow', 'explorerTab', 'pastRefresh', 'openPast', 'renamePast', 'forkPast', 'skillChoice', 'catalogChoice',
-  'trimChoice', 'trimSettings', 'keepChoice', 'keepSettings', 'ruleSwitch', 'ruleOpen']);
+  'trimChoice', 'trimSettings', 'keepChoice', 'keepSettings', 'ruleSwitch', 'ruleOpen', 'repoSwitch', 'repoServer', 'todo']);
 
 /**
  * What a guest may have done here by a command of its window, by the name in `run`, with what fits each of its `args`

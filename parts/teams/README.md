@@ -12,9 +12,11 @@ chirp is not made by or affiliated with Microsoft.
 
 - **Sidebar:** chirp's icon in the Activity Bar. A filter box, which
   has the focus when you switch to the sidebar, then **Needs you**, then Chats
-  (unread ones in bold, a red pulsing `@` on those that mention you: an
-  @mention, or someone's reply that quotes one of your messages), then
-  Teams and Channels. Needs you lists the chats and channels waiting
+  (unread ones in bold, with the number of unread messages, "20+" from
+  20 on; a red pulsing `@` on those that mention you: an @mention, or
+  someone's reply that quotes one of your messages), then Teams and
+  Channels. A click on a chat's number marks the chat read and
+  opens nothing. Needs you lists the chats and channels waiting
   on you, and the badge counts them: a one-to-one chat the other person
   spoke last in; a group chat's mention; with the switch off, a group
   chat's new messages; and a mention in a channel post or a reply to one
@@ -33,14 +35,15 @@ chirp is not made by or affiliated with Microsoft.
   or cleared; the heading says how many are off. With the @mentions off,
   a mention counts as any new message does where every new message
   counts, and **Count Mentions Only** switches them on again. All four
-  are switches in the Rules tab of AI: Sessions as well.
+  are switches in the Rules tab of Agentic Development as well.
   The design: [note 620](../../docs/notes/620-needs-you.teams.md) and
   [note 613](../../docs/notes/613-needs-you.rule-switches.md).
 - **Chat tabs:** messages as in Teams, with a message box. Enter sends,
   Shift+Enter adds a new line, and typing `@` offers the chat's members.
   Opening a chat marks it read in Teams, and so do new messages in the
   chat you are in, while the window has focus. A chat that is only on
-  screen, beside the tab you are in, stays unread until you click in it. Clearing its row in Needs you, or
+  screen, beside the tab you are in, stays unread until you click in it.
+  A click on its number in the sidebar, clearing its row in Needs you, or
   clearing all in Not for you, marks it read in Teams too, if nobody has
   written since: whoever sent the message may then see that you have
   seen it.

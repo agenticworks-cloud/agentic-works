@@ -85,7 +85,7 @@ function createConfluenceSide(o) {
   const pageMirror = createPageMirror({ dir: o.copiesDir, currentFile: o.currentConfluence, enabled: () => cfg('agentFiles', true) !== false, holder: o.holder, open: o.copiesOpen, log: o.log });
   const pageTree = createPageTree({ confluence: confRef, cacheDir: path.join(o.copiesDir, 'cache'), now });
   const pages = createPages({ vscode, services: o.services, extensionUri: o.extensionUri, workspaceState: o.workspaceState, restoreGraceMs: o.restoreGraceMs, handOverMs: o.handOverMs, confluence: confRef, writer: writerRef, mirror: pageMirror, me, log: pageLog,
-    isFocused: o.isFocused, frontChanged: o.frontChanged, hide: o.hide, siteUrl, linkRules: () => o.linkRules(), searchUsers: (q) => o.searchUsers(q),
+    isFocused: o.isThere, frontChanged: o.frontChanged, hide: o.hide, siteUrl, linkRules: () => o.linkRules(), searchUsers: (q) => o.searchUsers(q),
     canReadFiles, signInAgain: () => o.signInAgain(),
     access: () => (s.conf && s.conf.available !== false ? s.conf.access : 'none'),
     noConfluence: () => (s.running && s.conf ? s.conf.note : null), signedOut: o.signedOut, canRead: () => s.running && ready(),

@@ -757,7 +757,7 @@ Paths start at `parts/agents/`.
       `src/extension.js`:338; root `src/toolsRows.js`:57-72); since 1.1.23 the Connections page's **Check all** checks
       it with the other rows;
     - entries in `~/.claude.json` are never removed (since 1.1.38 one is: the company's skill catalog's, once it is
-      turned off in the Skills list), and entries with no row are never checked;
+      turned off in the MCP list), and entries with no row are never checked;
     - a changed company file needs a window reload (root `src/extension.js`:263-266, 658-661).
 
 <a id="gaps-jira"></a>
@@ -1065,7 +1065,7 @@ Each opens the one page (one at a time, like Get started), brought to the front 
 ### GitHub accounts
 
 Another GitHub account, added after the walkthrough, and removed again. Built on works8, from local main at
-`ee2dc4e3`; merged locally into main in `817b6a4e`.
+`ee2dc4e3`; merged locally into main in `817b6a4e` and included in 1.1.63.
 
 Sean, 2026-12-29: "atm, we set up github connection for coompany during walkthrough. however, we do not provide a way
 to add personal github connections later, like what we do with LLM profiles." Shown a place for it on this page: "but

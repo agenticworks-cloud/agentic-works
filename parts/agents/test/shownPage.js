@@ -17,7 +17,7 @@ const copy = (x) => JSON.parse(JSON.stringify(x));   // as it is after the way b
  * - box(): what is in the box, [words, pictures, files], the last two by name; strip(): [words, button] of the strip
  *   that shows, the button's '' where it has none; null for no strip; lost(): whether the page says that its own window
  *   doesn't hear it; lines(), answers(): his messages in the chat, and the agent's, by their words;
- * - late(): the page has waited long enough for its own window;
+ * - late(): the page has waited long enough for its own window; focus(): VS Code gives it the focus;
  * - settled(): a promise, kept once nothing is on its way between the two;
  * - loads: how many pages there have been; `state`, what the page has VS Code keep.
  * An error of a page's script is thrown by the next of these. The page goes with its panel, and its clocks with it.
@@ -62,6 +62,7 @@ function shown(panel) {
     lost: () => !!$('#lost') && !$('#lost').hidden,
     lines: () => names('.log .user', (x) => x.promptText), answers: () => names('.log .assistant p', (x) => x.textContent),
     late() { for (const [k, f] of clocks) { clocks.delete(k); f(); } },
+    focus() { dom.window.dispatchEvent(event('Event', 'focus')); },
     async settled() { while (underway) await new Promise((r) => { setImmediate(r); }); $$('body'); },
   };
   Object.defineProperty(webview, 'html', { get: () => html, set(x) { html = x; loading = true; later(() => { if (loading) load(); }); } });

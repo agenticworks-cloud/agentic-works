@@ -188,8 +188,8 @@ waiting on a permission prompt or a question while hidden starts with
 was open, no longer counts as waiting. Closing the editor tab closes the
 session.
 
-**`sidebar`**: sessions are tabs inside the AI view, under the Perch
-icon in the activity bar.
+**`sidebar`**: sessions are tabs inside the Agentic Development view,
+under its icon in the activity bar.
 
 With no tab of its own, the Perch view lists the past sessions of the
 workspace folder, Claude's and Codex's together, newest first, under the
@@ -207,40 +207,49 @@ Tabs across the top of the list show the folder's other parts, each with
 its count. The search box searches the tab showing, and picking a tab
 puts the focus in it:
 
-- **Skills**: the skills Claude Code and Codex load here, each once: the
-  folder's own (`.claude/skills`; Codex's `.agents/skills` and
-  `.codex/skills`) and those of the folders above it in its repository,
-  yours (the same folders in your home), the computer's
-  (`/etc/codex/skills`), those synced from claude.ai, each enabled
-  plugin's, and each installed [skill pack](#skill-packs)'s, though a
-  pack is on only in the chats that picked it. Not listed: one you turned
-  off, in `/skills` for Claude Code or in `config.toml` for Codex, and
-  those built into Claude Code. The icons at the end of a row say who has
-  it: Claude, Codex or both; with no Codex on the computer there are
-  none. Those of claude.ai, of each plugin and pack, and Agentic Works'
-  own are under a node of their group's name (`anthropic-skills`,
-  `agentic-works`), closed at first; a click on its row opens or closes
-  it. Last come `Codex`, the skills built into Codex, and
-  `openai-plugins`, those of the ChatGPT account's plugins, on or off:
+- **Skills**: your repositories come first
+  ([below](#skills-commands-sub-agents-and-servers-of-your-repositories)),
+  each under a node, closed until you click it, with one switch for its
+  skills, commands and sub-agents, and what its skills add to each chat,
+  such as `99 · 15k tokens`. Before them is `this folder`, the repository
+  that the chat in front works in, with its own skills and those of the
+  folders above in it. A grey row or node is one that Claude doesn't use,
+  or uses only in part; hover to see why. The lists follow the chat in
+  front. Then come the other skills Claude Code and Codex load here, each
+  once: those of this folder and above that only Codex has
+  (`.agents/skills`, `.codex/skills`), yours (`.claude/skills` and Codex's
+  two in your home), the computer's (`/etc/codex/skills`), those synced
+  from claude.ai, each enabled plugin's, and each installed
+  [skill pack](#skill-packs)'s, though a pack is on only in the chats that
+  picked it. Not listed, but for other repositories', which are grey: one
+  you turned off, in `/skills` for Claude Code or in `config.toml` for
+  Codex. Those built into Claude Code aren't listed either. The icons at
+  the end of a row say who has it: Claude, Codex or both; there are none
+  with no Codex on the computer. Those of claude.ai, of each plugin and
+  pack, and Agentic Works' own are under a node of their group's name
+  (`anthropic-skills`, `agentic-works`), closed at first; a click on its
+  row opens or closes it. Last come `Codex`, the skills built into Codex,
+  and `openai-plugins`, those of the ChatGPT account's plugins, on or off:
   which are on is kept with the account, not in a file. A skill whose
   folder holds more than its `SKILL.md` opens, with ▸, onto its files.
   With Agentic Works
-  and a company file that lists skills, the company's come first, each
+  and a company file that lists skills, the company's come next, each
   with a switch: on is copied for Claude Code and Codex at once, off
   removed; a chat sees it from its next start. A company file whose MCP
-  server is its skill catalog gets one node above them, "<company>'s
-  skills", with one switch: on, Agentic Works registers that server for
-  Claude (Connect your tools opens when it has no token yet); off, it
-  takes it out, the token kept. Where the company gives that server to
-  Codex tabs too, the one switch is for both, and its rows have both
-  icons ([below](#a-companys-docs-and-skills-in-codex-tabs)). With a
-  `skillList` in the company file,
-  the node, on, holds the catalog's skills by group (its open groups
-  first; the node and every group closed at first, and opened or closed
-  by a click on the row; turning the switch on opens the node),
-  each with its version and its description on hover. Agentic Works
-  fetches the list once a window, and again on ↻ or the switch turned
-  on. The search finds them too.
+  server is its skill catalog gets one node before them, right after your
+  repositories, "<company>'s skills", with one switch: on, Agentic Works
+  registers that server for Claude (Connect your tools opens when it has
+  no token yet); off, it takes it out, the token kept. Where the company
+  gives that server to Codex tabs too, the one switch is for both, and its
+  rows have both icons
+  ([below](#a-companys-docs-and-skills-in-codex-tabs)). With a `skillList`
+  in the company file, the node, on, holds the catalog's skills by group,
+  each with its version and its description on hover; the node and every
+  group are closed at first, and turning the switch on opens the node. One
+  that the chat in front has itself is grey, and its row says whose is
+  used ([below](#skills-commands-sub-agents-and-servers-of-your-repositories)).
+  Agentic Works fetches the list once a window, and again on ↻ or the
+  switch turned on. The search finds them too.
 - **Rules**: a line for each rule that decides what names a tab's work and
   what is in Needs you, under headings that say who goes by it, code or the
   AI: the topic, with the rule of the tab in front (of this window's own
@@ -261,18 +270,26 @@ puts the focus in it:
   setting, but for your own rule's and the tab's, which are switched in
   their files. The design is
   [note 613](../../docs/notes/613-needs-you.rule-switches.md).
-- **MCP**: the MCP servers of this folder's `.mcp.json`, of your
-  `~/.claude.json` (for this folder and everywhere), of enabled plugins
-  and skill packs, and of Codex's `config.toml`, each with what it runs
-  or where it is, never its environment or headers. With a Claude tab
-  running, each of its servers also says how it is: connected, failed,
-  needs-auth.
-- **Agents** and **Commands**: the sub-agent definitions
-  (`.claude/agents`) and slash commands (`.claude/commands`) of the
-  folder, yours, and those of plugins and skill packs. A plugin's agents
-  are under a node of its name, closed at first, as its skills are.
+- **MCP**: your repositories' servers come first, under a node for each,
+  closed until you click it, but for `this folder`'s, which is open at
+  first. Each server has a switch of its own, off until you switch it on.
+  Those of `this folder`'s `.mcp.json` have none, as Claude Code starts
+  them itself. Next is the server of the company's skill catalog, where
+  the company file has one, with the switch that its node has in the
+  Skills list. Then the other
+  MCP servers, of your `~/.claude.json` (for this folder and everywhere),
+  of enabled plugins and skill packs, and of Codex's `config.toml`, each
+  with what it runs or where it is, never its environment or headers.
+  With a Claude tab running, each of its servers also says how it is:
+  connected, failed, needs-auth.
+- **Agents** and **Commands**: the same nodes of your repositories with
+  the same switch, then the sub-agent definitions (`.claude/agents`) and
+  slash commands (`.claude/commands`) of the folder, yours, and those of
+  plugins and skill packs. A plugin's agents are under a node of its name,
+  closed at first, as its skills are.
 
-Each row but a rule's says where it comes from; hover for what it is and
+Each row but a rule's and a repository's says where it comes from, and a
+repository's stands under its node; hover for what it is and
 its file; click to open the file, at its entry where the file can say. A
 skill that both agents have shows both files on hover, and opens Claude's.
 A Markdown file, as a skill's or a rule's is, opens rendered; **Edit** in
@@ -292,6 +309,14 @@ anywhere else (VS Code 1.92 or later). `agents.lockGroup` turns both off.
 
 After a window reload VS Code brings the editor tabs back where they were,
 and each resumes its session.
+
+### To-dos at the top of the side bar
+
+For what comes to mind while every tab is busy: type a few words in the box at the top of Agentic Development and press
+Enter. Once a tab is free, **⧉** copies the words, for its message box. The line stays and turns grey, until **×** takes
+it off; **Undo** in its place brings it back. Double-click the words to change them. The list is the same in all of your
+windows on this computer, in `~/.config/agentic-works/todo/list.json`, and no agent is shown it. The design is
+[note 290](../../docs/notes/290-side-bar.to-do-list.md).
 
 ### Chats of your other windows
 
@@ -331,8 +356,8 @@ Only your own windows on one machine are joined, and what they tell each other s
 ## Tabs
 
 Press **+** to open the list of profiles, headed *New tab on*: in the editor
-title bar, in the Sessions view's title bar (beside Connections), or in the
-sidebar view's tab bar. Every profile of both vendors is a row, with its mark
+title bar, in the title bar of Agentic Development (beside Connections), or in
+the sidebar view's tab bar. Every profile of both vendors is a row, with its mark
 and its way in grey. To name the tab, type a name in the box at the top
 first; Enter there opens it on the first row. Click a row to open a tab on it, or **›** to pick one of
 its models, and that model's **›** to pick an effort. With no room beside a
@@ -341,6 +366,9 @@ its top to go back; the footer's list does the same. (From the Command
 Palette with no Perch tab in front, it is a quick pick of Claude and Codex.)
 To add a profile, use the footer's list or the Connections page (see
 [Profiles](#profiles-in-the-footer)).
+A new tab opens with the keyboard in its message box, so you can type at once.
+So does a chat that you come back to, unless you had clicked in its text: Page
+Up and the arrows go on scrolling it then.
 Under each answer, the line of time, tokens and cost ends with **⑂** (Claude
 tabs), which copies the conversation up to that answer into a new tab, named
 *name (fork)*, and **⧉**, which copies the answer in Markdown. The design is
@@ -753,8 +781,8 @@ a terminal, as elsewhere. See
 (`Signed in as <email>`, `Connected with …`) and its controls: **Sign In** for a Claude sign-in, **Log In** and
 **Device Code** for ChatGPT, then **Change…**, and **Rename** and **Remove** on those you added. The profile Connect
 Claude set up has Connect Claude's control in place of its way's, then **Change…** unless it is the company's gateway
-profile. The company's sign-in profile has **Sign In** alone. The Sessions view's **Connections** button opens the
-page at the profile of the active tab (of this window's own chats), and the list's plug at its own tab's.
+profile. The company's sign-in profile has **Sign In** alone. The **Connections** button of Agentic Development opens
+the page at the profile of the active tab (of this window's own chats), and the list's plug at its own tab's.
 
 - **Change…** opens the profile's name, its icon (below) and its way's form. A Claude sign-in's, ChatGPT's and the
   one Connect Claude set up show a line in place of the form: only their name and icon change there, and a Claude
@@ -1046,6 +1074,9 @@ A workspace's dot folders, such as a repository's `.git`, `.vscode` and `.claude
 do, and so does Claude Code's own check on writing a file of its lists (one there, a `lefthook.yml`, an `.npmrc`);
 home's own dot folders (`~/.ssh`, `~/.claude`) and `~/Library` always ask, also where a link among them leads (a
 dotfiles repository's), and so does Claude Code's folder where the tab's `CLAUDE_CONFIG_DIR` puts it.
+Rules of yours in Claude Code's own settings win over the switches: with one to ask before `git push`
+(`permissions.ask`: `Bash(git push:*)`), you are asked about `npm test && git push` too, and the card names the rule
+([note 710](../../docs/notes/710-permissions.per-folder.md#ask-rules)).
 The folders in `/tmp` are covered too, for reading and editing only, while `agents.permissions.tmp` is on, as it is
 by default: files directly in `/tmp` still ask, and so do commands in a tab working there
 ([note 710](../../docs/notes/710-permissions.per-folder.md#tmp)).
@@ -1919,12 +1950,96 @@ handed pstack or tstack gets pstack's model sheet, with every role on the chat's
 none ([pstack's model sheet](../../docs/notes/251-skills.packs.md#models)). The design and what was tried: [note
 251](../../docs/notes/251-skills.packs.md).
 
+## Skills, commands, sub-agents and servers of your repositories
+
+A Claude chat has the skills, slash commands and sub-agents of your repositories, whatever folder it works in: one chat
+opened in one folder can use them all. Its MCP servers come too, each once you switched it on.
+
+**Which repositories.** Those that lie directly in a workspace of the Repos sidebar, or a workspace that is itself one,
+with a `.git` folder and a `.claude` or `.cursor/skills` folder, or an MCP server in `.mcp.json` or `.cursor/mcp.json`.
+Not your home folder, hidden folders, links, worktrees or deeper folders. Of two copies of one repository, by the
+address of its `origin`, chats get the first that has something for Claude, in the order of the workspaces and then of
+the folder names; the other is grey until you switch it on. A repository that the chat works in isn't given to it, as
+Claude Code loads that one itself, and of it such a chat gets only what is for Cursor (below).
+
+**Only the words come in.** A chat gets a copy of each skill and command, made in a folder of Agentic Works' own under
+`~/.cache/agentic-works/repos/`; the repository itself isn't added to the chat. Hooks and allowed tools are left out;
+commands written as `` !`…` `` and files named with `@` stay as words that Claude Code neither runs nor reads. A line on
+top of the copy says where it came from, so the files beside a skill are found in the repository. A repository's
+sub-agents are handed to Claude Code as words and a list of tools, without hooks, servers or permission mode. A file
+that is over 1 MB, or a link that leads out of the repository, isn't taken, nor are sub-agents after a repository's
+first 100 or beyond 1 MB of them together; the row says so.
+
+**Names.** A repository's skill or command goes by its own name. Where two have one:
+
+- A skill of yours and one of a repository: Claude is told of both, the repository's as `widgets:review`, to use for
+  that repository's files; yours is used for all others.
+- Two repositories' skills: the first keeps the plain name, the second is `server:review`.
+- A command of yours beats a repository's. A skill beats a command of its name.
+- A repository's skill takes the place of Claude Code's own such as `code-review`. One named like a command that Claude
+  Code carries out itself, such as `/compact`, isn't loaded.
+- A sub-agent with a namesake is `widgets:reviewer`, to use for that repository's files.
+- In a chat opened in a repository, your own skill and command still win over its.
+
+**The switch** of a repository is for its skills, commands and sub-agents together. It is the same in the Skills, Agents
+and Commands lists, on until you switch it off, and holds in all windows of this VS Code. Where Read is off for the
+repository in [Permissions](#permissions), chats get none of these. Your permissions hold as they did: a change or a
+command in a repository asks as it always does.
+
+| What changes | An open chat takes it |
+| --- | --- |
+| A new, changed or removed skill or command; a switch; Read in Permissions | With its next message |
+| A skill for Cursor, new, changed or gone | With its next message, after an answer if it needs one |
+| An MCP server's switch | With its next message |
+| A sub-agent, also by a switch or Read in Permissions; a new repository or its first `.claude` folder; a new workspace | From its next start |
+
+**How much of the list Claude is told.** Claude Code lets the list of skills take 1% of the model's context window, and
+leaves out descriptions beyond that. A chat that gets a repository may take 5%, unless your `settings.json` sets a
+higher `skillListingBudgetFraction`. A description is cut after 1,536 characters. Each repository's node says about how
+many tokens it adds to each chat.
+
+**Skills written for Cursor**, those in a repository's `.cursor/skills`, come too where Claude can use them. In order:
+
+1. One that Claude has a skill or a command of that name for isn't loaded.
+2. One with `cursor-only: true` at the top of its `SKILL.md` isn't loaded: that is how its author keeps it for Cursor.
+3. One whose Markdown files never say "cursor" is loaded.
+4. Any other is shown to Claude once, without tools: can Claude Code follow it as it is? That runs on Haiku, or on the
+   account's default model where it has none, on the Claude account last used, at most 100 times a day, with up to
+   40,000 characters of the skill's text, its secrets hidden. Shown are only the skills of a repository that is on, with
+   Read on for it in Permissions, and those of the repository that a chat works in; a window asks as soon as it has read
+   the repositories.
+
+The answers are kept in `~/.config/agentic-works/cursor-skills.json` by a checksum of the skill's text, so a skill is
+asked about again only when it changes. Until there is an answer, the skill isn't loaded and its row says so. A chat
+opened in the repository itself gets those for Cursor too, with a switch of their own on `this folder`.
+
+**The company's skills that a chat has itself.** Where the company file names a skill catalog, some of its skills can be
+in your repositories too, in the folder that the chat works in, or among your own. The chat's own go first: the
+catalog's is grey in the Skills list. And when Claude searches the catalog, Agentic Works tells it beside the answer
+which of the skills found it has already, and by what name to start each. For that the company file has to name the
+search (`codex.skills.search`). Skills are compared by name, the folder's and the one in the file. One whose file has
+an older `version` than the company lists doesn't count: it may be an old copy of the company's.
+
+**MCP servers** of a repository's `.mcp.json`, and those that only its `.cursor/mcp.json` has, are listed in the MCP
+list, each off until you switch it on. Switched on, the server is started once, in the repository's folder, to see that
+it answers and which tools it has; if it doesn't answer, or asks for a sign-in, the switch goes back and the row says
+why. A click on the switch during that start stops it. A chat knows the server as `widgets-jira`, from the repository's
+name and its own, through a small program of Agentic Works' that starts the server only when Claude first calls one of
+its tools. If the repository changes how the server is started, its switch goes off and the row says "changed since you
+switched it on". Variables such as `${TOKEN}` and Cursor's `${env:TOKEN}` come from VS Code's environment. Some can't be
+switched on, such as a server over SSE or one with a variable that isn't set; the row says why. **A server runs with
+your rights**, as one that you set up yourself does: by switching it on you trust the repository. Its tools ask as any
+other server's do.
+
+Codex tabs, runs without a tab, such as the one that names a tab, and `claude` in a terminal get none of this. The
+design: [note 253](../../docs/notes/253-skills.from-repos.md).
+
 ## A company's docs and skills in Codex tabs
 
 A company file can give Codex tabs the server of the company's docs and skills that Claude tabs have: `codex` on its
 skill catalog ([For a company's installer](../../README.md#for-a-companys-installer)). A tab has it while you are signed
 in to the server, in Connect your tools, and it is on in the Skills list; both count from the tab's next message. The
-sidebar's MCP list then has a row for it, such as `aw-acme-docs`.
+sidebar's MCP list then has a second row for it, such as `aw-acme-docs`.
 
 Codex doesn't reach the server itself. It starts a small program of Agentic Works', `bin/aw-company-server.js`, with
 each message. That one gives Codex only the server's tools that read, and one of its own, `get_skill`: it fetches a
@@ -2007,7 +2122,9 @@ itself is installed with `make install` in the repository's root.
   another ([note 232](../../docs/notes/232-profiles.groups.md#the-modules) lists the modules)
 - `src/windowLink.js`, `src/otherWindows.js`, `src/guestPages.js`, `src/sharedTabs.js`, and what they use — the chats of
   your other windows ([note 211](../../docs/notes/211-agents.architecture.md#modules) lists the modules)
+- `src/stay.js` — which chat's tab you are in, whose message box then takes the keyboard
 - `src/chatPicks.js` — what was picked for a chat, as a file, for a window that is opened later; no VS Code dependency
+- `src/todoList.js` — the to-do list at the top of the side bar, a file that every window reads; no VS Code dependency
 - `scripts/cubeIcon.js` — draws the cube's files in `media/`; run by hand, not shipped
 - `media/cube-*.svg` — the cube, a profile's icon: still and turning, for a light and a dark theme
 - `src/voice.js`, `src/voiceHost.js` — the speech-to-text engine, and dictation
@@ -2022,6 +2139,17 @@ itself is installed with `make install` in the repository's root.
 - `src/mcpHttp.js`, `src/splitLines.js` — a client of an MCP server over HTTP, and lines out of a stream's pieces
 - `src/skillFetch.js`, `src/companyArchive.js` — a company's skill, fetched and unpacked for a Codex tab; the second is
   a copy of Agentic Works' own, held equal by a test
+- `src/repoSkills.js` — your repositories: which there are, what each has and which a chat gets; no VS Code dependency
+- `src/repoCopies.js`, `src/keepCopies.js` — a skill, command or sub-agent as its words only, and our copies kept
+  right; no VS Code dependency
+- `src/repoHost.js`, `src/repoTree.js` — what a Claude chat is given of the repositories, and the sidebar's tree of
+  them; no VS Code dependency
+- `src/catalogLine.js` — what Claude is told beside a search of the company's catalog: which of the skills found the
+  chat has itself; no VS Code dependency
+- `src/cursorSkills.js`, `src/cursorChoice.js` — a repository's skills for Cursor: the four steps, the answers, the
+  checks, and which of them chats get
+- `src/repoServers.js`, `src/serverSwitches.js`, `src/startServer.js`, `bin/aw-repo-server.js` — a repository's MCP
+  servers, their switches, one of them run, and the program that stands in front of it in a chat
 - `audio/` — Agentic Works Audio, the recording companion, an extension of its own
 - `src/webview.js` — the page: tab bar, per-tab panes, compose box
 - `test/meter.test.js` — usage and cost, against throwaway home directories
@@ -2033,12 +2161,20 @@ itself is installed with `make install` in the repository's root.
 - `test/handoff.test.js` — the handoff text, against made-up transcripts and a throwaway Claude config directory
 - `test/models.test.js` — catalog parsing, no model calls
 - `test/voice.test.js` — the engine, against a stand-in server
+- `test/todoList.test.js`, `test/todoPage.test.js` — the to-do list: its file, in a throwaway folder, and its lines in
+  the page
 - `test/codeIndex.test.js` — codebase search's install and server choice, against a stand-in Python
 - `test/codeindex_test.py` — the index, against throwaway git repositories, no model
 - `test/codeservice_test.py` — the service, the indexer and the tabs' servers, against throwaway git repositories and
   a temporary cache, no model
 - `test/companyServer.test.js`, `test/mcpHttp.test.js`, `test/skillFetch.test.js` — a company's server in Codex tabs,
   against made-up servers on this computer
+- `test/repoSkills.test.js`, `test/repoCopies.test.js`, `test/keepCopies.test.js`, `test/repoHost.test.js`,
+  `test/repoTree.test.js`, `test/cursorSkills.test.js`, `test/cursorChoice.test.js` — your repositories' skills, against
+  made-up repositories
+- `test/catalogLine.test.js` — which of the company's skills an answer names, and what Claude is told of them
+- `test/repoServers.test.js`, `test/serverSwitches.test.js`, `test/startServer.test.js`, `test/awRepoServer.test.js` —
+  their MCP servers
 - `audio/test/recorder.test.js` — the recorder, with a library that plays back frames
 - `test/host.test.js` — host logic against a stubbed VS Code API, no model calls
 - `test/page.test.js` — the real page script in a DOM, no model calls

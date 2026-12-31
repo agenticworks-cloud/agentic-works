@@ -21,6 +21,7 @@ built and why, what was measured, and what is still open. Gannet's are in note [
 | [Claude Code's own commands go as typed, and IDE context is no name](#renamed) | 2026-12-01: not asked; found in a session's record, and built on his "yes" | `builtinCommand` in `src/models.js`, `send` in `src/extension.js`, `claudeTitle` in `src/sessionStore.js` |
 | [Each task in the background can be stopped on its own](#one-task) | 2026-12-18: "do we have no way to stop background work?" | `stopTask` in `src/claudeAgent.js` and `src/extension.js`, `taskList` in `src/webview.js` |
 | [A file named in a message is a link](220-tab.ui.md#files-named) (in note 220; works10, merged locally into main in `472a15b2` and included in 1.1.58) | 2026-12-25: "a referece to a file like /tmp/aw-space-folder.png, can we make it clickable" | `src/fileLinks.js`, `findFiles` in `src/extension.js` |
+| [What comes into a chat is measured, and its end scrolled to, once a frame](211-agents.architecture.md#one-thread) (in note 211, works8) | 2026-12-30: "i clicked the ask button, it came back empty with no composer" | `pin`, `goToEnd` and `toEnd` in `src/webview.js` |
 
 A **card** is a prompt Claude Code waits on: a permission request (Allow, Always, Deny) or a question (its choices,
 or Skip). A "no" is Deny or Skip. The first change is about Claude tabs only: a Codex tab has no card that its turn

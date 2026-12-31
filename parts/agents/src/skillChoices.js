@@ -4,7 +4,7 @@
 // skill is kept there only while its choice differs from the company file's `default`, so one never touched follows the
 // company's default, and a company installer that rewrites the company file never touches the choices.
 // Beside them, `catalogs: { <server id>: false }`: a company's skill catalog (an MCP server the company file marks
-// skillCatalog) turned off in the Skills list. A catalog is on unless turned off, so only `false` is kept.
+// skillCatalog) turned off in the Skills or the MCP list. A catalog is on unless turned off, so only `false` is kept.
 // This file is copied byte for byte to parts/agents/src/skillChoices.js (a part never requires Agentic Works' src/); an
 // Agentic Works test checks the copies match.
 const fs = require('node:fs');

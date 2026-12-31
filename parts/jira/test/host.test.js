@@ -1407,6 +1407,76 @@ test('unfocused window polls four times slower', async () => {
   assert.deepStrictEqual(h.timers.delays(), [120000, 240000, 480000, 1200000, 3600000]);
 });
 
+// `focused` as Agentic Works says it (note 150) stays on for a minute after he clicked in a terminal, he there or not
+test('only a click elsewhere in the window says that he is there: news is looked for as if he were, but nothing counts as seen, or as the last one looked at, till something surer does', async (t) => {
+  t.after(() => { delete ui.sure; });
+  const OTHER_WINDOWS = 'what he looked at last, in another window\n';
+  for (const [view, kind, copy] of [['jay', 'jira', 'issues/DEMO-1.jira'], ['atlassian', 'jira', 'issues/DEMO-1.jira'], ['jay', 'confluence', 'pages/DEMO-1001.confluence']]) {
+    const h = start({ confluence: kind === 'confluence', config: { 'jira.ticketView': view }, world: structuredClone(WIKI_PAGE) });
+    if (view === 'atlassian') atlassian();
+    await settle();
+    if (kind === 'jira') h.view.webview._receive({ type: 'open', key: 'DEMO-1' }); else await ui.commands['jay.openPage'](PAGE_URL);
+    for (const p of ui.panels) p.webview._receive({ type: 'ready' });
+    await settle();
+    const current = path.join(h.cacheDir, `current.${kind}`), seen = seenAt(h, 'DEMO-1'), read = (f) => fs.readFileSync(f, 'utf8');
+    const mentions = () => (lastState(h.view).conf ? lastState(h.view).conf.mentions.map((m) => m.id) : []);
+    let n = 0;
+    /** What he has open changes, a comment on the page names him, and the window's word comes. */
+    const changes = async (sure) => {
+      h.clock.t += 61000; n++;
+      h.world.epics.DEMO = [raw('DEMO-1', { epic: true, summary: `Changed ${n}`, updated: `2027-01-15T12:0${n}:00.000+0000` })];
+      const page = h.world.wikiPages['/api/v2/pages/1001'];
+      Object.assign(page, { title: `Changed ${n}`, version: { ...page.version, number: page.version.number + 1 } });
+      h.world.mentionHits = [chit('5001', { type: 'comment', title: 'Re: Demo Home', container: '1001', at: '2027-01-15T12:00:30.000Z' })];
+      ui.setFocus(true, sure); await settle(80);
+      assert.ok(read(path.join(h.copiesDir, copy)).includes(`Changed ${n}`), 'read again');
+    };
+    fs.writeFileSync(current, OTHER_WINDOWS);
+    await changes(false);
+    assert.deepStrictEqual([read(current), seenAt(h, 'DEMO-1'), mentions()], [OTHER_WINDOWS, seen, kind === 'jira' ? [] : ['5001']], `${view} ${kind}`);
+    const pace = h.timers.delays();
+    assert.strictEqual(pace[0], 30000);
+    await changes(true);
+    assert.deepStrictEqual(h.timers.delays(), pace, `${view} ${kind}: Confluence's own looks too`);
+    assert.ok(read(current).includes(`Changed ${n}`), `${view} ${kind}`);
+    assert.deepStrictEqual([seenAt(h, 'DEMO-1') > seen, mentions()], [kind === 'jira', []], `${view} ${kind}`);
+    h.api.dispose();
+  }
+});
+
+test('he comes back to the window: a ticket or a page that hasn\'t loaded yet, or isn\'t the active tab, isn\'t seen, nor the last one looked at; the one in front of him is', async () => {
+  const OTHER_WINDOWS = 'what he looked at last, in another window\n';
+  for (const kind of ['jira', 'confluence']) {
+    const g = gate(), held = kind === 'jira' ? { hold: { '/rest/api/3/issue/DEMO-1': g.p } } : { wikiHold: { '/api/v2/pages/1001': g.p } };
+    const h = start({ confluence: kind === 'confluence', world: { ...structuredClone(WIKI_PAGE), ...held } });
+    await settle();
+    const current = path.join(h.cacheDir, `current.${kind}`), mentions = () => (kind === 'jira' ? [] : lastState(h.view).conf.mentions.map((m) => m.id));
+    const looked = () => [fs.readFileSync(current, 'utf8') !== OTHER_WINDOWS, seenAt(h, 'DEMO-1'), mentions()];
+    /** Another window has the last one he looked at, and somebody names him on the page; he comes back, twice. */
+    const back = async (id) => {
+      fs.writeFileSync(current, OTHER_WINDOWS); h.clock.t += 61000;
+      h.world.mentionHits = [chit(id, { type: 'comment', title: 'Re: Demo Home', container: '1001', at: new Date(h.clock.t - 1000).toISOString() })];
+      for (let i = 0; i < 2; i++) { ui.setFocus(true); await settle(80); }
+    };
+    const named = (id) => (kind === 'jira' ? [] : [id]);
+    if (kind === 'jira') h.view.webview._receive({ type: 'open', key: 'DEMO-1' }); else ui.commands['jay.openPage'](PAGE_URL);
+    await settle(); const [panel] = ui.panels; panel.webview._receive({ type: 'ready' });
+    await back('5001');
+    assert.deepStrictEqual(looked(), [false, null, named('5001')], `${kind}, not loaded yet`);
+    g.release(); await settle(80);
+    const [copied, seen, left] = looked();
+    assert.deepStrictEqual([copied, !!seen, left], [true, kind === 'jira', []], `${kind}, loaded in front of him`);
+    panel._setView(true, false);
+    await back('5002');
+    assert.deepStrictEqual(looked(), [false, seen, named('5002')], `${kind}, on screen beside the tab he is in`);
+    panel._setView(true, true);
+    assert.deepStrictEqual([looked()[0], mentions()], [true, []], `${kind}, the active tab again`);
+    await back('5003');
+    assert.deepStrictEqual([looked()[0], mentions()], [true, []], `${kind}, the active tab, with nothing new in it`);
+    h.api.dispose();
+  }
+});
+
 test('a mention lights the epic; seen clears it', async () => {
   const doc = (content) => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', content }] });
   const h = start();
@@ -3071,6 +3141,21 @@ test('ticketView: closing the tracked Atlassian tab removes its file', async () 
   assert.strictEqual(await ui.commands['jay.activeIssueFile'](), null);
 });
 
+test('ticketView: jay\'s own tab of a ticket closes while its Atlassian tab is still open: the file stays till that one closes too', async () => {
+  const h = start();
+  const tabs = atlassian();
+  await settle();
+  h.view.webview._receive({ type: 'open', key: 'DEMO-1' }); await settle();
+  ui.setConfig('jira.ticketView', 'atlassian');
+  h.view.webview._receive({ type: 'open', key: 'DEMO-1' }); await settle();
+  const file = path.join(h.copiesDir, 'issues', 'DEMO-1.jira');
+  assert.deepStrictEqual([ui.panels.length, !!tabs['DEMO-1'], fs.existsSync(file)], [1, true, true]);
+  ui.panels[0].dispose(); await settle();
+  assert.ok(fs.existsSync(file));
+  ui.closeTab(tabs['DEMO-1']); await settle();
+  assert.ok(!fs.existsSync(file));
+});
+
 // current.jira from the Atlassian view (note 250, from the final review): the click's own load, or a load of the
 // ticket in the active editor, in a focused window; one on screen in another group is fetched again but keeps its time
 test('ticketView: a ticket on screen in another group, a code file the active editor: the tab poll fetches it again and current.jira keeps its time; as the active editor, it is stamped again', async (tt) => {
@@ -3978,6 +4063,35 @@ test('Needs you: a secret in the comment that mentions him is hidden in the row 
   assert.strictEqual(needsOf(h).rows[0].text, `the key is ${short} @Ann`);
   const kept = needsFiles(h).map((n) => fs.readFileSync(path.join(h.needsDir, n), 'utf8')).join('\n');
   assert.ok(!kept.includes(key) && kept.includes(short), kept);
+});
+
+test('Assign to me in the tab of a ticket gives it to whoever is signed in', async () => {
+  const h = start({ world: { epics: { DEMO: [raw('DEMO-1', { epic: true, assignee: OTHER })] } } });
+  await settle();
+  h.view.webview._receive({ type: 'open', key: 'DEMO-1' }); await settle();
+  const tab = ui.panels.at(-1).webview;
+  tab._receive({ type: 'ready' }); await settle(80);
+  tab._receive({ type: 'assignMe' }); await settle(80);
+  const sent = h.fetch.calls.filter((c) => c.method === 'PUT').map((c) => [new URL(c.url).pathname, c.fields]);
+  assert.deepStrictEqual(sent, [['/rest/api/3/issue/DEMO-1', { assignee: { accountId: ME.accountId } }]]);
+});
+
+test('a chat opened from the tab of a ticket or a page: a secret in the title is hidden in its name and in its first words', async (t) => {
+  const key = ['AKIA', 'IOSFODNN7', 'EXAMPLE'].join(''), short = '[secret ' + 'hidden: AWS access key]', specs = [];
+  const h = start({ confluence: true, world: structuredClone(WIKI_PAGE) });
+  t.after(() => { delete ui.commands['perch.openItemChat']; });
+  ui.commands['perch.openItemChat'] = (spec) => { specs.push(spec); return { result: 'opened' }; };
+  h.world.epics.DEMO = [raw('DEMO-1', { epic: true, summary: `Change ${key}` })];
+  h.world.wikiPages['/api/v2/pages/1001'].title = `About ${key}`;
+  await settle();
+  h.view.webview._receive({ type: 'open', key: 'DEMO-1' }); await ui.commands['jay.openPage'](PAGE_URL);
+  for (const p of ui.panels) p.webview._receive({ type: 'ready' });
+  await settle(80);
+  for (const p of ui.panels) p.webview._receive({ type: 'openChat' });
+  await settle();
+  assert.deepStrictEqual(specs.map((s) => [s.key, s.about]), [['jira:DEMO-1', `This chat is about DEMO-1 Change ${short}.`],
+    ['confluence:1001', `This chat is about the Confluence page About ${short} (page id 1001).`]]);
+  assert.ok(!JSON.stringify(specs).includes(key));
 });
 
 test('Needs you: a description search the site refuses is said in the output, once, and the other searches go on', async () => {

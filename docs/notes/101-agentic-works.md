@@ -238,8 +238,9 @@ and an installer can ask for them and a terminal once (*A request file opens Get
 `agents.firstStart.openClaudeTab` (was `perch.…`) stays separate, for installers. It opens the one tab of the agent
 that can answer *(Sean, 2026-11-24)*: since 1.1.34 a Claude tab on the Claude profile last used when that is ready, else
 a Codex tab on the Codex profile last used when that is, else a Claude tab with no profile, which offers to add one
-(`chooseFirstTab`, [note 230](230-profiles.how-a-tab-connects.md#new-tabs)); placed as before, beside the page, 70/30.
-The setting keeps its name (note 252).
+(`chooseFirstTab`, [note 230](230-profiles.how-a-tab-connects.md#new-tabs)); placed as before, beside the page, 70/30
+until 2026-12-29 and half each since (*Half the window for the first run's chat*, in the follow-ups). The setting keeps
+its name (note 252).
 
 After the PRs tab, the same first start opens Agentic Works' **Get started** page *(0.5.0; it replaced opening the
 walkthrough)*, a webview editor tab (`agenticWorks.getStarted`) in `src/getStarted.js`; a failure is logged like the
@@ -1372,7 +1373,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   column, had lost it. Now a details column shows the step last opened or clicked (before any click, the one opened
   for being the first not done): its name, then its text. Wide, the steps keep 680px and the details take the rest,
   up to 560px, sticky; at 1000px or narrower they go under the steps. *(Since 1.1.6 the steps take 300 to 440px, the
-  details up to 640px, and they go under at 760px or narrower.)*
+  details up to 640px, and they go under at 760px or narrower; since 2026-12-31 each open step has its own there: A
+  step's details in the open step, below.)*
   - *The texts:* new, 80–200 words, `media/getstarted/<step id>.md`; the gateway step has `claude-company-gateway.md`
     and `claude-every-way.md`, picked as its controls are. `{{gateway}}` and `{{title}}` are the company file's words.
   - *Rendered in the host by Agentic Works' own small renderer* (`src/stepDetails.js`), not `markdown.api.render`, whose HTML
@@ -1490,7 +1492,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       included in 1.1.39)*: an On/Off pill at the
       right end of the row, every switch in one column, where a checkbox at its left was; its word is its state, and
       its tooltip says what a click does. The catalog's row has the same switch. Since 2026-12-20 the pill is Agentic
-      Works' one switch, a knob and no word (*One switch for every tab*, below).
+      Works' one switch, a knob and no word (*One switch for every tab*, below). Since 2026-12-30 the catalog's
+      switch is in the MCP list too: see [note 253](253-skills.from-repos.md#catalog).
   - *A company's skill catalog, one switch (2026-12-08)* *(Sean, of a company whose skills, 308 of them, sit behind
     its own MCP server, searched and fetched on demand: "just have a on/off swith for the entire set", the switch
     registering the server for Claude; merged locally into main in `ee973fa` and included in 1.1.38)*:
@@ -1502,7 +1505,9 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     - *The Skills list:* one row first, above the skills' header, "<company>'s skill catalog", `via <server name>`, and
       "not connected yet" while on and not in `~/.claude.json`, or "still in Claude Code" while off and an entry of
       that name is there (those words before the server's name since 2026-12-24, below); dimmed when off; no file to
-      open.
+      open. Since 2026-12-30 it comes after the repositories' nodes, and the MCP list has a row too, its first after the
+      repositories': under the server's name, with the same switch, the company's name and Claude Code's status, and a
+      click opens `~/.claude.json` once the entry is there. See [note 253](253-skills.from-repos.md#catalog).
     - *The switch* writes the choice and runs `agenticWorks.applySkillCatalog` (Tools.applyCatalog). Off: Agentic
       Works' own entry is taken out of `~/.claude.json` (`claudeMcp.unregister`: only an entry equal to the one it
       registers with the saved token; another of that name is left), the token kept, and no check, new token or
@@ -1513,7 +1518,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       still has it. Off is applied even during a check or a sign-in. On: the row is checked with the saved token (a
       check, never a download) and registered on a pass; not connected (no token yet, or a failing check) and no check
       under way, the Connections page opens on Connect your tools. Each start applies off (turned off while Agentic
-      Works wasn't running), never on: a check is a request to the company's server.
+      Works wasn't running), never on: a check is a request to the company's server. Since 2026-12-30 the
+      switch is in the MCP list too, and those words say "Off in the MCP list".
     - *Not here:* what the server offers (its search, its download tool), and where a fetched skill goes: the
       company's. Codex wasn't given it, as Connect your tools registers servers for Claude Code only. Since 2026-12-27 a
       company can give it to Codex tabs too, through a program of Agentic Works' own ([note
@@ -1522,7 +1528,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     then "when it's on, it should show all skills, when it'off all the skillis disappear from the ui", "ms365 teams
     skill is not … skill", and "can we do like tree structure? starting from … node?"; "yes" to the layout below; the
     company's name is taken out of his words, as "…"; built on works7, merged locally into main in `0baa45e4` and
-    included in 1.1.44; tests for five cases no test caught, merged in `8de75044`)*:
+    included in 1.1.44; tests for five cases no test caught, merged in `8de75044`)*. Since 2026-12-30 a skill that the
+    chat has itself is grey in it, and Claude is told to use its own: see [note 253](253-skills.from-repos.md#catalog).
     - *The file:* the catalog's entry may say `"skillList": { "url": "https://…", "open": ["<group>", …] }`: an https
       address that answers a GET with a JSON array of the catalog's skills, each `{ name, semanticVersion, category,
       description }` (other fields ignored). `open` names the groups shown first; since 2026-12-19 they start closed
@@ -1534,7 +1541,9 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       Works: `{ skills: [{ name, version, group, description }] }`, the newest version of each name (by its numbers),
       or `{ error }` (no token yet, an HTTP status, no answer in 10 s, not a list). Never logged with the token. The
       Agents part asks once a window, when the catalog is on and its list is first shown; ↻ asks again, and so does
-      turning the catalog on. Until the answer comes the node says "Loading…".
+      turning the catalog on. Until the answer comes the node says "Loading…". Since 2026-12-30 a redirect is
+      followed without those headers where it leads to another server, a chat's start asks too, and so does a sign-in
+      after an error *(works4, merged locally into main in `7c8a47c` and included in 1.1.63)*.
     - *Claude's models, kept beside it (2026-12-24)* *(found while mending the model lists,
       [note 213](213-agents.quality-and-open-work.md), "Backend-correct tabs", 7; built on own-cloud, from local main at
       `0af4f498`, merged locally into main in `87c64362` and included in 1.1.58)*: a window whose Agents sidebar is open
@@ -1580,7 +1589,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       brings 27 agents, most of them one for a model and an effort. A plugin's agents are under a node as its skills
       are, `pstack, tstack` for pstack's, after the folder's and the user's own: closed at first, with their count, each
       by the rest of its name, the whole one on hover, and found by the search. The node opens and closes apart from the
-      Skills tab's of the same name. The Commands and MCP tabs stay plain lists *(my calls)*.
+      Skills tab's of the same name. The Commands and MCP tabs stay plain lists *(my calls)*, until 2026-12-30, when the
+      repositories' nodes came to them ([note 253](253-skills.from-repos.md#tree)).
     - *claude.ai's skills once each (2026-12-24)* *(my call)*: Claude Code keeps a synced copy for each account signed
       in on the machine (`~/.claude/skills/synced/<account>`), so with three accounts each skill was listed three times.
       The list shows a name once, from the account synced last. It doesn't tell which account a chat runs on, so a skill
@@ -1604,7 +1614,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       - *Who has it:* at the end of each row, before its switch, Claude's icon, Codex's or both, as in the Sessions tab,
         each in a column of its own; on a node, those of all its skills; on the catalog and its skills, Claude's, as
         Codex isn't given it (both since 2026-12-27, where the company gives it to Codex tabs: [note
-        823](823-company.servers-in-codex.md)). The end of the row was picked from pictures of three places: names and
+        823](823-company.servers-in-codex.md)). Since 2026-12-30 one that the chat has itself is without Claude's: [note
+        253](253-skills.from-repos.md#catalog). The end of the row was picked from pictures of three places: names and
         the tree stay where they were *(my call)*. With no Codex home on the computer there are no icons, and the list
         is Claude's alone.
       - *In line down the list* *(Sean, 2026-12-27, with a screenshot of the Skills tab: "can we align the lines better?
@@ -1973,12 +1984,13 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     right; then the other triangle's upper left, right and lower left. Then it fades and starts again, every 4 seconds,
     on the company's drawing's clock: drawn by 78% of the round, gone by 90%. It is drawn as one group, so where lines
     cross it never shows darker. Its working line draws it too, in place of the spinner (below).
-  - *The first triangle is drawn whole — Built on the branch `codex-icon-whole`, merged locally into main in `0af55c19`*
-    *(Sean, 2026-12-29: "the first one, it draws as discontin[uous] lines for the second [triangle], can we do that in
-    continuous lines and gets fixed when the second one overlaps?", then "yes" to a mock-up beside the icon as it
-    was)*. In the knot a triangle's lines end or turn off where the other triangle's pass. Until then both triangles
-    were clipped to the knot from the start, so the first one stood in six pieces until the second closed the gaps. Now
-    its two lines run on across those gaps, unbroken, each closed by 39% of the round, as the second triangle starts:
+  - *The first triangle is drawn whole — Built on the branch `codex-icon-whole`, merged locally into main in `0af55c19`
+    and included in 1.1.63* *(Sean, 2026-12-29: "the first one, it draws as discontin[uous] lines for the second
+    [triangle], can we do that in continuous lines and gets fixed when the second one overlaps?", then "yes" to a
+    mock-up beside the icon as it was)*. In the knot a triangle's lines end or turn off where the other triangle's pass.
+    Until then both triangles were clipped to the knot from the start, so the first one stood in six pieces until the
+    second closed the gaps. Now its two lines run on across those gaps, unbroken, each closed by 39% of the round, as
+    the second triangle starts:
     - The second is drawn as the knot has it, clipped to the knot's outline. Behind the pens of each of its sides goes a
       wipe, between the side's two lines, which takes off what of the first triangle isn't in the knot there. So each
       crossing turns into the knot's just as the second triangle passes it.
@@ -2383,8 +2395,10 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     and focused again, is let pass.
   - *The box keeps the keyboard:* a press on the dot beside it, or the space between, leaves the keyboard in it.
     VS Code's menu from a right-click in it (Cut, Copy, Paste) takes the focus out of the page, so the box waits for
-    the focus to come back, for the paste, and closes if it comes back elsewhere. Text for the message box while it
-    is open (dictation, another extension's prompt, a Teams Ask, a fill) goes in the message box without taking the
+    the focus to come back, for the paste, and closes if it comes back elsewhere. *(Since 2026-12-31 the box has the
+    keyboard again then, and closes if it hasn't within a second: seen in VS Code, it had closed as the menu did,
+    [note 221](221-tab.new-fork-and-copy.md#the-keyboard-in-a-chat-he-comes-back-to).)* Text for the message box while
+    it is open (dictation, another extension's prompt, a Teams Ask, a fill) goes in the message box without taking the
     keyboard from it, and is there when the box closes.
   - *Code:* `parts/agents/src/webview.js` (`editTopic`, `moveBox`, `keepBox`, `closeTopic`, `focusInput`, and
     `syncWork` and `placeTopic` while the box is open), `parts/agents/src/extension.js` (`putTopic`, for the page's
@@ -2997,8 +3011,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
 - **I'm done for now — Built** *(Sean, 2026-12-26: "in the middle of walkthrough, some people may not want to finish
   all connections, then, can we have a link for I'm done for now, i'll do the rest later, when clicked, connections
   page is open and walkthrough will not show up again")*.
-  - *The link:* **I'm done for now. I'll do the rest later.**, under the steps and above the details in a narrow window,
-    whichever step is open. It is there while a step is left, and not once all are done or Not Now'd.
+  - *The link:* **I'm done for now. I'll do the rest later.**, under the steps, whichever one is open. It is there while
+    a step is left, and not once all are done or Not Now'd.
   - *A click* writes the finished record (*Get started, finished once, finished for good*, above), opens the
     Connections page and closes Get started. No start opens it by itself again, in any app or profile on the machine.
     **Agentic Works: Get Started** still opens it, with the steps left unticked *(my call: they weren't done)*, and so
@@ -3027,9 +3041,10 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     tab when that profile can't run now and Codex's can, the rule he gave for a first start's tab on 2026-11-24; and
     Claude when neither can, so that it works once he signs in *(my call)*. Where only one of New Claude Tab and New
     Codex Tab shows ([note 822](822-company.publishing-the-file.md)), it is of that kind *(my call)*.
-  - *Its width* is VS Code's to give, half the window *(my call)*. The first run's tab gets 30 %, from 2026-11-24, when
-    the walkthrough beside it was VS Code's own and needed the rest. In a window 1440 wide that is 325 px, and the
-    chat's Send button and microphone are out of sight: a review found it in this one, built that way at first.
+  - *Its width* is VS Code's to give, half the window *(my call)*. The first run's tab had 30 % then, from 2026-11-24,
+    when the walkthrough beside it was VS Code's own and needed the rest. In a window 1440 wide that is 325 px, and the
+    chat's Send button and microphone are out of sight: a review found it in this one, built that way at first. The
+    first run's has half since (*Half the window for the first run's chat*, next).
   - *A step done while he is in the chat,* or in any other tab, is ticked and no more *(my call)*: the side bar stays
     as it is, and Get started doesn't come to the front. Each step done used to bring it there. With a chat beside
     steps still left, a login started from the chat's footer then took the keyboard as it landed, and the rest of a
@@ -3048,13 +3063,62 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     from, in a third column, and the link's Connections page over the file there.
   - *The keyboard:* in a real window VS Code gives it to a new tab's page, not to the box on it, so what is typed goes
     nowhere until a click in the box. This tab's page is told to take it, as an Ask's is ([note
-    224](224-tab.open-chat.md)). A tab from the **+** still isn't.
+    224](224-tab.open-chat.md)). Since the same day every new tab's is, one from the **+** too ([note
+    221](221-tab.new-fork-and-copy.md#the-keyboard-in-a-new-tab)).
   - *Checked:* the Agents part's host and groups tests and the root's Get started tests, each seen to fail first; and in
     VS Code itself, the app and a browser, the server beside it and 40 and 90 ms away: Done with the last step left and
     with more, again, and after the chat was closed; the link; both with the keyboard in a file of a second group; a
     login landing in the middle of a sentence; a chat open already; the Agents part off, then switched on. Reviewed by
     a fresh agent: its five findings are in this (the width, the login, and three on the words).
-  Built on chat-tab-at-the-end, merged locally into main in `f88febd9`.
+  Built on chat-tab-at-the-end, merged locally into main in `f88febd9` and included in 1.1.63.
+- **Half the window for the first run's chat — Built** *(Sean, 2026-12-29: "do all as you suggest", to my question
+  whether the chat that opens by itself at the first start should have half the width too)*.
+  - *Which:* the tab that a company installer's first run opens beside Get started, the one of
+    `agents.firstStart.openClaudeTab`, and **New Claude Tab** on the Connect Claude form *(the form's: my call)*. Each
+    is as wide as VS Code makes a new group beside another: half. Until then they had 30 %.
+  - *Why:* a chat needs 366 px for its mode and its Send button to be in sight. In the app, 1600 px wide with a side bar
+    at each side, it had 325 px beside Get started's 757; now both have 541.
+  - *How:* nothing sets the editors' layout any more, in the Agents part (`firstStart`) or here.
+    `agenticWorks.newClaudeTab`, `newCodexTab` and `openFirstTab` only pass on to the Agents part's commands what they
+    are given, and what those answer.
+  - *What it costs:* the page beside it is narrower. At 760 px and less, Get started puts a step's details below all the
+    steps instead of beside them. With half the width that is so where the editors have up to 1,520 px between them (a
+    window up to some 1,870 px wide, with one side bar), with 70 % it was up to 1,085 (a window up to some 1,430 px).
+    Found by a review. *Since 2026-12-31 each open step has its own there: next.*
+  - *The keyboard:* the form's tab has it in its message box, as every new tab he opens has since the same day. The two
+    that open by themselves leave it in Get started, and have it the first time he is in them ([note
+    221](221-tab.new-fork-and-copy.md#the-keyboard-in-a-new-tab)).
+  - *Checked:* the root's loader test and the Agents part's host test, each seen to fail first; and each of the three in
+    VS Code itself, the app 1.148.0 and 1.151.1 and a browser: the widths, that the chat's own controls are whole and in
+    sight, and what he writes in Get started while the tab opens. Also a company's whole first run: his address, its
+    sign-in with VS Code behind the browser, and the tab that opens then.
+  Built on tabs-ready-to-type (up to `75aaad8e`), merged locally into main on 2026-12-31 and included in 1.1.63.
+- **A step's details in the open step, in a narrow window — Built** *(Sean, 2026-12-31: "yes to all", to my question
+  whether to show them right under the open step when the page is narrow)*.
+  - *What:* at 760 px and less, each open step has its own details in it, as long as it is open: under its controls, and
+    under what it keeps in sight there, such as the email step's line on git. There is no column then. Until now the
+    column went under all the steps, so that he had to scroll to it. Wider, it is beside the steps as it was.
+  - *Each step its own,* not one box that goes to the step last clicked *(my call)*: with two steps open nothing moves
+    as he goes from one to the other, and a step closed closes its details. They have no heading there, as the step's
+    name is one. With every step closed there are none, until he opens one.
+  - *How:* the page has both, and its CSS alone picks by the width. Nothing is moved or built again as the page gets
+    wider or narrower, so a box he types in keeps the keyboard and its text.
+  - *Moving on:* once one of the company's tools is done, the next step comes into view. With its details in it that one
+    can be higher than the window, and then it comes in by its top: else he, scrolled down to read the one before, had
+    its end in sight, and its name and its button above that. Found by a review.
+  - *A screen reader* says the step's name as the keyboard comes into it, in a wide window too: each step is a group of
+    that name. The column, which said it by its heading, isn't there in a narrow one.
+  - *What it costs:* what is under the open step, the link *I'm done for now* too, is further down by the height of its
+    details: 378 px for the email step and 529 px for GitHub's in a page 526 px wide. The page as a whole isn't longer
+    with one step open; with a second it is, by that one's details. Connect Claude's still begin some 740 px below its
+    name where there is no company gateway, as its own ways to connect are above them (1,110 px before).
+  - *Not changed:* the Connections page, which has the same look: its details still go under all its rows there.
+  - *Checked:* the page's own test, seen to fail first; and VS Code itself, the app 1.148.0 and 1.151.1 and a browser,
+    the server beside it and 40 ms away: half a window and a whole one, two steps open, a link in the details, and a
+    word typed while the page went from one width to the other and back. In Chrome alone: the company's tools done one
+    after another, each read to its end first, in pages 340 to 526 px wide and 420 to 540 high: the next one's name and
+    its button are in sight each time (48 of 48; 18 of 48 with a step that comes in by whichever end is nearest).
+  Built on details-in-step, merged locally into main in `8133f124` and included in 1.1.63.
 - **Secrets in the copies: hidden when written, used by handle — Built (1.1.42)** *(Sean, 2026-12-13, that a hidden
   value must still be usable: "there's no point of doing all these, if we cannot use claude to do the work";
   [note 721](721-secrets.copies.md), approved the same day, works4, from local main at `df640d08`; merged locally
@@ -3378,24 +3442,37 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   28 for where it stands, its first words at 23.
 - **Chats of your other windows — Built on other-windows** *(Sean, 2026-12-27: "often the sessions have multiple hour
   work to do and they get stuck at a question. […] Wanted to unblock", then "yes" to the design;
-  [note 225](225-tab.other-windows.md); works5, merged locally into main in `807b8260`)*. A chat runs in the
-  window that its tab is in. Each other window on the machine, such as VS Code on the web on your tablet, lists it now,
-  says whether it waits for you, and opens it in a shared tab: one chat, live in both windows, with one agent. You type,
-  answer its prompts, stop it or change its model from either, and what you click opens where you clicked. When the
-  chat's window goes, the shared tab says so, keeps what you typed, and goes on once that window is back. A window
-  claims a conversation before it starts an agent on it, so two never run on one unasked. Before, a click on a session
-  that another window had open gave it a second tab, whose first message started a second agent.
+  [note 225](225-tab.other-windows.md); works5, merged locally into main in `807b8260` and included in 1.1.63)*. A chat
+  runs in the window that its tab is in. Each other window on the machine, such as VS Code on the web on your tablet,
+  lists it now, says whether it waits for you, and opens it in a shared tab: one chat, live in both windows, with one
+  agent. You type, answer its prompts, stop it or change its model from either, and what you click opens where you
+  clicked. When the chat's window goes, the shared tab says so, keeps what you typed, and goes on once that window is
+  back. A window claims a conversation before it starts an agent on it, so two never run on one unasked. Before, a click
+  on a session that another window had open gave it a second tab, whose first message started a second agent.
   `agents.otherWindows.enabled` switches it all off. After a browser that went without a word, a chat comes back in the
-  mode that was picked last for its conversation
-  *(Sean, 2026-12-29: "yes"; works5, merged locally into main in `6cfe034c`)*.
+  mode that was picked last for its conversation *(Sean, 2026-12-29: "yes"; works5, merged locally into main in
+  `6cfe034c` and included in 1.1.63)*.
 - **Bypass takes in a chat that was started in another mode — Built on bypass-takes** *(Sean, 2026-12-30: "do as you
   recommend"; [note 211](211-agents.architecture.md#bypass-in-a-chat-that-runs);
-  works5, from local main at `18f1b73cb`, merged locally into main in `090ffe5c`)*. Claude Code lets only a process that
-  was started for Bypass into it. So Bypass picked in a chat that began in Ask was refused, while the footer said Bypass
-  and the chat went on asking. Now the next message is in Bypass, on the same conversation. While Claude works, the
-  footer shows the mode it works in, and one line in the chat says when Bypass starts and how to have it at once. A mode
-  that Claude Code refuses for good, such as Auto on an account without it, puts the footer back where it was, with the
-  reason in the chat.
+  works5, from local main at `18f1b73cb`, merged locally into main in `090ffe5c` and included in 1.1.63)*. Claude Code
+  lets only a process that was started for Bypass into it. So Bypass picked in a chat that began in Ask was refused,
+  while the footer said Bypass and the chat went on asking. Now the next message is in Bypass, on the same conversation.
+  While Claude works, the footer shows the mode it works in, and one line in the chat says when Bypass starts and how to
+  have it at once. A mode that Claude Code refuses for good, such as Auto on an account without it, puts the footer back
+  where it was, with the reason in the chat.
+- **The Permissions switches leave your ask rules to you — Built on compound-asks** *(Sean, 2026-12-30: "fix";
+  [note 710](710-permissions.per-folder.md#ask-rules);
+  works5, from local main at `3c69ec25c`, merged locally into main in `ca10165f` and included in 1.1.63)*. A rule in
+  Claude Code's own settings, such as one to ask before `git push`, wins over the switches. But for a longer command,
+  such as `npm test && git push`, Claude Code doesn't tell a tab that a rule caught a part of it, so the switches said
+  yes. Now the tab asks Claude Code for your rules and looks for them in the command, and you get the card, which names
+  the rule.
+- **A to-do list at the top of the side bar, now titled Agentic Development — Built on todo-list** *(Sean, 2026-12-31:
+  "a list of todo with a few words each, and a way to copy the words to clipboard";
+  [note 290](290-side-bar.to-do-list.md);
+  works5, from local main at `7c2b2d09f`, merged locally into main in `a2e67728` and included in 1.1.63)*. Type a few
+  words and press Enter. Once a tab is free, ⧉ copies them for its message box, and the line turns grey; × takes it off.
+  It is one list for all of your windows on a computer. The side bar's title was "AI: Sessions".
 - **The company's address in git, and a page for every connection — Built (1.1.23).** *(Sean, 2026-12-01: "one
   release publish", for one release with both)*
   - **The company's address in git** (its entry, above). With the company file's `email.gitOrgs`, each Save in the
@@ -3727,7 +3804,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     gateway yet: Talk stays done, below. Since 2026-12-18 there is no Talk, and a refused key only undoes Connect: No
     talk step, above.*
   - Get started's steps column is narrower (300–440px, was 680px) and its details get up to 640px; they stack only
-    below 760px (Sean: "the description becomes so squeezed").
+    below 760px (Sean: "the description becomes so squeezed"). *Since 2026-12-31 each open step has its own there: A
+    step's details in the open step, above.*
   - With a company gateway, Talk is ticked by `perch.gatewayAnswered` (a Claude tab on the gateway had a turn answered),
     no longer by a message sent, which may have been refused.
 - **Talk stays done; any pick of a skill pack does its step — Built (1.1.40)** *(Sean, 2026-12-12:
@@ -3823,14 +3901,15 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   different, we can unify with a rectangular looking left-to-right switch? moreve On pill styles and the one on repo
   search tab is pill style and too big"; to my guess, `off [■   ]  on [   ■]`, "yes"; of three sizes in a mockup, "B";
   built on one-switch, merged locally into main in `61f7b697` and included in 1.1.51)*:
-  - *Where:* every on/off switch: the Skills tab's (a skill's, and the catalog's), a Claude tab's codebase-search panel
-    (the machine's and each folder's), the Permissions tab's, and the Repos part's (a workspace's or a copy's
-    switches, and Search in a repo's tab and a workspace's). Each stays where it was; only its look changed. Since
-    2026-12-23 also the one under the Sessions list, which trims old transcripts (note
-    [280](280-sessions.trim-transcripts.md)). Since 2026-12-26 also the Rules tab's, one a rule (note
-    [613](613-needs-you.rule-switches.md)). Since 2026-12-27 also Due date, on the accounts of a group of profiles, in
-    the footer's list and on the Connections page, and since 2026-12-28 in New group… (note
-    [232](232-profiles.groups.md#due-date)).
+  - *Where:* every on/off switch: the Skills tab's (a skill's, and the catalog's; since 2026-12-30 the catalog's is in
+    the MCP tab too, and there are a repository's in the Skills, Agents and Commands tabs and a repository's server's in
+    the MCP tab, [note 253](253-skills.from-repos.md#tree)), a Claude tab's codebase-search panel (the machine's and
+    each folder's), the Permissions tab's, and the Repos part's (a workspace's or a copy's switches, and Search in a
+    repo's tab and a workspace's). Each stays where it was; only its look changed. Since 2026-12-23 also the one under
+    the Sessions list, which trims old transcripts (note [280](280-sessions.trim-transcripts.md)). Since 2026-12-26 also
+    the Rules tab's, one a rule (note [613](613-needs-you.rule-switches.md)). Since 2026-12-27 also Due date, on the
+    accounts of a group of profiles, in the footer's list and on the Connections page, and since 2026-12-28 in New
+    group… (note [232](232-profiles.groups.md#due-date)).
   - *The look:* a box 28 by 14 pixels with corners of 2, and a square knob of 8. Off, the knob is at the left and grey,
     the box in the theme's checkbox colours; on, the knob is at the right in the button's foreground colour, the box
     in the button colour; neither (an All row whose rows differ), a dashed box with the knob half way. It is centred on
@@ -3979,6 +4058,13 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     with no network and a made-up company, the Teams and Jira parts on and the others off: three tools signed in on the
     page (by token, in a terminal, by code), Not Now on each, and the three signed in from Connect Your Tools. Not with
     a real company's sign-ins.
+- **Your repositories' skills, commands, sub-agents and servers in the lists** *(Sean, 2026-12-29: "can we show skills
+  in a tree structure on the skills sidebar instead of on each repo's panels? then, we can have toggle switch to turn
+  on/off per repo"; works4, merged locally into main in `0eebce08` and included in 1.1.63)*. The Skills, Agents,
+  Commands and MCP tabs begin with your repositories' nodes, and a Claude chat is given what is in them, a server once
+  it is on: [note 253](253-skills.from-repos.md). In the company's skill catalog a skill that the chat has itself is
+  grey, and Claude is told to use its own *(Sean, 2026-12-30; works4, merged locally into main in `7c8a47c` and included
+  in 1.1.63)*.
 
 ## Left to the builder
 

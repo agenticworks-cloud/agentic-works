@@ -1127,7 +1127,8 @@ diagram is the last one under "Diagrams", below.
 Checked in the part's tests, in headless Chrome, and in a throwaway VS
 Code against a made-up site: reading, editing and saving a page and a
 ticket, in the dark and the light theme. Built on tab-pictures, from
-local main at `3da718467`; merged locally into main in `3c7e22ef`.
+local main at `3da718467`; merged locally into main in `3c7e22ef` and
+included in 1.1.63.
 
 **Before saving a title, description or comment,** jay re-reads that
 one field (or that one comment) and compares it with the value the tab
@@ -1372,6 +1373,10 @@ A ticket counts as seen when its tab:
 
 That last case works the way chirp marks a chat read while it's in
 front *(builder's call)*. A tab that fails to load doesn't count.
+Which window is the focused one goes by VS Code and, since 2026-12-30,
+by the keyboard in one of Agentic Works' pages too ([note
+150](150-window.in-front-and-keyboard.md)). A click elsewhere in the
+window isn't enough.
 
 **Scope** *(builder's call)*: jay notices these events on the tickets
 it polls. That means the tree for the selected project and period,

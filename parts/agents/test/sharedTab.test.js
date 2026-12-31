@@ -21,7 +21,7 @@ process.env.PERCH_RESTORE_GRACE_MS = '40';   // the wait for VS Code to bring ba
 process.env.PERCH_UNLOCK_DELAY_MS = '5';     // and the wait before a group that a chat's tab has left is unlocked
 const { MAX_LINE } = require('../src/windowLink');
 const { alone, PAGE, WORDS, TABS } = require('./aloneWindow');
-const { install, flush } = require('./stubs');
+const { install, fakeView, flush } = require('./stubs');
 const { twoWindows } = require('./twoWindows');
 
 const same = assert.deepStrictEqual;
@@ -435,6 +435,15 @@ async function overAStandIn() {
     a.perch.dispose();
   });
 
+  // the sidebar's lists go by the chat in front (note 253)
+  await check('the sidebar hears as a chat of another window comes to the front, or goes', null, async () => {
+    const a = await alone(), o = a.office(); let sends = 0; a.perch.sendRepos = () => { sends++; };
+    const { page } = a.opens(o); await pause(20); assert.ok(sends > 0, 'as it opens in front');
+    sends = 0; page.show(true, false); assert.ok(sends > 0, 'as another comes to the front');
+    sends = 0; page.dispose(); assert.ok(sends > 0, 'as it is closed');
+    a.perch.dispose();
+  });
+
   await check('what comes for no tab of that window', null, async () => {
     const a = await alone(), o = a.office(), other = a.office(12), { key, page, sent, told } = a.opens(o), was = [page.title, page.webview.html];
     // of another window, of one whose tab was closed, and of none at all: nothing is shown, and nothing said of it
@@ -458,8 +467,9 @@ async function overAStandIn() {
     same([await ask('message', { level: 'loud', text: 'x' }), a.logged()], [[{ t: 'answer', id: 'a1' }], ['window 4711: left an ask, "message": its level doesn\'t fit']]);
     same(await ask('later', {}), [{ t: 'answer', id: 'a1', unknown: true }]);
     a.says(o, { t: 'ask', page: key, ask: 'copy', args: { text: 'x' } }); await flush(); same([sent(), a.ui.copied, a.logged()], [[], ['make'], ['window 4711: left "ask": its id doesn\'t fit']]);
-    // a chat to show is one of the window that asks, unless it says whose: its own, for this one
-    same((await ask('showChat', { sid: 's2', fill: 'and this' })).map((x) => [x.t, x.chat]), [['open', 's2'], ['answer', undefined]]); same(a.ui.panels.map((p) => p.title), ['Release notes', 'Fix the login page']);
+    // a chat to show is one of the window that asks, unless it says whose: its own, for this one. The tab that was in
+    // front says that it isn't any more
+    same((await ask('showChat', { sid: 's2', fill: 'and this' })).map((x) => [x.t, x.chat || x.active]), [['open', 's2'], ['seen', false], ['answer', undefined]]); same(a.ui.panels.map((p) => p.title), ['Release notes', 'Fix the login page']);
     const mine = a.perch.addSession('claude', { name: 'Tidy the tests', location: 'sidebar' }), third = a.office(12);
     await ask('showChat', { pid: 12, sid: 's7' }); same(third.sent.map((x) => [x.t, x.chat]), [['open', 's7']]);
     a.perch.addSession('claude', { location: 'sidebar' }); same(await ask('showChat', { pid: process.pid, sid: mine.id, fill: 'and that' }), [{ t: 'answer', id: 'a1', value: undefined }]);
@@ -472,7 +482,8 @@ async function overAStandIn() {
   await check("another window's permission switches", null, async () => {
     const a = await alone({ remote: 'ssh-remote+acme' }), o = a.office(), third = a.office(12, { window: 'api', list: [] }), { ui } = a, OF = 'perch.sharedPermissions', file = (p) => ({ path: p, fsPath: p });
     a.others.open(4711, 's1'); const { csp, base } = o.asked.get('s1'), key = a.pageCame(o, 's1'), { panel: chat } = a.tabs.get('s1'), { key: key3 } = a.opens(third, 's7');
-    const asks = async (from, page, args) => { from.sent.length = 0; a.says(from, { t: 'ask', id: 'a1', page, ask: 'page', args: { name: 'permissions', ...args } }); await flush(); const [open, ...rest] = from.sent.splice(0); same(rest, [{ t: 'answer', id: 'a1', value: undefined }]); return open; };
+    // (a chat's tab says besides that it isn't in front any more)
+    const asks = async (from, page, args) => { from.sent.length = 0; a.says(from, { t: 'ask', id: 'a1', page, ask: 'page', args: { name: 'permissions', ...args } }); await flush(); const [open, ...rest] = from.sent.splice(0).filter((m) => m.t !== 'seen'); same(rest, [{ t: 'answer', id: 'a1', value: undefined }]); return open; };
     const all = () => ui.panels.filter((p) => p.viewType === OF && !p.disposed), sent = () => o.sent.splice(0), page = (x) => ({ t: 'page', permissions: true, html: '<p>on</p>', title: 'Permissions, works (desktop)', roots: ['/ext/a b'], ...x });
     // it opens where a file would, beside the chats, in front, and with the chat that he was in
     ui.groups = [group(1, FILE('/w/a.js')), group(2, SHARED('Release notes'))]; chat.show(true, true); const open = await asks(o, key, { chat: 's1' }), [tab] = all(), { next } = open;
@@ -528,7 +539,35 @@ async function overAStandIn() {
   await check('whether it is in view, and in front', null, async () => {
     const a = await alone({ config: { newTabs: 'sidebar' } }), o = a.office(), { key, page, sent } = a.opens(o), seen = (visible, active) => { page.show(visible, active); return sent(); };
     for (const [visible, active] of [[true, false], [false, false], [true, true]]) same(seen(visible, active), [{ t: 'seen', page: key, visible, active }]);
+    // its page has VS Code's focus late, and is out of sight by then, a new chat of this window in front, as an own one's
+    // can be (host.test.js): a matter of this window alone. Of an own one and this, the one that said so last counts, and
+    // nothing else a page says
+    let now = Date.now(); const HAS = { focused: 1 }, BACK = 'workbench.action.focusActiveEditorGroup'; a.perch.now = () => now;
+    const [own, next] = [1, 2].map(() => a.perch.panels.get(a.perch.addSession('claude', { location: 'editor' }).id).panel); own.show(false, false); await flush(); sent();
+    const asked = async (says, ...pages) => { a.ui.executedWith.length = 0; for (const p of pages) p.fire({ type: 'frame', ...says }); await pause(130); return [a.ui.executedWith.map(([id]) => id), sent()]; };
+    seen(true, false); same(await asked(HAS, page), [[], []]); same(await asked(HAS, own), [[BACK], []]); same(await asked(HAS, own, page), [[], []]);
+    seen(false, false); same(await asked({ here: true }, page), [[], []]); same(await asked(HAS, page), [[BACK], []]); same(await asked(HAS, page, own), [[BACK], []]);
+    // or this one is in front, and an own one's page has it late: he is taken to be in this for a second after its page
+    // is there, as in an own one, and for one after that has VS Code's focus
+    next.show(false, false); a.others.open(4711, 's1'); sent(); same(await asked(HAS, own), [[BACK], []]);
+    for (const says of [{ type: 'ready' }, { type: 'frame', ...HAS }]) { page.fire(says); sent(); now += 999; same(await asked(HAS, own), [[BACK], []]); now += 1; same(await asked(HAS, own), [[], []]); }
     a.perch.dispose();
+  });
+
+  await check("the sidebar's lists go by it (note 253)", null, async () => {
+    // they are of the folder of this window's chat that was used last, but of this window's own while another's is in
+    // front: also where a file was in front before it, or is after it, of which nothing else here hears
+    const a = await alone(), o = a.office(), { perch, m } = a, v = fakeView(), there = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-st-dir-'));
+    m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' });
+    /** The folder that they were read for last, once no call to read them is on its way. */
+    const last = () => m.box.explorerLists?.at(-1)[1].dir, readFor = async (dir, when) => { await until(() => last() === dir && !perch.reposSoon); same([when, last()], [when, dir]); };
+    const own = perch.addSession('claude', { dir: there }); await readFor(there, 'its own chat');
+    perch.panels.get(own.id).panel.show(true, false); await readFor(there, 'a file in front of that');
+    const { page } = a.opens(o); await readFor(process.cwd(), 'opened');
+    page.show(true, false); await readFor(there, 'a file in front of it');
+    page.show(true, true); await readFor(process.cwd(), 'in front again');
+    page.dispose(); await readFor(there, 'closed');
+    perch.dispose();
   });
 
   await check('its group is locked as an own one is', null, async () => {
@@ -540,6 +579,34 @@ async function overAStandIn() {
     a.others.open(4711, 's2'); a.tabs.get('s2').panel.dispose(); await flush(); same(locks(), 0);
     a.others.open(4711, 's2'); a.tabs.get('s2').panel.show(true, false); await flush(); same(locks(), 0); same(o.sent.filter((x) => x.t === 'open').length, 3);
     a.perch.dispose();
+  });
+
+  // its page asks whether the focus it has is his, as an own one's does (stay.test.js, host.test.js): this window tells
+  // it so, not its chat's, while he hasn't left the tab
+  await check('whether the focus of its page is his', null, async () => {
+    const asks = (page, n) => { page.got.length = 0; page.fire({ type: 'frame', focused: n }); return page.got.splice(0); }, YES = (n) => [{ type: 'frame', inFront: n }];
+    const a = await alone(), { page, sent } = a.opens(a.office());
+    same(asks(page, 1), YES(1)); page.show(true, false); same(asks(page, 2), []); page.show(true, true); same(asks(page, 3), [], 'in front again, as VS Code can put it by itself');
+    a.others.open(4711, 's1'); same(asks(page, 4), YES(4), 'shown to him again');
+    // it says when it is without the focus since he left, as an own one's does; or that he has clicked in it
+    const leaves = () => { page.lefts.length = 0; page.show(true, false); return [...page.lefts]; }, says = (x) => { page.fire({ type: 'frame', ...x }); same(sent(), [], 'no matter of its chat\'s window'); }; sent();
+    same(leaves(), [2]); sent(); says({ away: 2 }); page.show(true, true); same(asks(page, 5), YES(5), 'he has come back to it');
+    same(leaves(), [3]); page.show(true, true); same(asks(page, 6), []); sent(); says({ clicked: true }); same([asks(page, 7), a.logged()], [YES(7), []]);
+    a.perch.dispose();
+    // a page can come in front of it by itself for a moment (stay.test.js): from there he has gone on once a file is
+    {
+      const b = await alone(), at = Date.now(), front = (input) => { b.ui.group = () => ({ activeTab: { input } }); b.m.tabsChanged(); }; b.perch.now = () => at;
+      const { page: p } = b.opens(b.office()); front({ viewType: 'mainThreadWebview-agenticWorks.getStarted' }); p.show(true, false); same(asks(p, 1), YES(1));
+      front({ uri: {} }); same(asks(p, 2), []); b.perch.dispose();
+    }
+    // one from before this window started is his once he comes to it: VS Code brings it back in front, or behind what he
+    // is in; or has lost it, and this window makes it there, of which VS Code says at first that it is in front
+    const state = { 'perch.sharedTabs.v1': [{ sid: 's1', title: 'Release notes', kind: 'claude', conversation: 'sess-1', blank: false, folder: '', window: 'works', how: 'desktop', pid: 4711 }] }, brings = (b, x) => b.m.restorePanel('s1', 'Release notes', 'perch.shared', x);
+    const makes = (b) => { b.restored(); return b.ui.panels[0]; };
+    for (const [how, waits, back, his] of [['in front', ['Release notes'], (b) => brings(b, { active: true }), true], ['behind', ['Release notes'], brings, false], ['lost', [], makes, false]]) {
+      const b = await alone({ state: copy(state), waits }), p = back(b);
+      same([how, asks(p, 1)], [how, his ? YES(1) : []]); await flush(); p.show(true, true); same([how, asks(p, 2)], [how, YES(2)]); b.perch.dispose();
+    }
   });
 
   await check('where it opens', null, async () => {
@@ -566,6 +633,11 @@ async function overAStandIn() {
     panel.fire({ type: 'ready' }); same([shows(), adds()], [[TABS], []]); panel.fire({ type: 'ready' }); a.others.open(4711, 's1'); same([shows(), adds()], [[TABS, CARET], []]);
     a.others.open(4711, 's1', { fill: 'now' }); same([panel.got.splice(0), adds()], [[CARET], [{ t: 'add', page: key, n: 3, text: 'now', how: 'fill' }]]);
     a.others.open(4711, 's1'); same([panel.got.splice(0), adds()], [[CARET], []]);
+    // not taken from where he has gone on to by then, a file say; and there again as it is shown to him again
+    panel.fire({ type: 'ready' }); a.others.open(4711, 's1'); panel.show(true, false); same([shows(), adds()], [[TABS], []]); panel.show(true, true); same([shows(), adds()], [[TABS], []]);
+    a.others.open(4711, 's1'); same([panel.got.splice(0), adds()], [[CARET], []]);
+    // nor is it lost where the chat is in the page before VS Code has said that the tab is in front
+    panel.fire({ type: 'ready' }); panel.show(true, false); panel.reveal = () => {}; a.others.open(4711, 's1'); same([shows(), adds()], [[TABS, CARET], []]);
     a.perch.dispose();
   });
 
@@ -661,7 +733,7 @@ async function overAStandIn() {
     const MOVES = { 'perch.moveToEditor': ['move', s.id, 'editor'], 'perch.moveToSidebar': ['move', s.id, 'sidebar'], 'perch.moveAllToEditor': ['moveAll', 'editor'], 'perch.moveAllToSidebar': ['moveAll', 'sidebar'], 'perch.closeTab': ['closeSession', s.id] };
     // an own tab in front; or a file, with the shared tab in view beside it
     for (const shows of [() => own.show(true, true), () => { own.show(true, false); page.show(true, false); perch.activeId = s.id; }]) {
-      shows(); sent();
+      shows(); await flush(); sent();
       for (const [id, does] of Object.entries({ ...HERE, ...MOVES })) { await a.m.commands[id]({ scheme: 'webview-panel' }); same([id, did.splice(0), sent()], [id, [does], []]); }
     }
     // with the shared one in front no move is tried; and these are this window's all the same: whatever a page or a
@@ -688,7 +760,7 @@ async function overAStandIn() {
       page.show(true, true); sent(); form.fire({ type: 'newTab' }); await flush(); return [did.splice(0), sent()];
     };
     same(await press('perch.setUpGateway', 'perch.gatewaySetup', { 'perch.newClaudeGateway': commands['perch.newClaudeGateway'] }), [[['claude', { gateway: true }]], []]);
-    // by way of Agentic Works, which puts it beside the walkthrough; and with Agents alone
+    // by way of Agentic Works, which passes it on; and with Agents alone
     const missing = () => { throw new Error('no such command'); };
     for (const runs of [{ 'agenticWorks.newClaudeTab': commands['perch.newClaude'] }, { 'agenticWorks.newClaudeTab': missing, 'perch.newClaude': commands['perch.newClaude'] }]) same(await press('perch.connectClaude', 'perch.connectClaude', runs), [[['claude', {}]], []]);
     perch.dispose();
@@ -699,7 +771,7 @@ async function overAStandIn() {
     a.opens(o, 's2', { title: 'Fix the login page' }); const { key, page, sent } = a.opens(o), front = (t) => Object.assign(t, { isActive: true }), click = (editorIndex) => a.m.commands['perch.renameClickedTab']({ scheme: 'webview-panel', path: 'webview-panel/webview-perch.shared-1' }, { groupId: 7, editorIndex });
     const asked = [{ t: 'do', page: key, run: 'rename', args: {} }], shown = () => [ui.asked.splice(0).map((x) => x.value), ui.quickPicks.splice(0).map((x) => x.items.map((i) => [i.label, i.description])), ui.infos.splice(0)];
     // there it is the one tab: its office asks for its name, whatever is in front; the own chat of its name is left
-    ui.groups = [group(1, front(OWN('Release notes'))), group(2, FILE('/w/a.js'), SHARED('Release notes'))]; page.viewColumn = 2; page.show(false, false); sent();
+    ui.groups = [group(1, front(OWN('Release notes'))), group(2, FILE('/w/a.js'), SHARED('Release notes'))]; page.viewColumn = 2; page.show(false, false); await flush(); sent();
     await click(1); same([sent(), shown(), own.title], [asked, [[], [], []], 'Release notes']);
     // its mark is no part of its name; and in front is told from behind, one group from another
     a.says(o, { t: 'look', page: key, title: '● Release notes' }); ui.groups[1].tabs[1].label = '● Release notes'; await click(1); same(sent(), asked);
@@ -828,7 +900,7 @@ async function whatIsATab() {
     const m = install(undefined, { config: { newTabs: 'editor' } }); await flush();
     const ran = (id) => m.ui.executedWith.filter(([x]) => x === id).map(([, uri]) => (uri ? String(uri) : ''));
     m.perch.addSession('claude', { name: 'Release notes' }); await flush();
-    const show = async (...tabs) => { m.ui.group = () => group(2, ...tabs); m.ui.executedWith.length = 0; m.ui.panels[0].show(true, true); await flush(); return ran('workbench.action.lockEditorGroup').length; };
+    const show = async (...tabs) => { m.ui.group = () => group(2, ...tabs); m.ui.executedWith.length = 0; for (const active of [false, true]) { m.ui.panels[0].show(true, active); await flush(); } return ran('workbench.action.lockEditorGroup').length; };
     same([await show(OWN('Release notes'), SHARED('Release notes')), await show(OWN('Release notes'), SHARED('Release notes'), FILE('/w/a.js'))], [1, 0], 'locked while it holds chats alone');
     // the last chat gone from among files, the group is unlocked, by a file that is open there
     const gone = async (...tabs) => { const g = group(1, ...tabs); m.ui.groups = [g]; m.ui.executedWith.length = 0; await closes(m, tabs[0]); return ran('workbench.action.unlockEditorGroup'); };

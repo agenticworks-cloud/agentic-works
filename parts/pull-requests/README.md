@@ -37,8 +37,8 @@ The pull requests that ask for your review aren't in this tab. They are at
 the top of the Repos sidebar, with your own that need you
 ([note 512](../../docs/notes/512-repos.review-requests.md)). Two
 [settings](#settings) keep either kind out of **Needs you** there. They are
-switches in the Rules tab of AI: Sessions as well, and this tab doesn't go by
-them ([note 613](../../docs/notes/613-needs-you.rule-switches.md)).
+switches in the Rules tab of Agentic Development as well, and this tab
+doesn't go by them ([note 613](../../docs/notes/613-needs-you.rule-switches.md)).
 
 kestrel is not made by or affiliated with GitHub.
 

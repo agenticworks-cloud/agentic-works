@@ -210,7 +210,7 @@ assert.strictEqual(N.DEFAULT_RULE, 'agentic-works:/needs-you-rule.md');
   assert.strictEqual(shown, asked.split('2026-01-02 03:04').join('<when>'));
   assert.ok(text.startsWith("# Agentic Works' rule for Needs you\n\n") && text.endsWith('\n') && !text.endsWith('\n\n'));
   assert.ok(text.includes('Only a sure no'));
-  assert.ok(text.endsWith("\n\nTo say what matters to you, tell any tab, or click your own line in the Rules tab of AI: Sessions. The company's rule is needsYou in its company file.\n\n"
+  assert.ok(text.endsWith("\n\nTo say what matters to you, tell any tab, or click your own line in the Rules tab of Agentic Development. The company's rule is needsYou in its company file.\n\n"
     + "The switches are in that tab too, those of the code's rules among them. \"A TL;DR on each row\" switches the model off (agents.needsYouTldr.enabled), "
     + 'and "What asks nothing goes to Not for you" its verdict alone (agents.needsYouFilter.enabled). '
     + "A rule in words that is switched off isn't there: yours with `<!-- off -->` as the first line of its file, the company's with a setting (agents.needsYouTldr.companyRule).\n"), text.slice(-800));

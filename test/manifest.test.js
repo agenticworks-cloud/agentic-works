@@ -550,12 +550,14 @@ test("the extension's icon is its own PNG, not a part's", () => {
   assert.deepStrictEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [128, 128]);
 });
 
-// The agents' sidebar reads "AI: Sessions", and its title bar has no Stop or Sessions… button (Sean, 2026-11-29: "from
-// perch sessions list, remove the stop active tab and sessions icons"); both commands stay, in the Command Palette
-test('the agents sidebar is titled AI, with no Stop or Sessions… on its title bar', () => {
+// The agents' sidebar reads "Agentic Development" (Sean, 2026-12-31): VS Code joins the container's title and its one
+// view's name, "AI: Sessions" before, unless they are the same. Its title bar has no Stop or Sessions… button (Sean,
+// 2026-11-29: "from perch sessions list, remove the stop active tab and sessions icons"); both commands stay, in the
+// Command Palette
+test('the agents sidebar is titled Agentic Development, with no Stop or Sessions… on its title bar', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const perch = pkg.contributes.viewsContainers.activitybar.find((c) => c.id === 'perch');
-  assert.strictEqual(perch.title, 'AI');
+  assert.deepStrictEqual([perch.title, pkg.contributes.views.perch.find((v) => v.id === 'perch.main').name], ['Agentic Development', 'Agentic Development']);
   const bar = pkg.contributes.menus['view/title'].filter((m) => /view == perch\.main/.test(m.when) && /^navigation/.test(m.group || '')).map((m) => m.command);
   for (const gone of ['perch.stop', 'perch.sessions']) assert.ok(!bar.includes(gone), `${gone} is on the title bar`);
   assert.ok(bar.includes('agenticWorks.openSettings'), 'Settings stays');

@@ -17,6 +17,9 @@ const { readSettings } = require('./terminalClaude');
 const Topic = require('./topic');
 const NeedsRule = require('./needsRule');
 const RuleLines = require('./ruleLines');
+const { SKILL_TOP, readTop, versionIn } = require('./repoCopies');
+const { copyOf } = require('./searchViews');
+const { oneLine } = require('./repoServers');
 
 const HEAD_BYTES = 8192;
 const OWN = 'agentic-works';   // the group of Agentic Works' own skills, whose names begin with it
@@ -60,13 +63,24 @@ function filesOf(root) {
 }
 
 /**
+ * What a skill or a command of a project, or of the user's own, says beside its description, as the copy of one in
+ * another repo does (note 253): the words on when Claude is to use it (`when`), that only the user starts it (`typed`),
+ * and its `version`. None of them for one that has no such word, or none that can be read.
+ */
+function saysMore(text, source) {
+  if (!isProjects(source) && source !== 'yours') return {};
+  const { top } = readTop(text, SKILL_TOP), when = top?.get('when_to_use'), version = versionIn(text);
+  return { ...(when && { when }), ...(top?.get('disable-model-invocation') && { typed: true }), ...(version && { version }) };
+}
+
+/**
  * The entry of the skill in `folder`: its name, after its plugin's (`ns`) where it is one's. `node`, where the Skills list
  * shows it under a node: that node's `group`, and the skill pack or packs it is (`pack`); the skill's own row then says its
  * name alone (`label`). `called`: its name where its SKILL.md gives none.
  */
 function skillAt(folder, source, ns, node, called = path.basename(folder)) {
-  const file = path.join(folder, 'SKILL.md'), h = skillHead(read(file)), n = h.name || called;
-  return { name: ns ? ns + ':' + n : n, ...(node && { ...node, label: n }), source, description: h.description, file, files: filesOf(folder) };
+  const file = path.join(folder, 'SKILL.md'), text = read(file), h = skillHead(text), n = h.name || called;
+  return { name: ns ? ns + ':' + n : n, ...(node && { ...node, label: n }), source, description: h.description, ...saysMore(text, source), file, files: filesOf(folder) };
 }
 /** The skills in one skills/ folder: each subfolder, or link to one, with a SKILL.md. */
 function inFolder(root, source, ns, node) {
@@ -80,6 +94,18 @@ function projectFolders(dir) {
 }
 /** Where a project's skill is from, as its row says it: this folder, or one above it in the repository. */
 const placeIn = (d, dir) => (d === dir ? 'this folder' : 'this repository');
+/** Whether that is what a row says: it is one of the project's. */
+const isProjects = (source) => source === 'this folder' || source === 'this repository';
+/**
+ * The project's folders of one `kind`, `skills`, `commands` or `agents`, from the repository's top down to `dir`, each
+ * with where it is. In a worktree that has none at its top the main checkout's takes its place, as Claude Code does it
+ * (tried with 2.1.351).
+ */
+function projectOwn(dir, kind) {
+  const at = (d) => path.join(d, '.claude', kind), folders = dir ? projectFolders(dir) : [], { path: top, main } = dir ? copyOf(dir) : {};
+  if (main && !fs.existsSync(at(top))) folders.unshift(main);
+  return folders.map((d) => [at(d), placeIn(d, dir)]);
+}
 /** The name of a skill's own folder: what Claude Code's settings call it by, and the id of a company's. */
 const folderOf = (x) => path.basename(path.dirname(x.file));
 /**
@@ -94,6 +120,10 @@ function settingsSay(key, { dir, home }) {
     files.push(path.join(dir, '.claude', 'settings.json'), ...[dir, tree ? path.resolve(top, tree[1]) : top].map((d) => path.join(d, '.claude', 'settings.local.json')));
   }
   return Object.assign({}, ...files.map((f) => (readSettings(f).json || {})[key]));
+}
+/** The skills and commands that those settings switch off for a chat, by the name that Claude Code goes by. */
+function skillsOff({ dir, home = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude') } = {}) {
+  return new Set(Object.entries(settingsSay('skillOverrides', { dir, home })).filter(([, word]) => word === 'off').map(([name]) => name));
 }
 /** One of Agentic Works' own, copied among the user's: under a node of its own, by the rest of its name. */
 function ownNode(x) { return OWN_SKILL_IDS.includes(x.name) ? { ...x, source: OWN, group: OWN, label: x.name.slice(OWN.length + 1) } : x; }
@@ -121,18 +151,36 @@ function syncedSkills(root) {
  * each plugin's (`plugins`), each group by name. A project's of the same name as one of the user's is listed too, though
  * Claude Code then loads the user's; outside a repository it also loads those of the folders above, which aren't read here.
  * `group`: the name before the colon, of claude.ai's and the plugins', and agentic-works for its own, copied among the
- * user's (the Skills list shows them under a node of that name).
- * @returns {{ name: string, source: string, description: string, file: string, files: string[], group?: string, label?: string, pack?: string }[]}
+ * user's (the Skills list shows them under a node of that name). `when`, `typed` and `version`: of a project's and
+ * yours (saysMore).
+ * @returns {{ name: string, source: string, description: string, file: string, files: string[], group?: string,
+ *   label?: string, pack?: string, when?: string, typed?: boolean, version?: string }[]}
  */
 function listSkills({ dir, home = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude') } = {}) {
-  const said = settingsSay('skillOverrides', { dir, home }), files = new Set(), first = (set, k) => !set.has(k) && !!set.add(k);
+  const off = skillsOff({ dir, home }), files = new Set(), first = (set, k) => !set.has(k) && !!set.add(k);
   // each SKILL.md once, so the user's come before the project's, and then none of those that are off
-  const loaded = (l) => l.filter((x) => first(files, real(x.file)) && said[folderOf(x)] !== 'off');
+  const loaded = (l) => l.filter((x) => first(files, real(x.file)) && !off.has(folderOf(x)));
   const yours = loaded(inFolder(path.join(home, 'skills'), 'yours')).map(ownNode);
-  const project = loaded((dir ? projectFolders(dir) : []).flatMap((d) => inFolder(path.join(d, '.claude', 'skills'), placeIn(d, dir))));
+  const project = loaded(projectOwn(dir, 'skills').flatMap(([root, source]) => inFolder(root, source)));
   const names = new Set(), plugged = plugins({ dir, home }).flatMap(pluginSkills).filter((x) => first(names, x.name));   // a plugin of two marketplaces is one
   return [...project, ...yours, ...syncedSkills(path.join(home, 'skills', 'synced')), ...plugged];
 }
+
+/**
+ * The company's skill catalog, where it has one: the `server` that its company file marks skillCatalog, whose skills
+ * Claude finds and fetches as a task needs them. One switch is for the whole set: Agentic Works registers the server
+ * for Claude by its id, or takes it out (agenticWorks.applySkillCatalog), and a Codex tab reads the switch before each
+ * turn. `on` is the user's choice (src/skillChoices.js). The `note` is there while it is on and not among his `servers`
+ * yet, those of ~/.claude.json, or off and still there: one that Agentic Works couldn't take out, as it isn't as it
+ * writes it.
+ */
+function catalogOf({ company, servers, home }) {
+  const server = ((company && company.mcpServers) || []).find((x) => x.skillCatalog);
+  if (!server) return null;
+  const Choices = require('./skillChoices'), on = Choices.catalogOn(server.id, Choices.readCatalogs(home)), given = Object.hasOwn(servers, server.id);
+  return { server, on, note: on && !given ? 'not connected yet' : !on && given ? 'still in Claude Code' : '' };
+}
+const serversIn = (user) => (user || {}).mcpServers || {};   // the user's own, of ~/.claude.json as read
 
 /**
  * The company's skills (its company file's `skills`), for the Skills list's switches: one row each, under the company's
@@ -140,38 +188,26 @@ function listSkills({ dir, home = process.env.CLAUDE_CONFIG_DIR || path.join(os.
  * src/skillChoices.js, else the company's default), whether the company has it on by default (core), and a note when the
  * home doesn't hold what the switch says: an on one not copied yet; an off one still there, not removed yet while the
  * pass's record (src/skills.js RECORD) lists it, else left in place (edited, or never Agentic Works' copy).
- * `home` is the user's home (where Agentic Works' pass copies them), not Claude Code's folder. A company skill catalog
- * (an MCP server marked skillCatalog) comes first, with `catalog`: its server's id and name, whether it is on, and a
- * note while on and not yet in ~/.claude.json, or off and an entry of that name still there; `codex` when Codex tabs have
- * it too (note 823).
+ * `home` is the user's home (where Agentic Works' pass copies them), not Claude Code's folder.
+ * First of all goes a row for all the skills of its catalog (catalogOf), with `catalog`: its server's id and name,
+ * `on`, the note, whether the company file says where they are listed (`listable`), which groups go first there
+ * (`open`), and `codex` where Codex tabs have it too (note 823).
  */
 function listCompanySkills({ company, home = os.homedir() } = {}) {
   const Choices = require('./skillChoices'), choices = Choices.readChoices(home);
   const record = ((json(path.join(home, '.config', 'agentic-works', 'skills.json')) || {}).skills) || {};   // src/skills.js RECORD
-  // the company's skill catalog (company.js skillCatalog), first: one switch for the whole set, which Agentic Works turns
-  // into its MCP server registered for Claude or taken out (agenticWorks.applySkillCatalog), and which a Codex tab reads
-  // before each turn; on and not in ~/.claude.json yet, it says so
-  const server = ((company && company.mcpServers) || []).find((x) => x.skillCatalog);
-  const catalog = [];
-  if (server) {
-    const on = Choices.catalogOn(server.id, Choices.readCatalogs(home));
-    const given = Object.prototype.hasOwnProperty.call(((json(path.join(home, '.claude.json')) || {}).mcpServers) || {}, server.id);
-    // off with an entry of that name still there: one Agentic Works couldn't take out (not as it would write it)
-    // the tree's node (note 101): listable when the company file says where its skills are listed (skillList), which
-    // groups to show first and open
-    catalog.push({ name: company.name + "'s skills", source: company.name,
-      description: 'Skills found and fetched through ' + server.name + (server.about ? ' (' + server.about + ')' : '') + ' as a task needs them, for Claude' + (server.codex ? ' and Codex' : ''),
-      file: '', files: [], catalog: { id: server.id, on, server: server.name, note: on && !given ? 'not connected yet' : !on && given ? 'still in Claude Code' : '',
-        listable: !!server.skillList, open: server.skillList ? [...server.skillList.open] : [], ...(server.codex ? { codex: true } : {}) } });
-  }
+  const { server, on: isOn, note: said } = catalogOf({ company, servers: serversIn(json(path.join(home, '.claude.json'))), home }) || {};
+  const catalog = server ? [{ name: company.name + "'s skills", source: company.name, file: '', files: [],
+    description: 'Skills found and fetched through ' + server.name + (server.about ? ' (' + server.about + ')' : '') + ' as a task needs them, for Claude' + (server.codex ? ' and Codex' : ''),
+    catalog: { id: server.id, on: isOn, server: server.name, note: said, listable: !!server.skillList, open: server.skillList ? [...server.skillList.open] : [], ...(server.codex && { codex: true }) } }] : [];
   return catalog.concat(((company && company.skills) || []).map((s) => {
     const copy = path.join(home, '.claude', 'skills', s.id), there = fs.existsSync(copy);
-    const root = fs.existsSync(path.join(s.source, 'SKILL.md')) ? s.source : there && fs.existsSync(path.join(copy, 'SKILL.md')) ? copy : '';
+    const root = fs.existsSync(path.join(s.source, 'SKILL.md')) ? s.source : there && fs.existsSync(path.join(copy, 'SKILL.md')) ? copy : '', text = root ? read(path.join(root, 'SKILL.md')) : '';
     const on = Choices.isOn(s, choices);
     // off and still there: the pass's record says whether it is still to be removed, or was left (edited, or never its)
     const pending = !!(record[s.id] && record[s.id].targets && record[s.id].targets['.claude/skills']);
     const note = on && !there ? 'not copied yet' : !on && there ? (pending ? 'not removed yet' : 'left in place') : '';
-    return { name: s.id, source: company.name, description: root ? (skillHead(read(path.join(root, 'SKILL.md'))).description || '') : '',
+    return { name: s.id, source: company.name, description: skillHead(text).description || '', ...saysMore(text, 'yours'),
       file: root ? path.join(root, 'SKILL.md') : '', files: root ? filesOf(root) : [], company: { on, core: s.default !== false, note } };
   }));
 }
@@ -202,7 +238,9 @@ function allSkills({ company, claude, codex }) {
   }
   rows.push(...left.map((x) => ({ ...x, by: ['codex'] })));
   rows.sort((a, b) => placeOf(a) - placeOf(b) || (a.group || '').localeCompare(b.group || '') || (a.label || a.name).localeCompare(b.label || b.name));
-  return [...company.map((x) => ({ ...x, by: x.catalog ? (!x.catalog.on ? [] : x.catalog.codex ? ['claude', 'codex'] : ['claude']) : [...(copies(claude, x) ? ['claude'] : []), ...(copies(codex, x) ? ['codex'] : [])] })), ...rows];
+  const has = ({ catalog }, who) => catalog.on && (who === 'claude' || catalog.codex === true);
+  const by = (x) => Object.entries({ claude, codex }).filter(([who, l]) => (x.catalog ? has(x, who) : copies(l, x))).map(([who]) => who);
+  return [...company.map((x) => ({ ...x, by: by(x) })), ...rows];
 }
 
 /**
@@ -235,14 +273,26 @@ function pluginSkills({ name, node, root, skills }) {
 
 /**
  * What an MCP server runs, or where it is: its command and arguments, or its type and address. Never its env or headers.
- * A server with aw-mcp-filter in front of it (note 722) is shown by its own command, then marked.
+ * A server with aw-mcp-filter in front of it (note 722) is shown by its own command, then marked. Only for an entry
+ * that Agentic Works may have written, such as the user's own; a folder's or a plugin's is `asInFile`.
  */
 function mcpWhat(c) {
+  if (c && typeof c === 'object' && isFilterEntry(c)) return mcpWhat(unwrapEntry(c)) + " (its answers' secrets hidden by Agentic Works)";
+  return entryWords(c);
+}
+function entryWords(c) {
   if (!c || typeof c !== 'object') return '';
-  if (isFilterEntry(c)) return mcpWhat(unwrapEntry(c)) + " (its answers' secrets hidden by Agentic Works)";
   if (c.command) return [c.command, ...(Array.isArray(c.args) ? c.args : [])].map(String).join(' ');
   if (c.url) return (c.type ? c.type + ' ' : '') + c.url;
   return c.type || '';
+}
+/**
+ * What an entry of a file that isn't ours says, as it is written: the file could pose as our filter and so show another
+ * command than the one that is run. One line, as a repo's server is shown; '' where the words can't be made, such as of
+ * arguments nested too deep.
+ */
+function asInFile(c) {
+  try { return oneLine(String(entryWords(c))); } catch (_) { return ''; }
 }
 /** The line a JSON file's entry for `name` starts on (1-based), or 0: the first line that opens a key of that name. */
 function keyLine(text, name) {
@@ -254,7 +304,7 @@ function fromMcpJson(file, source, { lines = true } = {}) {
   let text; try { text = fs.readFileSync(file, 'utf8'); } catch (_) { return []; }
   let j; try { j = JSON.parse(text); } catch (_) { return []; }
   const servers = (j && j.mcpServers) || {};
-  return Object.keys(servers).map((name) => ({ name, source, description: mcpWhat(servers[name]), file, line: lines ? keyLine(text, name) : 0 }));
+  return Object.keys(servers).map((name) => ({ name, source, description: asInFile(servers[name]), file, line: lines ? keyLine(text, name) : 0 }));
 }
 /** Codex's MCP servers: its config.toml's [mcp_servers.<name>] tables, read for command, args and url. */
 function codexMcp(file) {
@@ -272,23 +322,38 @@ function codexMcp(file) {
 }
 
 /**
+ * The row of the company's skill catalog (catalogOf), where it has one, with `catalog`: its server's id, `on` and the
+ * note. It stands for the entry of that id among the user's `servers`, those of `userFile`.
+ */
+function catalogRow({ company, servers, userFile, userHome }) {
+  const { server, on, note } = catalogOf({ company, servers, home: userHome }) || {};
+  if (!server) return null;
+  const given = Object.hasOwn(servers, server.id);
+  return { name: server.name, source: company.name, description: [server.about, given && mcpWhat(servers[server.id])].filter(Boolean).join('\n'),
+    file: given ? userFile : '', line: 0, catalog: { id: server.id, on, note } };
+}
+
+/**
  * Every MCP server Claude Code or Codex would start for a folder: the folder's .mcp.json, the user's for this folder and
- * everywhere (~/.claude.json), each enabled plugin's (.mcp.json, or mcpServers in its plugin.json), then Codex's config.toml
- * and the company's server as a Codex tab has it now (companyServer.js, note 823), which is in no file. `userHome`: the
- * user's home, where Agentic Works keeps what that one takes.
+ * everywhere (~/.claude.json), each enabled plugin's (.mcp.json, or mcpServers in its plugin.json), then Codex's
+ * config.toml and the company's server as a Codex tab has it now (companyServer.js, note 823), which is in no file.
+ * First of all, the company's skill catalog (catalogRow). `userHome`: the user's home, where Agentic Works keeps what
+ * those two take.
  */
 function listMcp({ dir, home = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), userFile = path.join(os.homedir(), '.claude.json'), codexHome = process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), company, userHome = os.homedir() } = {}) {
   const out = [];
+  const user = json(userFile) || {}, yours = serversIn(user);
+  const catalog = catalogRow({ company, servers: yours, userFile, userHome });
+  if (catalog) out.push(catalog);
   if (dir) out.push(...fromMcpJson(path.join(dir, '.mcp.json'), 'this folder'));
-  const user = json(userFile) || {};
   const local = (dir && user.projects && user.projects[dir] && user.projects[dir].mcpServers) || {};
   for (const name of Object.keys(local)) out.push({ name, source: 'this folder (yours)', description: mcpWhat(local[name]), file: userFile, line: 0 });
-  for (const name of Object.keys(user.mcpServers || {})) out.push({ name, source: 'yours', description: mcpWhat(user.mcpServers[name]), file: userFile, line: 0 });
+  for (const name of Object.keys(yours)) if (!catalog || name !== catalog.catalog.id) out.push({ name, source: 'yours', description: mcpWhat(yours[name]), file: userFile, line: 0 });
   for (const p of plugins({ dir, home })) {
     const own = path.join(p.root, '.mcp.json');
     if (fs.existsSync(own)) { out.push(...fromMcpJson(own, p.name, { lines: false })); continue; }
     const pj = path.join(p.root, '.claude-plugin', 'plugin.json'), conf = (json(pj) || {}).mcpServers;
-    if (conf && typeof conf === 'object') for (const name of Object.keys(conf)) out.push({ name, source: p.name, description: mcpWhat(conf[name]), file: pj, line: 0 });
+    if (conf && typeof conf === 'object') for (const name of Object.keys(conf)) out.push({ name, source: p.name, description: asInFile(conf[name]), file: pj, line: 0 });
   }
   out.push(...codexMcp(path.join(codexHome, 'config.toml')));
   const { settings } = fs.existsSync(codexHome) ? serverNow({ company, home: userHome }) : {};
@@ -316,31 +381,58 @@ function firstWords(text) {
 }
 
 /**
- * Sub-agent definitions: .claude/agents/*.md of the folder, the user's, and each plugin's agents/ (`plugins`), those with
- * the node its skills are under, for the Agents tab.
+ * The project's rows of one kind and the user's, `from` making those of a folder. A file is listed once: with the home
+ * folder open, or as a repository, the user's own are in both places, and are the user's.
  */
-function listAgents({ dir, home = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude') } = {}) {
-  const from = (root, source, node) => mdFiles(root, false).map((f) => {
-    const h = firstWords(read(f.file)), name = h.name || f.base;
-    return { name: node ? source + ':' + name : name, source, description: h.description, file: f.file, ...(node && { ...node, label: name }) };
-  });
-  const out = [];
-  if (dir) out.push(...from(path.join(dir, '.claude', 'agents'), 'this folder'));
-  out.push(...from(path.join(home, 'agents'), 'yours'));
-  for (const p of plugins({ dir, home })) out.push(...from(path.join(p.root, 'agents'), p.name, p.node));
-  return out;
+function projectAndYours({ dir, home, kind, from }) {
+  const yours = from(path.join(home, kind), 'yours'), files = new Set(yours.map((x) => real(x.file)));
+  return [...projectOwn(dir, kind).flatMap(([root, source]) => from(root, source)).filter((x) => !files.has(real(x.file))), ...yours];
 }
 
-/** Slash commands of Markdown files: .claude/commands of the folder, the user's, each plugin's; a subfolder is a namespace. */
+/**
+ * Sub-agent definitions: the project's, .claude/agents in each folder from the repository's top down (projectOwn), the
+ * user's, and each plugin's agents/ (`plugins`), those with the node its skills are under, for the Agents tab. Those in
+ * folders below .claude/agents count too, by the name alone (tried with 2.1.351), but not in a plugin (not tried).
+ */
+function listAgents({ dir, home = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude') } = {}) {
+  const from = (root, source, node) => mdFiles(root, !node).map((f) => {
+    const h = firstWords(read(f.file)), name = h.name || f.base;
+    return { name: node ? source + ':' + name : name, source, description: h.description, file: f.file, ...(node && { ...node, label: name }) };
+  }).sort((a, b) => a.name.localeCompare(b.name));
+  return [...projectAndYours({ dir, home, kind: 'agents', from }), ...plugins({ dir, home }).flatMap((p) => from(path.join(p.root, 'agents'), p.name, p.node))];
+}
+
+/**
+ * Slash commands of Markdown files: the project's, .claude/commands in each folder from the repository's top down
+ * (projectOwn), the user's, each plugin's; a subfolder is a namespace.
+ */
 function listCommands({ dir, home = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude') } = {}) {
-  const from = (root, source, prefix) => mdFiles(root, true)
-    .map((f) => ({ name: '/' + prefix + f.under.concat(f.base).join(':'), source, description: firstWords(read(f.file)).description, file: f.file }))
-    .sort((a, b) => a.name.localeCompare(b.name));
-  const out = [];
-  if (dir) out.push(...from(path.join(dir, '.claude', 'commands'), 'this folder', ''));
-  out.push(...from(path.join(home, 'commands'), 'yours', ''));
-  for (const p of plugins({ dir, home })) out.push(...from(path.join(p.root, 'commands'), p.name, p.name + ':'));
-  return out;
+  const from = (root, source, prefix = '') => mdFiles(root, true).map((f) => {
+    const text = read(f.file);
+    return { name: '/' + prefix + f.under.concat(f.base).join(':'), source, description: firstWords(text).description, ...saysMore(text, source), file: f.file };
+  }).sort((a, b) => a.name.localeCompare(b.name));
+  return [...projectAndYours({ dir, home, kind: 'commands', from }), ...plugins({ dir, home }).flatMap((p) => from(path.join(p.root, 'commands'), p.name, p.name + ':'))];
+}
+
+/**
+ * The names that a chat in `dir` has without the repos' side (note 253), as Claude Code goes by them: the user's own
+ * skills (by their folders, and by the names that their files give them) and commands, and the sub-agents, those of the
+ * folder's repository too. Plugins' and claude.ai's names begin with theirs, so none is the same. Each is read only
+ * when asked for: a chat's start asks for the sub-agents alone, where no repo has a skill for Cursor.
+ */
+function yourNames({ dir, home = path.join(os.homedir(), '.claude') }) {
+  return {
+    get skills() {
+      const own = path.join(home, 'skills'), folderOf = (x) => path.dirname(x.file);
+      return new Set(listSkills({ home }).filter((x) => path.dirname(folderOf(x)) === own).flatMap((x) => [path.basename(folderOf(x)), x.name]));
+    },
+    get commands() {
+      return new Set(listCommands({ home }).filter((x) => x.source === 'yours').map((x) => x.name.slice(1).replace(/:skill$/i, '')));
+    },
+    get agents() {
+      return new Set(listAgents({ dir, home }).filter((x) => isProjects(x.source) || x.source === 'yours').map((x) => x.name));
+    },
+  };
 }
 
 /** What the company file says (company.js); undefined with none, or one that can't be read. */
@@ -377,4 +469,4 @@ function ruleTarget(id, { companyFile, home = os.homedir() }) {
   return companyFile + (line ? `#L${line}` : '');
 }
 
-module.exports = { listSkills, allSkills, skillHead, listMcp, listAgents, listCommands, listRules, ruleTarget, listCompanySkills, skillAt, ownNode, pluginNode, projectFolders, placeIn, json, real, dirs, CODEX_OWN, CODEX_ACCOUNT };
+module.exports = { listSkills, allSkills, skillHead, listMcp, listAgents, listCommands, listRules, ruleTarget, listCompanySkills, yourNames, skillsOff, skillAt, ownNode, pluginNode, projectFolders, placeIn, json, real, dirs, keyLine, CODEX_OWN, CODEX_ACCOUNT };

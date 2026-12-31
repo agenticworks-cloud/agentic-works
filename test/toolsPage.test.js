@@ -38,9 +38,9 @@ assert.strictEqual(tool('docs').querySelector('.about').textContent, 'the docs')
 assert.strictEqual(stateOf('docs'), 'Not connected: HTTP 401');
 assert.strictEqual(stateOf('tickets'), 'Connected');
 assert.strictEqual(stateOf('mail'), 'Connecting…');
-// the company's skill catalog, off in the Skills list: signed in, and the row says it is off rather than Connected
-host({ type: 'rows', rows: [docs, mail, { ...tickets, reason: "Signed in. Off in the Skills list, so Claude isn't given it." }] });
-assert.strictEqual(stateOf('tickets'), "Signed in. Off in the Skills list, so Claude isn't given it.");
+// the company's skill catalog, off in the MCP list: signed in, and the row says it is off rather than Connected
+host({ type: 'rows', rows: [docs, mail, { ...tickets, reason: "Signed in. Off in the MCP list, so Claude isn't given it." }] });
+assert.strictEqual(stateOf('tickets'), "Signed in. Off in the MCP list, so Claude isn't given it.");
 host({ type: 'rows', rows: [docs, mail, tickets] });
 
 // tokenPage: Open the page, then the token and Check and save (trimmed); no Connect

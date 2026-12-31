@@ -50,13 +50,20 @@ function isUnread(chat, meId, read = readTime(chat)) {
   return !read || Date.parse(last.createdDateTime) > Date.parse(read);
 }
 
-/** Unread messages among those loaded (any order), or null when the loaded ones may not reach back to the read time. */
-function unreadCount(messages, readTime, meId) {
-  if (!readTime || !messages.length) return null;
-  const r = Date.parse(readTime);
-  const oldest = Math.min(...messages.map((m) => Date.parse(m.createdDateTime)));
-  if (oldest > r) return null;
-  return messages.filter((m) => Date.parse(m.createdDateTime) > r && fromId(m) !== meId).length;
+// what the list's look at a chat brings (extension.js, pollChats): from there on its line has "20+", whatever a longer look
+// finds, so that one after the other they say the same
+const MOST = 20;
+/**
+ * How many messages of others he hasn't read, among those loaded (in any order), as the chat's line shows it: 3; "20+"
+ * from 20 on; "17+" where 3 of the 20 are his own, and they don't reach back to the read time. Null with none loaded.
+ */
+function unreadCount(messages, readTime, meId, more) {
+  if (!messages.length) return null;
+  const read = readTime ? Date.parse(readTime) : -Infinity;   // none: he has never read it
+  const n = messages.filter((m) => Date.parse(m.createdDateTime) > read && fromId(m) !== meId).length;
+  if (n >= MOST) return `${MOST}+`;
+  const all = !more || messages.some((m) => Date.parse(m.createdDateTime) <= read);
+  return all || !n ? n : `${n}+`;
 }
 
 const DELETED_TEXT = 'This message has been deleted.';
@@ -113,9 +120,9 @@ function facesOf(chat, meId) {
 }
 
 /** `read`: the read time its line goes by, when not Teams' own (note 620, "One alert"). */
-function chatRow(chat, meId, { mention = false, unreadCount: count = null, hide, read } = {}) {
+function chatRow(chat, meId, { mention = false, unreadCount: count = null, counted = null, hide, read } = {}) {
   const unread = isUnread(chat, meId, read);
-  return { kind: 'chat', id: chat.id, name: chatName(chat, meId), preview: previewLine(chat, meId, hide), tooltip: tooltipText(chat, meId, hide), unread, unreadCount: unread ? count : null, mention, time: (chat.lastMessagePreview && chat.lastMessagePreview.createdDateTime) || null, face: faceOf(chat, meId), faces: facesOf(chat, meId), meeting: isMeeting(chat) };
+  return { kind: 'chat', id: chat.id, name: chatName(chat, meId), preview: previewLine(chat, meId, hide), tooltip: tooltipText(chat, meId, hide), unread, unreadCount: unread ? count : null, counted, mention, time: (chat.lastMessagePreview && chat.lastMessagePreview.createdDateTime) || null, face: faceOf(chat, meId), faces: facesOf(chat, meId), meeting: isMeeting(chat) };
 }
 
 /** The chat's last message is a system event (a chat made, people added, a call): it may be one nobody wrote in (note 310). */

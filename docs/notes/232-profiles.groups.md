@@ -14,8 +14,8 @@ Changed 2026-12-28 (Sean), on the branch `group-form-due`, merged locally into m
 and included in 1.1.62: [New group…](#new-group) has that switch too.
 
 Changed 2026-12-28 (Sean): a tab follows a group [by a pick in that tab only](#who-follows). Until then a new group took
-every open tab on its accounts along. Built on branch `group-by-pick`, from local main at `bb272523`, merged
-locally into main in `9d664a59`.
+every open tab on its accounts along. Built on branch `group-by-pick`, from local main at `bb272523`, merged locally
+into main in `9d664a59` and included in 1.1.63.
 
 "Today" below is Agentic Works 1.1.56 (`main` at `53e9e6ae`), from before groups, and the line numbers are that code's.
 The design builds on [note 230](230-profiles.how-a-tab-connects.md): profiles, the footer's list and switching. The

@@ -280,7 +280,8 @@ function server(s, i, seen, keepers, home, notes) {
     if (v.includes(TOKEN)) throw new Invalid(`${at}.register.${k}`, `${TOKEN} may appear only in headers or env`);
   }
   // skillCatalog: this server is the company's skill catalog (its skills found and fetched through the server): the
-  // Skills list (parts/agents) gives it one switch, which registers it for Claude or takes it out (src/skillChoices.js)
+  // Skills and MCP lists (parts/agents) have one switch for it, which registers it for Claude or takes it out
+  // (src/skillChoices.js)
   if (s.skillCatalog !== undefined && typeof s.skillCatalog !== 'boolean') throw new Invalid(`${at}.skillCatalog`, 'must be true or false');
   if (s.skillCatalog === true) {
     if (seen.has(CATALOG)) throw new Invalid(`${at}.skillCatalog`, 'only one server may be the skill catalog');
@@ -335,7 +336,7 @@ function codexTabs(v, at, isCatalog, reg, conn, notes) {
 
 // skillList: where the skill catalog's skills are listed, for the Skills tab's tree (parts/agents): an https address
 // answering a GET with a JSON array, fetched with the register's headers (so only on an http catalog), and `open`, the
-// groups shown first and open. No token in the address: it goes only in headers.
+// groups shown first. No token in the address: it goes only in headers.
 function skillList(v, at, isCatalog, reg) {
   if (v === undefined || v === null) return null;
   if (!isObject(v)) throw new Invalid(at, 'must be an object');

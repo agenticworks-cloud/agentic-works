@@ -52,8 +52,8 @@ const STEP_PAGE_CSS = `  :root { color-scheme: light dark; }
   .box { margin-top: 12px; padding: 8px 10px; border: 1px solid var(--vscode-panel-border); border-radius: 4px; }
   .box ul { margin: 6px 0; padding-left: 20px; }
   a { color: var(--vscode-textLink-foreground); }
-  /* the steps, about 680px, and their details beside them, up to about 560px, kept in view while the page scrolls;
-     in a narrow window the details go under the steps */
+  /* the steps, 300 to 440px, and their details beside them, up to 640px, kept in view while the page scrolls; in a
+     narrow window the details go under the steps, unless the page puts them elsewhere there, as Get started does */
   .layout { display: grid; grid-template-columns: minmax(300px, 440px) minmax(0, 640px); gap: 24px; align-items: start; }
   .details { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; box-sizing: border-box; margin: 10px 0; padding: 14px 18px; border: 1px solid var(--vscode-panel-border); border-radius: 4px; background: var(--vscode-textBlockQuote-background, transparent); line-height: 1.6; }
   .details .detailsTitle { font-size: 1.15em; font-weight: 600; margin: 0 0 8px; }

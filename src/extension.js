@@ -35,6 +35,7 @@ const { offUntilTrusted, showNotice } = require('./off');
 const { closeInstallNote } = require('./installNote');
 const { createFullScreen } = require('./fullScreen');
 const { createStrayPage } = require('./strayPage');
+const { createKeyboard } = require('./keyboard');
 
 const settingKey = (id) => `agenticWorks.${id}.enabled`;
 const failedKey = (id) => `agenticWorks.${id}.failed`;
@@ -282,7 +283,8 @@ class AgenticWorks {
   // Every serializer a part registers is noted against the part that owns its webview type, so one it keeps
   // outside its subscriptions (or leaves behind when it throws) is still removed when it stops or fails. Agentic Works' own
   // tab closers go through VS Code's function directly. Where the function cannot be replaced, nothing is noted.
-  // Each tab it gets back is watched for a page that VS Code draws over another group's (note 116).
+  // Each tab it gets back is watched for a page that VS Code draws over another group's (note 116), and followed for
+  // whether it has the keyboard, as each new tab and side bar is (note 150).
   trackSerializers() {
     const w = vscode.window;
     const register = w.registerWebviewPanelSerializer;
@@ -291,6 +293,7 @@ class AgenticWorks {
     const tracked = (type, s) => {
       const d = register.call(w, type, { deserializeWebviewPanel: (panel, state) => {
         stray.watch(panel);
+        this.keyboard.watch(panel);
         return s.deserializeWebviewPanel(panel, state);
       } });
       const e = this.owners.get(type);
@@ -352,7 +355,7 @@ class AgenticWorks {
   }
 
   /**
-   * The Skills list's switch for the company's skill catalog (the MCP server company.js marks skillCatalog), as
+   * The sidebar's switch for the company's skill catalog (the MCP server company.js marks skillCatalog), as
    * src/skillChoices.js now has it: Connect your tools takes it out of Claude Code or puts it back (Tools.applyCatalog).
    * Turned on and not connected (no token yet, or its check failing), the Connections page opens on Connect your tools.
    * Returns the row, or null with no catalog.
@@ -738,6 +741,7 @@ class AgenticWorks {
   // Nothing here is awaited before the parts' activate calls, so each part registers its serializers before
   // VS Code restores its tabs, as it does when it is an extension of its own.
   async startAll() {
+    this.keyboard = createKeyboard({ vscode, log: (err) => this.log(`The keyboard in a page: ${errorText(err)}`) });
     this.trackSerializers();
     this.contexts = watchContexts(vscode.commands, WATCHED_CONTEXTS, { log: (l) => this.log(l) });
     // the Connections page hears every key: a part's change signal asks that part again, a sign-in draws the page again
@@ -912,6 +916,7 @@ class AgenticWorks {
     if (this.signInsOffer) this.signInsOffer.dispose();
     for (const e of this.parts.values()) this.stopClosingTabs(e);
     if (this.untrackSerializers) this.untrackSerializers();
+    if (this.keyboard) this.keyboard.dispose();
     if (this.contexts) this.contexts.dispose();
   }
 }
@@ -1004,27 +1009,14 @@ function start(context, options = {}) {
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.jiraSignIn', (opts) => r.toolSignIn('jira', 'jay.signIn', { force: !!opts && opts.force === true })));
   // the walkthrough's first step: the Claude tab first start opened (Agents' own Open: the last tab, or a picker)
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.goToClaude', () => vscode.commands.executeCommand('perch.open')));
-  // A tab, Claude or Codex, beside the walkthrough, which keeps most of the width (no tab is opened on first start:
-  // Sean, 2026-11-24): the Connect Claude form's New tab, and a company installer's first run's tab.
-  // Resolves to the command's answer; one that says no new tab opened (perch.openFirstTab's 'revealed', 'notReady',
-  // 'failed') waits for no new group. An argument given goes to the Agents command (a { fill } is typed in the new
-  // tab); Agentic Works gives none since the talk step and its "Hello" went (Sean, 2026-12-18).
-  const besideWalkthrough = async (command, spec) => {
-    const groups = () => (vscode.window.tabGroups && vscode.window.tabGroups.all) || [];
-    const before = groups().length;
-    const result = await (spec === undefined ? vscode.commands.executeCommand(command) : vscode.commands.executeCommand(command, spec));
-    if (typeof result === 'string' && result !== 'opened') return result;
-    for (let n = 0; n < 20 && groups().length === before; n++) await new Promise((r) => setTimeout(r, 50));
-    if (before === 1 && groups().length === 2) {
-      await Promise.resolve(vscode.commands.executeCommand('vscode.setEditorLayout', { orientation: 0, groups: [{ size: 0.7 }, { size: 0.3 }] })).catch(() => {});
-    }
-    return result;
-  };
-  context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.newClaudeTab', (spec) => besideWalkthrough('perch.newClaude', spec)));
-  context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.newCodexTab', (spec) => besideWalkthrough('perch.newCodex', spec)));
+  // The Agents part's new tabs, with what they are given (a { fill } is typed in the new tab) and what they answer: the
+  // Connect Claude form's New tab, and a company installer's first run's tab. Beside the page each is as wide as VS Code
+  // makes it: at 30%, as it was, a chat's Send button was out of sight (Sean, 2026-12-29, to my proposal).
+  context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.newClaudeTab', (...spec) => vscode.commands.executeCommand('perch.newClaude', ...spec)));
+  context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.newCodexTab', (...spec) => vscode.commands.executeCommand('perch.newCodex', ...spec)));
   // a company installer's first run, with gateway.openTabOnTalk (src/getStarted.js): a Claude tab on the profile new
   // tabs start on, once it can run, an open one shown rather than another opened (perch.openFirstTab, note 821)
-  context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.openFirstTab', (spec) => besideWalkthrough('perch.openFirstTab', spec)));
+  context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.openFirstTab', (...spec) => vscode.commands.executeCommand('perch.openFirstTab', ...spec)));
   // the PRs part reads the logins the GitHub CLI holds; signing in is gh's own, without a terminal (startGithubSignIn).
   // Already signed in, it says so first and offers another account, which the Connections page adds while it has GitHub's
   // row. From here (the Command Palette, Connect Your Tools) the code comes in a notification with Copy Code & Open
@@ -1102,7 +1094,7 @@ function start(context, options = {}) {
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.publishCompany', () =>
     publishCompany({ vscode, context, findSecrets: require('../parts/agents/src/secretCheck').findSecrets })
       .catch((err) => { r.log(`Publish failed: ${errorText(err)}`); vscode.window.showErrorMessage(`Publish failed: ${(err && err.message) || err}`); })));
-  // the Skills list's switch for the company's skill catalog: written to the choices, then applied here at once
+  // the sidebar's switch for the company's skill catalog: written to the choices, then applied here at once
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.applySkillCatalog', () => r.applySkillCatalog()));
   // its skills, for the Skills tab's tree: fetched here, where the token is
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.skillCatalogList', () => r.skillCatalogList()));

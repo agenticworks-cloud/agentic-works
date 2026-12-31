@@ -991,7 +991,7 @@ test("Done asks for a chat where none is open; so does I'm done for now, the Con
   await s.extension.deactivate();
 });
 
-// at the first run's 70/30 it has 325 px in the app's own window size, and its Send button is out of sight
+// at 30%, as a first run's tab was made, it has 325 px in the app's own window size, and its Send button is out of sight
 test('the chat that opens has the width VS Code gives it', async () => {
   const s = await pageSetup(null);
   const all = [{}];
@@ -1854,7 +1854,7 @@ test('under the test harness, a start leaves the home\'s skills and its Get star
   }
 });
 
-// agenticWorks.applySkillCatalog, the Skills list's switch for the company's skill catalog (a server marked skillCatalog):
+// agenticWorks.applySkillCatalog, the sidebar's switch for the company's skill catalog (a server marked skillCatalog):
 // Connect your tools takes it out of Claude Code or puts it back; turned on and not connected (no token yet), the
 // Connections page opens on Connect your tools. No catalog in the company file: nothing to do
 test('agenticWorks.applySkillCatalog applies the catalog switch, and opens Connect your tools when on and not connected', async () => {
@@ -1912,9 +1912,13 @@ test('agenticWorks.skillCatalogList gives the catalog\'s skills as Connect your 
   t.catalogList = async () => { throw new Error('boom'); };
   assert.deepStrictEqual(await s.run('agenticWorks.skillCatalogList'), { error: 'boom' });
   await s.extension.deactivate();
-  const u = await pageSetup(EXAMPLE);
-  assert.strictEqual(await u.run('agenticWorks.skillCatalogList'), null, 'no catalog: nothing to list');
-  await u.extension.deactivate();
+  delete data.mcpServers[0].skillList;
+  for (const [none, why] of [[EXAMPLE, 'no catalog: nothing to list'], [data, 'nor with one that names no list: nothing is asked'], [null, 'nor with no company file']]) {
+    const u = await pageSetup(none);
+    assert.strictEqual(await u.run('agenticWorks.skillCatalogList'), null, why);
+    assert.deepStrictEqual(u.fakes.made.flatMap((x) => x.calls).filter(([what]) => what === 'catalogList'), [], why);
+    await u.extension.deactivate();
+  }
 });
 
 // agenticWorks.refreshCodexList, from a Codex tab that wants the company's server's tools (note 823): asked for by
@@ -2203,7 +2207,7 @@ test("teams.codeCommand that can't be started: Microsoft's page opens in the bro
 // by itself just empty")
 const AUTO = { ...EXAMPLE, gateway: { ...EXAMPLE.gateway, openTabOnTalk: true } };
 // perch.sessionCount and perch.openFirstTab, faked: `count` and `answer` are what they say, each call recorded; and
-// Agentic Works' agenticWorks.openFirstTab, which runs perch.openFirstTab beside the page, watched (`ran`)
+// Agentic Works' agenticWorks.openFirstTab, which runs perch.openFirstTab, watched (`ran`)
 function fakePerch(s, { count = 0, answer = 'opened' } = {}) {
   const f = { calls: [], args: [], ran: [], count, answer };
   s.ui.commands['perch.sessionCount'] = () => { f.calls.push('sessionCount'); return typeof f.count === 'function' ? f.count() : f.count; };
@@ -2213,7 +2217,7 @@ function fakePerch(s, { count = 0, answer = 'opened' } = {}) {
   return f;
 }
 const settle = async () => { for (let i = 0; i < 10; i++) await tick(); };
-// a tab 'opened' waits up to a second for its editor group (besideWalkthrough), which the stub never makes
+// what comes a moment later, for up to 3 seconds
 const until = async (pred) => { for (let i = 0; i < 300 && !pred(); i++) await new Promise((r) => setTimeout(r, 10)); };
 
 test('openTabOnTalk outside a first run: the profile new tabs start on able to run opens no tab, and the page has no Open Claude Tab or New tab', async () => {

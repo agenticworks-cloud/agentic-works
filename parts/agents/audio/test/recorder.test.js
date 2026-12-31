@@ -279,13 +279,20 @@ const until = async (f, ms = 2000) => { const t0 = Date.now(); while (!f()) { if
     x.ui.modal = () => undefined;
     assert.deepStrictEqual(await x.commands['_agenticWorks.notify.remind']({ key: 'm2@100:now:0', id: 'm2', kind: 'now', title: 'Acme review', text: 'Acme review starts now', start: 100, end: Date.now() + 60000, joinable: true }), { answer: 'snooze' });
     assert.ok(answerNotification);
+    // VS Code's word wrong: Agentic Works says with its look at the answers that he is here
+    x.ui.focused = false; x.ui.modals.length = 0;
+    const third = 'm3@100:now:0', p3 = x.commands['_agenticWorks.notify.remind']({ key: third, id: 'm3', kind: 'now', title: 'Acme retro', text: 'Acme retro starts now', start: 100, end: Date.now() + 60000, joinable: true });
+    assert.deepStrictEqual([x.commands['_agenticWorks.notify.answers']([third]), x.ui.modals.length], [{}, 0]);
+    x.commands['_agenticWorks.notify.answers']([third], true);
+    assert.deepStrictEqual([await p3, x.ui.modals.length], [{ answer: 'snooze' }, 1]);
+    assert.deepStrictEqual(x.commands['_agenticWorks.notify.answers'](['m1@100:now:0', third, 'm4@100:now:0']), { 'm1@100:now:0': 'join', [third]: 'snooze' }, 'the answers held');
     for (const d of subs) d.dispose();
     assert.deepStrictEqual(x.ui.stateFns, [], 'the focus listener goes with the window');
   }
   // ---- the manifest
   {
     const pkg = require('../package.json');
-    assert.deepStrictEqual([pkg.name, pkg.displayName, pkg.publisher, pkg.version], ['agentic-works-audio', 'Agentic Works Audio', 'agenticworks', '1.1.1']);
+    assert.deepStrictEqual([pkg.name, pkg.displayName, pkg.publisher, pkg.version], ['agentic-works-audio', 'Agentic Works Audio', 'agenticworks', '1.1.2']);
     assert.deepStrictEqual([pkg.repository.url, pkg.homepage], ['https://github.com/agenticworks-cloud/agentic-works', 'https://github.com/agenticworks-cloud/agentic-works/tree/main/parts/agents/audio']);
     assert.deepStrictEqual(pkg.contributes.commands, [{ command: 'agenticWorks.audio.chooseMicrophone', title: 'Agentic Works Audio: Choose Microphone\u2026' }]);
     assert.deepStrictEqual([pkg.contributes.configuration.title, Object.keys(pkg.contributes.configuration.properties)], ['Agentic Works Audio', ['perchAudio.device', 'perchAudio.maxSeconds', 'perchAudio.saveRecordings']]);

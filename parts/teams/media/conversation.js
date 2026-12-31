@@ -5,7 +5,9 @@
   const vscode = acquireVsCodeApi();
   const d = document;
   const CLAMP_LINES = 6;
-  const ALLOWED = new Set(['p', 'br', 'b', 'i', 'u', 's', 'strong', 'em', 'code', 'pre', 'blockquote', 'ul', 'ol', 'li', 'a', 'span', 'div', 'at']);
+  const ALLOWED = new Set(['p', 'br', 'b', 'i', 'u', 's', 'strong', 'em', 'code', 'pre', 'blockquote', 'ul', 'ol', 'li', 'a', 'span', 'div', 'at',
+    'table', 'caption', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td']);
+  const CELLS_MOST = 1000;   // a merged cell covers this many columns or rows at most
   const DROP = new Set(['script', 'style', 'iframe', 'object', 'embed', 'template', 'noscript', 'svg', 'math']);
 
   // the Jira part's link rules, from the host (note 411)
@@ -67,7 +69,8 @@
 
   /** Teams HTML parsed into a document of its own, where nothing in it runs or loads. */
   const inert = (html) => new DOMParser().parseFromString('<body>' + (html || '') + '</body>', 'text/html').body;
-  /** Teams HTML as safe DOM: allowlisted tags only, no attributes but an https href, mentions as span.mention; a pasted
+  /** Teams HTML as safe DOM: allowlisted tags only, no attributes but an https href and a cell's
+   * colspan and rowspan, mentions as span.mention, a table in a box of its own (it scrolls when it is wide); a pasted
    * image whose src is one of `images` (the host's list) is a slot for it (see watchMedia), else text. */
   const sanitize = (html, images) => rebuild(inert(html), images);
   /** An inert copy of Teams HTML (see inert) rebuilt as sanitize says. */
@@ -75,7 +78,11 @@
     const frag = d.createDocumentFragment();
     (function walk(from, to) {
       for (const n of [...from.childNodes]) {
-        if (n.nodeType === 3) { to.append(d.createTextNode(n.textContent)); continue; }
+        if (n.nodeType === 3) {
+          // Teams puts a line break between a table's tags, no line of the message (body counts those)
+          if (n.textContent.trim() || !/^(TABLE|THEAD|TBODY|TFOOT|TR)$/.test(to.tagName)) to.append(d.createTextNode(n.textContent));
+          continue;
+        }
         if (n.nodeType !== 1) continue;
         const tag = n.tagName.toLowerCase();
         if (DROP.has(tag)) continue;
@@ -95,8 +102,11 @@
         const out = d.createElement(tag === 'at' ? 'span' : tag);
         if (tag === 'at') out.className = 'mention';
         if (tag === 'a') { const href = n.getAttribute('href') || ''; if (/^https:\/\//i.test(href)) out.setAttribute('href', href); }
+        if (tag === 'td' || tag === 'th') {
+          for (const a of ['colspan', 'rowspan']) { const v = parseInt(n.getAttribute(a), 10); if (v > 0) out.setAttribute(a, String(Math.min(v, CELLS_MOST))); }
+        }
         walk(n, out);
-        to.append(out);
+        if (tag === 'table') { const box = el('div', 'table'); box.append(out); to.append(box); } else to.append(out);
       }
     })(src, frag);
     return frag;
@@ -119,7 +129,7 @@
     // Jira part's site: takeJiraClicks (above) takes a plain click on it for the Jira part and stops it at the document,
     // so VS Code never sees it. And its projects' ticket keys in the text become links, which open there (note 411).
     ticketed(b);
-    const lines = (b.textContent.match(/\n/g) || []).length + b.querySelectorAll('br, p, li, div').length;
+    const lines = (b.textContent.match(/\n/g) || []).length + b.querySelectorAll('br, p, li, div:not(.table), tr').length;
     if (lines > CLAMP_LINES || b.textContent.length > 600) b.classList.add('clamped');
     return b;
   }
@@ -855,14 +865,20 @@
   }
   /**
    * A message's text for a quote card, read as the host reads it for a quote's preview: a <br>, or the end of a
-   * paragraph, div, list item or blockquote, parts its lines, and the older Reply blockquote is left out, as the host's
-   * textWithoutQuote leaves it. The changes are made to an inert copy, and only text comes out.
+   * paragraph, div, list item or blockquote, parts its lines, a table is a line a row (html.js' tableText), and the older
+   * Reply blockquote is left out, as the host's textWithoutQuote leaves it. The changes are made to an inert copy, and only text comes out.
    */
   function quoteText(html) {
     const src = inert(html);
     for (const q of src.querySelectorAll('blockquote')) if (/^http:\/\/schema\.skype\.com\/Reply$/i.test(q.getAttribute('itemtype') || '')) q.remove();
     for (const br of src.querySelectorAll('br')) br.replaceWith('\n');
     for (const x of src.querySelectorAll('p, div, li, blockquote')) x.append('\n');
+    // from the last to the first: a table in a cell is text by the time that cell is read
+    for (const row of [...src.querySelectorAll('tr')].reverse()) {
+      const cells = [...row.cells].map((x) => rebuild(x).textContent.trim().replace(/\|/g, '\\|'));
+      row.replaceWith(cells.some(Boolean) ? `\n| ${cells.join(' | ')} |\n` : '');   // cut makes any blank one space
+    }
+    for (const x of src.querySelectorAll('table')) { x.before('\n'); x.after('\n'); }
     return rebuild(src).textContent;
   }
   function quoteInto(ta, v) { putQuote(ta, inShort(v)); hold(ta); ta.focus(); }
@@ -952,4 +968,10 @@
   reportDirty();
   const typed = kept.typed();
   vscode.postMessage({ type: 'ready', ...(typed.length ? { typed } : {}) });
+  // whether the keyboard is in this page, which says that he is in the conversation: what VS Code says of its window's
+  // focus can be wrong for as long as he stays in it (note 620, "A visit clears the number")
+  const tellFocus = (on) => vscode.postMessage({ type: 'focus', on });
+  window.addEventListener('focus', () => tellFocus(true));
+  window.addEventListener('blur', () => tellFocus(false));
+  if (d.hasFocus()) tellFocus(true);
 })();

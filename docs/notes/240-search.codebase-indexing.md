@@ -117,7 +117,9 @@ Checked against Perch 0.6.55 and the Claude Agent SDK it ships (0.3.284):
    Codex's caching depends on an unchanged prefix too.
 2. **A project `.mcp.json` does not load on its own in a Perch tab.** Project servers need approval
    (`enableAllProjectMcpServers`, `enabledMcpjsonServers`), and the SDK has no prompt for it. Add the
-   server at user scope (`claude mcp add -s user`), or approve it once in a terminal `claude`.
+   server at user scope (`claude mcp add -s user`), or approve it once in a terminal `claude`. (No longer so: Claude
+   Code 2.1.351 starts the servers of a repo's `.mcp.json` in a tab opened in that repo, without a question; tried on
+   2026-12-29, note [253](253-skills.from-repos.md#servers).)
 3. **Every call asks for permission** unless allowed. In default mode Claude Code asks `canUseTool` for
    each MCP call, `readOnlyHint` or not (checked live, 2026-10-26): in Perch that would be a permission
    card per search. Perch passes the two tools in the SDK's `allowedTools`, so no card and nothing

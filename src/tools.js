@@ -11,7 +11,7 @@
 // doneWhen file exists (command, mcpTool), a token is saved (tokenPage), always (none). No check runs at construction.
 // A row is `connected` only when its check passed (`signedIn`) and Claude Code was given the server: a registration
 // that failed, or a different entry of the same name waiting for Replace (`conflict`), leaves it `notConnected` with
-// the reason. The company's skill catalog (skillCatalog), turned off in the Skills list (skillChoices.js), is never
+// the reason. The company's skill catalog (skillCatalog), turned off in the sidebar (skillChoices.js), is never
 // registered: it is signed in and checked as any row, and says it is off; applyCatalog takes it out or puts it back.
 // A server with `install` (company.js) whose program isn't there yet is first downloaded, when Connect is pressed (never
 // by a check): gh release download, the asset for this platform, argv with no shell, to a temporary file that is then
@@ -34,13 +34,14 @@ const { CLAUDE_JSON, registration, register, unregister } = require('./claudeMcp
 const { readCatalogs, catalogOn } = require('./skillChoices');
 const { readSignIn } = require('./keptFile');
 const { parseStatus, readAccounts, signedInTo } = require('./ghAccounts');
-const { McpHttp } = require('../parts/agents/src/mcpHttp');
+const { McpHttp, isRedirect, drop } = require('../parts/agents/src/mcpHttp');
 const { serverNow, listFile, skillsDir, writeList } = require('../parts/agents/src/companyServer');
 const { sweepSkills } = require('../parts/agents/src/skillFetch');
 
 const TOKEN_DIR = '~/.config/agentic-works/tokens';
 const CHECK_MS = 30000;
 const LIST_MS = 10000;   // the skill catalog's list (catalogList), and a page of the tools for Codex tabs
+const LIST_REDIRECTS = 5;
 const LIST_PAGES = 50;
 const LIST_AGAIN_MS = 60000;   // after the tools for Codex tabs couldn't be got
 const NO_TOOLS = 'its answer has no tools';
@@ -67,14 +68,14 @@ const GITHUB_FIRST = 'Sign in to GitHub first.';
 const NOT_INSTALLED = 'Not installed yet: Connect downloads it.';
 const NOT_SIGNED_IN = 'Not signed in yet.';
 const NO_TOKEN = 'No token saved yet.';
-/** A skill catalog's row (company.js skillCatalog) while it is off in the Skills list: signed in, not given to Claude. */
-const CATALOG_OFF = "Signed in. Off in the Skills list, so Claude isn't given it.";
+/** A skill catalog's row (company.js skillCatalog) while it is off in the MCP list: signed in, not given to Claude. */
+const CATALOG_OFF = "Signed in. Off in the MCP list, so Claude isn't given it.";
 /** The same row of one that Codex tabs have too (company.js codex, note 823): the switch is both agents'. */
-const CATALOG_OFF_BOTH = 'Signed in. Off in the Skills list, so no agent is given it.';
+const CATALOG_OFF_BOTH = 'Signed in. Off in the MCP list, so no agent is given it.';
 const offWords = (server) => (server.codex ? CATALOG_OFF_BOTH : CATALOG_OFF);
 /** The same, when ~/.claude.json has an entry of that name that isn't what Agentic Works would write now (registered
  *  before the company file changed it, or the user's own): it is left, and the row says so. */
-const CATALOG_OFF_LEFT = (id) => `Signed in. Off in the Skills list, but Claude Code still has a server named ${id} that isn't as Agentic Works would write it; it was left as it is.`;
+const CATALOG_OFF_LEFT = (id) => `Signed in. Off in the MCP list, but Claude Code still has a server named ${id} that isn't as Agentic Works would write it; it was left as it is.`;
 /** A flagged server's row when the filter's shim file isn't there: its entry names the shim all the same (Ruling 20),
  *  and Claude Code can't start it until the Agents part, at its start, writes the shim (Ruling 37). */
 const FILTER_OFF = "Signed in, but its secret filter needs the Agents part on: Claude Code can't start this server until then.";
@@ -269,6 +270,22 @@ class Tools {
   }
 
   /**
+   * A GET of the catalog's list. A redirect is followed, but `headers` go to the address's own origin alone, as one of
+   * them may be a key: `fetch` by itself would keep back no more than an Authorization. Nor does it lead on from https
+   * to anything else: the redirect is the answer then.
+   */
+  async _getList(url, headers) {
+    const first = new URL(url), signal = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? { signal: AbortSignal.timeout(LIST_MS) } : {};
+    for (let at = first, left = LIST_REDIRECTS; ; left--) {
+      const res = await this.fetch(at.href, { method: 'GET', redirect: 'manual', headers: { ...(at.origin === first.origin && headers), Accept: 'application/json' }, ...signal });
+      const said = isRedirect(res) && left > 0 && res.headers.get('location'), to = said && new URL(said, at);
+      if (!to || to.protocol !== first.protocol) return res;
+      drop(res);
+      at = to;
+    }
+  }
+
+  /**
    * The skill catalog's skills, for the Skills tab's tree (company.js skillList, note 101): a GET of its list address with
    * the register's headers, the saved token in them, as Claude Code is given the server. `{ skills: [{ name, version,
    * group, description }] }`, the newest version of each name (by its numbers); `{ error }` in words, never with the
@@ -279,10 +296,8 @@ class Tools {
     if (!server) return null;
     const token = this._readToken(server.id);
     if (!token && JSON.stringify(server.register).includes('${token}')) return { error: 'not signed in yet' };
-    const init = { method: 'GET', headers: { ...registration(server, { token }).headers, Accept: 'application/json' } };
-    if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) init.signal = AbortSignal.timeout(LIST_MS);
     let res;
-    try { res = await this.fetch(server.skillList.url, init); } catch (e) {
+    try { res = await this._getList(server.skillList.url, registration(server, { token }).headers); } catch (e) {
       if (e && (e.name === 'TimeoutError' || e.name === 'AbortError')) return { error: `no answer in ${LIST_MS / 1000} s` };
       const cause = e && e.cause && e.cause.message;
       const said = scrub(cause ? `${e.message}: ${cause}` : (e && e.message) || String(e));
@@ -306,7 +321,7 @@ class Tools {
   /**
    * The tools of `server`, one of the company's that Codex tabs have too (note 823), asked for with the saved token and
    * saved for them (parts/agents/src/companyServer.js), with what the server says it is for. Nothing is asked while they
-   * don't have it (not signed in, off in the Skills list, no `codex` on it), while the saved list is the server's and
+   * don't have it (not signed in, off in the sidebar, no `codex` on it), while the saved list is the server's and
    * under a day old, or for a minute after a failure; with `anew`, for a check that has just passed, neither of the two
    * last counts. One at a time: whoever asks meanwhile gets that one's answer, but `anew` waits for its end, as it may
    * be asking with the sign-in before. The copies of skills not used for 30 days go as a list is saved. Resolves
@@ -346,7 +361,7 @@ class Tools {
   }
 
   /**
-   * The Skills list's switch for the company's skill catalog, as skillChoices.js now has it: off takes Agentic Works'
+   * The sidebar's switch for the company's skill catalog, as skillChoices.js now has it: off takes Agentic Works'
    * own entry out of ~/.claude.json (another of that name is left), the token kept; on checks the row with what it has
    * (the saved token) and registers it on a pass. Returns the row.
    */

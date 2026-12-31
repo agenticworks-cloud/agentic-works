@@ -1157,6 +1157,7 @@ ensure_companions() {  # Claude Code and ChatGPT (Perch runs their claude and co
 
 LAUNCHER=""  # ~/.local/bin/<slug>: runs VS Code on Agentic Works' own folders; the icon runs it, a company's command too
 DESKTOP=""   # the desktop entry, in the app launcher
+RULES=""     # where systemd looks for what a program in the home folder brings (note 811, When the memory runs out)
 
 launcher_text() {  # the launcher script: the code found now, written in; if that one is gone, the first non-Cursor `code`
   printf '#!/usr/bin/env bash\n'
@@ -1222,16 +1223,45 @@ file_sum() {  # $1 = a file: its SHA-256, or nothing
   if have sha256sum; then sha256sum "$1" 2> /dev/null; else shasum -a 256 "$1" 2> /dev/null; fi | { read -r sum _; printf '%s' "${sum:-}"; }
 }
 
+memory_rule_text() {  # $1 = Scope|Service: systemd's rule for one of its groups of programs
+  printf '# %s: when Linux, out of memory, stops one program, systemd leaves the others open. Its default\n' "$NAME"
+  printf '# closes them all: VS Code with every tab. Written by agentic-works-install (note 811), and written again\n'
+  printf '# when it differs; a file of this name in the same folder in ~/.config/systemd/user is yours, and wins.\n'
+  printf '[%s]\nOOMPolicy=continue\n' "$1"
+}
+
+ensure_memory_rule() {  # that rule for each name such a group can have; 0 = written, 1 = nothing to write, 2 = couldn't
+  local id dir kind file text wrote=0 failed=0
+  have systemctl || return 1
+  id=${SLUG//-/\\x2d}  # a dash, as systemd writes it in a name
+  # VS Code with its tabs and their commands (the second name: before Electron escaped the dash, September 2026); its
+  # windows' pages, started from its icon in GNOME and in KDE
+  for dir in "app-${id}_code-.scope.d" "app-${SLUG}_code-.scope.d" "app-gnome-$id-.scope.d" "app-$id@.service.d"; do
+    case $dir in *.service.d) kind=Service ;; *) kind=Scope ;; esac
+    file="$RULES/$dir/50-out-of-memory.conf"
+    [ ! -L "$file" ] || continue  # a link is the user's: one to /dev/null switches the file off
+    text=$(memory_rule_text "$kind")
+    [ "$(cat "$file" 2> /dev/null)" != "$text" ] || continue
+    { mkdir -p "$RULES/$dir" && printf '%s\n' "$text" > "$file"; } 2>> "$LOG" || { failed=1; continue; }
+    wrote=1
+  done
+  [ "$wrote" = 0 ] || run systemctl --user daemon-reload || :  # counts at once; with no user session, from the next sign-in
+  [ "$failed" = 0 ] || return 2
+  [ "$wrote" = 1 ]
+}
+
 ensure_launcher() {
   local label="Launcher" icon_src icon="vscode" kind other stale="" launcher_now desktop_now shim_now helper_src changed=0 restart=0
   [ "$OWN" = 1 ] || return 0
   skipped launcher "$label" && return 0
   LAUNCHER="$HOME/.local/bin/$SLUG"
   DESKTOP="${XDG_DATA_HOME:-$HOME/.local/share}/applications/$SLUG.desktop"
+  RULES="${XDG_DATA_HOME:-$HOME/.local/share}/systemd/user"
   step_begin "$label"
   if ! find_code && [ "$DRY_RUN" != 1 ]; then step_end failed "VS Code isn't installed"; return 0; fi
   if [ "$DRY_RUN" = 1 ]; then
     step_say "would write $LAUNCHER and $DESKTOP"
+    ! have systemctl || step_say "would write systemd's rule for when the memory runs out in $RULES"
     ensure_claude_path
     step_end done "dry run"
     return 0
@@ -1279,6 +1309,11 @@ ensure_launcher() {
       { step_end failed "couldn't write $DESKTOP"; return 0; }
     changed=1
   fi
+  ensure_memory_rule
+  case $? in
+    0) changed=1 ;;
+    2) step_say "couldn't write systemd's rule in $RULES: out of memory, all of $NAME may close" ;;
+  esac
   if [ -n "$stale" ]; then
     rm -f "$stale" 2>> "$LOG" || { step_end failed "couldn't remove $stale"; return 0; }
     changed=1

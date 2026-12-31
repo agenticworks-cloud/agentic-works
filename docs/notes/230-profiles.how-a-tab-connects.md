@@ -6,12 +6,11 @@ from `main` at `1a9191d`, merged locally into main in `760da70` (2026-12-06)
 and included in 1.1.38. [Where a sign-in opens](#where-a-sign-in-opens), added 2026-12-18, is built the same day on
 branch `works2` from `main` at `48ab0d3c`, merged locally into main in `b313fe08` and included in 1.1.48
 ([Built](#built)). [A sign-in in a browser window](#a-sign-in-in-a-browser-window), added 2026-12-28, is built the same
-day on branch `web-sign-in`, merged locally into main in `6d368bad` ([Built](#built)). A second company profile, a
-sign-in beside the gateway's, is [note
-821](821-company.two-claude-profiles.md)'s, built on works3 on 2026-12-19 to 20 and included in 1.1.50; where it
-changes this note's rules, they say so. The plan's decisions and the build's are under
-[Build rulings](#build-rulings). Written against Agentic Works 1.1.33: "today" below, and the line numbers before
-[Build rulings](#build-rulings), are that code's. How a user works with profiles: the README's
+day on branch `web-sign-in`, merged locally into main in `6d368bad` and included in 1.1.63 ([Built](#built)). A second
+company profile, a sign-in beside the gateway's, is [note 821](821-company.two-claude-profiles.md)'s, built on works3
+on 2026-12-19 to 20 and included in 1.1.50; where it changes this note's rules, they say so. The plan's decisions and
+the build's are under [Build rulings](#build-rulings). Written against Agentic Works 1.1.33: "today" below, and the
+line numbers before [Build rulings](#build-rulings), are that code's. How a user works with profiles: the README's
 [Profiles, in the footer](../../parts/agents/README.md#profiles-in-the-footer).
 
 ## Why
@@ -2177,7 +2176,7 @@ locally into main in `bf8370cf` and included in 1.1.61.
 
 A sign-in in a browser window (What Sean decided; A sign-in in a browser window; my call 32) was built on `web-sign-in`
 on 2026-12-28, from local `main` at `cfc5408ca`, without a plan, with Get started's step
-([note 821](821-company.two-claude-profiles.md#get-started)); merged locally into main in `6d368bad`.
-Its review found nothing that changes in the VS Code app. Its two Important items (VS Code's list of trusted domains in
-the box's place, which ended the sign-in; a refusal of several lines, of which only the last was passed on) and its six
-Minor ones were fixed on the branch.
+([note 821](821-company.two-claude-profiles.md#get-started)); merged locally into main in `6d368bad` and included
+in 1.1.63. Its review found nothing that changes in the VS Code app. Its two Important items (VS Code's list of trusted
+domains in the box's place, which ended the sign-in; a refusal of several lines, of which only the last was passed on)
+and its six Minor ones were fixed on the branch.

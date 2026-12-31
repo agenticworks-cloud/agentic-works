@@ -70,7 +70,9 @@ function createDesk({ dir, notifier, focused = () => false, modal, now = Date.no
     }
   }
 
-  function answers(keys) {
+  /** The answers held to `keys`. `here`: Agentic Works knows that he is in this window, where VS Code's word can be no. */
+  function answers(keys, here) {
+    if (here) focus(true);
     const out = {};
     for (const k of Array.isArray(keys) ? keys : []) { const a = known(k); if (a) out[k] = a; }
     return out;
@@ -126,9 +128,9 @@ function createDesk({ dir, notifier, focused = () => false, modal, now = Date.no
     surface(d, s, Promise.resolve().then(() => notifier.show({ title: d.r.title || 'Agentic Works', body: d.r.text || '', buttons: d.buttons, signal: ctl.signal }))
       .then((id) => (id && d.buttons.some((b) => b.id === id) ? id : null)));
   }
-  /** The dialog for `d`, when this window is in front, has none up, and is the first window to claim it. */
-  function dialog(d) {
-    if (dialogOpen || !focused() || !claim('dialog', d.r.key)) return false;
+  /** The dialog for `d`, when he is in this window, it has none up, and it is the first window to claim it. */
+  function dialog(d, here) {
+    if (dialogOpen || !(here || focused()) || !claim('dialog', d.r.key)) return false;
     dialogOpen = true;
     const shown = Promise.resolve().then(() => modal(d.r.text || d.r.title || '', d.buttons.map((b) => b.label)));
     surface(d, { kind: 'dialog', aborted: false }, shown.then((label) => {
@@ -143,11 +145,10 @@ function createDesk({ dir, notifier, focused = () => false, modal, now = Date.no
    * The window came forward: a start reminder still unanswered here (its notification still out: notify-send --wait
    * runs until it is answered or closed, so the Teams part doesn't send it again) gets its dialog, one at a time.
    */
-  function focus() {
-    if (dialogOpen || !focused()) return;
+  function focus(here) {
     for (const d of live.values()) {
       if (d.r.kind !== 'now' || d.first || dialogUp(d) || known(d.r.key)) continue;
-      if (dialog(d)) return;
+      if (dialog(d, here)) return;
     }
   }
 
@@ -159,7 +160,7 @@ function createDesk({ dir, notifier, focused = () => false, modal, now = Date.no
   }
 
   /**
-   * @param r  { key, id, kind: 'soon'|'now', title, text, joinable, follow? }
+   * @param r  { key, id, kind: 'soon'|'now', title, text, joinable, here?, follow? }: here as for answers
    * @returns  { answer, known?, open? }: known, answered before (maybe in another window): the caller only records it;
    *           open, the dialog is still up: remind({ ...r, follow: true }) waits for its Join or Dismiss
    */
@@ -176,7 +177,7 @@ function createDesk({ dir, notifier, focused = () => false, modal, now = Date.no
     if (notifier && notifier.available && claim('notify', r.key)) notify(d);
     // one dialog at a time in this window: a snooze coming due while one is still open (answered from the notification,
     // say) opens no second; the Teams part sends it again later, when this one is closed
-    if (r.kind === 'now') dialog(d);
+    if (r.kind === 'now') dialog(d, r.here);
     if (!d.surfaces.size) { live.delete(r.key); return Promise.resolve({ answer: null }); }
     return result;
   }

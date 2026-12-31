@@ -162,7 +162,7 @@ function codeRule(address) {
   const setting = l.flip ? `. It comes switched off. Its setting, \`${l.setting}\`, is the other way round: on there is off here.` : `, and its setting is \`${l.setting}\`.`;
   return `# ${l.name}\n\n${l.heading}: one of the rules that code goes by, not a model.\n\n`
     + `- **Lets in:** ${l.letsIn}\n- **Until:** ${l.until}\n\n${l.also ? l.also + '\n\n' : ''}`
-    + `Its switch is in the Rules tab of AI: Sessions${setting} Switched off, it puts nothing in Needs you. `
+    + `Its switch is in the Rules tab of Agentic Development${setting} Switched off, it puts nothing in Needs you. `
     + 'Nothing is marked read or cleared, and what still waits for you is back once it is on again.\n';
 }
 

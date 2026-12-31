@@ -25,8 +25,9 @@ VS Code's own bug, seen in 1.148 with a small extension alone, without Agentic W
 
 ## What was built
 
-`src/strayPage.js`. Every page a part gets back passes through Agentic Works' own function for that
-(`trackSerializers` in `src/extension.js`), so no part has anything of it.
+`src/strayPage.js`. Every page a part gets back passes through Agentic Works' own function for that (`trackSerializers`
+in `src/extension.js`), so no part has anything of it. Since 2026-12-30 the script goes into the page by way of
+`src/pageScript.js`, with the keyboard's ([note 150](150-window.in-front-and-keyboard.md)).
 
 1. Before the page's own scripts goes a small one, under the same nonce. Half a second after the page opens it looks at
    the window it is in, and tells Agentic Works if that is exactly 300 × 150.

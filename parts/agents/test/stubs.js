@@ -443,33 +443,42 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
     };
     ui.boxes.push(b); return b;
   };
-  // an editor tab: a page of its own, which VS Code can hide, focus, close, and bring back after a reload
-  const makePanel = (viewType, title, show, options) => {
-    const got = []; let onMsg = () => {}; const gone = [], changed = [];
-    const col = show && typeof show === 'object' ? show.viewColumn : show;
+  // an editor tab: a page of its own, which VS Code can hide, focus, close, and bring back after a reload (`back`). It
+  // calls every new one active, and says of one that was opened behind a moment later that it isn't. A tab hears of its
+  // state only as that has changed since it last did, or as the column of one asked for beside is known
+  const makePanel = (viewType, title, show, options, back = false) => {
+    const got = [], lefts = []; let onMsg = () => {}, said = false; const gone = [], changed = [];
+    const col = show && typeof show === 'object' ? show.viewColumn : show, behind = !!(show && show.preserveFocus);
+    let heard = [true, !(back && behind), col < 0 ? undefined : col].join();
     const panel = {
       viewType, title, iconPath: undefined, options, disposed: false, reveals: 0,
-      viewColumn: col === -2 ? (ui.panels.filter((x) => !x.disposed).length ? 2 : 2) : col, visible: true, active: !(show && show.preserveFocus),
-      webview: { options: {}, cspSource: 'x', html: '', asWebviewUri: (u) => pageUri(u, ui.remote), postMessage: (m) => { got.push(JSON.parse(JSON.stringify(m))); return Promise.resolve(true); }, onDidReceiveMessage: (f) => { onMsg = f; return { dispose() {} }; } },
+      viewColumn: col === -2 ? (ui.panels.filter((x) => !x.disposed).length ? 2 : 2) : col, visible: true, active: !(back && behind),
+      webview: { options: {}, cspSource: 'x', html: '', asWebviewUri: (u) => pageUri(u, ui.remote), postMessage: (m) => { const x = JSON.parse(JSON.stringify(m)); if (x.type === 'frame' && x.left) lefts.push(x.left); else got.push(x); return Promise.resolve(true); }, onDidReceiveMessage: (f) => { onMsg = f; return { dispose() {} }; } },
       onDidDispose: (f) => { gone.push(f); return { dispose() {} }; },
       onDidChangeViewState: (f) => { changed.push(f); return { dispose() {} }; },
-      reveal(_c, preserveFocus) { this.reveals++; this.visible = true; if (!preserveFocus) focus(this); for (const f of changed) f({ webviewPanel: this }); },
+      reveal(_c, preserveFocus) { this.reveals++; this.visible = true; if (!preserveFocus) focus(this); this.told(); },
       dispose() { if (this.disposed) return; this.disposed = true; this.visible = false; this.active = false; for (const f of gone) f(); },
       // test helpers. askedIn: the column that it was asked for in; VS Code itself doesn't say yet which one a panel
-      // made beside (-2) is in
-      askedIn: col, got, fire: (m) => onMsg(m),
+      // made beside (-2) is in. got: all that its page was told, but for the numbers of his leaving the tab (src/stay.js),
+      // which are in lefts
+      askedIn: col, got, lefts, fire: (m) => onMsg(m),
       events: (sid) => got.filter((m) => m.type === 'event' && (!sid || m.sid === sid)).map((m) => m.ev),
       lastTabs: () => got.filter((m) => m.type === 'tabs').pop(),
       lastMeter: () => (got.filter((m) => m.type === 'meter').pop() || {}).meter,
       lastCodexMeter: () => (got.filter((m) => m.type === 'meter').pop() || {}).codex,
       commands: (kind) => got.filter((m) => m.type === 'commands' && m.kind === kind).map((m) => m.list),
-      show(visible, active) { this.visible = visible; if (active) focus(this); else this.active = false; for (const f of changed) f({ webviewPanel: this }); },
+      show(visible, active) { this.visible = visible; if (active) focus(this); else this.active = false; this.told(); },
+      told() { said = true; const now = [this.visible, this.active, this.viewColumn].join(); if (now === heard) return; heard = now; for (const f of changed) f({ webviewPanel: this }); },
     };
-    if (panel.active) focus(panel);
+    if (!behind) focus(panel); else if (!back) Promise.resolve().then(() => { if (!said && !panel.disposed) panel.show(true, false); });
     ui.panels.push(panel);
     return panel;
   };
-  const focus = (p) => { for (const x of ui.panels) x.active = false; p.active = true; };
+  // as one comes to the front, VS Code tells the one that was there too, a moment later
+  const focus = (p) => {
+    for (const x of ui.panels) if (x !== p && x.active) { x.active = false; Promise.resolve().then(() => { if (!x.disposed && !x.active) x.told(); }); }
+    p.active = true;
+  };
   // a message, its detail, and the buttons it offers (ui.buttons: [message, labels]); the next of ui.answers is what is picked
   const say = (list) => (msg, ...rest) => { list.push(msg); if (rest[0] && typeof rest[0] === 'object' && rest[0].detail) ui.details.push(rest[0].detail); const labels = rest.filter((x) => typeof x === 'string'); if (labels.length) ui.buttons.push([msg, labels]); const a = ui.answers.shift(); return Promise.resolve(a); };
   ui.progressAt = [];   // where each withProgress shows (ProgressLocation); its title and messages are in ui.progress
@@ -586,7 +595,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
     if (req === './codexMeter') return { ...origLoad.call(this, req, parent, isMain), readCodexUsage: () => { box.codexReads++; if (box.codex instanceof Error) throw box.codex; return box.codex; } };
     // the machine's Codex login: box.codexLoggedIn (true unless said otherwise); a wait for it logs in at once, or when
     // box.codexLoginHold settles, and is counted. Its sign-in ending first (o.until: its terminal closed) ends it unlogged
-    if (req === './explorer') { const give = (k) => (o) => { (box.explorerLists = box.explorerLists || []).push([k, o]); return (box[k] || []).map((x) => Object.assign({}, x)); }; return { listSkills: give('skills'), listMcp: give('mcp'), listAgents: give('agents'), listCommands: give('commands'), skillHead: () => ({}), listRules: origLoad.call(this, req, parent, isMain).listRules /* the real one: the test's home and company file */, ruleTarget: origLoad.call(this, req, parent, isMain).ruleTarget /* its lines' own */, listCompanySkills: origLoad.call(this, req, parent, isMain).listCompanySkills /* the real one too */, allSkills: origLoad.call(this, req, parent, isMain).allSkills /* and this */ }; }
+    if (req === './explorer') { const give = (k) => (o) => { (box.explorerLists = box.explorerLists || []).push([k, o]); return (box[k] || []).map((x) => Object.assign({}, x)); }; return { listSkills: give('skills'), listMcp: give('mcp'), listAgents: give('agents'), listCommands: give('commands'), skillHead: () => ({}), listRules: origLoad.call(this, req, parent, isMain).listRules /* the real one: the test's home and company file */, ruleTarget: origLoad.call(this, req, parent, isMain).ruleTarget /* its lines' own */, listCompanySkills: origLoad.call(this, req, parent, isMain).listCompanySkills /* the real one too */, yourNames: origLoad.call(this, req, parent, isMain).yourNames /* reads the test's home */, skillsOff: origLoad.call(this, req, parent, isMain).skillsOff /* and so does this */, allSkills: origLoad.call(this, req, parent, isMain).allSkills /* and this */ }; }
     // the skills Codex loads: box.codexSkills, or no Codex on this computer (null); an Error is thrown
     if (req === './codexSkills') return { listCodexSkills: (o) => { (box.explorerLists = box.explorerLists || []).push(['codexSkills', o]); if (box.codexSkills instanceof Error) throw box.codexSkills; return box.codexSkills ? box.codexSkills.map((x) => Object.assign({}, x)) : null; } };
     if (req === './codexAuth') return Object.assign({}, origLoad.call(this, req, parent, isMain), { codexHome: () => box.codexHome || '/home/me/.codex', loggedIn: () => box.codexLoggedIn !== false, authStamp: () => (box.codexLoggedIn === false ? null : box.codexStamp === undefined ? 'stamp-1' : box.codexStamp), waitForLogin: async (o) => {
@@ -640,7 +649,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
   // the editor tabs that VS Code brings back as the window starts again: one that waits, with no page, until it is
   // shown; and one that is, or is the one in front, given to the extension with what its page had VS Code keep
   const waitingTab = (label, { type = 'perch.session', column = 2 } = {}) => { const t = { label, input: { viewType: `mainThreadWebview-${type}` }, group: { viewColumn: column } }; ui.waiting.push(t); return t; };
-  const restorePanel = (sid, title, type = 'perch.session', { active = false } = {}) => { const p = makePanel(type, title || 'restored', { viewColumn: 2, preserveFocus: !active }, {}); ui.serializers[type].deserializeWebviewPanel(p, sid === undefined ? undefined : { sid }); return p; };
+  const restorePanel = (sid, title, type = 'perch.session', { active = false } = {}) => { const p = makePanel(type, title || 'restored', { viewColumn: 2, preserveFocus: !active }, {}, true); ui.serializers[type].deserializeWebviewPanel(p, sid === undefined ? undefined : { sid }); return p; };
   const changeExtensions = (patch) => { for (const [k, v] of Object.entries(patch)) { if (v) installed[k] = v; else delete installed[k]; } for (const f of ui.listeners.extensions) f(); };
   const tabsChanged = (e) => { for (const f of ui.listeners.tabs) f(Object.assign({ opened: [], closed: [], changed: [] }, e)); };
   // the machine's profile list as its file holds it, or null when there is none

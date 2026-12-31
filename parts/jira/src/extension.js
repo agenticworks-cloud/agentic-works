@@ -126,6 +126,8 @@ function activate(context, deps = {}) {
     return v === undefined ? d : v;
   };
   const isFocused = () => vscode.window.state.focused;
+  // for what counts as seen: Agentic Works says too whether that is sure (note 150)
+  const isThere = () => vscode.window.state.sure ?? isFocused();
   const expand = (p) => (p === '~' || p.startsWith('~/') ? path.join(home, p.slice(1)) : p);
   const userOut = () => !!store.get(SIGNED_OUT);
   // SignInNeeded from anywhere (a tab, a poll) stops polling; everything else goes to the output channel
@@ -270,16 +272,16 @@ function activate(context, deps = {}) {
   // one perch.frontChanged for what the ticket tabs, the Atlassian view and the page tabs change in one tick
   const frontChanged = createFrontSignal(vscode);
   const tickets = createTickets({ services: context.services, frontChanged, vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, handOverMs: deps.handOverMs, api: apiRef, writer: writerRef, mirror, events: eventsRef,
-    getIndex: () => (s.view ? s.view.index : new Map()), me, isFocused, log, hide: hideShort, keepFile: (k) => atlassian.keeps(k), signedOut: userOut, canRead: () => s.running,
+    getIndex: () => (s.view ? s.view.index : new Map()), me, isFocused: isThere, log, hide: hideShort, keepFile: (k) => atlassian.keeps(k), signedOut: userOut, canRead: () => s.running,
     // a tab's read (its open, the tabs' 30-second poll) feeds Needs you as observe() does
     onComments: (issue, comments) => { if (me.accountId) needs.fromComments(issue, comments, me.accountId); },
     // Confluence is created below; these reach it lazily (design 420, "In Jira tickets")
     confluence: new Proxy({}, { get: (_, k) => (...a) => conf.confluence[k](...a) }), siteUrl: () => conf.siteUrl(), openPage: (u) => conf.openPage(u), linkRules: () => linkRules() });
   // jira.ticketView: the one way a click in the sidebar opens a ticket (design 410, "Which view opens a ticket")
   const atlassian = createAtlassianView({ vscode, tickets, mirror, frontChanged, view: () => cfg('ticketView', 'jay'), timers: deps.timers || realTimers,
-    markSeen: (k) => { eventsRef.seen(k); eventsRef.save(); }, isFocused, log, now });
+    markSeen: (k) => { eventsRef.seen(k); eventsRef.save(); }, isFocused: isThere, log, now });
   // Confluence (design 420): the page tabs, tree, Mentions and My pages, with pollers of their own
-  const conf = createConfluenceSide({ services: context.services, vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, handOverMs: deps.handOverMs, s, me, store, cfg, sidebar, fetch: fetchFn, copiesDir, currentConfluence, now, clock, isFocused, frontChanged,
+  const conf = createConfluenceSide({ services: context.services, vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, handOverMs: deps.handOverMs, s, me, store, cfg, sidebar, fetch: fetchFn, copiesDir, currentConfluence, now, clock, isFocused, isThere, frontChanged,
     timers: deps.timers, log, hide: hideShort, holder, copiesOpen, render: () => render(), needSignIn: (r) => needSignIn(r), signedOut: userOut, signedOutElsewhere: () => signedOutElsewhere(),
     ensureSession: () => ensureSession(), replaced, searchUsers: (q) => apiRef.users(q), signInAgain, linkRules: () => linkRules(),
     // a comment from a page tab answers the page's Needs you row; the probe's answer lets the Needs you poll read Confluence

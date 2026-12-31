@@ -6,11 +6,12 @@ Written 2026-12-30 on scans-by-others, from local main at `55825f53`: a question
 today, and what I suggest. He asked, picking up [note 920](920-release.checking.md): "we talked out how we can boost
 confidence for a potential downloder, for malicious behavior such as backdoor code. what if we create a giant npm lib?
 will nmp community scan then?", and then, of the answer: "document all these" *(Sean)*. Merged locally into main in
-`3047a925`.
+`3047a925` and included in 1.1.63.
 
 The first of the suggestions was built the same day, on release-scan, from local main right after that merge: VirusTotal
 scans each release's file ([The scan of each release](#the-scan-of-each-release)). I had asked him whether to build it
-with a script that sends each release by itself: "yes" *(Sean)*. Merged locally into main in `ba15d160`.
+with a script that sends each release by itself: "yes" *(Sean)*. Merged locally into main in `ba15d160` and included
+in 1.1.63.
 
 Everything else here is *(my call)*, for him to check. What outside services do is what their own pages said on
 2026-12-30 ([Sources](#sources)).

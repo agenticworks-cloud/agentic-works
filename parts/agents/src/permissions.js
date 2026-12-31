@@ -588,7 +588,7 @@ const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
  * The switches kept per workspace (the five folder rows) and centrally (the five central rows), and the workspaces Repos
  * lists; nothing here waits on Repos (note 710). tmp says, at each question, whether /tmp's folders are covered too.
  */
-function createPermissionsHost({ memento, run, title, now = Date.now, tmp = () => false, onList = () => {} }) {
+function createPermissionsHost({ memento, run, title, now = Date.now, tmp = () => false, onList = () => {}, onSet = () => {} }) {
   // the keys: per workspace; the defaults an older build settled (no longer read or written, left in the memento); central
   const KEY = 'perch.permissions', CENTRAL = 'perch.permissions.central', COPIES_KEY = 'perch.permissions.copies';
   let list = [], answeredAt = null, inflight = null;
@@ -633,6 +633,7 @@ function createPermissionsHost({ memento, run, title, now = Date.now, tmp = () =
     for (const id of rows) { if (value === folderDefaults[id]) delete mine[id]; else mine[id] = value; }
     if (Object.keys(mine).length) next[ws] = mine; else delete next[ws];
     await memento.update(KEY, next);
+    onSet();
   }
   // value null: Back to the workspace's, which drops the copy's own value; else the copy's own value, kept even when it
   // equals the workspace's (the workspace may change)
@@ -644,12 +645,14 @@ function createPermissionsHost({ memento, run, title, now = Date.now, tmp = () =
     for (const id of row === 'all' ? FOLDER_ROWS : [row]) { if (value === null) delete mine[id]; else mine[id] = value; }
     if (Object.keys(mine).length) next[key] = mine; else delete next[key];
     await memento.update(COPIES_KEY, next);
+    onSet();
   }
   async function setCentral(row, value) {
     if (row !== 'all' && !CENTRAL_ROWS.includes(row)) return;
     const next = { ...(keptCentral() || {}) };
     for (const id of row === 'all' ? CENTRAL_ROWS : [row]) { if (value === DEFAULTS[id]) delete next[id]; else next[id] = value; }
     await memento.update(CENTRAL, next);
+    onSet();
   }
   // any of the three stores unreadable: decide asks for everything, so every view shows every row off and says so
   const anyBroken = () => kept() === null || keptCentral() === null || keptCopies() === null;
@@ -752,7 +755,13 @@ function createPermissionsHost({ memento, run, title, now = Date.now, tmp = () =
     if (!tmp() || listed.includes(TMP)) return module.exports.decide(req, { workspaces: listed, valuesOf, centralValues, copyValues });
     return module.exports.decide(req, { workspaces: [...listed, TMP], valuesOf: w => w === TMP ? TMP_VALUES : valuesOf(w), centralValues, copyValues });
   }
-  return { valuesOf, set, copyValuesOf, setCopy, centralValues, setCentral, view, copyView, centralView, tabView, workspaces, refresh, decide };
+  /**
+   * What the answers stand on, but for the disk, as one string: what is kept, the list of workspaces, and whether
+   * /tmp's folders count. The answers ask the disk with calls that block, so who keeps one asks again once this is
+   * another.
+   */
+  const stamp = () => JSON.stringify({ kept: memento.get(KEY), central: memento.get(CENTRAL), copies: memento.get(COPIES_KEY), list: workspaces(), tmp: !!tmp() });
+  return { valuesOf, set, copyValuesOf, setCopy, centralValues, setCentral, view, copyView, centralView, tabView, workspaces, refresh, decide, stamp };
 }
 
 /** Whether a and b are one folder where they land, compared case-folded as copies are (note 710). */

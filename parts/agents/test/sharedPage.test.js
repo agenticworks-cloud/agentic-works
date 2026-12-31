@@ -401,7 +401,7 @@ function looksSo(P, sel, looks) {
     assert.deepStrictEqual([P.$('#menu'), P.$('.topic input')], [null, null]);
     P.key('Enter'); P.type('typed since'); P.key('Enter'); assert.deepStrictEqual([P.out, box(P), docked(P, P.$$('.perm'))], [[], ['typed since', ['p1', 'p2'], ['f1']], [0]]);
     // so does scrolling, and the way to the transcript's end. The list of what runs in the background is hidden, too
-    Object.defineProperty(P.$('.log'), 'scrollHeight', { value: 900 }); P.$('.jump').click(); assert.strictEqual(P.$('.log').scrollTop, 900);
+    Object.defineProperty(P.$('.log'), 'scrollHeight', { value: 900 }); P.$('.jump').click(); await new Promise((r) => P.w.requestAnimationFrame(r)); assert.strictEqual(P.$('.log').scrollTop, 900);
     P.$('.bgs').hidden = false; assert.strictEqual(P.shown(P.$('.bgs')), false); P.$('.bgs').hidden = true;
     P.$('#shots .x').click(); assert.deepStrictEqual(box(P), ['typed since', ['p2'], ['f1']]);
     P.$('#chips .x').click(); assert.deepStrictEqual(P.said('chipRemove').length, 1);
@@ -694,17 +694,23 @@ function looksSo(P, sel, looks) {
   // ---- a click shows the tab: its box takes the keyboard, once there is a tab
   {
     const P = page(), at = () => P.d.activeElement.id; P.$('#t-model').focus(); assert.strictEqual(at(), 't-model'); P.frame({ caret: true }); assert.strictEqual(at(), 'input'); P.w.close();
-    const early = page({ bare: true }); early.frame({ caret: true }); early.frame({ takeBox: { text: 'typed', shots: [] } }); assert.strictEqual(early.d.activeElement.id, ''); early.tabs({}); assert.deepStrictEqual([early.d.activeElement.id, early.$input.value], ['input', 'typed']); early.w.close();
+    const early = page({ bare: true }); early.frame({ caret: true }); early.frame({ takeBox: { text: 'typed', shots: [] } }); early.host({ type: 'tabs', tabs: [], active: null, single: true }); assert.strictEqual(early.d.activeElement.id, ''); early.tabs({}); assert.deepStrictEqual([early.d.activeElement.id, early.$input.value], ['input', 'typed']); early.w.close();
+    // and he has left it by then: what was in the box comes, and the keyboard doesn't (note 221)
+    const gone = page({ bare: true }); gone.frame({ caret: true }); gone.frame({ takeBox: { text: 'typed', shots: [] } }); gone.frame({ left: 1 }); gone.tabs({}); assert.deepStrictEqual([gone.d.activeElement.id, gone.$input.value], ['', 'typed']); gone.w.close();
     const none = page({ bare: true }); none.tabs({}); assert.strictEqual(none.d.activeElement.id, ''); none.w.close();
   }
   // words that come by themselves, a message given back or what waited for the page, are in the box all the same, but
   // leave the keyboard where it is: he may be typing in another chat. In a page that has it, the box gets it; so it
-  // does in any for what he asked for
+  // does in any for what he asked for. For no words at all it does only in a page that has it, once its window has said
+  // that this is his (page.test.js)
   for (const shared of [SHARED, null]) for (const has of [false, true]) {
     const P = page({ shared }), after = (ev) => { P.type('draft'); P.$('#t-model').focus(); P.ev(ev); return [P.$input.value, P.d.activeElement.id]; }; P.d.hasFocus = () => has;
     const at = has ? 'input' : 't-model', filled = shared ? 'draft\nsaid' : 'said', what = `${shared ? 'shared' : 'its own'}, ${has}`;
     assert.deepStrictEqual([cameBack('said'), { kind: 'fill', text: 'said', back: [] }].map(after), [['draft said', at], [filled, at]], what);
-    assert.deepStrictEqual(['insert', 'append', 'line', 'fill', 'caret'].map((kind) => after({ kind, text: 'said' })), ['draft said', 'draft said', 'draft\nsaid', filled, 'draft'].map((text) => [text, 'input']), what);
+    assert.deepStrictEqual(['insert', 'append', 'line', 'fill'].map((kind) => after({ kind, text: 'said' })), ['draft said', 'draft said', 'draft\nsaid', filled].map((text) => [text, 'input']), what);
+    P.out.length = 0; if (has) P.w.dispatchEvent(new P.w.Event('focus'));
+    assert.deepStrictEqual([after({ kind: 'caret' }), P.said('frame')], [['draft', 't-model'], has ? [1, 1].map((focused) => ({ type: 'frame', focused })) : []], what);
+    P.frame({ inFront: 1 }); assert.strictEqual(P.d.activeElement.id, at, what);
     P.w.close();
   }
 

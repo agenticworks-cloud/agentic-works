@@ -27,7 +27,8 @@ function snoozeIndex(key) {
  * @param o.on         () => reminders wanted: signed in, the calendar shown and allowed, teams.calendar.remind on
  * @param o.timers     { setInterval, clearInterval }
  * @param o.focused    () => this window is in front
- * @param o.companion  { has: () => Promise<boolean>, remind(r) => Promise<{ answer }>, answers(keys) => Promise<{ [key]: answer }> }
+ * @param o.companion  { has: () => Promise<boolean>, remind(r) => Promise<{ answer }>, answers(keys, here) => Promise<{ [key]: answer }> };
+ *                     r.here and here: whether this window is in front, for the dialog (the companion has only VS Code's word)
  * @param o.modal      (r) => Promise<'join'|'snooze'|'dismiss'|null>: the start-time dialog, without the companion
  * @param o.join       (id) => Promise: opens the meeting's join link
  * @param o.onBadge    (count, tooltip): the badge's share
@@ -113,7 +114,7 @@ function createReminderHost({ store, meetings, on, now = Date.now, timers, focus
   }
 
   function deliver(r, hasCompanion) {
-    const rem = Object.assign({}, r, { text: textOf(r) });
+    const rem = Object.assign({}, r, { text: textOf(r), here: focused() });
     if (hasCompanion) {
       sent.add(r.key); inFlight.add(r.key); retry.delete(r.key);
       Promise.resolve().then(() => companion.remind(rem))
@@ -156,7 +157,7 @@ function createReminderHost({ store, meetings, on, now = Date.now, timers, focus
         // first, answers given elsewhere (another window or machine, the notification's buttons): recorded, never
         // opened here, and their keys not sent, so a Join made on the laptop doesn't open the meeting again here
         let got = {};
-        try { got = (await companion.answers(pending.map((r) => r.key))) || {}; } catch (e) { log(e); }
+        try { got = (await companion.answers(pending.map((r) => r.key), focused())) || {}; } catch (e) { log(e); }
         if (stopped) return;
         for (const r of pending) if (got[r.key]) await apply(r, got[r.key], false);
         due = dueReminders(listed(), now(), store.state()).filter((r) => !got[r.key]);

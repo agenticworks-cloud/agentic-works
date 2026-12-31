@@ -8,6 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const stub = require('./vscodeStub');
+const { Webview } = require('./webviewPage');
 const { fakeSpawn, ghWith, settle, CODE_TEXT, UNREAD_TEXT, statusText } = require('./fakeGh');
 const { LOGIN_ARGS } = require('../src/githubSignIn');
 const { STATUS_ARGS } = require('../src/ghAccounts');
@@ -467,12 +468,10 @@ test('a restored page that VS Code draws over the expanded group has the groups 
   } };
   await activate(extension, base);
   for (const type of ['jay.ticket', 'jay.unlisted']) {
-    const heard = [], set = [];
-    const webview = Object.create({ set html(v) { set.push(v); }, get html() { return ''; } }, {
-      onDidReceiveMessage: { value: (f) => { heard.push(f); return { dispose() {} }; } } });
+    const webview = new Webview();
     await ui.serializers[type].deserializeWebviewPanel({ webview }, { kept: type });
-    assert.strictEqual(heard.length, 1, type);
-    assert.match(set[0], /innerWidth[\s\S]*mine\(\)/);
+    assert.strictEqual(webview.heard.length, 1, type);
+    assert.match(webview.set[0], /innerWidth[\s\S]*mine\(\)/);
   }
   assert.deepStrictEqual(seen, [['its own', { kept: 'jay.ticket' }], ['its own', { kept: 'jay.unlisted' }]]);
   await extension.deactivate();
@@ -486,6 +485,52 @@ test("a restored page that can't be watched goes to its part all the same, and V
   await activate(extension, base);
   await assert.rejects(Promise.resolve(ui.serializers['jay.ticket'].deserializeWebviewPanel({}, {})), /no such ticket/, 'VS Code shows it in the tab');
   assert.match(ui.out.filter((l) => l.startsWith('A restored page')).join('\n'), /^A restored page over another group's: TypeError/, 'in the output channel');
+  assert.match(ui.out.filter((l) => l.startsWith('The keyboard')).join('\n'), /^The keyboard in a page: TypeError/);
+  await extension.deactivate();
+});
+
+// note 150: src/keyboard.js, on each tab and side bar of a part's, new or brought back, and in what a part reads
+test('a page with the keyboard tells every part that the window is in front, whatever VS Code says', async () => {
+  const { ui, extension, base } = setup();
+  const w = ui.vscode.window, brought = w.createWebviewPanel('jay.ticket', 'DEMO-1', 1, {}), views = {}, read = [];
+  Object.defineProperty(w, 'state', { configurable: true, enumerable: true, get: () => ({ focused: false, active: false }) });
+  Object.assign(w, { onDidChangeWindowState: () => ({ dispose() {} }), registerWebviewViewProvider: (id, provider) => { views[id] = provider; return { dispose() {} }; } });
+  const own = Object.getOwnPropertyDescriptors(w);
+  fake.parts.jira = { activate: () => {
+    w.registerWebviewPanelSerializer('jay.ticket', { async deserializeWebviewPanel() {} });
+    w.registerWebviewViewProvider('jay.sidebar', { resolveWebviewView() {} });
+    w.createWebviewPanel('jay.ticket', 'DEMO-2', 1, {});
+  } };
+  await activate(extension, base);
+  const view = w.createWebviewPanel('stands in for a view', '', 1, {});
+  views['jay.sidebar'].resolveWebviewView(view);
+  await ui.serializers['jay.ticket'].deserializeWebviewPanel(brought, {});
+  for (const panel of [brought, ui.panels.find((p) => p.title === 'DEMO-2'), view]) {
+    for (const value of [true, false]) { await panel.receive({ type: 'agenticWorks.keyboard', value }); read.push(w.state.focused); }
+  }
+  assert.deepStrictEqual(read, [true, false, true, false, true, false]);
+  assert.deepStrictEqual(ui.out.filter((l) => l.startsWith('The keyboard')), []);
+  await extension.deactivate();
+  assert.deepStrictEqual(Object.getOwnPropertyDescriptors(w), own, "all of VS Code's own is put back");
+});
+
+test('a tab that a part opens is given the keyboard; one that VS Code brings back isn\'t, as he may be typing elsewhere', async () => {
+  const { ui, extension, base } = setup();
+  const w = ui.vscode.window, brought = w.createWebviewPanel('jay.ticket', 'DEMO-1', 1, {}), asked = [];
+  ui.vscode.version = '1.148.0';
+  ui.commands['workbench.action.focusActiveEditorGroup'] = () => { asked.push('asked'); };
+  fake.parts.jira = { activate: () => {
+    w.registerWebviewPanelSerializer('jay.ticket', { async deserializeWebviewPanel() {} });
+    w.createWebviewPanel('jay.ticket', 'DEMO-2', 1, {});
+  } };
+  await activate(extension, base);
+  await ui.serializers['jay.ticket'].deserializeWebviewPanel(brought, {});
+  for (const panel of [ui.panels.find((p) => p.title === 'DEMO-2'), brought]) {
+    await panel.receive({ type: 'agenticWorks.keyboard', value: false });
+    await new Promise((r) => setTimeout(r, 150));   // VS Code has 75 ms to give it by itself
+    asked.push(panel.title);
+  }
+  assert.deepStrictEqual(asked, ['asked', 'DEMO-2', 'DEMO-1']);
   await extension.deactivate();
 });
 
@@ -1606,15 +1651,25 @@ test('Agentic Works: Turn On Codebase Search turns it on through Perch\'s toggle
   ui.commands['perch.open'] = () => opened.push(1);
   await ui.vscode.commands.executeCommand('agenticWorks.goToClaude');
   assert.strictEqual(opened.length, 1, 'Go to Your Agent Tab is Agents: Open');
-  const made = [];
-  ui.commands['perch.newClaude'] = (...args) => made.push(['claude', ...args]);
-  ui.commands['perch.newCodex'] = (...args) => made.push(['codex', ...args]);
-  await ui.vscode.commands.executeCommand('agenticWorks.newClaudeTab');
-  await ui.vscode.commands.executeCommand('agenticWorks.newCodexTab');
-  assert.deepStrictEqual(made.splice(0), [['claude'], ['codex']], 'either agent\'s tab, beside the page');
-  // what the Connect Claude form's button asks with gets to the Agents part (note 225: a tab of this window's own)
-  await ui.vscode.commands.executeCommand('agenticWorks.newClaudeTab', { own: true });
-  assert.deepStrictEqual(made, [['claude', { own: true }]]);
+  await extension.deactivate();
+});
+
+// the Connect Claude form's New tab, and a first run's. They made it 30% wide beside one group, and its Send button was
+// out of sight in the app's own window size (Sean, 2026-12-29, to my proposal)
+test("a new tab by Agentic Works' own commands is the Agents part's: what it is given and what that answers go through, and the groups keep the widths VS Code gives them", async () => {
+  const { ui, extension, base } = setup({});
+  await (await activate(extension, base)).firstStarted;
+  const all = [], layouts = [], asked = [];
+  ui.vscode.window.tabGroups = { all };
+  ui.commands['vscode.setEditorLayout'] = (l) => { layouts.push(l); };
+  for (const [id, to, answer] of [['newClaudeTab', 'newClaude', { id: 's1' }], ['newCodexTab', 'newCodex', { id: 's2' }], ['openFirstTab', 'openFirstTab', 'opened'], ['openFirstTab', 'openFirstTab', 'revealed']]) {
+    ui.commands['perch.' + to] = (...args) => { asked.push([to, ...args]); all.push({}); return answer; };
+    for (const args of [[], [{ fill: 'Hello' }], [{ own: true }]]) {   // own: the form's button asks for a tab of this window's own (note 225)
+      all.splice(0, all.length, {});
+      assert.strictEqual(await ui.vscode.commands.executeCommand('agenticWorks.' + id, ...args), answer);
+      assert.deepStrictEqual([asked.splice(0), layouts], [[[to, ...args]], []], id);
+    }
+  }
   await extension.deactivate();
 });
 

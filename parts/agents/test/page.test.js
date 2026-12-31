@@ -77,15 +77,31 @@ const strip = (h) => h.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>
 // The host says it took each message it is sent ('sent'), as the real one does, a moment later; { gone: true } is a page
 // whose host has gone (the extension host restarted under it), which hears nothing back. In such a page, or with
 // { quick: true }, the 5 s a message's 'sent' is waited for take 50 ms. `shared`: as getHtml takes it, for the page of
-// a chat in a tab of another window
-function page(icons, marks = marksOf(icons), width, { gone = false, quick = false, shared = null } = {}) {
+// a chat in a tab of another window. `focused`: the page has the focus as its script starts. `time`: what the page tells
+// a late focus by stands at time.now, and ticks as the test calls time.tick, whatever time the test itself takes; what the
+// page has posted to itself for that waits in time.posts
+function page(icons, marks = marksOf(icons), width, { gone = false, quick = false, shared = null, focused = false, time = null } = {}) {
   const out = [], states = [];
+  const frames = new Map(), sizes = [], views = [];   // see frame, sized and view
   const dom = new JSDOM(strip(getHtml({ nonce: 'n', cspSource: 'x', marks, shared })), { runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole, beforeParse(w) {
+    if (focused) w.document.hasFocus = () => true;
     if (gone || quick) { const later = w.setTimeout.bind(w); w.setTimeout = (f, ms, ...a) => later(f, ms === 5000 ? 50 : ms, ...a); }
+    if (time) {
+      const later = w.setTimeout.bind(w); w.performance.now = () => time.now; w.setTimeout = (f, ms, ...a) => { if (ms !== 100) return later(f, ms, ...a); time.tick = f; return 0; };
+      time.posts = []; w.MessageChannel = class { constructor() { this.port1 = {}; this.port2 = { postMessage: () => time.posts.push(() => this.port1.onmessage()) }; } };
+    }
+    const next = w.requestAnimationFrame.bind(w); w.requestAnimationFrame = (f) => { const id = next((t) => { if (frames.delete(id)) f(t); }); frames.set(id, f); return id; };
+    w.ResizeObserver = class { constructor(f) { this.f = f; } observe(n) { sizes.push([n, this.f]); } };
+    w.IntersectionObserver = class { constructor(f) { this.f = f; } observe(on) { if (!on) throw new TypeError('nothing to observe'); views.push(this.f); } };
     const taken = (m) => { if (!gone && m && m.type === 'send') w.setTimeout(() => w.dispatchEvent(new w.MessageEvent('message', { data: { type: 'sent', sid: m.sid, n: m.n } })), 0); };
     w.acquireVsCodeApi = () => ({ postMessage: (m) => { out.push(JSON.parse(JSON.stringify(m))); taken(m); }, setState: (x) => states.push(JSON.parse(JSON.stringify(x))), getState: () => states[states.length - 1] }); w.HTMLElement.prototype.scrollIntoView = function () {}; if (width) w.innerWidth = width; } });
   const w = dom.window, d = w.document;
-  return { w, d, out, states, host: (m) => w.dispatchEvent(new w.MessageEvent('message', { data: m })), $: (s) => d.querySelector(s), $$: (s) => [...d.querySelectorAll(s)], shown: (n) => !!n && w.getComputedStyle(n).display !== 'none' && (!n.parentElement || n.parentElement === d.body || w.getComputedStyle(n.parentElement).display !== 'none') };
+  // the page's next frame, now: a browser draws one a moment later, as jsdom does, and what the page keeps for it can be
+  // looked at without waiting. sized: the browser's word that `n` has another size, which jsdom never gives; view: its
+  // words on whether the page is in view in its window, one or some at once
+  const frame = () => { const due = [...frames.values()]; frames.clear(); for (const f of due) f(w.performance.now()); };
+  const sized = (n) => { for (const [x, f] of sizes) if (x === n) f(); }, view = (...on) => { for (const f of views) f(on.map((isIntersecting) => ({ isIntersecting }))); };
+  return { w, d, out, states, frame, sized, view, host: (m) => w.dispatchEvent(new w.MessageEvent('message', { data: m })), $: (s) => d.querySelector(s), $$: (s) => [...d.querySelectorAll(s)], shown: (n) => !!n && w.getComputedStyle(n).display !== 'none' && (!n.parentElement || n.parentElement === d.body || w.getComputedStyle(n.parentElement).display !== 'none') };
 }
 const P = page(ICONS);
 const { w: window, d, out, host, $, $$, shown } = P;
@@ -940,44 +956,99 @@ type(''); host({ type: 'tabs', tabs: [A, B], active: 'a' }); type('');
 
 // ---- Ask with no line, on a chat made before: the keyboard in its box, his draft and the caret's place in it as he left
 // them; for a tab in the background, nothing
-type('half a question'); $('#input').setSelectionRange(5, 5); $('#input').blur();
+type('half a question'); $('#input').setSelectionRange(5, 5); $('#input').blur(); d.hasFocus = () => true;
 ev('b', { kind: 'caret' }); assert.notStrictEqual(d.activeElement, $('#input'), 'not for another tab');
 ev('a', { kind: 'caret' });
 assert.deepStrictEqual([d.activeElement === $('#input'), $('#input').value, $('#input').selectionStart, $('#input').selectionEnd], [true, 'half a question', 5, 5]);
-type('');
+type(''); delete d.hasFocus;
 // he is typing in another text box of the page, a question's answer: the keyboard stays there. Not where that box is out of
 // sight: another tab's question, or the sessions list's search beneath a first tab. (Chrome takes the keyboard from a box
 // that is hidden a moment later than this comes; jsdom never does.) And not on a button
 //
 // VS Code gives the page of the tab it shows the focus too. In a real window that came some 50 ms after this in 3 Asks of
 // 45: the keyboard taken from the box, and the page's focus on nothing. For a second the page puts it back
+//
+// It can also come when he has long gone on, to a file, say, and types there. So each time that the page has that focus it
+// asks its window whether it is his (stay.js, host.test.js), and the box has the keyboard only on a yes to the last one
 {
-  const kb = page(ICONS), input = kb.$('#input'), show = (active, ...ids) => kb.host({ type: 'tabs', tabs: ids.map((id) => tab({ id, kind: 'claude', title: id })), active });
-  const caret = (sid) => { kb.host({ type: 'event', sid, ev: { kind: 'caret' } }); return kb.d.activeElement; };
-  let now = 1e12; kb.w.Date.now = () => now;
-  const vsCode = (ms) => { now += ms; kb.d.activeElement.blur(); assert.strictEqual(kb.d.activeElement, kb.d.body); kb.w.dispatchEvent(new kb.w.Event('focus')); return kb.d.activeElement; };
-  show('a', 'a'); assert.strictEqual(vsCode(0), kb.d.body, 'no Ask showed the tab: the focus stays where VS Code puts it');
+  const kb = page(ICONS, undefined, undefined, { time: { now: 0 } }), input = kb.$('#input'), none = kb.d.body, show = (active, ...ids) => kb.host({ type: 'tabs', tabs: ids.map((id) => tab({ id, kind: 'claude', title: id })), active });
+  let now = 1e12, front = true; kb.w.Date.now = () => now; kb.d.hasFocus = () => front;
+  const at = () => kb.d.activeElement, caret = (sid) => { kb.host({ type: 'event', sid, ev: { kind: 'caret' } }); return at(); };
+  const asks = () => kb.out.splice(0).filter((m) => m.type === 'frame' && m.focused).map((m) => m.focused);
+  // the page has the focus, and asks; it takes the keyboard from what has it there; the window says that it is his
+  const given = () => { front = true; kb.w.dispatchEvent(new kb.w.Event('focus')); return asks(); }, comes = (ms) => { now += ms; at().blur(); assert.strictEqual(at(), none); return given(); };
+  const his = (n) => { kb.host({ type: 'frame', inFront: n }); return at(); }, vsCode = (ms) => his(...comes(ms));
+  kb.host({ type: 'openProfiles', sid: 'a' }); assert.strictEqual(kb.$('#menu'), null, 'no tab here');
+  show('a', 'a'); assert.deepStrictEqual([comes(0), at() === none, his(1) === input, comes(0), his(2) === input], [[1], true, true, [2], true], 'no Ask showed the tab: it is his all the same');
   show(null); kb.host({ type: 'past', failed: [], sessions: [{ key: 'claude:c1', kind: 'claude', title: 'gate run', when: '2m', open: false }] });
   const search = kb.$('#past input'); search.focus();
-  show('a', 'a'); assert.strictEqual(kb.d.activeElement, search, 'hidden, and still the one with the keyboard');
+  show('a', 'a'); assert.strictEqual(at(), search, 'hidden, and still the one with the keyboard');
   assert.strictEqual(caret('a'), input, 'the search is beneath the tab');
   show('a', 'a', 'b'); kb.host({ type: 'event', sid: 'a', ev: { kind: 'question', id: 'q1', questions: [{ question: 'Which?', options: [{ label: 'A' }], multiSelect: false }] } });
   const answer = kb.$('.ask .other'); answer.value = 'half an answer'; answer.dispatchEvent(new kb.w.Event('input', { bubbles: true }));
   answer.focus(); answer.setSelectionRange(4, 4);
   assert.deepStrictEqual([caret('a') === answer, answer.value, answer.selectionStart, answer.selectionEnd, input.value], [true, 'half an answer', 4, 4, '']);
   assert.deepStrictEqual([vsCode(50) === answer, answer.selectionStart], [true, 4], 'back in the box it was in');
-  show('b', 'a', 'b'); assert.strictEqual(kb.d.activeElement, answer);
+  show('b', 'a', 'b'); assert.strictEqual(at(), answer);
   assert.strictEqual(caret('b'), input, 'the question is in another tab');
   show('a', 'a', 'b'); kb.$('.ask .opt').focus();
   assert.strictEqual(caret('a'), input, 'a button of the question has the keyboard: nothing is typed in it');
   input.value = 'half a question'; input.setSelectionRange(5, 5);
   assert.deepStrictEqual([vsCode(50) === input, input.value, input.selectionStart, input.selectionEnd], [true, 'half a question', 5, 5]);
-  assert.strictEqual(vsCode(900), input, 'as often as it comes in that second');
-  assert.strictEqual(vsCode(100), kb.d.body, 'and no longer: a tab picked by its title, say, is left as VS Code shows it');
+  assert.deepStrictEqual([900, 100].map((ms) => vsCode(ms) === input), [true, true], 'as often as it comes');
   // he has pressed a button of the page meanwhile: it is left where he put it
-  caret('a'); kb.$('#t-model').focus(); kb.w.dispatchEvent(new kb.w.Event('focus'));
-  assert.strictEqual(kb.d.activeElement, kb.$('#t-model'));
+  const pressed = kb.$('#t-model'), back = () => his(...given());
+  caret('a'); pressed.focus(); assert.strictEqual(back(), pressed);
+  // a tab that opens with no profile to start on: right after this its list of them opens, on Add a profile…, which keeps
+  // the keyboard as its box would: also in the list as the host has it drawn again meanwhile. The list closed: the box
+  const profiles = () => { kb.host({ type: 'openProfiles', sid: 'a' }); return at(); }, esc = () => kb.d.dispatchEvent(new kb.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  now += 5000; caret('a'); profiles(); const add = () => kb.$('#menu .it.add'), first = add();
+  assert.deepStrictEqual([at() === first, vsCode(50) === first], [true, true]);
+  at().blur(); kb.host({ type: 'tabs', tabs: ['a', 'b'].map((id) => tab({ id, kind: 'claude', title: id })), active: 'a', profiles: [{ id: 'p-1', name: 'Work', vendor: 'claude' }] });
+  assert.deepStrictEqual([!!add(), add() !== first, vsCode(50) === add()], [true, true, true], 'drawn again');
+  esc(); assert.deepStrictEqual([add(), vsCode(50)], [null, input]);
+  // Without VS Code's focus the page takes nothing: that is still to come, or he has gone elsewhere since, to a file or a
+  // terminal, and types there. The box gets the keyboard once the focus is his, however much later
+  const away = () => { now += 5000; at().blur(); front = false; };
+  away(); assert.deepStrictEqual([caret('a') === none, asks()], [true, []], 'he may be typing elsewhere');
+  assert.strictEqual(vsCode(600000), input, 'back in the tab, ten minutes later');
+  // It isn't his: he hears nothing of it, and what he types goes nowhere, rather than in the box. The answer to an older
+  // question, which had to wait while the page was busy, says nothing of this focus; nor does one count that comes once
+  // the page has lost it again
+  away(); caret('a'); const [older] = comes(0), [newer] = comes(0);
+  assert.deepStrictEqual([at() === none, newer - older, his(older) === none, his(newer) === input], [true, 1, true, true]);
+  assert.deepStrictEqual([comes(50).length, at() === none], [1, true], 'nor is it put back in that second');
+  away(); caret('a'); const lost = comes(0); front = false; assert.strictEqual(his(...lost), none);
+  // a page that has had the focus, and wasn't told that it is his, asks again: his tab is shown to him only now
+  away(); const [had] = comes(0); assert.deepStrictEqual([caret('a') === none, asks(), his(had) === input], [true, [had], true]);
+  // whatever of the page he had pressed before he left it; a text box he was typing in there has it back
+  away(); pressed.focus(); assert.deepStrictEqual([caret('a') === pressed, back() === input], [true, true]);
+  away(); answer.focus(); assert.deepStrictEqual([caret('a') === answer, back() === answer], [true, true]);
+  // he comes to it by a click on the page, which says by itself that he is there: the press gives the page the focus, and
+  // takes the keyboard from the box, where nothing in the page holds it. The box has it as the click ends; a button he
+  // clicked keeps it, and a word he has chosen stays chosen, also as VS Code's focus comes again
+  const chosen = kb.w.getSelection(), click = (on = none, words) => {
+    now += 90; at().blur(); on.focus(); if (words) chosen.selectAllChildren(words);
+    on.dispatchEvent(new kb.w.MouseEvent('click', { bubbles: true })); return at();
+  }, mic = kb.$('#t-mic'), words = kb.$('.ask .t');
+  for (const told of [true, false]) {
+    const comesBy = (...on) => { away(); caret('a'); if (told) assert.strictEqual(back(), input); else assert.strictEqual(given().length, 1); return click(...on); };
+    assert.deepStrictEqual([comesBy() === input, vsCode(50) === input, comesBy(mic) === mic, back() === mic], [true, true, true, true], `the window has ${told ? '' : 'not '}said so`);
+    assert.deepStrictEqual([comesBy(none, words) === none, vsCode(50) === none, String(chosen)], [true, true, 'Which?']); chosen.removeAllRanges();
+  }
+  now += 1000; assert.strictEqual(click(), none, 'a click later on is any click');
+  // the same for the list of profiles, open meanwhile; and for one that opens for a message of his, sent in a tab that he
+  // has come back to by a click in its box
+  away(); caret('a'); assert.deepStrictEqual([profiles() === none, !!add()], [true, true]); now += 600000; assert.strictEqual(back(), add(), 'however much later');
+  esc(); assert.deepStrictEqual([add(), click() === input], [null, true], 'the list closed: the box');
+  away(); given(); click(input); assert.deepStrictEqual([profiles() === add(), asks()], [true, []]);
   kb.w.close();
+}
+// a page that has the focus as its script starts, which no event tells, asks too, before it says that it is ready
+{
+  const kb = page(ICONS, undefined, undefined, { focused: true }), input = kb.$('#input'); assert.deepStrictEqual(kb.out, [{ type: 'frame', focused: 1 }, { type: 'ready' }]);
+  kb.host({ type: 'tabs', tabs: [A], active: 'a' }); kb.host({ type: 'event', sid: 'a', ev: { kind: 'caret' } }); assert.notStrictEqual(kb.d.activeElement, input);
+  kb.host({ type: 'frame', inFront: 1 }); assert.strictEqual(kb.d.activeElement, input); kb.w.close();
 }
 
 // ---- a TL;DR made ahead (note 630): drawn at the end of the chat as his message "TL;DR", with what was read as its
@@ -1347,12 +1418,15 @@ key($mk, 'Enter'); key($mk, ' '); assert.strictEqual($('#menu'), null, 'nor a ke
 // Add a profile… posts addProfile
 $mp.click(); pickItem('＋ Add a profile…'); assert.deepStrictEqual([out.pop(), $('#menu')], [{ type: 'addProfile', sid: 'a' }, null]);
 // openProfiles opens the list: the host's word when a message waits for a profile to be picked (R15)
-host({ type: 'openProfiles', sid: 'b' }); assert.strictEqual($('#menu'), null, 'not for a tab this page isn\'t showing');
+d.hasFocus = () => true; host({ type: 'openProfiles', sid: 'b' }); assert.strictEqual($('#menu'), null, 'not for a tab this page isn\'t showing');
 host({ type: 'openProfiles', sid: 'a' });
 assert.deepStrictEqual([menuItems().map((i) => i.label).length, $mp.getAttribute('aria-expanded')], [5, 'true'], 'the list, on the pill');
 assert.strictEqual(d.activeElement.querySelector('.l').textContent, '＋ Add a profile…', 'open on Add (design 230, R53)');
 key(d.activeElement, 'ArrowUp'); assert.strictEqual(d.activeElement.querySelector('.l').textContent, 'codex', 'the profiles above it, a key away');
 host({ type: 'openProfiles', sid: 'a' }); assert(!!$('#menu'), 'asked again, it stays open');
+$mp.click(); assert.strictEqual($('#menu'), null);
+$('#t-model').click(); assert.deepStrictEqual([!!$('#menu'), !!$('#menu .it.add')], [true, false]);
+host({ type: 'openProfiles', sid: 'a' }); assert.strictEqual(d.activeElement, $('#menu .it.add'), 'in the place of another list'); delete d.hasFocus;
 $mp.click(); assert.strictEqual($('#menu'), null);
 // the list is a vendor list, its rows roomier; the other vendor's profile opens its models under "Continue on Codex", by
 // hover or by its ›, which takes the focus there; a scroll closes what opened beside the part that scrolled
@@ -2602,6 +2676,9 @@ etab('Rules').click(); out.length = 0;
   assert.deepStrictEqual($$('#past .row').map((r) => r.textContent), rulesOf().map((r) => (r.heading ? r.heading + r.by : r.name + r.whose)), 'and no more: what a rule lets in is on hover alone');
   assert.deepStrictEqual($$('#past .row.rule').map((r) => [r.dataset.id, r.title]), rulesOf().filter((r) => r.id).map((r) => [r.id, r.hover]), 'each by its id, and on hover all it says');
   assert.deepStrictEqual($$('#past .rule.off').map((r) => r.dataset.id), ['teams.everyMessage'], 'dim: the one that is off');
+  // a rule's row with its switch is left as it is: no room kept for its name, and whose it is doesn't give way
+  const ruled = window.getComputedStyle(line('teams.everyMessage').querySelector('.t')), by = window.getComputedStyle(line('teams.everyMessage').querySelector('.w'));
+  assert.deepStrictEqual([ruled.minWidth, by.flexShrink], ['auto', '0']);
   assert.strictEqual($('#past input').placeholder, 'Search rules…');
   // as it was drawn for Sean: a heading small and heavier, with room above it, that doesn't light up, as it opens
   // nothing; a line set in under it, its name with the room there is, whose it is with 40% of the row at most, each cut
@@ -2785,126 +2862,36 @@ out.length = 0;
 $$('#past .row')[1].querySelector('button.sw').click();
 assert.deepStrictEqual(out.splice(0), [{ type: 'skillChoice', ids: ['acme-extra'], on: true }], 'a switch: its skill, and no file opened');
 $$('#past .row')[0].click(); assert.deepStrictEqual(out.pop(), { type: 'open', target: '/s/acme-core/SKILL.md', listed: true }, 'the row still opens its SKILL.md');
-// the company's skill catalog: a node, first, with its On/Off switch, its server and a note; without a list (no skillList in
-// the company file) nothing under it
-host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
-  { name: "Acme's skills", source: 'Acme', description: 'Skills found and fetched through Acme MCP', file: '', files: [], catalog: { id: 'acme-mcp', on: true, server: 'Acme MCP', note: 'not connected yet', listable: false, open: [], list: null } },
-  { name: 'acme-core', source: 'Acme', description: 'Core.', file: '/s/acme-core/SKILL.md', files: ['SKILL.md'], company: { on: true, core: true, note: '' } }] });
-assert.deepStrictEqual(items(), [["Acme's skills", 'not connected yet · via Acme MCP'], ['acme-core', 'core']]);
-// in a side bar too narrow for all of it, the end of that line gives way, the server's name first, and the row's own
-// name last of all: a longer name for the server left one letter of the row's own (2026-12-24). The name's part of what
-// is missing must come to nothing, as a fiftieth of a pixel already cuts it. The switch never gives way, nor, on the
-// other rows, the words
-{ const style = (n, sel) => window.getComputedStyle($$('#past .row')[n].querySelector(sel)), name = style(0, '.t'), line = style(0, '.w');
-  assert.strictEqual(window.getComputedStyle($('#past .row')).display, 'flex');
-  assert.deepStrictEqual([name.flexGrow, name.flexShrink, name.flexBasis, name.overflow, name.textOverflow, name.whiteSpace], ['1', '1', 'auto', 'hidden', 'ellipsis', 'nowrap']);
-  assert.deepStrictEqual([line.flexGrow, line.flexBasis, line.overflow, line.textOverflow, line.whiteSpace], ['0', 'auto', 'hidden', 'ellipsis', 'nowrap']);
-  assert.ok(Number(line.flexShrink) >= 99999, `the line gives way ${line.flexShrink} times as fast as the row's name`);
-  assert.deepStrictEqual([style(0, '.sw').flexShrink, style(1, '.t').flexBasis, style(1, '.w').flexShrink], ['0', '0%', '0']); }
-assert.strictEqual($$('#past .row')[0].title, "Acme's skills\nnot connected yet\nSkills found and fetched through Acme MCP", 'what may be cut is whole on hover');
-out.length = 0;
-$$('#past .row')[0].querySelector('button.sw').click();
-assert.deepStrictEqual(out.splice(0), [{ type: 'catalogChoice', id: 'acme-mcp', on: false }], 'its switch: the catalog, and nothing opened');
-$$('#past .row')[0].click();
-assert.deepStrictEqual(out.splice(0), [], 'no file to open');
-host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
-  { name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], catalog: { id: 'acme-mcp', on: false, server: 'Acme MCP', note: '', listable: true, open: ['platform'], list: null } }] });
-assert.deepStrictEqual([$('#past .row').classList.contains('off'), $('#past .row button.sw').getAttribute('aria-checked'), items().length], [true, 'false', 1], 'off: dimmed, and nothing under it');
-assert.strictEqual($('#past .row').title, "Acme's skills", 'nothing more to say, no empty lines on hover');
-// on, with a list (note 101): its groups under it, the company's open ones first, the rest by name, each with its count, and
-// every one closed the first time (Sean, 2026-12-19: "when you open up the skills tab, by defualt the first tree node
-// expands? … show everything collapsed for the first time"); a group's skills by name, with their version, the description
-// on hover, and nothing to open
-const cat = (list) => host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
-  { name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], catalog: { id: 'acme-mcp', on: true, server: 'Acme MCP', note: '', listable: true, open: ['platform'], list } },
-  { name: 'acme-core', source: 'Acme', description: 'Core.', file: '/s/acme-core/SKILL.md', files: ['SKILL.md'], company: { on: true, core: true, note: '' } }] });
-cat({ loading: true });
-assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['acme-core', 'core']], 'closed the first time');
-assert.strictEqual($$('#past .row')[0].querySelector('.tw').textContent, '▸');
-out.length = 0; $$('#past .row')[0].click();
-assert.deepStrictEqual([out.splice(0), $$('#past .row')[0].querySelector('.tw').textContent], [[], '▾'], 'its row opens it, and asks the host nothing');
-assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['Loading…', ''], ['acme-core', 'core']], 'while the list is fetched');
-cat({ error: 'HTTP 401' });
-assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ["Couldn't get the list: HTTP 401", ''], ['acme-core', 'core']], 'why there is none');
-cat({ skills: [
-  { name: 'tooling-b', version: '1.0.0', group: 'tooling', description: 'B tool.' },
-  { name: 'type-z', version: '2.1.0', group: 'platform', description: 'Zed types.' },
-  { name: 'dev-a', version: '0.3.0', group: 'dev', description: 'A for devs.' },
-  { name: 'type-a', version: '1.2.0', group: 'platform', description: 'Ay types.' }] });
-assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['platform', '2'], ['dev', '1'], ['tooling', '1'], ['acme-core', 'core']], 'every group closed, the company\'s first');
-const row = (t) => $$('#past .row').find((r) => r.querySelector('.t').textContent === t);
-assert.deepStrictEqual([row('type-a').title, row('platform').querySelector('.tw').textContent, row('dev').querySelector('.tw').textContent], ['type-a 1.2.0\nAy types.', '▸', '▸']);
-row('platform').click();   // a group's row opens or closes it, kept as the list comes again
-assert.deepStrictEqual(items().slice(1, 5), [['platform', '2'], ['type-a', '1.2.0'], ['type-z', '2.1.0'], ['dev', '1']]);
-assert.strictEqual(row('platform').querySelector('.tw').textContent, '▾');
-out.length = 0; row('type-a').click(); assert.deepStrictEqual(out.splice(0), [], 'a skill of the catalog: nothing to open');
-row('dev').click();
-assert.deepStrictEqual(items().slice(4, 6), [['dev', '1'], ['dev-a', '0.3.0']]);
-row('platform').click();
-assert.deepStrictEqual(items().slice(1, 4), [['platform', '2'], ['dev', '1'], ['dev-a', '0.3.0']]);
-assert.deepStrictEqual(out.splice(0), [], 'opening a group asks the host nothing');
-cat({ skills: [{ name: 'type-a', version: '1.2.0', group: 'platform', description: 'Ay types.' }, { name: 'dev-a', version: '0.3.0', group: 'dev', description: 'A for devs.' }] });
-assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['platform', '1'], ['dev', '1'], ['dev-a', '0.3.0'], ['acme-core', 'core']], 'kept as the list comes again');
-// the search finds a catalog skill by name, description or group, closed groups too, with its group and the node above it
-cat({ skills: [
-  { name: 'tooling-b', version: '1.0.0', group: 'tooling', description: 'B tool.' },
-  { name: 'type-z', version: '2.1.0', group: 'platform', description: 'Zed types.' },
-  { name: 'dev-a', version: '0.3.0', group: 'dev', description: 'A for devs.' }] });
-// closed, all under it goes, an open group's skills too, and stays closed as the list comes again; the search still looks in it
+// the company's skill catalog is a server: its row is in the MCP list, with its switch
 {
-  const node = () => $$('#past .row')[0], find = (q) => { $('#past input').value = q; $('#past input').dispatchEvent(new window.Event('input')); };
-  assert.deepStrictEqual(items().map((r) => r[0]), ["Acme's skills", 'platform', 'dev', 'dev-a', 'tooling', 'acme-core']);
-  node().click();
-  assert.deepStrictEqual([items().map((r) => r[0]), node().querySelector('.tw').textContent], [["Acme's skills", 'acme-core'], '▸']);
-  cat({ skills: [{ name: 'tooling-b', version: '1.0.0', group: 'tooling', description: 'B tool.' }, { name: 'type-z', version: '2.1.0', group: 'platform', description: 'Zed types.' }, { name: 'dev-a', version: '0.3.0', group: 'dev', description: 'A for devs.' }] });
-  assert.deepStrictEqual(items().map((r) => r[0]), ["Acme's skills", 'acme-core']);
-  find('zed'); assert.deepStrictEqual(items().map((r) => r[0]), ["Acme's skills", 'platform', 'type-z'], 'found while closed');
-  find(''); assert.deepStrictEqual(items().map((r) => r[0]), ["Acme's skills", 'acme-core'], 'and closed again');
-  node().click();
-  assert.deepStrictEqual(items().map((r) => r[0]), ["Acme's skills", 'platform', 'dev', 'dev-a', 'tooling', 'acme-core'], 'opened again: its groups as they were');
-}
-const search = (q) => { $('#past input').value = q; $('#past input').dispatchEvent(new window.Event('input')); };
-search('zed');
-assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['platform', '1'], ['type-z', '2.1.0']], 'by description, in a group closed');
-search('type-z');
-assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['platform', '1'], ['type-z', '2.1.0']], 'by name alone');
-search('tooling');
-assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['tooling', '1'], ['tooling-b', '1.0.0']], 'by group');
-search('core');
-assert.deepStrictEqual(items(), [['acme-core', 'core']], 'nothing of the catalog matches: none of it shown');
-search('');
-assert.deepStrictEqual(items().length, 6, 'cleared: as it was');
-search('acme');
-assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['acme-core', 'core']], 'the catalog by its own name: its node, and none of its groups');
-search('');
-// the list is its rows and nothing else: no line under the catalog, on or off (Sean, 2026-12-27: "remvoe the horizontal bar
-// below …'s skills"; it was there from 2026-12-20)
-const notRows = () => $$('#past .rows > :not(.row)').length;
-assert.deepStrictEqual([items().length, notRows()], [6, 0], 'no line between the catalog and the skills below it');
-cat({ skills: [] });
-assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['No skills listed.', ''], ['acme-core', 'core']]);
-search('acme');
-assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['acme-core', 'core']], 'a search shows what it finds, not that no skills are listed');
-search('');
-host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
-  { name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], catalog: { id: 'acme-mcp', on: false, server: 'Acme MCP', note: '', listable: true, open: [], list: null } },
-  { name: 'x', source: 'yours', description: '', file: '/x' }, { name: 'y', source: 'yours', description: 'For Acme.', file: '/y' }] });
-assert.deepStrictEqual([items().length, notRows()], [3, 0], 'nor with the catalog off');
-search('acme');
-assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['y', 'yours']], 'the catalog off: found by name, and a skill by its description');
-search('');
-// off, its row has no twisty and opens nothing; turned on by the user it opens, so what came with it is seen; turned off it
-// is left as it was
-{
-  const send = (on) => host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
-    { name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], catalog: { id: 'acme-mcp', on, server: 'Acme MCP', note: '', listable: true, open: [], list: on ? { skills: [{ name: 'q', version: '1', group: 'g', description: '' }] } : null } }] });
-  const node = () => $$('#past .row')[0], names = () => items().map((r) => r[0]);
-  send(true); node().click(); assert.deepStrictEqual(names(), ["Acme's skills"], 'closed');
-  node().querySelector('button.sw').click(); send(false); send(true); assert.deepStrictEqual(names(), ["Acme's skills"], 'turning it off opens nothing');
-  send(false); assert.strictEqual(node().querySelector('.tw').textContent, ''); node().click(); send(true);
-  assert.deepStrictEqual(names(), ["Acme's skills"], 'a click on it while off opens nothing');
-  send(false); out.length = 0; node().querySelector('button.sw').click(); send(true);
-  assert.deepStrictEqual([out.splice(0), names()], [[{ type: 'catalogChoice', id: 'acme-mcp', on: true }], ["Acme's skills", 'g']], 'turned on: open');
+  const DOCS = { name: 'Acme docs', source: 'Acme', description: 'The docs.\nhttp https://mcp.example.com/mcp', file: '/h/.claude.json', line: 0 };
+  const send = (catalog, o) => host({ type: 'past', tab: 'mcp', failed: [], sessions: [], skills: [], agents: [], commands: [], mcp: [{ ...DOCS, ...o, catalog: { id: 'acme-mcp', on: true, note: '', ...catalog } },
+    { name: 'jira', source: 'yours', description: '/bin/jira', file: '/w/.mcp.json', line: 8, status: 'failed' }] });
+  const it = () => $$('#past .row')[0], sw = () => it().querySelector('button.sw');
+  const is = () => [items()[0], it().classList.contains('off'), sw().getAttribute('aria-checked'), sw().getAttribute('aria-label')];
+  send({}, { status: 'connected' });
+  assert.deepStrictEqual(is(), [['Acme docs', 'Acme · connected'], false, 'true', 'Acme docs']);
+  assert.deepStrictEqual([items()[1], it().querySelector('.w').className, it().title], [['jira', 'yours · failed'], 'w st-connected', 'Acme docs\nThe docs.\nhttp https://mcp.example.com/mcp\n/h/.claude.json']);
+  send({ note: 'not connected yet' });
+  assert.deepStrictEqual(is(), [['Acme docs', 'not connected yet · Acme'], false, 'true', 'Acme docs']);
+  send({ on: false });
+  assert.deepStrictEqual(is(), [['Acme docs', 'Acme'], true, 'false', 'Acme docs']);
+  send({ on: false, note: 'still in Claude Code' }, { status: 'needs-auth' });
+  assert.deepStrictEqual(is(), [['Acme docs', 'still in Claude Code · Acme · needs-auth'], true, 'false', 'Acme docs']);
+  // where a narrow side bar has no room for all that, its words give way and are cut: the name keeps some of its room,
+  // and the switch stays whole
+  const styled = (sel) => window.getComputedStyle(it().querySelector(sel)), w = styled('.w');
+  assert.deepStrictEqual([styled('.t').minWidth, w.flexShrink, w.overflow, w.textOverflow, w.whiteSpace, styled('.sw').flexShrink],
+    ['16px', '1', 'hidden', 'ellipsis', 'nowrap', '0']);
+  out.length = 0; sw().click();
+  assert.deepStrictEqual(out.splice(0), [{ type: 'catalogChoice', id: 'acme-mcp', on: true }], 'its switch: the server\'s, and nothing opened');
+  send({});
+  sw().click();
+  assert.deepStrictEqual(out.splice(0), [{ type: 'catalogChoice', id: 'acme-mcp', on: false }]);
+  it().click();
+  assert.deepStrictEqual(out.splice(0), [{ type: 'open', target: '/h/.claude.json', listed: true }]);
+  send({}, { file: '' }); it().click();
+  assert.deepStrictEqual(out.splice(0), [], 'no file to open');
 }
 // claude.ai's skills and each plugin's (Sean, 2026-12-24: "there will be 'anthropic-skills' parent node, then, the skill
 // under the node"): after the rest, under a node of their group's name, closed the first time, each by its own name
@@ -2974,7 +2961,7 @@ search('');
   const send = (skills) => host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [row('jira', 'yours')], agents: [], commands: [], skills });
   const find = (q) => { $('#past input').value = q; $('#past input').dispatchEvent(new window.Event('input')); }, at = (t) => $$('#past .row').find((r) => r.querySelector('.t').textContent === t);
   const marks = () => $$('#past .row').filter(shown).map((r) => [r.querySelector('.t').textContent, r.querySelector('.w').textContent, [...r.querySelectorAll('.by > span')].map((s) => (s.firstChild ? s.firstChild.className.replace('k glyph m-', '') : '-')).join(' ')]);
-  const LIST = [{ name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], by: ['claude'], catalog: { id: 'acme-mcp', on: true, server: 'Acme MCP', note: '', listable: true, open: [], list: { skills: [{ name: 'type-a', version: '1.2.0', group: 'who', description: '' }] } } },
+  const LIST = [{ name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], by: ['claude'], catalog: { id: 'acme-mcp', on: true, server: 'Acme docs', note: '', listable: true, open: [], list: { skills: [{ name: 'type-a', version: '1.2.0', group: 'who', description: '' }] } } },
     co('acme-core', true, BOTH), co('acme-off', false, []), row('mine', 'yours', BOTH, { description: '', codex: { name: 'mine', file: '/x/mine' } }), row('only-here', 'yours', ['claude']), row('only-there', 'this computer', ['codex']),
     under('trivialpowers', 'ask', ['claude'], { pack: 'trivialpowers' }), under('trivialpowers', 'plan', BOTH, { pack: 'trivialpowers', codex: { name: 'superpowers:plan', file: '/x/plan' } }),
     under('pstack', 'arena', ['claude'], { pack: 'pstack, tstack' }), under('pstack', 'why', ['codex'], { pack: 'pstack, tstack' }), under('plain', 'one', ['claude']),
@@ -2982,7 +2969,7 @@ search('');
   send(LIST);
   for (const t of ["Acme's skills", 'who', 'trivialpowers', 'openai-plugins']) if (at(t).querySelector('.tw').textContent === '▸') at(t).click();
   assert.deepStrictEqual(marks(), [
-    ["Acme's skills", 'via Acme MCP', 'claude -'], ['who', '1', 'claude -'], ['type-a', '1.2.0', 'claude -'], ['acme-core', 'core', 'claude codex'], ['acme-off', 'core', '- -'],
+    ["Acme's skills", 'via Acme docs', 'claude -'], ['who', '1', 'claude -'], ['type-a', '1.2.0', 'claude -'], ['acme-core', 'core', 'claude codex'], ['acme-off', 'core', '- -'],
     ['mine', 'yours', 'claude codex'], ['only-here', 'yours', 'claude -'], ['only-there', 'this computer', '- codex'],
     ['trivialpowers', '2', 'claude codex'], ['ask', '', 'claude -'], ['plan', '', 'claude codex'], ['pstack, tstack', '2', 'claude codex'], ['plain', '1', 'claude -'],
     ['Codex', '1', '- codex'], ['openai-plugins', 'ChatGPT · 1', '- codex'], ['deploy', '', '- codex']]);
@@ -2992,19 +2979,19 @@ search('');
   assert.deepStrictEqual(['mine', 'only-here', 'only-there', 'acme-off'].map((t) => ['role', 'aria-label'].map((a) => at(t).querySelector('.by').getAttribute(a))), [['img', 'Claude and Codex'], ['img', 'Claude'], ['img', 'Codex'], [null, null]]);
   { const by = window.getComputedStyle(at('mine').querySelector('.by')), slot = window.getComputedStyle(at('acme-off').querySelector('.by > span')); assert.deepStrictEqual([by.display, by.flexShrink, by.gap, slot.display, slot.width, slot.flexShrink], ['flex', '0', '2px', 'flex', '15px', '0']); }
   // the marks and what is before them stand in one column down the list, also where only some rows have a switch: the
-  // others leave its place, and the gap before it, free (Sean, 2026-12-27: "can we align the lines better? the icons are
-  // not aligned"). With no switch in the list no room is kept, and the other tabs keep none
+  // others leave its place, and the gap before it, free (Sean, 2026-12-27: "can we align the lines better? the icons
+  // are not aligned"). With no switch in the list no room is kept, and the other tabs keep none
   { const px = (n, k) => parseFloat(window.getComputedStyle(n)[k]) || 0, ROWS = ["Acme's skills", 'who', 'type-a', 'acme-core', 'acme-off', 'mine', 'only-there', 'trivialpowers', 'plan', 'Codex'];
     // from the row's right edge to the end of n, what follows it with its gap counted
     const after = (n) => { let sum = px(n, 'marginRight'); for (let x = n.nextElementSibling; x; x = x.nextElementSibling) sum += px(n.parentNode, 'gap') + px(x, 'width') + px(x, 'marginRight'); return sum; };
     const ends = (sel) => [...new Set(ROWS.filter(at).map((t) => after(at(t).querySelector(sel))))];
     assert.deepStrictEqual(ends('.by'), [34], 'the switch, 28, and the gap, 6');
-    // in a narrow side bar such a row's words are cut, so its marks stay in line, and its name keeps some room; not on a
-    // row with a switch
+    // in a narrow side bar such a row's words are cut, so its marks stay in line, and its name keeps some room, on a
+    // row with a switch too
     const fits = (t) => { const w = window.getComputedStyle(at(t).querySelector('.w')); return [px(at(t).querySelector('.t'), 'minWidth'), w.flexShrink, w.overflow, w.textOverflow, w.whiteSpace]; };
     const CUT = [16, '1', 'hidden', 'ellipsis', 'nowrap'];
-    assert.deepStrictEqual(['who', 'mine', 'trivialpowers'].map(fits), [CUT, CUT, CUT]);
-    assert.deepStrictEqual(["Acme's skills", 'acme-core'].map((t) => fits(t).slice(0, 2)), [[0, '99999'], [0, '0']]);
+    assert.deepStrictEqual(['ask', 'mine', 'trivialpowers'].map(fits), [CUT, CUT, CUT]);
+    assert.deepStrictEqual(fits('acme-core'), CUT);
     send(LIST.map(({ by, ...x }) => x)); assert.deepStrictEqual(ends('.w'), [34], 'no Codex here, so no marks: the words before the switches');
     send([row('mine', 'yours', BOTH), row('only-there', 'yours', ['codex'])]); assert.deepStrictEqual(ends('.by'), [0], 'no switch, no room for one'); assert.deepStrictEqual(fits('mine').slice(0, 2), [0, '0'], 'nor are its words cut');
     host({ type: 'past', tab: 'mcp', failed: [], sessions: [], mcp: [row('jira', 'yours')], agents: [], commands: [], skills: LIST }); etab('MCP').click(); assert.strictEqual(after(at('jira').querySelector('.w')), 0, 'the skills alone');
@@ -3013,7 +3000,8 @@ search('');
   assert.deepStrictEqual(['mine', 'plan', 'only-here', 'only-there', 'acme-core'].map((t) => at(t).title), ['mine\nClaude: /c/mine\nCodex: /x/mine',
     'trivialpowers:plan\nAbout trivialpowers:plan.\nClaude: /c/trivialpowers:plan\nCodex, as superpowers:plan: /x/plan', 'only-here\nAbout only-here.\n/c/only-here', 'only-there\nAbout only-there.\n/c/only-there', 'acme-core\nAbout acme-core.\n/c/acme-core']);
   out.length = 0; at('mine').click(); assert.deepStrictEqual(out.splice(0), [{ type: 'open', target: '/c/mine', listed: true }], 'a click opens Claude\'s');
-  // a node says on hover what its name doesn't: whose a pack is, tstack with pstack, whose plugin it is; and Codex's two
+  // a node says on hover what its name doesn't: whose a pack is, tstack with pstack, whose plugin it is; and Codex's
+  // two
   assert.deepStrictEqual(['trivialpowers', 'pstack, tstack', 'plain', 'Codex', 'openai-plugins'].map((t) => at(t).title), ['Loaded in a chat whose skill pack is trivialpowers', 'Loaded in a chat whose skill pack is pstack or tstack', '',
     'Built into Codex', "From the plugins of the ChatGPT account Codex last signed in with; its files don't say which of them are on"]);
   // found by its node's words, and by Codex's name for it
@@ -3021,11 +3009,364 @@ search('');
   assert.deepStrictEqual([found('tstack'), found('superpowers:plan'), found('openai-plugins'), found('codex')], [['pstack, tstack', 'arena', 'why'], ['trivialpowers', 'plan'], ['openai-plugins', 'deploy'], ['Codex', 'draw']]); find('');
   etab('MCP').click(); assert.strictEqual($$('#past .by').length, 0, 'the skills alone'); etab('Skills').click(); out.length = 0;
 }
-// two open groups: in the company's order, not by name, and closed like the rest
-host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
-  { name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], catalog: { id: 'acme-mcp', on: true, server: 'Acme MCP', note: '', listable: true, open: ['ops', 'data'],
-    list: { skills: [{ name: 'data-x', version: '1.0.0', group: 'data', description: '' }, { name: 'ops-x', version: '1.0.0', group: 'ops', description: '' }, { name: 'aa-x', version: '1.0.0', group: 'aa', description: '' }] } } }] });
-assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['ops', '1'], ['data', '1'], ['aa', '1']]);
+// the repos' tree (note 253, "The lists in the sidebar"), on a page of its own: a node for each repo before the rest of
+// the Skills, Agents and Commands lists, with one switch, and what is grey there and below
+{
+  const q = page(ICONS), find = (text) => { q.$('#past input').value = text; q.$('#past input').dispatchEvent(new q.w.Event('input')); };
+  const item = (name, o) => ({ name, description: '', file: '/git/tools/' + name, end: '', grey: false, hover: '', ...o });
+  const none = { skills: [], commands: [], agents: [] };
+  const REVIEW = { name: 'review', source: 'yours', description: 'Review it.', file: '/h/review/SKILL.md' };
+  const TOOLS = { id: '/git/tools', name: 'tools', what: 'words', on: true, grey: false, hover: '/git/tools\nOff leaves out 2 skills, 1 command and 1 sub-agent.',
+    says: { skills: '2 · 60 tokens', commands: '1', agents: '1' },
+    rows: { skills: [item('canvas-report', { description: 'Draws.', file: '/git/tools/.claude/skills/canvas-report/SKILL.md', grey: true, end: 'not for Claude', hover: 'Not for Claude.\nDraws.' }),
+      item('triage', { description: 'Sorts bugs.', file: '/git/tools/.cursor/skills/triage/SKILL.md', end: 'from Cursor', hover: 'Sorts bugs.' })],
+    commands: [item('/ship', { file: '/git/tools/.claude/commands/ship.md' })], agents: [item('checker', { file: '/git/tools/.claude/agents/checker.md' })] } };
+  const OLD = { id: '/git/server-old', name: 'server-old', what: 'words', on: false, grey: true, hover: '/git/server-old\nOff, as chats have another copy of this repo: /git/server.',
+    says: { skills: 'another copy of server · 1', commands: '', agents: '' }, rows: { ...none, skills: [item('deploy', { grey: true, hover: 'Off.' })] } };
+  const VIEW = { nodes: [TOOLS, OLD], grey: { [REVIEW.file]: '/git/tools has its own, which Claude uses for that repo\'s files.' } };
+  const past = (o) => q.host({ type: 'past', tab: 'skills', failed: [], sessions: [], skills: [REVIEW], mcp: [], agents: [], commands: [], repos: VIEW, ...o });
+  const repos = (view) => q.host({ type: 'repos', repos: view });
+  const rows = () => q.$$('#past .rows > .row'), line = (r) => ['.tw', '.t', '.w'].map((s) => r.querySelector(s).textContent).filter(Boolean).join(' ');
+  const shown = () => rows().filter(q.shown).map(line);
+  const at = (name) => rows().find((r) => r.querySelector('.t').textContent === name);
+  const swOf = (name) => at(name).querySelector('.sw');
+  const etab = (name) => q.$$('#past .etab').find((b) => b.textContent.startsWith(name));
+  const tabs = () => q.$$('#past .etab').map((b) => b.textContent);
+  const dim = () => rows().filter((r) => r.classList.contains('off')).map((r) => r.querySelector('.t').textContent);
+  const sent = () => q.out.splice(0).filter((m) => m.type !== 'explorerTab');
+  const CLOSED = ['▸ tools 2 · 60 tokens', '▸ server-old another copy of server · 1', 'review yours'];
+  past(); sent();
+  assert.deepStrictEqual(shown(), CLOSED, 'the nodes first, closed');
+  assert.strictEqual(etab('Skills').textContent, 'Skills 2', 'a repo\'s grey rows aren\'t counted; the user\'s are');
+  at('tools').click();
+  assert.deepStrictEqual(shown().slice(0, 3), ['▾ tools 2 · 60 tokens', 'canvas-report not for Claude', 'triage from Cursor']);
+  assert.strictEqual(at('triage').classList.contains('in'), true, 'set in under its node');
+  assert.deepStrictEqual(dim(), ['canvas-report', 'server-old', 'deploy', 'review'], 'grey: a node, a row of a node, a row of the rest');
+  assert.deepStrictEqual(['tools', 'server-old', 'canvas-report', 'triage', 'review'].map((n) => at(n).title), [TOOLS.hover, OLD.hover,
+    'canvas-report\nNot for Claude.\nDraws.\n/git/tools/.claude/skills/canvas-report/SKILL.md', 'triage\nSorts bugs.\n/git/tools/.cursor/skills/triage/SKILL.md',
+    'review\n/git/tools has its own, which Claude uses for that repo\'s files.\nReview it.\n/h/review/SKILL.md']);
+  swOf('tools').click();
+  assert.deepStrictEqual([sent(), shown().length], [[{ type: 'repoSwitch', id: '/git/tools', what: 'words', on: false }], 5], 'the switch posts, and neither opens nor closes');
+  swOf('server-old').click();
+  assert.deepStrictEqual(sent(), [{ type: 'repoSwitch', id: '/git/server-old', what: 'words', on: true }]);
+  assert.deepStrictEqual([swOf('tools'), swOf('server-old')].map((b) => [b.getAttribute('aria-checked'), b.getAttribute('aria-label')]), [['true', 'tools'], ['false', 'server-old']]);
+  at('triage').click();
+  assert.deepStrictEqual(sent(), [{ type: 'open', target: '/git/tools/.cursor/skills/triage/SKILL.md', listed: true }]);
+  // a node with a switch keeps marks and words in line: a row with none keeps the place of one; and in a narrow side
+  // bar a repo's words give way before its names
+  const px = (v) => parseFloat(v) || 0, styled = (n, sel) => q.w.getComputedStyle(at(n).querySelector(sel));
+  assert.deepStrictEqual(['canvas-report', 'review', 'tools'].map((n) => px(styled(n, '.w').marginRight)), [34, 34, 0]);
+  for (const n of ['tools', 'canvas-report']) {
+    const t = styled(n, '.t'), w = styled(n, '.w');
+    assert.deepStrictEqual([t.flexBasis, w.flexShrink, w.overflow, w.textOverflow, w.whiteSpace], ['auto', '99999', 'hidden', 'ellipsis', 'nowrap'], n);
+  }
+  assert.strictEqual(styled('review', '.w').flexShrink, '1', 'another row\'s words give way a little, as the list has switches');
+  assert.deepStrictEqual(['review', 'canvas-report'].map((n) => styled(n, '.t').minWidth), ['16px', '16px'], 'a row with no switch keeps some of its name');
+  assert.strictEqual(styled('tools', '.t').minWidth, '16px', 'and so does a repo\'s with one');
+  // a node stays open as the lists come again and the tab is left; in another list it opens by itself
+  past(); etab('Agents').click(); etab('Skills').click(); sent();
+  assert.strictEqual(shown()[1], 'canvas-report not for Claude');
+  etab('Agents').click();
+  assert.deepStrictEqual([shown(), etab('Agents').textContent], [['▸ tools 1'], 'Agents 1'], 'closed there; no node where it has nothing of that kind');
+  swOf('tools').click();
+  assert.deepStrictEqual(sent(), [{ type: 'repoSwitch', id: '/git/tools', what: 'words', on: false }], 'the same switch in Agents');
+  etab('Commands').click();
+  assert.deepStrictEqual([shown(), etab('Commands').textContent], [['▸ tools 1'], 'Commands 1']);
+  swOf('tools').click();
+  assert.deepStrictEqual(sent(), [{ type: 'repoSwitch', id: '/git/tools', what: 'words', on: false }], 'and in Commands');
+  for (const name of ['MCP', 'Rules', 'Sessions']) { etab(name).click(); assert.strictEqual(q.$$('#past .snode').length, 0, name); }
+  // the search finds a row in a closed node and shows its node; by its description too, and all by its repo's name
+  past({ repos: { nodes: [{ ...TOOLS, id: '/git/found', name: 'widgets' }, OLD], grey: {} } });
+  find('cursor'); assert.deepStrictEqual(shown(), [], 'not by what a row ends with');
+  find('SORTS'); assert.deepStrictEqual(shown(), ['▸ widgets 2 · 60 tokens', 'triage from Cursor']);
+  find('canvas'); assert.deepStrictEqual(shown(), ['▸ widgets 2 · 60 tokens', 'canvas-report not for Claude']);
+  find('widgets'); assert.deepStrictEqual(shown(), ['▸ widgets 2 · 60 tokens', 'canvas-report not for Claude', 'triage from Cursor']);
+  find(''); assert.deepStrictEqual(shown(), ['▸ widgets 2 · 60 tokens', '▸ server-old another copy of server · 1', 'review yours']);
+  assert.deepStrictEqual(dim(), ['canvas-report', 'server-old', 'deploy'], 'no reason, not grey');
+  // this folder's rows are not drawn again below, nor counted twice; it has no switch, and another node's files stay
+  const own = { name: 'release', source: 'this folder', description: '', file: '/git/widgets/release/SKILL.md' };
+  const HERE = { id: 'this folder', name: 'this folder', what: '', on: true, grey: false, hover: '/git/widgets', says: { skills: '1', commands: '', agents: '' },
+    rows: { ...none, skills: [item('release', { file: own.file })] } };
+  past({ skills: [own, REVIEW], repos: { nodes: [HERE, TOOLS], grey: {} } });
+  assert.deepStrictEqual([shown(), etab('Skills').textContent, swOf('this folder')], [['▸ this folder 1', '▾ tools 2 · 60 tokens', 'canvas-report not for Claude', 'triage from Cursor', 'review yours'], 'Skills 3', null]);
+  past({ skills: [own], repos: { nodes: [HERE], grey: {} } });
+  assert.deepStrictEqual([shown(), q.$('#past .none')], [['▸ this folder 1'], null], 'nothing below, but a node: nothing to say');
+  past({ skills: [], repos: { nodes: [OLD], grey: {} } });
+  assert.deepStrictEqual([q.$('#past .none'), etab('Skills').textContent], [null, 'Skills 0']);
+  past({ skills: [], repos: { nodes: [], grey: {} } });
+  assert.strictEqual(q.$('#past .none').textContent, 'No skills here.');
+  // the company's skills are below the repos' nodes, and a plugin's group below the rest
+  const EXTRA = { name: 'acme-extra', source: 'Acme', description: '', file: '/s/acme-extra/SKILL.md', files: ['SKILL.md'], company: { on: true, core: false, note: '' } };
+  const PLUG = { name: 'plug:plan', label: 'plan', group: 'plug', source: 'plug', description: '', file: '/p/plan/SKILL.md' };
+  const WIDE = { skills: [EXTRA, REVIEW, PLUG] };
+  past(WIDE);
+  assert.deepStrictEqual(rows().filter(q.shown).map((r) => r.querySelector('.t').textContent), ['tools', 'canvas-report', 'triage', 'server-old', 'acme-extra', 'review', 'plug']);
+  // repos alone: the tree is drawn anew; the scroll, the search with its cursor and the keyboard's switch stay
+  const list = () => q.$('#past .rows'), box = () => q.$('#past input');
+  const keeps = (told) => { const was = [...list().children]; told(); return list().children.length === was.length && was.every((r, i) => list().children[i] === r); };
+  assert.strictEqual(keeps(() => repos(JSON.parse(JSON.stringify(VIEW)))), true, 'the same ones aren\'t drawn again');
+  const OFF = { nodes: [OLD, { ...TOOLS, on: false }], grey: {} };
+  for (const [name, view] of [['tools', OFF], ['server-old', VIEW], ['acme-extra', OFF]]) {
+    find('o'); box().setSelectionRange(0, 1); swOf(name).focus(); list().scrollTop = 120;
+    const was = list(), input = box(), hidden = () => rows().filter(q.shown).length, count = hidden();
+    repos(view);
+    assert.deepStrictEqual([list() === was, was.scrollTop, box() === input, input.value, input.selectionStart, input.selectionEnd, q.d.activeElement === swOf(name), hidden()],
+      [true, 120, true, 'o', 0, 1, true, count], name);
+    assert.strictEqual(swOf('tools').getAttribute('aria-checked'), String(view === VIEW), name);
+  }
+  find('tri'); box().focus(); repos(OFF);
+  assert.deepStrictEqual([q.d.activeElement === box(), shown()], [true, ['▾ tools 2 · 60 tokens', 'triage from Cursor']], 'searched again');
+  find('');
+  // what is grey and what each tab counts follow it
+  repos({ nodes: [{ ...TOOLS, rows: { ...TOOLS.rows, skills: [item('triage')] } }], grey: { [PLUG.file]: 'Yours is used.' } });
+  assert.deepStrictEqual([dim(), etab('Skills').textContent, at('plan').title], [['plan'], 'Skills 4', 'plug:plan\nYours is used.\n/p/plan/SKILL.md']);
+  // with another tab showing, the numbers alone change, and the tree is there when its tab is picked
+  etab('MCP').click(); sent();
+  assert.strictEqual(keeps(() => repos({ nodes: [], grey: {} })), true);
+  assert.deepStrictEqual(tabs().filter((t) => /^(Skills|Agents|Commands)/.test(t)), ['Skills 3', 'Agents 0', 'Commands 0']);
+  repos(VIEW);
+  assert.deepStrictEqual(tabs().filter((t) => /^(Skills|Agents|Commands)/.test(t)), ['Skills 4', 'Agents 1', 'Commands 1']);
+  etab('Skills').click(); assert.strictEqual(q.$$('#past .snode.repo').length, 2);
+  etab('Agents').click(); repos({ nodes: [], grey: {} }); assert.strictEqual(q.$('#past .none').textContent, 'No agents here.', 'Agents is drawn anew too');
+  repos(VIEW); etab('Commands').click(); repos({ nodes: [], grey: {} }); assert.strictEqual(q.$('#past .none').textContent, 'No commands here.', 'and Commands');
+  etab('Skills').click(); sent();
+  // none was given: all is as it was
+  past({ repos: undefined });
+  assert.deepStrictEqual([shown(), etab('Skills').textContent, dim()], [['review yours'], 'Skills 1', []]);
+  // a repo's words are text, in the row and on hover
+  const BAD = '<img src=x onerror=window.hacked=1>';
+  past({ repos: { nodes: [{ ...TOOLS, id: '/git/bad', name: BAD, hover: BAD, says: { skills: BAD, commands: '', agents: '' }, rows: { ...none, skills: [item(BAD, { end: BAD, hover: BAD, file: BAD })] } }], grey: { [REVIEW.file]: BAD } } });
+  at(BAD).click();
+  assert.deepStrictEqual([q.$$('#past .rows img').length, rows().map(line).slice(0, 2), at(BAD).title, rows()[1].title, at('review').title],
+    [0, [`▾ ${BAD} ${BAD}`, `${BAD} ${BAD}`], BAD, [BAD, BAD, BAD].join('\n'), ['review', BAD, 'Review it.', REVIEW.file].join('\n')]);
+  assert.strictEqual(swOf(BAD).getAttribute('aria-label'), BAD);
+  // who has it, where the rows of the rest say it: a repo's have Claude's mark alone; this folder's keep their own
+  const marks = (name) => { const s = at(name).querySelector('.by'); return s && s.getAttribute('aria-label'); };
+  const SHARED = { ...own, by: ['claude', 'codex'], codex: { name: 'release', file: '/x/release/SKILL.md' } };
+  past({ skills: [SHARED, { ...REVIEW, by: ['codex'] }], repos: { nodes: [{ ...HERE, rows: { ...none, skills: [item('release', { file: own.file, by: ['claude', 'codex'] })] } }, { ...TOOLS, id: '/git/marks' }], grey: {} } });
+  at('tools').click();
+  assert.deepStrictEqual(['this folder', 'release', 'tools', 'triage', 'review'].map(marks), ['Claude and Codex', 'Claude and Codex', 'Claude', 'Claude', 'Codex']);
+  assert.deepStrictEqual(rows().map((r) => r.querySelectorAll('.by').length), [1, 1, 1, 1, 1, 1], 'one set of marks a row');
+  past(); assert.deepStrictEqual(q.$$('#past .by'), [], 'none where the rows say none');
+  // a row of the rest that both have says on hover why it is grey, too
+  past({ skills: [{ ...REVIEW, by: ['claude', 'codex'], codex: { name: 'review', file: '/x/review/SKILL.md' } }], repos: { nodes: [], grey: { [REVIEW.file]: 'Yours is used.' } } });
+  assert.strictEqual(at('review').title, 'review\nYours is used.\nReview it.\nClaude: /h/review/SKILL.md\nCodex: /x/review/SKILL.md');
+  // a file's name comes from the disk: one that every object has is no reason
+  past({ skills: [{ ...REVIEW, file: 'constructor' }], repos: { nodes: [], grey: {} } });
+  assert.deepStrictEqual(dim(), []);
+  // only this folder's rows are left out below: another node's say nothing about the rest
+  past({ repos: { nodes: [{ ...TOOLS, id: '/git/same', rows: { ...none, skills: [item('review', { file: REVIEW.file })] } }], grey: {} } });
+  assert.deepStrictEqual(shown(), ['▸ tools 2 · 60 tokens', 'review yours']);
+  // a node has the marks of all its rows together, and one row that says who has it is enough for the others' nodes
+  const two = { ...own, name: 'second', file: '/git/widgets/second/SKILL.md', by: ['claude', 'codex'] };
+  past({ skills: [REVIEW, { ...own, by: ['claude'] }, two], repos: { nodes: [{ ...HERE, rows: { ...none, skills: [item('release', { file: own.file, by: ['claude'] }), item('second', { file: two.file, by: two.by })] } },
+    { ...TOOLS, id: '/git/said' }], grey: {} } });
+  assert.deepStrictEqual(['this folder', 'tools'].map(marks), ['Claude and Codex', 'Claude']);
+  // a skill of this folder keeps what its row has in the list: its other files under it, each to open, and Codex's name
+  // and file where Codex has it too. A row of another repo has neither, though the list has that file
+  const FILES = { ...own, files: ['SKILL.md', 'ref.md', 'run.py'], by: ['claude', 'codex'], codex: { name: 'ship-it', file: '/x/release/SKILL.md' } };
+  const THERE = { ...own, name: 'far', file: '/git/tools/far/SKILL.md', files: ['SKILL.md', 'b.md'], codex: { name: 'faraway', file: '/x/far/SKILL.md' } };
+  const node = (o) => ({ ...HERE, rows: { ...none, skills: [item('release', { file: own.file, grey: true, end: 'out', hover: 'Switched off.' })] }, ...o });
+  past({ skills: [FILES, THERE], repos: { nodes: [node(), { ...TOOLS, id: '/git/far', name: 'far-repo', rows: { ...none, skills: [item('far', { file: THERE.file })] } }], grey: {} } });
+  const files = () => q.$$('#past .rows > .file').filter(q.shown).map((f) => f.textContent);
+  find(''); at('this folder').click(); at('far-repo').click();
+  if (!q.shown(at('release'))) at('this folder').click();
+  if (!q.shown(at('far'))) at('far-repo').click();
+  assert.deepStrictEqual([line(at('release')), line(at('far')), files(), dim()], ['▸ release out', 'far', [], ['release']]);
+  assert.deepStrictEqual([at('release').title, at('far').title], ['release\nSwitched off.\nClaude: /git/widgets/release/SKILL.md\nCodex, as ship-it: /x/release/SKILL.md', 'far\n/git/tools/far/SKILL.md']);
+  sent(); at('release').querySelector('.tw').click();
+  assert.deepStrictEqual([line(at('release')), files(), sent()], ['▾ release out', ['SKILL.md', 'ref.md', 'run.py'], []], 'its twisty opens it, and nothing else');
+  assert.strictEqual(q.$$('#past .rows > .file').filter(q.shown).every((f) => f.classList.contains('in')), true, 'set in under their row');
+  q.$$('#past .rows > .file')[1].click();
+  assert.deepStrictEqual(sent(), [{ type: 'open', target: '/git/widgets/release/ref.md', listed: true }]);
+  at('this folder').click(); assert.deepStrictEqual(files(), [], 'closed with its node');
+  at('this folder').click(); assert.strictEqual(files().length, 3);
+  at('release').querySelector('.tw').click(); assert.deepStrictEqual(files(), []);
+  find('ship-it'); assert.deepStrictEqual(shown().map((l) => l.replace(/^[▸▾] /, '')), ['this folder 1', 'release out'], 'found by Codex\'s name for it');
+  find('faraway'); assert.strictEqual(shown().some((l) => l.includes('far-repo')), false, 'another repo\'s row has no such name');
+  find('');
+  // a switch's row that no file tells apart (a company's skill whose source has no SKILL.md) is found again by its name
+  const bare = (name) => ({ name, source: 'Acme', description: '', file: '', files: [], company: { on: true, core: false, note: '' } });
+  past({ skills: [bare('acme-a'), bare('acme-b')], repos: { nodes: [TOOLS], grey: {} } });
+  swOf('acme-b').focus(); repos({ nodes: [OLD], grey: {} });
+  assert.strictEqual(q.d.activeElement, swOf('acme-b'));
+  // a node's switch says what it is for, this folder's too where it has one (its skills for Cursor): it goes by the
+  // folder's real path, as the node's id isn't one
+  past({ repos: { nodes: [{ ...HERE, what: 'cursor', real: '/git/widgets' }, TOOLS], grey: {} } }); sent();
+  swOf('this folder').click(); swOf(TOOLS.name).click();
+  assert.deepStrictEqual(sent(), [{ type: 'repoSwitch', id: '/git/widgets', what: 'cursor', on: false }, { type: 'repoSwitch', id: TOOLS.id, what: 'words', on: false }]);
+
+  // the MCP list has the tree too: a node for each repo that names servers, with no switch of its own, and each server
+  // with one. What this folder's .mcp.json names has none: Claude Code starts it by itself
+  const server = (name, o) => ({ name, description: 'npx ' + name, file: '/git/tools/.mcp.json', line: 3, end: '', grey: true, hover: 'npx ' + name, server: name, real: '/disk/tools', on: false, can: true, ...o });
+  const naming = (n, servers, o) => ({ ...n, at: n.id === 'this folder' ? '/git/widgets' : n.id, says: { ...n.says, servers: String(servers.length || '') }, rows: { ...n.rows, servers }, ...o });
+  const claudes = (name, end) => server(name, { file: '/git/widgets/.mcp.json', line: 4, end, grey: false, real: '', on: null, can: false });
+  const mcpRow = (name, source, file, o) => ({ name, source, description: 'npx ' + name, file, line: 9, ...o });
+  const MCP = [mcpRow('zeta', 'this folder', '/git/widgets/.mcp.json', { status: 'needs-auth' }), mcpRow('beta', 'this folder', '/git/widgets/.mcp.json'), mcpRow('zeta', 'yours', '/h/.claude.json', { status: 'connected' }),
+    mcpRow('acme-mcp', 'Acme', '', { catalog: { id: 'acme-mcp', on: true, note: '' } })];
+  const JIRA = server('jira', { end: '5 tools', grey: false, on: true }), WEB = server('we\uFFFDb', { server: 'we\u202Eb', line: 0 }), SSE = server('sse', { end: "can't be switched on", hover: "It speaks SSE.\nhttp https://mcp.acme.example", can: false }), SLOW = server('slow', { end: 'starting…', on: true });
+  const NAMED = { nodes: [naming(HERE, [claudes('zeta', 'needs-auth'), server('draft', { file: '/git/widgets/.cursor/mcp.json', real: '/disk/widgets', end: 'from Cursor' })]), naming(TOOLS, [JIRA, SLOW, SSE, WEB], { id: '/git/named', grey: true, on: false }), naming(OLD, [])], grey: {} };
+  past({ tab: 'mcp', mcp: MCP, repos: NAMED }); sent();
+  // in this list the node of this folder is open at first: how those of its .mcp.json are is seen at once. A click
+  // closes it, and it stays so as the lists come again
+  const REST = ['▸ tools 4', 'beta this folder', 'zeta yours · connected', 'acme-mcp Acme'];
+  assert.deepStrictEqual(shown(), ['▾ this folder 2', 'zeta needs-auth', 'draft from Cursor', ...REST], 'a node only where it names one; the rest by file and name');
+  at('this folder').click(); past({ tab: 'mcp', mcp: MCP, repos: NAMED }); assert.deepStrictEqual(shown(), ['▸ this folder 2', ...REST]);
+  assert.strictEqual(etab('MCP').textContent, 'MCP 5', 'those that are on, and this folder\'s own');
+  assert.deepStrictEqual(['this folder', 'tools'].map((n) => [swOf(n), at(n).title, at(n).classList.contains('off')]), [[null, '/git/widgets', false], [null, '/git/tools', false]], 'where it is; the switch and the grey are for a repo\'s words');
+  at('this folder').click(); at('tools').click(); assert.deepStrictEqual(sent(), []);
+  assert.deepStrictEqual(shown().slice(0, 8), ['▾ this folder 2', 'zeta needs-auth', 'draft from Cursor', '▾ tools 4', 'jira 5 tools', 'slow starting…', "sse can't be switched on", 'we\uFFFDb']);
+  assert.deepStrictEqual(dim(), ['draft', 'slow', 'sse', 'we\uFFFDb']);
+  assert.deepStrictEqual([at('jira').title, at('sse').title, at('we\uFFFDb').title], ['jira\nnpx jira\n/git/tools/.mcp.json:3', 'sse\nIt speaks SSE.\nhttp https://mcp.acme.example\n/git/tools/.mcp.json:3', 'we\uFFFDb\nnpx we\uFFFDb\n/git/tools/.mcp.json']);
+  assert.deepStrictEqual([swOf('zeta'), at('zeta').querySelector('.w').className, at('jira').querySelector('.w').className], [null, 'w st-needs-auth', 'w'], 'how it is there, as before');
+  // a switch says which server of which repo it is for, and goes by the name as the file has it
+  const swSays = (n) => { const b = swOf(n); return [b.getAttribute('aria-checked'), b.getAttribute('aria-label'), b.disabled]; };
+  assert.deepStrictEqual(['jira', 'slow', 'sse', 'draft'].map(swSays), [['true', 'tools: jira', false], ['true', 'tools: slow', false], ['false', 'tools: sse', true], ['false', 'this folder: draft', false]]);
+  for (const n of ['jira', 'slow', 'we\uFFFDb', 'draft']) swOf(n).click();
+  assert.deepStrictEqual(sent(), [['/disk/tools', 'jira', false], ['/disk/tools', 'slow', false], ['/disk/tools', 'we\u202Eb', true], ['/disk/widgets', 'draft', true]].map(([id, name, on]) => ({ type: 'repoServer', id, name, on })), 'and nothing is opened');
+  // one that can't be used does nothing, nor does a click on it open the file; its row says why
+  // (for a click on the knob of a disabled button Chrome leaves out only the button's own listener. jsdom doesn't, so
+  // this is a copy, which has none)
+  swOf('sse').click(); const deaf = swOf('sse').cloneNode(true); swOf('sse').replaceWith(deaf); deaf.firstChild.dispatchEvent(new q.w.MouseEvent('click', { bubbles: true }));
+  assert.deepStrictEqual([sent(), swOf('sse').getAttribute('title'), swOf('sse').getAttribute('aria-description'), swOf('jira').title], [[], null, SSE.hover, 'On: click to turn off']);
+  for (const n of ['jira', 'we\uFFFDb', 'zeta']) at(n).click();
+  assert.deepStrictEqual(sent(), ['/git/tools/.mcp.json#L3', '/git/tools/.mcp.json', '/git/widgets/.mcp.json#L4'].map((target) => ({ type: 'open', target, listed: true })));
+  // the search: by its name, what it runs, and its repo; not by what its row ends with
+  find('npx sse'); assert.deepStrictEqual(shown(), ['▾ tools 4', "sse can't be switched on"]); find('tools'); assert.strictEqual(shown().length, 5); find('starting'); assert.deepStrictEqual(shown(), []); find('');
+  // told again: the keyboard stays on its server's switch, and nothing is drawn that is as it was; what changes in
+  // another list isn't drawn here
+  const told = (servers, more) => ({ ...NAMED, nodes: [NAMED.nodes[0], { ...NAMED.nodes[1], ...more, rows: { ...NAMED.nodes[1].rows, servers } }] });
+  swOf('slow').focus(); list().scrollTop = 90; repos(told([JIRA, server('slow', { end: "didn't start" }), SSE, WEB]));
+  assert.deepStrictEqual([q.d.activeElement === swOf('slow'), list().scrollTop, line(at('slow')), swOf('slow').getAttribute('aria-checked')], [true, 90, "slow didn't start", 'false']);
+  repos(told([JIRA, SLOW, SSE, WEB])); assert.strictEqual(keeps(() => repos(told([JIRA, SLOW, SSE, WEB], { on: true, hover: 'Other.', says: { ...NAMED.nodes[1].says, skills: '9' } }))), true);
+  assert.strictEqual(keeps(() => repos(told([server('jira'), SLOW, SSE, WEB]))), false); assert.strictEqual(etab('MCP').textContent, 'MCP 4');
+  // in a worktree one of its .mcp.json and one that its main checkout has for Cursor may have one name: the keyboard
+  // stays on the switch of the second
+  const both = (end) => ({ ...NAMED, nodes: [naming(HERE, [claudes('zeta', 'connected'), server('zeta', { file: '/git/main/.cursor/mcp.json', real: '/disk/main', end })])] }), itsSwitch = () => rows().filter((r) => r.querySelector('.t').textContent === 'zeta')[1].querySelector('.sw');
+  repos(both('from Cursor')); itsSwitch().focus(); repos(both('from Cursor · starting…')); assert.strictEqual(q.d.activeElement, itsSwitch());
+  // two servers of one name in two repos have their own switches
+  repos({ nodes: [NAMED.nodes[1], naming(OLD, [server('jira', { real: '/disk/old' })])], grey: {} }); at('server-old').click(); const twin = () => rows().filter((r) => r.querySelector('.t').textContent === 'jira')[1].querySelector('.sw');
+  twin().focus(); repos({ nodes: [NAMED.nodes[1], naming(OLD, [server('jira', { real: '/disk/old', end: 'starting…', on: true })])], grey: {} }); assert.strictEqual(q.d.activeElement, twin()); sent(); twin().click(); assert.deepStrictEqual(sent(), [{ type: 'repoServer', id: '/disk/old', name: 'jira', on: false }]);
+  // its words are text, and a node is open in this list alone
+  repos({ nodes: [naming(TOOLS, [server(BAD, { end: BAD, hover: BAD, description: BAD, file: BAD, real: BAD })], { id: '/git/named', at: BAD })], grey: {} }); assert.deepStrictEqual([q.$$('#past .rows img').length, at('tools').title, at(BAD).title], [0, BAD, [BAD, BAD, BAD + ':3'].join('\n')]);
+  past({ repos: NAMED }); assert.strictEqual(shown().includes('▸ tools 2 · 60 tokens'), true); etab('MCP').click(); assert.strictEqual(shown().includes('▾ tools 4'), true);
+  // whatever a list shows of a node is drawn again where that alone is another; what only the other lists show isn't
+  const isKept = (tab, more, grey = {}) => { past({ tab, mcp: MCP, repos: NAMED }); return keeps(() => repos({ nodes: NAMED.nodes.map((n, i) => (i === 1 ? { ...n, ...more } : n)), grey })); };
+  const inBoth = (list) => ['skills', 'mcp'].map((tab) => list.map((more) => isKept(tab, more))), saying = (k) => ({ says: { ...NAMED.nodes[1].says, [k]: '9' } });
+  assert.deepStrictEqual(inBoth([{ on: true }, { grey: false }, { hover: 'Other.' }, { what: 'cursor' }, { real: '/disk/other' }, saying('skills')]), [Array(6).fill(false), Array(6).fill(true)]);
+  assert.deepStrictEqual(inBoth([{ at: '/git/other' }, saying('servers')]), [[true, true], [false, false]]);
+  assert.deepStrictEqual(inBoth([{}, { id: '/git/other' }, { name: 'other' }]), [[true, false, false], [true, false, false]]);
+  assert.deepStrictEqual(['skills', 'mcp'].map((tab) => isKept(tab, {}, { [REVIEW.file]: 'A repo has its own.' })), [false, true]);
+  past({ tab: 'mcp', mcp: [], repos: { nodes: [naming(TOOLS, [])], grey: {} } }); assert.strictEqual(q.$('#past .none').textContent, 'No MCP servers here.');
+  past({ tab: 'mcp', mcp: MCP, repos: undefined }); assert.deepStrictEqual([shown().length, etab('MCP').textContent], [4, 'MCP 4'], 'with no tree all is as it was');
+  q.w.close();
+}
+// the company's skill catalog in the Skills list (note 253), on a page of its own: a node after the repos', with a
+// switch for the whole set and its skills under it by group. One that the chat has itself is grey, and says whose is
+// used
+{
+  const q = page(ICONS), find = (text) => { q.$('#past input').value = text; q.$('#past input').dispatchEvent(new q.w.Event('input')); };
+  const rows = () => q.$$('#past .rows > .row'), at = (name) => rows().find((r) => r.querySelector('.t').textContent === name), swOf = (name) => at(name).querySelector('.sw');
+  const shown = () => rows().filter(q.shown).map((r) => ['.tw', '.t', '.w'].map((s) => r.querySelector(s).textContent).filter(Boolean).join(' '));
+  const etab = (name) => q.$$('#past .etab').find((b) => b.textContent.startsWith(name)), sent = () => q.out.splice(0).filter((m) => m.type !== 'explorerTab');
+  const dim = () => rows().filter((r) => r.classList.contains('off')).map((r) => r.querySelector('.t').textContent);
+  const skill = (name, version, group, description) => ({ name, version, group, description });
+  const LISTED = [skill('tooling-b', '1.0.0', 'tooling', 'B tool.'), skill('type-z', '2.1.0', 'platform', 'Zed types.'), skill('dev-a', '0.3.0', 'dev', 'A for devs.'), skill('type-a', '1.2.0', 'platform', 'Ay types.')];
+  const acme = (list, catalog, more) => ({ name: "Acme's skills", source: 'Acme', description: 'Found through Acme docs.', file: '', files: [], ...more, catalog: { id: 'acme-mcp', on: true, server: 'Acme docs', note: '', listable: true, open: ['platform'], list, ...catalog } });
+  const EXTRA = { name: 'acme-extra', source: 'Acme', description: '', file: '/s/acme-extra/SKILL.md', files: ['SKILL.md'], company: { on: true, core: false, note: '' } };
+  const MINE = { name: 'review', source: 'yours', description: 'Review it.', file: '/h/review/SKILL.md' }, PLUG = { name: 'platform:plan', label: 'plan', group: 'platform', source: 'platform', description: '', file: '/p/plan/SKILL.md' };
+  const TOOLS = { id: '/git/tools', name: 'tools', what: 'words', on: true, grey: false, hover: '/git/tools', says: { skills: '1', commands: '', agents: '' },
+    rows: { skills: [{ name: 'triage', description: '', file: '/git/tools/triage/SKILL.md', end: '', grey: false, hover: '' }], commands: [], agents: [] } };
+  const view = (replaced = {}) => ({ nodes: [TOOLS], grey: {}, replaced });
+  const past = (first, o) => q.host({ type: 'past', tab: 'skills', failed: [], sessions: [], skills: [first, EXTRA, MINE, PLUG], mcp: [], agents: [], commands: [], repos: view(), ...o });
+  const REST = ['acme-extra', 'review yours', '▸ platform 1'], NODE = "Acme's skills via Acme docs";
+  // after the repos' nodes and before the rest, closed; neither it nor its skills count, as they cost no tokens
+  past(acme({ skills: LISTED })); sent();
+  assert.deepStrictEqual([shown(), etab('Skills').textContent], [['▸ tools 1', '▸ ' + NODE, ...REST], 'Skills 4']);
+  assert.strictEqual(at("Acme's skills").title, "Acme's skills\nFound through Acme docs.");
+  // its groups, each closed at first too (Sean, 2026-12-19: "show everything collapsed for the first time"), the
+  // company's own first and then by name, with how many each has
+  at("Acme's skills").click();
+  const GROUPS = ['▸ platform 2', '▸ dev 1', '▸ tooling 1'], under = () => shown().slice(2, -REST.length);
+  assert.deepStrictEqual([shown()[1], under()], ['▾ ' + NODE, GROUPS]);
+  // a group's skills by name, each with its version, and what it is for on hover; there is nothing to open
+  at('platform').click();
+  assert.deepStrictEqual([under(), shown().at(-1)], [['▾ platform 2', 'type-a 1.2.0', 'type-z 2.1.0', '▸ dev 1', '▸ tooling 1'], '▸ platform 1'], "a plugin's node of that name is another");
+  at('type-a').click();
+  assert.deepStrictEqual([at('type-a').title, sent(), under().length], ['type-a 1.2.0\nAy types.', [], 5]);
+  const styled = (name, sel) => q.w.getComputedStyle(sel ? at(name).querySelector(sel) : at(name)), PAD = (name) => styled(name).paddingLeft;
+  assert.deepStrictEqual([PAD("Acme's skills"), PAD('platform'), PAD('type-a'), styled('platform').cursor, styled('type-a').cursor], ['4px', '16px', '28px', 'pointer', 'default'], 'set in');
+  // where the side bar is narrow the end of a row's words is cut, and its name last of all; the switch never
+  for (const name of ["Acme's skills", 'platform', 'type-a']) assert.deepStrictEqual([styled(name, '.t').flexBasis, styled(name, '.w').flexShrink, styled(name, '.w').textOverflow], ['auto', '99999', 'ellipsis'], name);
+  assert.strictEqual(styled("Acme's skills", '.sw').flexShrink, '0');
+  // what is open stays so as the lists come again; closed, all under it goes, and its groups come back as they were
+  past(acme({ skills: LISTED })); assert.strictEqual(under().length, 5);
+  at("Acme's skills").click(); assert.deepStrictEqual(under(), []);
+  past(acme({ skills: LISTED })); assert.deepStrictEqual(under(), []);
+  at("Acme's skills").click(); assert.strictEqual(under().length, 5);
+
+  // one that the chat has itself: grey, whose is used at its end, and why on hover. That comes with the repos alone,
+  // when a switch of theirs is set; what is drawn of them is drawn anew, and the keyboard stays where it is
+  const OWN = { 'type-a': { end: 'in tools', why: '/git/tools has its own, which Claude uses.' } };
+  swOf("Acme's skills").focus(); q.host({ type: 'repos', repos: view(OWN) });
+  assert.deepStrictEqual([under().slice(0, 3), dim(), q.d.activeElement === swOf("Acme's skills")], [['▾ platform 2', 'type-a in tools', 'type-z 2.1.0'], ['type-a'], true]);
+  assert.strictEqual(at('type-a').title, 'type-a 1.2.0\n/git/tools has its own, which Claude uses.\nAy types.');
+  const first = at('type-z'); q.host({ type: 'repos', repos: view({ ...OWN }) }); assert.strictEqual(at('type-z') === first, true, "the same ones aren't drawn again");
+  // an older one that the chat has takes no place: the row stays as it is, and says so on hover alone
+  const OLD = { 'type-z': { end: '', why: '/git/tools has an older one, version 2.0.0.' } };
+  q.host({ type: 'repos', repos: view({ ...OWN, ...OLD }) });
+  assert.deepStrictEqual([under()[2], dim(), at('type-z').title], ['type-z 2.1.0', ['type-a'], 'type-z 2.1.0\n/git/tools has an older one, version 2.0.0.\nZed types.']);
+  past(acme({ skills: [...LISTED, skill('constructor', '', 'platform', '')] }), { repos: view(OWN) });
+  assert.deepStrictEqual([dim(), at('constructor').title], [['type-a'], 'constructor'], 'a name that every object has is none of these');
+  past(acme({ skills: LISTED }), { repos: undefined }); assert.deepStrictEqual(dim(), [], 'and none is grey where nothing is known of the repos');
+  // who has it: the whole of it one or both agents, but Claude not what the chat has itself
+  const marks = (name) => { const by = at(name).querySelector('.by'); return by && by.getAttribute('aria-label'); }, NAMES = ["Acme's skills", 'platform', 'type-a', 'type-z'];
+  past(acme({ skills: LISTED }, {}, { by: ['claude', 'codex'] }), { repos: view({ ...OWN, ...OLD }) }); assert.deepStrictEqual(NAMES.map(marks), ['Claude and Codex', 'Claude and Codex', 'Codex', 'Claude and Codex']);
+  past(acme({ skills: LISTED }), { repos: view(OWN) }); assert.deepStrictEqual(NAMES.map(marks), [null, null, null, null], 'none where the rows say none');
+
+  // the search finds a skill by its name, by what it is for and by its group, whatever is closed, and shows its group
+  // and the node with it; the node by its own words too, and without the rest
+  at('platform').click(); at("Acme's skills").click();
+  const found = (text) => { find(text); return shown().map((line) => line.replace(/^[▸▾] /, '')); };
+  assert.deepStrictEqual(found('ZED'), [NODE, 'platform 2', 'type-z 2.1.0']);
+  assert.deepStrictEqual([found('type-a'), found('tooling')], [[NODE, 'platform 2', 'type-a in tools'], [NODE, 'tooling 1', 'tooling-b 1.0.0']]);
+  assert.deepStrictEqual(found('platform'), [NODE, 'platform 2', 'type-a in tools', 'type-z 2.1.0', 'platform 1', 'plan'], "none of its two has the group's name in its own, and a plugin has that name too");
+  assert.deepStrictEqual([found("acme's"), found('through acme docs'), found('review'), found('nothing has this')], [[NODE], [NODE], ['review yours'], []]);
+  find(''); assert.deepStrictEqual(shown(), ['▸ tools 1', '▸ ' + NODE, ...REST], 'and closed again');
+
+  // while it is fetched, where it couldn't be, and with nothing in it: one line under the node, which no search shows
+  at("Acme's skills").click();
+  for (const [list, says] of [[{ loading: true }, 'Loading…'], [{ error: 'HTTP 401' }, "Couldn't get the list: HTTP 401"], [{ skills: [] }, 'No skills listed.']]) {
+    past(acme(list)); assert.deepStrictEqual([under(), dim(), styled(says).cursor, at(says).title], [[says], [says], 'default', says]);
+    sent(); at(says).click(); assert.deepStrictEqual([sent(), found(says), found("acme's")], [[], [], [NODE]], says); find('');
+  }
+  // with no address for its list, or off, there is nothing under it to open; off it is dim. A note goes before "via"
+  for (const [catalog, line, dims] of [[{ listable: false, note: 'not connected yet' }, "Acme's skills not connected yet · via Acme docs", []], [{ on: false, list: { skills: LISTED } }, NODE, ["Acme's skills"]]]) {
+    past(acme(null, catalog)); at("Acme's skills").click();
+    assert.deepStrictEqual([shown(), dim(), sent(), styled("Acme's skills").cursor], [['▸ tools 1', line, ...REST], dims, [], 'default'], line);
+  }
+  assert.strictEqual(at("Acme's skills").title, "Acme's skills\nFound through Acme docs.");
+  past(acme(null, { note: 'not connected yet' })); assert.strictEqual(at("Acme's skills").title, "Acme's skills\nnot connected yet\nFound through Acme docs.");
+  // its switch: turned on it opens, so what came with it is seen; turned off it is left as it was
+  past(acme({ skills: LISTED })); at("Acme's skills").click(); assert.deepStrictEqual(under(), [], 'closed');
+  const flip = (is) => { assert.strictEqual(swOf("Acme's skills").getAttribute('aria-checked'), String(is)); swOf("Acme's skills").click(); past(is ? acme(null, { on: false }) : acme({ skills: LISTED })); return [sent(), under()]; };
+  assert.deepStrictEqual(flip(true), [[{ type: 'catalogChoice', id: 'acme-mcp', on: false }], []]);
+  past(acme({ skills: LISTED })); assert.deepStrictEqual(under(), [], 'turning it off opens nothing'); past(acme(null, { on: false }));
+  assert.deepStrictEqual(flip(false), [[{ type: 'catalogChoice', id: 'acme-mcp', on: true }], GROUPS]);
+  // two groups that the company names go in its order; one with no skill has no row; a skill of no group is in "other"
+  past(acme({ skills: [skill('c', '', 'data', ''), skill('b', '', 'ops', ''), skill('a', '', '', '')] }, { open: ['ops', 'none', 'data'] })); assert.deepStrictEqual(under(), ['▸ ops 1', '▸ data 1', '▸ other 1']);
+  // alone it is something to show; and the other lists have nothing of it
+  past(acme({ loading: true }), { skills: [acme({ loading: true })], repos: { nodes: [], grey: {}, replaced: {} } });
+  assert.deepStrictEqual([shown(), etab('Skills').textContent, q.$('#past .none')], [['▾ ' + NODE, 'Loading…'], 'Skills 0', null]);
+  for (const name of ['Agents', 'Commands', 'MCP']) { etab(name).click(); assert.deepStrictEqual(shown(), [], name); }
+  etab('Skills').click();
+  // the words of the list are somebody else's: text, wherever they are
+  const BAD = '<img src=x onerror=window.hacked=1>';
+  past(acme({ skills: [skill(BAD, BAD, BAD, BAD)] }), { repos: view({ [BAD]: { end: BAD, why: BAD } }) }); at(BAD).click();
+  assert.deepStrictEqual([under(), rows().at(4).title], [[`▾ ${BAD} 1`, `${BAD} ${BAD}`], [`${BAD} ${BAD}`, BAD, BAD].join('\n')]);
+  past(acme({ error: BAD })); assert.deepStrictEqual([under(), q.$$('#past .rows img').length], [["Couldn't get the list: " + BAD], 0]);
+  q.w.close();
+}
 etab('Sessions').click(); out.length = 0;
 host({ type: 'past', failed: ['codex'], sessions: [] });
 assert.deepStrictEqual([rows().length, $('#past .none').textContent], [0, 'The sessions of Codex could not be read.'], 'nothing to list says why');
@@ -3078,7 +3419,7 @@ assert.notStrictEqual(d.activeElement, $('#past input'), 'a sidebar with a tab o
 }
 assert.deepStrictEqual([d.body.classList.contains('bare'), shownAs('#tabs'), shownAs('#composer')], [false, 'flex', 'flex'], 'a tab brings the tab bar and the message box back');
 assert(!shown($('#empty')), 'empty state hides once a tab exists');
-assert.strictEqual(out.length, 0, 'nothing was sent that the tests did not ask for');
+assert.deepStrictEqual(out.splice(0).filter((m) => !m.focused), [], 'nothing was sent that the tests did not ask for');
 assert.deepStrictEqual([d.body.classList.contains('single'), P.states], [false, []], 'the sidebar page keeps its tab bar and stores nothing');
 window.close();
 
@@ -3643,7 +3984,8 @@ window.close();
   const e5 = (e, sid) => p5.host({ type: 'event', sid: sid || 'a', ev: e });
   const log = p5.$$('.pane')[0].querySelector('.log');
   let height = 1000; Object.defineProperty(log, 'scrollHeight', { get: () => height }); Object.defineProperty(log, 'clientHeight', { get: () => 200 });
-  const userScrolls = (to) => { log.scrollTop = to; log.dispatchEvent(new p5.w.Event('scroll')); };
+  const at = () => { p5.frame(); return log.scrollTop; };   // where it is, once drawn
+  const userScrolls = (to) => { p5.frame(); log.scrollTop = to; log.dispatchEvent(new p5.w.Event('scroll')); };
 
   e5({ kind: 'user', text: '**not** drawn: what the user wrote is shown as written' });
   assert.strictEqual(log.querySelector('.user').innerHTML, '**not** drawn: what the user wrote is shown as written');
@@ -3660,30 +4002,201 @@ window.close();
   assert.strictEqual(log.querySelectorAll('.assistant')[1].textContent, 'next answer', 'one answer\'s arriving text does not run into the next');
 
   // at the end, it stays at the end as more arrives
-  assert.strictEqual(log.scrollTop, 1000);
+  assert.strictEqual(at(), 1000);
   height = 1500; e5({ kind: 'tool_use', id: 't', name: 'Bash', input: { command: 'ls' } });
-  assert.strictEqual(log.scrollTop, 1500);
+  assert.strictEqual(at(), 1500);
   // scrolled away to read, it is left where it is
   userScrolls(300); height = 2000; e5({ kind: 'text', text: 'more' }); e5({ kind: 'delta', text: 'and more' });
-  assert.strictEqual(log.scrollTop, 300);
+  assert.strictEqual(at(), 300);
   // scrolled back to the end, it keeps to it again
   userScrolls(1790); height = 2500; e5({ kind: 'text', text: 'again' });
-  assert.strictEqual(log.scrollTop, 2500);
+  assert.strictEqual(at(), 2500);
   // a transcript given again is shown from its end, wherever the last one was left
   userScrolls(100); e5({ kind: 'clear' }); height = 4000;
   for (let i = 0; i < 30; i++) e5({ kind: 'text', text: 'past ' + i });
   e5({ kind: 'busy', busy: false }); e5({ kind: 'status', text: 'idle' });
-  assert.strictEqual(log.scrollTop, 4000, 'a resumed session opens on the last thing said');
+  assert.strictEqual(at(), 4000, 'a resumed session opens on the last thing said');
   // a prompt that needs an answer shows in the dock, wherever the transcript is: the reader is left where they are
   // (Sean, 2026-12-20; it was brought into view at the transcript's end before the dock)
   userScrolls(100); height = 4200; e5({ kind: 'permission', id: 'p', tool: 'Bash', input: {} });
-  assert.strictEqual(log.scrollTop, 100);
+  assert.strictEqual(at(), 100);
   // coming back to a tab shows its end
   userScrolls(50);
   p5.host({ type: 'tabs', tabs: [tab({ id: 'a', kind: 'claude', title: 'A' }), tab({ id: 'b', kind: 'codex', title: 'B' })], active: 'b' });
   p5.host({ type: 'tabs', tabs: [tab({ id: 'a', kind: 'claude', title: 'A' }), tab({ id: 'b', kind: 'codex', title: 'B' })], active: 'a' });
-  assert.strictEqual(log.scrollTop, 4200);
+  assert.strictEqual(at(), 4200);
   p5.w.close();
+}
+
+// ---- what comes in is measured, and the transcript taken to its end, in the page's frame: once for all that came since
+// the last, never as it comes in. A scroll written between two frames waits for the last one to be done with, which takes a
+// second in a page that another tab has just covered, and the pages of all chats share one thread: an agent writing in that
+// page held up a new chat's page for as long as there were events (Sean, 2026-12-30: "i clicked the ask button, it came back
+// empty with no composer", "actually it came back but took forever")
+{
+  const pm = page(ICONS), did = [], jump = () => pm.$('.pane:not([hidden]) .jump'), waits = [];
+  const listen = pm.w.EventTarget.prototype.addEventListener; pm.w.EventTarget.prototype.addEventListener = function (name, f, o) { if (['wheel', 'touchstart', 'touchmove'].includes(name) && !(o && o.passive)) waits.push(name); return listen.call(this, name, f, o); };
+  const tabsM = (a, active = 'a') => pm.host({ type: 'tabs', tabs: [tab({ id: 'a', kind: 'claude', title: 'A', ...a }), tab({ id: 'b', kind: 'codex', title: 'B' })], active });
+  const e = (x, sid = 'a') => pm.host({ type: 'event', sid, ev: x }), text = { kind: 'text', text: 'more' };
+  tabsM(); pm.frame();
+  // a page that is laid out: 200 of the transcript's `height` in sight, a tool's output a pixel high for each letter of it
+  // up to its box's 100, and nothing of a tab behind another. What the page asks of it, and each scroll of its own, in
+  // `did`. `high`: of the pane. `room`: what the message box leaves to it while it is measured, at its smallest
+  const log = pm.$('.log'), input = pm.$('#input'); let top = 0, height = 1000, high = 200, room = 0, behind = false;
+  const cut = (n) => (behind || n.closest('[hidden]') ? 0 : n.classList.contains('toolres') ? n.textContent.length : n.classList.contains('log') ? height : n.id === 'input' ? n.value.length : 20);
+  const tall = () => high + (input.style.height === 'auto' ? room : 0), at = () => Math.max(0, Math.min(top, height - tall()));
+  // whoever asks for a size has the page laid out, and a transcript that is too far down for that is moved up, for good
+  const laid = { scrollTop: at, scrollHeight: cut, clientHeight: (n) => Math.min(cut(n), n === log ? tall() : 100), offsetHeight: cut, offsetWidth: cut };
+  for (const [name, is] of Object.entries(laid)) Object.defineProperty(pm.w.HTMLElement.prototype, name, { get() { did.push(name); top = at(); return is(this); }, set(x) { did.push('scrolls'); if (this === log) top = x; top = at(); } });
+  const place = pm.w.HTMLElement.prototype.getBoundingClientRect; pm.w.HTMLElement.prototype.getBoundingClientRect = function () { did.push('place'); return place.call(this); };
+  pm.w.HTMLElement.prototype.scrollIntoView = () => { did.push('into view'); top = at(); };
+
+  const ASKED = [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B' }], multiSelect: false }], DO = { kind: 'note', text: 'to act on', actions: [{ id: 'x', label: 'Do It' }] };
+  for (const x of [{ kind: 'user', text: 'q' }, { kind: 'user', text: 'later', queued: true, qid: 'q1' }, { kind: 'delta', text: 'an ' }, { kind: 'delta', text: 'answer' }, { kind: 'text', text: 'an answer' }, { kind: 'thinking', text: 'hm' },
+    { kind: 'tool_use', id: 't', name: 'Bash', input: { command: 'ls' } }, { kind: 'tool_result', id: 't', text: 'a file' }, { kind: 'permission', id: 'p', tool: 'Bash', input: { command: 'ls' } }, { kind: 'taken_back', id: 'p' },
+    { kind: 'question', id: 'k', questions: ASKED }, { kind: 'answered', questions: ASKED, answers: { 'Which?': 'A' } }, { kind: 'subagent', name: 'one', state: 'started' }, { kind: 'dequeued', qid: 'q1' }, { kind: 'note', text: 'said' }, DO,
+    { kind: 'result', ok: true, duration_ms: 1000, at: 'a1', session: 's1' }, { kind: 'error', text: 'no' }, { kind: 'status', text: 'ready' }, { kind: 'busy', busy: false }, { kind: 'clear' }, text]) {
+    e(x); assert.deepStrictEqual(did, [], x.kind + ': as it comes in, nothing is measured and nothing scrolled');
+  }
+  tabsM({ busy: true, busySince: Date.now(), topic: 'keys' }); assert.deepStrictEqual(did, [], 'nor as the tab\'s state does');
+  pm.frame(); assert.deepStrictEqual([top, did.filter((x) => x === 'scrolls').length], [800, 1], 'the next frame takes it to its end, once');
+
+  // a browser tells of a scroll at the start of the next frame, before what the page does in that frame
+  let told = 0; const next = () => { if (at() !== told) { told = at(); log.dispatchEvent(new pm.w.Event('scroll')); } pm.frame(); return [at(), jump().hidden ? 'hidden' : jump().classList.contains('news') ? 'dot' : 'shown']; };
+  // the user's hand is told of before the scroll that it makes
+  const hears = (name, on = log.firstElementChild, o = {}) => { on.dispatchEvent(Object.assign(new pm.w.Event(name, { bubbles: true }), o)); }, wheel = (deltaY = -100) => hears('wheel', undefined, { deltaY }), finger = (on) => { hears('touchstart', on); hears('touchmove', on); };
+  height = 1500; e(text); assert.deepStrictEqual(next(), [1300, 'hidden']);
+  height = 2000; e(text); assert.deepStrictEqual(next(), [1800, 'hidden'], 'told of its own scroll with more below since, it goes on following');
+  wheel(); top = 1000; height = 2500; e(text); assert.deepStrictEqual(next(), [1000, 'dot'], 'the reader has scrolled up, as more came: he is left there, and told of it');
+  top = 1100; e(text); assert.deepStrictEqual(next(), [1100, 'dot'], 'down some, too');
+  top = 1800; e(text); assert.deepStrictEqual(next(), [1800, 'dot'], 'and as far as where the end was');
+  behind = true; log.dispatchEvent(new pm.w.Event('scroll')); behind = false; pm.sized(log);
+  assert.deepStrictEqual(next(), [1800, 'dot'], 'a scroll told of once another tab of VS Code\'s is in front, where the page has no size, says nothing');
+  behind = true; e(text); pm.frame(); behind = false; pm.sized(log); assert.deepStrictEqual(next(), [1800, 'dot'], 'nor does what comes there take him away');
+  top = 2270; assert.deepStrictEqual(next(), [2270, 'hidden'], 'all but at the end counts as there, and he is not moved while nothing comes');
+  height = 2600; e(text); assert.deepStrictEqual(next(), [2400, 'hidden'], 'what comes is followed again');
+  // an output he opens, say, makes it longer with no event: he reads on in it, and what comes then doesn't take him away
+  height = 3400; top = 2700; next(); height = 3500; e(text); assert.deepStrictEqual(next(), [2700, 'dot'], 'scrolled down, but not to the end');
+  // back at the end by hand, in steps, and more comes before the last of them is told of. The pane is higher by then, so
+  // that its end is further up than where he left it
+  high = 1000; pm.sized(log); assert.deepStrictEqual(next(), [2500, 'hidden'], 'a higher pane has its end in sight: followed again');
+  top = 2000; next(); high = 1200; pm.sized(log); top = 2270; assert.deepStrictEqual(next(), [2270, 'hidden']);
+  finger(); top = 2290; height = 3700; e(text); assert.deepStrictEqual(next(), [2500, 'hidden'], 'a step down is no way to leave it');
+  height = 3500; high = 200; pm.sized(log); next();
+  // up by less than what still counts as the end: he stays there while nothing comes, and is away as more does
+  top = 3290; assert.deepStrictEqual(next(), [3290, 'hidden']); wheel(); top = 3289; height = 3550; e(text); assert.deepStrictEqual(next(), [3289, 'dot'], 'the smallest step up, as more came');
+  height = 3500; jump().click(); assert.deepStrictEqual(next(), [3300, 'hidden']);
+  // the box is measured as he types, and for that moment the transcript has its room and is moved up by as much. That is
+  // no way to leave the end either: it goes back there, also where more has come since
+  const types = (words) => { input.value = words; input.dispatchEvent(new pm.w.Event('input', { bubbles: true })); };
+  room = 120; types('a line'); assert.strictEqual(at(), 3180); assert.deepStrictEqual(next(), [3300, 'hidden'], 'typed, with nothing new');
+  types('a line, and'); height = 3600; e(text); assert.deepStrictEqual(next(), [3400, 'hidden'], 'typed, and more came');
+  top = 1000; next(); types('a line, and on'); assert.deepStrictEqual(next(), [1000, 'shown'], 'typed, from up in it: left there');
+  room = 0; types(''); height = 3500; jump().click(); next(); next();
+  // shorter for a moment, as a message that waited is taken up, with a word on the tab's state right then: the same
+  height = 3300; tabsM({ busy: true, busySince: Date.now() }); height = 3600; e(text); assert.deepStrictEqual(next(), [3400, 'hidden'], 'shorter, then longer');
+  height = 3500; tabsM(); next(); next();
+  types('a word'); did.length = 0; pm.frame(); assert.deepStrictEqual(did, [], 'typed, and nothing moved by it: the next frame has nothing to do'); types('');
+  // Chrome lays the page out between two frames by itself, too: when what the pointer rests on goes, to see what is there now.
+  // A transcript that is shorter just then is moved up. So where it is as more comes doesn't say who moved it: the user has
+  // if his hand was a moment ago on what takes it up. A click in it isn't that, nor any other key
+  let now = Date.now(); pm.w.Date.now = () => now;
+  const press = (on = log) => hears('pointerdown', on), lift = (name = 'pointerup') => hears(name, pm.d.body), key = (on, k = 'PageUp', o = {}) => hears('keydown', on, { key: k, ...o });
+  const moved = (hand) => { height = 3500; jump().click(); next(); next(); now += 1e4; hand(); top = 3000; height = 3600; e(text); const [to, arrow] = next(); return to === 3000 && arrow === 'dot' ? 'away' : to === 3400 && arrow === 'hidden' ? 'at its end' : [to, arrow]; };
+  for (const [hand, where] of [[() => {}, 'at its end'],
+    [() => wheel(), 'away'], [() => wheel(100), 'at its end'], [() => wheel(0), 'at its end'], [() => { wheel(); now += 999; }, 'away'], [() => { wheel(); now += 1000; }, 'at its end'],
+    [() => { wheel(); wheel(100); }, 'at its end'], [() => { wheel(); wheel(0); }, 'away'], [() => { wheel(100); wheel(); }, 'away'],
+    // a finger's moves are told to what it was put on, which may be gone by then: an answer being written is drawn anew
+    [() => finger(), 'away'], [() => finger(input), 'at its end'], [() => hears('touchstart'), 'at its end'], [() => { const on = log.appendChild(pm.d.createElement('p')); hears('touchstart', on); on.remove(); hears('touchmove', on); }, 'away'],
+    [() => { press(); now += 5000; }, 'away'], [() => { press(); now += 5000; lift(); now += 999; }, 'away'], [() => { press(); lift(); now += 1000; }, 'at its end'], [() => { press(); lift('pointercancel'); now += 1000; }, 'at its end'],
+    [() => { press(); lift('contextmenu'); now += 999; }, 'away'], [() => { press(); lift('contextmenu'); now += 1000; }, 'at its end'],
+    [() => press(log.firstElementChild), 'at its end'], [() => { press(log.firstElementChild); lift(); }, 'at its end'], [() => hears('click'), 'at its end'], [() => { press(input); lift(); }, 'at its end'], [() => { wheel(); now += 999; lift(); now += 1; }, 'at its end'],
+    ...['PageUp', 'ArrowUp', 'Home', 'Tab'].map((k) => [() => key(pm.d.body, k), 'away']), ...['PageDown', 'ArrowDown', 'End', 'Escape', 'Shift', 'c', 'Enter', ' '].map((k) => [() => key(pm.d.body, k), 'at its end']),
+    [() => key(pm.d.body, ' ', { shiftKey: true }), 'away'], [() => key(pm.d.body, 'c', { shiftKey: true }), 'at its end'],
+    // a key takes the transcript up from in it, or with the keyboard nowhere
+    [() => key(log.firstElementChild), 'away'], [() => key(jump()), 'at its end'], [() => key(input), 'at its end'], [() => key(pm.$('#m-profile')), 'at its end'],
+    // typed in a field in it, such as a fork's name, which the browser brings back into sight then
+    [() => { const f = log.insertBefore(pm.d.createElement('input'), log.firstElementChild); hears('input', f); f.remove(); }, 'away'], [() => hears('input', input), 'at its end']]) assert.deepStrictEqual(moved(hand), where, String(hand));
+  assert.deepStrictEqual(waits, [], 'the browser scrolls on without waiting for this page to have heard of it');
+  // another zoom has the text wrapped anew, and the place rounded anew: told of that before its pane's new size, it is at its end still
+  for (const [by, to] of [[-2, [3400, 'hidden']], [2, [3400, 'hidden']], [-3, [3297, 'shown']], [3, [3303, 'shown']]]) {
+    height = 3500; jump().click(); next(); next(); height = 3600; top = 3300 + by; next(); pm.sized(log); assert.deepStrictEqual(next(), to, by + ' px from where it was');
+  }
+  height = 3500; jump().click(); next(); next();
+  // Chrome moves it, too, as things above what is in sight go: not at its end, where that would look like the reader's
+  // doing, but for whoever is up in it, to keep what he reads in its place
+  const held = () => [...pm.d.styleSheets].flatMap((x) => [...x.cssRules]).some((r) => r.style && r.style.getPropertyValue('overflow-anchor') === 'none' && log.matches(r.selectorText));
+  assert.deepStrictEqual([jump().hidden, held()], [true, true]); top = 1000; next(); assert.deepStrictEqual([jump().hidden, held()], [false, false]);
+
+  // told to go to its end, it goes, though the reader's last scroll is still to be told of
+  const send = () => { pm.$('#input').value = 'hello'; pm.$('#input').dispatchEvent(new pm.w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); };
+  for (const [what, go] of Object.entries({ 'the arrow': () => jump().click(), 'a message sent': send, 'a note with buttons': () => e(DO), 'the transcript given again': () => { e({ kind: 'clear' }); e(text); }, 'its tab shown': () => { tabsM({}, 'b'); tabsM(); } })) {
+    top = 300; assert.deepStrictEqual(next().slice(0, 1), [300]); assert.strictEqual(jump().hidden, false, what);
+    wheel(); top = 290; go(); assert.deepStrictEqual(next(), [3300, 'hidden'], what);
+    height = 3600; e(text); assert.deepStrictEqual(next(), [3400, 'hidden'], what + ': and what follows is followed'); height = 3500;
+  }
+  // the pane has another size: at its end at once, in the frame that draws it so, and not a frame later
+  next(); height = 3700; pm.sized(log); assert.strictEqual(at(), 3500);
+  // the prompt pinned over the transcript is the one for where it is by then: in the same frame, not one later
+  {
+    e({ kind: 'user', text: 'the prompt' }); const user = pm.$('.msg.user'), rect = (y) => ({ top: y, bottom: y + 20, left: 0, right: 0, width: 0, height: 20 });
+    user.getBoundingClientRect = () => rect(3550 - at()); log.getBoundingClientRect = () => rect(0);
+    pm.frame(); assert.strictEqual(pm.$('.pane .pinned').hidden, true, 'its bubble in sight');
+    height = 4000; e(text); pm.frame(); assert.deepStrictEqual([pm.$('.pane .pinned').hidden, pm.$('.pane .pinned').textContent], [false, 'the prompt']);
+    user.scrollIntoView = () => { top = 3500; }; now += 1e4; pm.$('.pane .pinned').click(); height = 4100; e(text); assert.deepStrictEqual(next(), [3500, 'dot'], 'a click on it goes there, as more comes, too');
+    height = 4000; jump().click(); next(); next();
+    user.getBoundingClientRect = () => rect(10); pm.sized(log); pm.frame(); assert.strictEqual(pm.$('.pane .pinned').hidden, true, 'and where another size of the pane brings its bubble back in sight');
+  }
+  // whatever makes it longer with no event of its own counts as well: each turn's line gets its ⑂ once the tab's session is known
+  const forks = () => [...pm.$$('.pane')[0].querySelectorAll('.fork')].map((b) => !b.hidden);
+  for (const at of ['a2', 'a3']) e({ kind: 'turnEnd', at, session: 's1' });
+  assert.deepStrictEqual([forks(), next()], [[false, false], [3800, 'hidden']]); height = 4050; tabsM({ session: 's1' }); assert.deepStrictEqual([forks(), next()], [[true, true], [3850, 'hidden']], 'its lines have their ⑂');
+  did.length = 0; tabsM({ session: 's1' }); pm.frame(); assert.deepStrictEqual(did, ['into view'], 'said again, it changes no line: only the row of tabs is measured');
+  // a tool's output that its box cuts is marked so, for a click to open it: once drawn, and in a tab behind another once
+  // that is shown
+  const outputs = (i) => [...pm.$$('.pane')[i].querySelectorAll('.toolres')].map((x) => x.classList.contains('more')), output = (n) => ({ kind: 'tool_result', id: 't' + n, text: 'x'.repeat(n) });
+  for (const n of [300, 101, 102, 30]) { e(output(n)); e(output(n), 'b'); }
+  assert.deepStrictEqual([outputs(0), outputs(1)], [[false, false, false, false], [false, false, false, false]]);
+  pm.frame(); assert.deepStrictEqual([outputs(0), outputs(1)], [[true, false, true, false], [false, false, false, false]]);
+  tabsM({}, 'b'); pm.frame(); assert.deepStrictEqual(outputs(1), [true, false, true, false]);
+  // more than eight lines are more than its box holds: marked as it comes
+  for (const n of [8, 9]) e({ kind: 'tool_result', id: 'l' + n, text: 'x\n'.repeat(n - 1) + 'x' }, 'b');
+  assert.deepStrictEqual(outputs(1).slice(4), [false, true]); pm.frame(); assert.deepStrictEqual(outputs(1).slice(4), [false, true]);
+  e({ kind: 'tool_result', id: 'none' }, 'b'); assert.strictEqual([...pm.$$('.toolres')].pop().textContent, '(no output)');
+  // the box has the words of the tab in front, as high as they need
+  const box = () => [pm.$('#input').value.length, pm.$('#input').style.height];
+  pm.$('#input').value = 'x'.repeat(90); pm.$('#input').dispatchEvent(new pm.w.Event('input', { bubbles: true })); assert.deepStrictEqual(box(), [90, '90px']);
+  tabsM(); assert.deepStrictEqual(box(), [0, '22px']); tabsM({}, 'b'); assert.deepStrictEqual(box(), [90, '90px']);
+  types('x'.repeat(500)); assert.deepStrictEqual(box(), [500, '180px'], 'and no higher than this: it scrolls then');
+  pm.host({ type: 'tabs', tabs: [], active: '' }); assert.deepStrictEqual(box(), [0, '22px']);
+  pm.w.close();
+}
+
+// ---- the tab in front is kept in sight in the sidebar's row of tabs. That has the page laid out, so it is done in the page's
+// frame, once for all that the host said of its tabs since the last one. An editor tab's page has no such row
+for (const single of [false, true]) {
+  const pr = page(ICONS), into = []; pr.w.HTMLElement.prototype.scrollIntoView = function (o) { into.push([this.querySelector('.t').textContent, { ...o }]); };
+  const say = (active, busy) => pr.host({ type: 'tabs', tabs: active ? [tab({ id: 'a', kind: 'claude', title: 'A' }), tab({ id: 'b', kind: 'codex', title: 'B', busy })] : [], active, single });
+  const drawn = () => { assert.deepStrictEqual(into, [], 'not as it is said'); pr.frame(); return into.splice(0); }, seen = (title) => (single ? [] : [[title, { block: 'nearest', inline: 'nearest' }]]);
+  say('b', false); say('b', true); assert.deepStrictEqual(drawn(), seen('B'));
+  say('a', true); assert.deepStrictEqual(drawn(), seen('A')); assert.deepStrictEqual(drawn(), []);
+  say('', false); assert.deepStrictEqual(drawn(), [], 'no tab, nothing to show'); pr.w.close();
+}
+
+// ---- a transcript given again starts over: nothing of the one before is left in it, in the dock, behind the arrow keys or
+// in what ⧉ copies
+{
+  const pc = page(ICONS), e = (x) => pc.host({ type: 'event', sid: 'a', ev: x }), input = pc.$('#input');
+  pc.host({ type: 'tabs', tabs: [tab({ id: 'a', kind: 'claude', title: 'A' })], active: 'a' });
+  const up = () => { input.dispatchEvent(new pc.w.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })); return input.value; };
+  const log = pc.$('.pane .log'), dock = pc.$('.pane .dock');
+  for (const x of [{ kind: 'user', text: 'one' }, { kind: 'text', text: 'its answer' }, { kind: 'permission', id: 'p', tool: 'Bash', input: { command: 'ls' } }, { kind: 'delta', text: 'half an ' }]) e(x);
+  assert.deepStrictEqual([up(), dock.hidden], ['one', false]);
+  e({ kind: 'clear' }); assert.deepStrictEqual([log.textContent, dock.textContent, dock.hidden], ['', '', true]);
+  e({ kind: 'delta', text: 'answer' }); assert.strictEqual(log.textContent.trim(), 'answer');
+  e({ kind: 'result', ok: true, duration_ms: 1000, at: 'a1', session: 's1' }); assert.deepStrictEqual([!!log.querySelector('.ln.fork'), !!log.querySelector('.ln.copy')], [true, false], 'no answer in it yet');
+  e({ kind: 'user', text: 'two' }); assert.deepStrictEqual([up(), up()], ['two', 'two']);
+  pc.w.close();
 }
 
 // ---- note 221: the line under an answer ends with ⑂ (fork up to it) and ⧉ (copy it); an answer read back gets one too
@@ -3756,7 +4269,8 @@ window.close();
   const ej = (e) => pj.host({ type: 'event', sid: 'a', ev: e });
   const log = pj.$$('.pane')[0].querySelector('.log'), jump = pj.$$('.pane')[0].querySelector('.jump');
   let height = 1000; Object.defineProperty(log, 'scrollHeight', { get: () => height }); Object.defineProperty(log, 'clientHeight', { get: () => 200 });
-  const userScrolls = (to) => { log.scrollTop = to; log.dispatchEvent(new pj.w.Event('scroll')); };
+  const at = () => { pj.frame(); return log.scrollTop; };   // where it is, once drawn
+  const userScrolls = (to) => { pj.frame(); log.scrollTop = to; log.dispatchEvent(new pj.w.Event('scroll')); };
   const seen = () => (jump.hidden ? 'hidden' : jump.classList.contains('news') ? 'dot' : 'shown');
   assert.ok(jump, 'each pane has a way back to the end of its transcript');
   assert.deepStrictEqual([jump.tagName, jump.type, jump.tabIndex, jump.previousElementSibling === log, !!jump.querySelector('svg')], ['BUTTON', 'button', -1, true, true], 'an arrow at the foot of the transcript, out of the Tab order');
@@ -3767,7 +4281,7 @@ window.close();
   ej({ kind: 'session', id: 's1' });
   assert.strictEqual(seen(), 'shown', 'no dot for what adds nothing to the transcript');
   height = 1400; ej({ kind: 'text', text: 'new' });
-  assert.deepStrictEqual([seen(), jump.title, log.scrollTop], ['dot', 'Jump to the bottom: new output', 300], 'something new below: a dot, and the reader is left where they are');
+  assert.deepStrictEqual([at(), seen(), jump.title], [300, 'dot', 'Jump to the bottom: new output'], 'something new below: a dot, and the reader is left where they are');
   // the dot goes with the button: back at the end by hand, and away again, it shows without one
   userScrolls(1190); assert.strictEqual(seen(), 'hidden');
   userScrolls(200); assert.deepStrictEqual([seen(), jump.title], ['shown', 'Jump to the bottom'], 'the dot was for what is now seen');
@@ -3775,22 +4289,25 @@ window.close();
   userScrolls(1190); ej({ kind: 'delta', text: 'and ' }); userScrolls(200);
   assert.strictEqual(seen(), 'shown');
   ej({ kind: 'delta', text: 'more' }); assert.strictEqual(seen(), 'dot');
+  // and a message that waits its turn, sent from another window, say
+  userScrolls(1190); userScrolls(200); assert.strictEqual(seen(), 'shown');
+  ej({ kind: 'user', text: 'later', queued: true, qid: 'q1' }); assert.strictEqual(seen(), 'dot');
   // a click goes to the end, and the transcript keeps to it again; pressing it leaves the keyboard in the message box
   const press = new pj.w.MouseEvent('mousedown', { bubbles: true, cancelable: true }); jump.dispatchEvent(press);
   assert.ok(press.defaultPrevented, 'pressing it does not take the focus');
   jump.click();
-  assert.deepStrictEqual([log.scrollTop, seen()], [1400, 'hidden']);
+  assert.deepStrictEqual([at(), seen()], [1400, 'hidden']);
   height = 1600; ej({ kind: 'text', text: 'after' });
-  assert.deepStrictEqual([log.scrollTop, seen()], [1600, 'hidden'], 'and what follows is followed');
+  assert.deepStrictEqual([at(), seen()], [1600, 'hidden'], 'and what follows is followed');
   // sending a message goes to the end, where it shows
   userScrolls(100); assert.strictEqual(seen(), 'shown');
   pj.$('#input').value = 'hello'; pj.$('#input').dispatchEvent(new pj.w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   assert.deepStrictEqual(pj.out.pop(), { type: 'send', sid: 'a', text: 'hello' });
-  assert.deepStrictEqual([log.scrollTop, seen()], [1600, 'hidden'], 'sent from up the transcript, it goes to the end');
-  height = 1700; ej({ kind: 'user', text: 'hello' }); assert.strictEqual(log.scrollTop, 1700, 'where the message shows');
+  assert.deepStrictEqual([at(), seen()], [1600, 'hidden'], 'sent from up the transcript, it goes to the end');
+  height = 1700; ej({ kind: 'user', text: 'hello' }); assert.strictEqual(at(), 1700, 'where the message shows');
   // the end come into view with no scroll (the pane grown, what was below gone), it goes too
   userScrolls(0); assert.strictEqual(seen(), 'shown');
-  height = 210; ej({ kind: 'session', id: 's2' });
+  height = 210; ej({ kind: 'session', id: 's2' }); pj.frame();
   assert.strictEqual(seen(), 'hidden', 'nothing below to go to');
   // it lies over the transcript's foot, centred, and takes no room from it: its margins give back its height
   const css = pj.d.querySelector('style').textContent;
@@ -4128,8 +4645,8 @@ window.close();
 
   // the transcript keeps to its end when the line comes, as for anything else in it
   let height = 1000; Object.defineProperty(log, 'scrollHeight', { get: () => height }); Object.defineProperty(log, 'clientHeight', { get: () => 200 });
-  tabsT({}); log.scrollTop = 800; log.dispatchEvent(new pt.w.Event('scroll'));
-  height = 1030; tabsT({ topic: 'vault login link' });
+  tabsT({}); pt.frame(); log.scrollTop = 800; log.dispatchEvent(new pt.w.Event('scroll'));
+  height = 1030; tabsT({ topic: 'vault login link' }); pt.frame();
   assert.deepStrictEqual([log.scrollTop, ends().length], [1030, 1]);
 
   // the topic is the user's to change (Sean, 2026-12-05: "we need a way for user to override it"): it says so on hover,
@@ -4144,6 +4661,157 @@ window.close();
 
 // ---- pasted images
 (async () => {
+  // ---- a chat he comes back to (note 221): each time that VS Code gives its page the focus, and its window says that this
+  // is his, a text box of it has the keyboard, so that he can type at once (Sean, 2026-12-31: "yes to all")
+  {
+    const time = { now: 0 }, kb = page(ICONS, undefined, undefined, { time }), input = kb.$('#input'), none = kb.d.body, at = () => kb.d.activeElement;
+    const show = (active, ...ids) => kb.host({ type: 'tabs', tabs: ids.map((id) => tab({ id, kind: 'claude', title: id })), active }), ev = (e) => kb.host({ type: 'event', sid: 'a', ev: e });
+    let front = false, how = null; kb.d.hasFocus = () => front; kb.w.Date.now = () => time.now;
+    const { focus } = kb.w.HTMLElement.prototype; kb.w.HTMLElement.prototype.focus = function (o) { how = { ...o }; focus.call(this, o); };
+    // what the page has said since in one of the words of its window's own: `focused` asks whether the focus is his
+    const said = (word) => kb.out.splice(0).filter((m) => m.type === 'frame' && word in m).map((m) => m[word]);
+    const fires = (type, on = kb.w) => on.dispatchEvent(new kb.w.Event(type)), ticks = (ms = 100) => { time.now += ms; time.tick(); };
+    // he goes elsewhere in VS Code, which takes the keyboard from the page's box before the page hears that it lost the
+    // focus; the page is at rest meanwhile. He comes back: the page asks, and is told
+    const goes = () => { at().blur(); front = false; fires('blur'); ticks(); ticks(); }, comes = () => { front = true; said(); fires('focus'); return said('focused').at(-1); };
+    const yes = (n) => { kb.host({ type: 'frame', inFront: n }); return at(); }, back = () => { goes(); return yes(comes()); };
+    show('a', 'a', 'b'); for (const e of [{ kind: 'user', text: 'go' }, { kind: 'text', text: 'Two places.' }, { kind: 'result', ok: true, duration_ms: 1000 }]) ev(e); ev({ kind: 'question', id: 'q1', questions: [{ question: 'Which?', options: [{ label: 'A' }], multiSelect: false }] });
+    const words = kb.$('.log .assistant'), card = kb.$('.ask .t'), option = kb.$('.ask .opt'), answer = kb.$('.ask .other'), copy = kb.$('.log button');
+    assert.deepStrictEqual([words, card, option, answer, copy].map((n) => !!n), [true, true, true, true, true]);
+    assert.deepStrictEqual([back() === input, back() === input, how], [true, true, { preventScroll: true }], 'what he was reading stays in view');
+
+    // the text box he had last, while it is there: not the one of another tab's question. Else the message box, after a
+    // button too, which Enter would press
+    for (const [had, has] of [[answer, answer], [option, input]]) { had.focus(); assert.deepStrictEqual([back() === has, back() === has], [true, true]); }
+    answer.focus(); show('b', 'a', 'b'); assert.strictEqual(back(), input); show('a', 'a', 'b');
+    // so has the box for a new to-do (note 290), while he was in that last; the one that a to-do is edited in is gone by then
+    kb.host({ type: 'todo', items: [{ id: 't1', text: 'fix the bell', copied: false }], error: '' }); const todo = kb.$('#todo-new'), line = kb.$('#todo .item .t');
+    todo.focus(); assert.deepStrictEqual([back() === todo, back() === todo], [true, true]);
+    line.dispatchEvent(new kb.w.MouseEvent('dblclick', { bubbles: true })); assert.deepStrictEqual([at().matches('#todo .item input'), back() === input], [true, true]);
+    // a list that is open, with a box of its own; and once that is closed
+    kb.$('#add').click(); const name = kb.$('#menu .newname'); assert.deepStrictEqual([at() === name, back() === name, back() === name], [true, true, true]);
+    kb.d.dispatchEvent(new kb.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); assert.deepStrictEqual([kb.$('#menu'), back() === input], [null, true]);
+
+    // he had clicked in the chat's text, or in that of a card over the message box: Page Up and the arrows go on scrolling
+    // it, until a box or a button of the page has had the keyboard since, or he has pressed beside the text. A press puts
+    // the keyboard on what he presses, or on nothing; on a scroll bar it leaves it where it is
+    const turn = () => new Promise((r) => { kb.w.setTimeout(r); }), down = (on) => on.dispatchEvent(new kb.w.MouseEvent('mousedown', { bubbles: true }));
+    const presses = async (on, bar) => { down(on); if (!bar) { at().blur(); on.focus(); } await turn(); }, log = kb.$('.log');
+    for (const text of [words, card]) {
+      await presses(text); assert.deepStrictEqual([back() === none, back() === none], [true, true]);
+      for (const on of [input, option, copy, kb.$('#composer')]) { await presses(text); await presses(on); assert.strictEqual(back(), input, on.id || on.className); }
+      await presses(text); await presses(log, true); assert.strictEqual(back(), none, 'on the scroll bar, from the text');
+      input.focus(); await presses(log, true); assert.deepStrictEqual([at() === input, back() === input], [true, true], 'and from the box');
+      // it is how he comes back, too, and his window can say so before the press is done with
+      goes(); const n = comes(); down(text); assert.deepStrictEqual([yes(n) === none, await turn(), back() === none], [true, undefined, true]);
+      input.focus(); assert.strictEqual(back(), input, 'in the box since, by a key');
+    }
+    // in this chat's text, that is: another one that has its place by itself has the keyboard in the box
+    await presses(words); show('b', 'a', 'b'); assert.strictEqual(back(), input); show('a', 'a', 'b');
+    await presses(words); show('b', 'a', 'b'); show('a', 'a', 'b'); assert.strictEqual(back(), none); input.focus();
+    // VS Code's menu from a right-click in a box (Cut, Copy, Paste) takes the keyboard out of the page, at times before
+    // the page has looked where the press left it. The menu closed, the box has it again
+    answer.focus(); down(answer); goes(); await turn(); assert.strictEqual(yes(comes()), answer);
+    // the box of the tab's topic too, which closes, saved, where the keyboard has gone elsewhere: not before that yes, for
+    // which it waits a second at most, also with the menu open once more by then. On Paste, VS Code gives the page the
+    // focus, takes it and gives it back within a moment; he who goes to a file within that second doesn't come back
+    kb.host({ type: 'tabs', tabs: [tab({ id: 'a', kind: 'claude', title: 'a', topic: 'acme' })], active: 'a' });
+    let topic = null; const opens = (value) => { kb.$('.log .topic').click(); topic = kb.$('.topic input'); topic.value = value; };
+    const seconds = [], { setTimeout: later } = kb.w; kb.w.setTimeout = (f, ms, ...a) => ms === 1000 ? seconds.push(f) : later(f, ms, ...a);
+    const menu = async () => { down(topic); topic.dispatchEvent(new kb.w.MouseEvent('contextmenu', { bubbles: true })); goes(); await turn(); };
+    const second = () => { for (const f of seconds.splice(0)) f(); return [topic.isConnected, kb.out.filter((m) => m.type === 'setTopic').map((m) => m.topic)]; };
+    opens('acme login'); await menu(); const asks = comes(); await turn(); assert.deepStrictEqual([topic.isConnected, yes(asks) === topic, second()], [true, true, [true, []]]);
+    await menu(); yes(comes()); await menu(); assert.deepStrictEqual([second(), yes(comes()) === topic, second()], [[true, []], true, [true, []]]);
+    await menu(); yes(comes()); await menu(); const again = comes(); seconds.shift()(); assert.deepStrictEqual([topic.isConnected, yes(again) === topic, second()], [true, true, [true, []]]);
+    await menu(); comes(); topic.focus(); goes(); await turn(); assert.deepStrictEqual([topic.isConnected, yes(comes()) === topic, second()], [true, true, [true, []]]);
+    await menu(); comes(); await turn(); assert.deepStrictEqual([topic.isConnected, second()], [true, [false, ['acme login']]], 'no yes');
+    opens('acme logs'); await menu(); yes(comes()); goes(); await turn(); assert.deepStrictEqual([topic.isConnected, second()], [true, [false, ['acme logs']]], 'to a file');
+    back(); opens('acme vault'); down(topic); topic.dispatchEvent(new kb.w.MouseEvent('contextmenu', { bubbles: true })); topic.blur(); await turn(); assert.deepStrictEqual([topic.isConnected, second()], [false, [false, ['acme vault']]], 'a click elsewhere in the page, after the menu');
+    kb.w.setTimeout = later; show('a', 'a', 'b'); assert.strictEqual(back(), input);
+    // words he has chosen stay chosen, whatever he pressed last
+    const chosen = kb.w.getSelection(); await presses(kb.$('#composer')); chosen.selectAllChildren(words); assert.deepStrictEqual([back() === none, String(chosen)], [true, 'Two places.']);
+    chosen.removeAllRanges(); assert.strictEqual(back(), input);
+
+    // the page was busy as the focus came: he may have gone on to a terminal since, which his window isn't told, and be
+    // typing there. It sees that by a clock of its own, which ticks each 100 ms: the last tick was due more than a quarter
+    // of a second before
+    const after = (ms, tick) => { goes(); time.now += ms; if (tick) time.tick(); return yes(comes()) === input; };
+    assert.deepStrictEqual([after(250), after(251), after(0)], [true, false, true]);
+    assert.deepStrictEqual([after(350, true), after(351, true)], [true, false], 'a tick that waited too, before the focus');
+    // but for a tab that is shown to him: its page may have been busy starting. For a second its box is given it back
+    goes(); ev({ kind: 'caret' }); time.now += 5000; assert.strictEqual(yes(comes()), input); time.now += 1000;
+    // until he leaves it for another tab. From then on he comes back to it as to any other: a box that still waited for the
+    // keyboard has it only where the page is in time, and the second in which it is given back is over
+    const leaves = () => kb.host({ type: 'frame', left: 9 }), late = () => { time.now += 5000; return comes(); };
+    goes(); ev({ kind: 'caret' }); leaves(); assert.strictEqual(yes(late()), none); assert.strictEqual(back(), input);
+    goes(); ev({ kind: 'caret' }); yes(comes()); goes(); leaves(); time.now += 300; assert.strictEqual(yes(comes()), none, 'within that second');
+    // his own first click in it gives that box the keyboard all the same, wherever in the page it is: that is no late focus.
+    // Once, and not where the box has had the keyboard since; nor before the click, where the page has the focus already. So
+    // it is where he had left before the page was there, which its window says (byClick)
+    const clicksIn = async (on) => { await presses(on); on.dispatchEvent(new kb.w.MouseEvent('click', { bubbles: true, cancelable: true })); return at(); };
+    for (const gives of [() => { ev({ kind: 'caret' }); leaves(); }, () => ev({ kind: 'caret', byClick: true })]) {
+      goes(); gives(); assert.strictEqual(yes(late()), none); assert.strictEqual(await clicksIn(words), input); time.now += 1000; assert.strictEqual(await clicksIn(words), none);
+      input.focus(); goes(); gives(); assert.strictEqual(back(), input); time.now += 1000; assert.strictEqual(await clicksIn(words), none, 'it has had it');
+    }
+    input.focus(); back(); at().blur(); ev({ kind: 'caret', byClick: true }); assert.deepStrictEqual([at() === none, await clicksIn(words) === input], [true, true]);
+    goes(); ev({ kind: 'caret', byClick: true }); ev({ kind: 'caret' }); assert.strictEqual(yes(late()), input, 'shown to him since'); time.now += 1000;
+    // nor is it in a box that was given it before the page had VS Code's focus: that focus alone would do then
+    for (const gives of [() => kb.host({ type: 'frame', caret: true }), () => ev({ kind: 'insert', text: '' })]) {
+      goes(); gives(); assert.strictEqual(at(), input); leaves(); assert.deepStrictEqual([at() === none, yes(late()) === none, back() === input], [true, true, true]);
+    }
+    back(); leaves(); assert.strictEqual(at(), input, 'the page has the focus yet: VS Code takes it');
+    // out of sight, in a window that was minimized, say, the browser all but stops that clock: the focus isn't late for
+    // that, whether it comes before the page hears that it is in sight again or after, nor for a tick due long before. It
+    // is late as ever from then on, and where it has waited with that word in a busy page: one comes right after the other
+    let hidden = false; Object.defineProperty(kb.d, 'hidden', { configurable: true, get: () => hidden }); const sight = (on) => { hidden = !on; fires('visibilitychange', kb.d); };
+    goes(); sight(false); time.now += 900; const first = comes(); sight(true); assert.strictEqual(yes(first), input);
+    for (const [ms, has] of [[0, input], [250, input], [251, none]]) { goes(); sight(false); time.now += 900; sight(true); time.now += ms; await turn(); time.tick(); assert.strictEqual(yes(comes()), has, ms); }
+    goes(); sight(false); time.now += 900; sight(true); assert.strictEqual(yes(comes()), none, 'that word right before it');
+    goes(); time.now += 900; sight(false); await turn(); sight(true); assert.strictEqual(yes(comes()), none, 'the word that it is out of sight says nothing');
+    // so does it below the window's edge, where VS Code keeps a view of its side bar while another is there: the page isn't
+    // hidden, but the browser says so as it is in view again. In a busy page that word and the focus have waited together,
+    // one right after the other: the focus is late then, as it is a quarter of a second after the word. Every page is told
+    // that it is in view as it starts, too, which says nothing
+    const seen = async (...on) => { goes(); time.now += 900; kb.view(...on); await turn(); return yes(comes()) === input; }, all = [];
+    for (const on of [[true], [false], [false], [true], [true], [false, true]]) all.push(await seen(...on));
+    assert.deepStrictEqual(all, [false, false, false, true, false, true]);
+    goes(); kb.view(false); time.now += 900; const before = comes(); kb.view(true); await turn(); assert.strictEqual(yes(before), none);
+    goes(); kb.view(false); time.now += 900; kb.view(true); assert.strictEqual(yes(comes()), none, 'the word right before it');
+    for (const [ms, has] of [[250, input], [251, none]]) { goes(); kb.view(false); time.now += 900; kb.view(true); time.now += ms; await turn(); assert.strictEqual(yes(comes()), has); }
+    // the browser can hold a tab's timers back to one a second for good, though it is in sight again: each tick is late
+    // then. So once one is, the page's frames are its clock, till a tick is in time or the page has the focus. A frame
+    // counts as a message sent in it comes, behind a focus that has waited with it, and for the time that it was drawn
+    const drawn = () => { kb.frame(); const n = time.posts.length; for (const f of time.posts.splice(0)) f(); return n; }, held = () => { goes(); drawn(); ticks(1000); };
+    held(); time.now += 800; assert.strictEqual(yes(comes()), none, 'no frame since');
+    for (const [ms, has] of [[250, input], [251, none]]) { held(); time.now += 800; assert.strictEqual(drawn(), 1); time.now += 800; assert.strictEqual(drawn(), 1); time.now += ms; assert.strictEqual(yes(comes()), has, ms); }
+    held(); time.now += 800; kb.frame(); assert.strictEqual(yes(comes()), none, 'the frame right before it'); drawn();
+    held(); kb.frame(); time.now += 251; drawn(); assert.strictEqual(yes(comes()), none, 'busy since that frame');
+    held(); kb.frame(); ticks(); drawn(); time.now += 200; assert.strictEqual(yes(comes()), input, 'a frame from before a tick');
+    held(); ticks(1000); ticks(1000); assert.deepStrictEqual([drawn(), drawn()], [1, 1], 'one a frame, however many ticks');
+    ticks(); drawn(); assert.strictEqual(drawn(), 0, 'a tick in time'); time.now += 251; assert.strictEqual(yes(comes()), none);
+    held(); comes(); drawn(); ticks(1000); assert.strictEqual(drawn(), 0, 'with the focus'); front = false; fires('blur'); assert.strictEqual(drawn(), 1, 'without it again');
+    goes(); drawn();
+
+    // his window tells it that he has left its tab, by a number: the page says that number once it is without the focus,
+    // so that each focus from before has come by then (stay.js); the newest one, once
+    const left = (n) => { kb.host({ type: 'frame', left: n }); return said('away'); }, loses = () => { front = false; fires('blur'); return said('away'); };
+    goes(); assert.deepStrictEqual([said('away'), left(1), loses()], [[], [1], []], 'it had none');
+    back(); assert.deepStrictEqual([left(2), left(3), loses(), loses()], [[], [], [3], []]);
+    back(); assert.deepStrictEqual(loses(), [], 'gone elsewhere, his tab still in front');
+
+    // a click in it tells its window that he is there, unless that has said so of this focus; one on a button, too, that
+    // the page goes no further with
+    const clicks = (on) => { said(); on.dispatchEvent(new kb.w.MouseEvent('click', { bubbles: true, cancelable: true })); return said('clicked'); };
+    back(); assert.deepStrictEqual(clicks(words), []);
+    for (const on of [option, words]) { goes(); comes(); assert.deepStrictEqual([clicks(on), clicks(on)], [[true], []]); }
+    // the question is answered: its box is gone
+    answer.focus(); assert.strictEqual(back(), answer); [...kb.$$('.ask .btns button')].pop().click(); assert.deepStrictEqual([answer.isConnected, back() === input], [false, true]);
+    // no tab: the list's search has it, as ever; not once a tab is over it
+    goes(); show(null); kb.host({ type: 'past', failed: [], sessions: [{ key: 'claude:c1', kind: 'claude', title: 'gate run', when: '2m', open: false }] });
+    const find = kb.$('#past input'); assert.deepStrictEqual([yes(comes()) === find, back() === find], [true, true]);
+    show('a', 'a', 'b'); assert.strictEqual(back(), input);
+    kb.w.close();
+  }
   // ---- a file named in a message is a link once the host has said it is there (Sean, 2026-12-25: "a referece to a file
   // like /tmp/aw-space-folder.png, can we make it clickable")
   {
@@ -4762,9 +5430,9 @@ window.close();
     const GHU = ['ghu_', 'A1b2C3d4E5f6G7h8I9j0', 'K1l2M3n4O5p6Q7r8'].join('');
     ps.host({ type: 'secretCheck', enabled: true, ignore: [], allowed: [], perTab: { a: { enabled: false, ignore: [] }, b: { enabled: true, ignore: [] } } });
     typeIn('in b: ' + GHU); enter(); await settle();
-    assert.deepStrictEqual(sends(), [], 'tab b, its folder on: held');
-    btn('Edit').click();
+    assert.deepStrictEqual(sends(), [], 'tab b, its folder on: held'); assert(!hideOf(strip()));
     ps.host({ type: 'tabs', tabs: [tab({ id: 'a', kind: 'claude', title: 'A' }), tab({ id: 'b', kind: 'codex', title: 'B' })], active: 'a' });
+    assert(hideOf(strip()), 'the strip was about what is in b\'s box: it goes as a comes to the front');
     typeIn('in a: ' + GHU); enter(); await settle();
     assert.deepStrictEqual(sends(), [{ type: 'send', sid: 'a', text: 'in a: ' + GHU }], 'tab a, its folder off: sent at once');
     assert(hideOf(strip()));
@@ -5050,27 +5718,42 @@ window.close();
     const jump = pane.querySelector('.jump');
     let height = 1000;
     Object.defineProperty(log, 'scrollHeight', { get: () => height }); Object.defineProperty(log, 'clientHeight', { get: () => 200 });
-    const userScrolls = (to) => { log.scrollTop = to; log.dispatchEvent(new ps.w.Event('scroll')); };
+    const at = () => { ps.frame(); return log.scrollTop; };   // where it is, once drawn
+    const userScrolls = (to) => { ps.frame(); log.scrollTop = to; log.dispatchEvent(new ps.w.Event('scroll')); };
     const seen = () => (jump.hidden ? 'hidden' : jump.classList.contains('news') ? 'dot' : 'shown');
     const ask = (id, q) => ({ kind: 'question', id, questions: [{ question: q, options: [{ label: 'A' }, { label: 'B' }], multiSelect: false }] });
     const perm = (id, command) => ({ kind: 'permission', id, tool: 'Bash', input: { command }, hasSuggestions: false });
     for (let i = 0; i < 5; i++) e({ kind: 'text', text: 'past ' + i });
     userScrolls(300);   // reading up the transcript
     height = 1100; e(ask('q1', 'Which?'));
-    assert.deepStrictEqual([log.scrollTop, dock.hidden, dock.children.length], [300, false, 1],
+    assert.deepStrictEqual([at(), dock.hidden, dock.children.length], [300, false, 1],
       'a question: the reader stays where they are, and the card shows in the dock');
     assert.strictEqual(seen(), 'dot', 'its line in the transcript is new below');
     height = 1200; e({ kind: 'text', text: 'a sub-agent writes on' });
-    assert.strictEqual(log.scrollTop, 300, 'what follows does not carry the reader off');
+    assert.strictEqual(at(), 300, 'what follows does not carry the reader off');
     height = 1300; e(perm('p1', 'ls'));
-    assert.deepStrictEqual([log.scrollTop, dock.children.length], [300, 2], 'nor does a permission card');
+    assert.deepStrictEqual([at(), dock.children.length], [300, 2], 'nor does a permission card');
     // at its end, the transcript keeps to its end as a card comes, as with any output
-    jump.click(); assert.strictEqual(log.scrollTop, 1300);
+    jump.click(); assert.strictEqual(at(), 1300);
     height = 1400; e(ask('q2', 'And?'));
-    assert.deepStrictEqual([log.scrollTop, seen()], [1400, 'hidden'], 'a question at the end: followed');
+    assert.deepStrictEqual([at(), seen()], [1400, 'hidden'], 'a question at the end: followed');
     height = 1500; e(perm('p2', 'pwd'));
-    assert.deepStrictEqual([log.scrollTop, seen()], [1500, 'hidden'], 'a permission card at the end: followed');
+    assert.deepStrictEqual([at(), seen()], [1500, 'hidden'], 'a permission card at the end: followed');
     ps.w.close();
+  }
+
+  // ---- VS Code's fonts give all of a transcript another height as they change, with no event to say so. One that keeps to
+  // its end is taken there again, in a tab behind another too, and a reader up in it is left where he is
+  {
+    const pf = page(ICONS); pf.host({ type: 'tabs', tabs: [tab({ id: 'a', kind: 'claude', title: 'A' }), tab({ id: 'b', kind: 'codex', title: 'B' })], active: 'a' });
+    let height = 1000; const logs = pf.$$('.log'), at = () => logs.map((x) => x.scrollTop);
+    for (const x of logs) { Object.defineProperty(x, 'scrollHeight', { get: () => height }); Object.defineProperty(x, 'clientHeight', { get: () => 200 }); }
+    const font = async (name) => { pf.d.documentElement.style.setProperty('--vscode-editor-font-family', name); await new Promise((r) => setTimeout(r)); pf.frame(); };
+    for (const sid of ['a', 'b']) pf.host({ type: 'event', sid, ev: { kind: 'text', text: 'said' } });
+    pf.frame(); assert.deepStrictEqual(at(), [1000, 1000]);
+    height = 1200; await font('Serif'); assert.deepStrictEqual(at(), [1200, 1200]);
+    logs[0].scrollTop = 300; logs[0].dispatchEvent(new pf.w.Event('scroll')); height = 1400; await font('Sans'); assert.deepStrictEqual(at(), [300, 1400]);
+    pf.w.close();
   }
 
   // ---- at its end, the transcript goes on following what comes after a docked card, as with any output; a note with
@@ -5082,21 +5765,22 @@ window.close();
     const log = ps.$$('.pane')[0].querySelector('.log');
     let height = 1000;
     Object.defineProperty(log, 'scrollHeight', { get: () => height }); Object.defineProperty(log, 'clientHeight', { get: () => 200 });
-    const userScrolls = (to) => { log.scrollTop = to; log.dispatchEvent(new ps.w.Event('scroll')); };
+    const at = () => { ps.frame(); return log.scrollTop; };   // where it is, once drawn
+    const userScrolls = (to) => { ps.frame(); log.scrollTop = to; log.dispatchEvent(new ps.w.Event('scroll')); };
     for (let i = 0; i < 5; i++) e({ kind: 'text', text: 'past ' + i });
-    assert.strictEqual(log.scrollTop, 1000, 'at the end');
+    assert.strictEqual(at(), 1000, 'at the end');
     // each step grows the transcript by more than the end's slack (40 px): only a transcript that keeps to its end is
     // at it afterwards. A card's handler can't stop that by itself: the pin after every event finds the end still in
     // view and keeps to it again, so these steps check the rule, not a card's code
     height = 1100; e({ kind: 'question', id: 'q1', questions: [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B' }], multiSelect: false }] });
     height = 1400; e({ kind: 'text', text: 'a sub-agent writes on' });
-    assert.strictEqual(log.scrollTop, 1400, 'after a question at the end, what follows is followed');
+    assert.strictEqual(at(), 1400, 'after a question at the end, what follows is followed');
     height = 1500; e({ kind: 'permission', id: 'p1', tool: 'Bash', input: { command: 'ls' }, hasSuggestions: false });
     height = 1800; e({ kind: 'text', text: 'and on' });
-    assert.strictEqual(log.scrollTop, 1800, 'after a permission card at the end, what follows is followed');
+    assert.strictEqual(at(), 1800, 'after a permission card at the end, what follows is followed');
     userScrolls(300);   // reading up the transcript
     height = 1900; e({ kind: 'note', text: 'something to act on.', actions: [{ id: 'x', label: 'Do It' }] });
-    assert.strictEqual(log.scrollTop, 1900, 'a note with buttons takes the transcript to its end');
+    assert.strictEqual(at(), 1900, 'a note with buttons takes the transcript to its end');
     ps.w.close();
   }
 
@@ -5226,13 +5910,14 @@ window.close();
     pz.out.length = 0; T({ topic: 'acme' });
 
     // a right-click in it: VS Code's menu over the page (Cut, Copy, Paste) takes the focus out of it; the box waits for the
-    // focus to come back, for the paste, and closes only when it doesn't come back to it
+    // focus to come back, for the paste, and closes only when it hasn't come back to it a second later
+    const seconds = [], { setTimeout: later } = pz.w, second = () => { for (const f of seconds.splice(0)) f(); }; pz.w.setTimeout = (f, ms, ...a) => ms === 1000 ? seconds.push(f) : later(f, ms, ...a);
     log.querySelector('.topic').click(); const m = box();
     m.dispatchEvent(new pz.w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     pz.d.hasFocus = () => false; m.dispatchEvent(new pz.w.FocusEvent('blur')); await tick();
     assert.deepStrictEqual([pz.out, box() === m], [[], true], 'the menu open: still open');
-    delete pz.d.hasFocus; pz.w.dispatchEvent(new pz.w.FocusEvent('focus')); await tick();
-    assert.deepStrictEqual([pz.out, box() === m, focused()], [[], true, true], 'the menu closed, the focus back in it: still open');
+    delete pz.d.hasFocus; pz.w.dispatchEvent(new pz.w.FocusEvent('focus')); await tick(); second();
+    assert.deepStrictEqual([pz.out, box() === m, focused()], [[{ type: 'frame', focused: 1 }], true, true], 'the menu closed, the focus back in it: still open');
     m.value = 'acme pasted'; press(m, 'Enter');
     assert.deepStrictEqual(pz.out.pop(), { type: 'setTopic', sid: 'a', topic: 'acme pasted' });
     T({ topic: 'acme pasted' });
@@ -5248,7 +5933,7 @@ window.close();
     m4.dispatchEvent(new pz.w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     pz.d.hasFocus = () => false; m4.dispatchEvent(new pz.w.FocusEvent('blur')); await tick(); delete pz.d.hasFocus;
     Object.defineProperty(pz.d, 'activeElement', { configurable: true, get: () => pz.d.body });
-    pz.w.dispatchEvent(new pz.w.FocusEvent('focus')); await tick(); delete pz.d.activeElement;
+    pz.w.dispatchEvent(new pz.w.FocusEvent('focus')); await tick(); second(); delete pz.d.activeElement;
     assert.deepStrictEqual([pz.out.pop(), box()], [{ type: 'setTopic', sid: 'a', topic: 'acme back' }, null]);
     T({ topic: 'acme back' });
     // a window left without a menu still saves it, after a right-click typed past, or keys pressed past
@@ -5269,7 +5954,7 @@ window.close();
     pz.$('#input').value = '';
     log.querySelector('.topic').click(); const k = box(); k.value = 'acme half';
     for (const ev of [{ kind: 'insert', text: 'dictated' }, { kind: 'append', text: 'from elsewhere' }, { kind: 'line', text: 'Ask: a line' }, { kind: 'caret' }]) e(ev);
-    assert.deepStrictEqual([box() === k, focused(), pz.out, pz.$('#input').value], [true, true, [], 'dictated from elsewhere\nAsk: a line']);
+    assert.deepStrictEqual([box() === k, focused(), pz.out.splice(0).filter((x) => x.type !== 'frame'), pz.$('#input').value], [true, true, [], 'dictated from elsewhere\nAsk: a line']);
     e({ kind: 'fill', text: 'filled' });
     assert.deepStrictEqual([box() === k, focused(), pz.$('#input').value], [true, true, 'filled']);
     press(k, 'Escape');

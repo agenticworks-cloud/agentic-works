@@ -4147,7 +4147,7 @@ test('Email: Needs You Rules asked of one account, another signed in here before
 // ---- the switch of "email to you from a person" (note 613)
 const TO_YOU = 'email.needsYou.toYou';
 const OFF_EMPTY = 'Nothing needs you. Switched off: email to you from a person.';
-const OFF_HOVER = 'Switched off: email to you from a person.\nIts switch is in the Rules tab of AI: Sessions, or in Settings.';
+const OFF_HOVER = 'Switched off: email to you from a person.\nIts switch is in the Rules tab of Agentic Development, or in Settings.';
 const OFF_SAID = { line: '1 rule off', empty: OFF_EMPTY, hover: OFF_HOVER };
 const OFF_LINE = '# Switched off: email to you from a person';
 const recordFiles = (w) => {

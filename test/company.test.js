@@ -536,14 +536,14 @@ invalid(mut((d) => { d.gateway.openTabOnTalk = 'yes'; }), 'gateway.openTabOnTalk
 invalid(mut((d) => { d.gateway.routerPrefixes = ['ok', 3]; }), 'gateway.routerPrefixes[1]');
 invalid(mut((d) => { d.gateway.routerPrefixes = ['']; }), 'gateway.routerPrefixes[0]');
 invalid(mut((d) => { d.mcpServers[1].id = 'docs'; }), 'mcpServers[1].id');
-// skillCatalog: a server marked as the company's skill catalog (the Skills list's one switch for it); a boolean, and on
-// at most one server
+// skillCatalog: a server marked as the company's skill catalog (the sidebar's one switch for it); a boolean, and on at
+// most one server
 assert.strictEqual(c.mcpServers[0].skillCatalog, false);
 assert.strictEqual(read(mut((d) => { d.mcpServers[0].skillCatalog = true; })).company.mcpServers[0].skillCatalog, true);
 invalid(mut((d) => { d.mcpServers[0].skillCatalog = 'yes'; }), 'mcpServers[0].skillCatalog');
 invalid(mut((d) => { d.mcpServers[0].skillCatalog = true; d.mcpServers[1].skillCatalog = true; }), 'mcpServers[1].skillCatalog');
 // skillList: where the catalog's skills are listed (the Skills tab's tree, note 101): an https address, fetched with the
-// register's headers, so only on the skill catalog and only an http one; `open`, the groups shown first and open
+// register's headers, so only on the skill catalog and only an http one; `open`, the groups shown first
 assert.strictEqual(c.mcpServers[0].skillList, null);
 assert.deepStrictEqual(read(mut((d) => { d.mcpServers[0].skillCatalog = true; d.mcpServers[0].skillList = { url: 'https://mcp.example.com/skills/list', open: ['platform', 'data'] }; })).company.mcpServers[0].skillList,
   { url: 'https://mcp.example.com/skills/list', open: ['platform', 'data'] });

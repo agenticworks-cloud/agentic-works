@@ -62,10 +62,10 @@ the agent knows the open conversation").
   2026-12-23 a chat whose row he clears in Needs you shows read here at
   once, and is marked read in Teams at the poll that follows:
   [note 620](620-needs-you.teams.md#one-alert-2026-12-23), with when it
-  can't be.)
+  can't be. So is one whose number he clicks, since 2026-12-30.)
 - Marking something read in Teams that Sean has not actually seen. (A row
   he clears in Needs you, he has dealt with: its chat is marked read if
-  nothing newer has come.)
+  nothing newer has come. So has he with a chat whose number he clicks.)
 - Ever breaking the ms365 MCP server's login. chirp shares its token file
   and must never leave it corrupt or half-written.
 - Hammering Microsoft Graph. chirp backs off when throttled and slows down
@@ -117,7 +117,9 @@ Row states:
 
 - **Unread** (chats only): name bold and bright, with an
   unread count when it can be computed from loaded messages (otherwise
-  bold alone).
+  bold alone, and since 2026-12-30 "20+"). Since then too, a click on the
+  count marks the chat read and opens nothing
+  ([note 620](620-needs-you.teams.md#a-visit-clears-the-number-and-so-does-a-click-on-it-2026-12-30)).
 - **Read**: normal weight, the name in the theme's ordinary text color
   (gray until 2026-11-19). Channels are always in this state unless they
   mention Sean.
@@ -317,7 +319,14 @@ holds. A tab open in the background, in an unfocused window or, since
 stays bold in the sidebar until he goes to it
 ([note 620](620-needs-you.teams.md#one-to-ones-and-what-counts-as-read-2026-12-24)). Since
 2026-12-23 clearing the chat's row in Needs you marks it read too
-([note 620](620-needs-you.teams.md#one-alert-2026-12-23)).
+([note 620](620-needs-you.teams.md#one-alert-2026-12-23)). VS Code can say
+for minutes that its window has no focus though it has, so since
+2026-12-30 it is enough that the chat's page has the keyboard, or that he
+has just opened the chat; and a click on the number of its line marks it
+read as well
+([note 620](620-needs-you.teams.md#a-visit-clears-the-number-and-so-does-a-click-on-it-2026-12-30)).
+VS Code's word is corrected for every part since the same day
+([note 150](150-window.in-front-and-keyboard.md)).
 
 Checked live on 2026-11-18: opening the unread "Ana, Kai" chat in chirp
 marked it read in Teams.
@@ -1325,7 +1334,7 @@ with the quoted id instead; Graph builds the quote.
   that tab waits for it, up to 30 s, so that tab's new messages arrive
   late until the fetch answers or the tab is reopened. A cap of a few
   tries per message would end it.
-- The card's text runs a heading, a code block or a table row into the
+- The card's text runs a heading or a code block into the
   text after it ("Titlebody"), where the host's preview ends the line.
   That joins the two differences named in "Reply with quote".
 
@@ -1362,7 +1371,7 @@ Opening a chat and asking Claude about it:
   |                  |               |<-- messages ----------------------|                  |                 |                |
   |                  |               |-- write X.teams and current.teams (temp+rename) ---->|                 |                |
   |<-- tab "X" with messages --------|                      |            |                  |                 |                |
-  |                  |               | [window focused, tab visible]     |                  |                 |                |
+  |                  |               | [he is in the tab: Read state]    |                  |                 |                |
   |                  |               |-- POST markChatReadForUser ------>|                  |                 |                |
   |-- "what are they talking about?" ------------------------------------------------------------------------>|                |
   |                  |               |<-- chirp.activeConversationFile (perch only) ---------------------------|                |
@@ -1509,9 +1518,10 @@ These were made while writing the v1 plan (2026-11-18). They all count as
 - **Unread:** a chat is unread when its last message isn't Sean's and is
   newer than his `lastMessageReadDateTime` (since 2026-12-23, or than what
   he cleared of it in Needs you, whichever is later:
-  [note 620](620-needs-you.teams.md#one-alert-2026-12-23)). The unread count shows only
+  [note 620](620-needs-you.teams.md#one-alert-2026-12-23)). The unread count is exact
   when the loaded messages reach back to the read time, so it is known to
-  be complete.
+  be complete. Where they don't, there was none until 2026-12-30, and it is
+  "20+" since, or less where some of the 20 newest are his own ("17+").
 - **Chat mention check:** only unread chats are checked, and only when
   their last message changed (at start, every unread chat), by fetching
   their 20 newest messages. A chat's mention clears when it is opened in
@@ -1561,12 +1571,30 @@ These were made while writing the v1 plan (2026-11-18). They all count as
     and names are cut to 80 characters.
   - Times are local, `YYYY-MM-DD HH:mm`.
 - **Read marking** is checked on open, after a poll brings new messages,
-  when the tab becomes visible, and when the window regains focus. It is
-  sent only if the chat is unread.
+  when the tab becomes visible, when the window regains focus, and when
+  the chat's page gets the keyboard. It is sent only if the chat is
+  unread, by the list or by what the tab has got since.
 - **Message bodies:**
   - Bodies are sanitized in the tab to a small allowlist of tags. Links
     are kept only if they're `https:`. `<at>` mentions render as accent
     names.
+  - **A table is drawn as a table (2026-12-31).** *("so rendering table in
+    our teams tab is broken")* Its tags weren't in the list, so its cells
+    ran together as one paragraph. It has thin borders, and a shade on its
+    header cells, as a Jira ticket's has (note 410, "Tables are drawn").
+    Cells go through the same list, and of their attributes only `colspan`
+    and `rowspan` are kept, 1000 at most. Words stay whole, so a wide table
+    scrolls sideways in its own box. A row counts as a line for **Show
+    more**; line clamping counts no line inside a table, so a long body
+    with one is cut at the height of six lines.
+    In the file, the rows' previews and a quote card, a row is one line,
+    `| Height | 12 m |`: a cell's lines are joined by a space, a `|` of its
+    own is written `\|`, an empty cell keeps its place, and a row of empty
+    cells goes. My calls: the bars, the look, and no Markdown header line.
+    Column widths and cell colours aren't drawn. Checked in the page and
+    html tests and in a hidden browser, not yet in VS Code. Built on
+    `teams-tables`, merged locally into main in `3c0ede3d` and included
+    in 1.1.63.
   - **A link in a body opens once (2026-12-05).** *("when i click a link,
     the page shows up in my external browser. but, meanwhile, it shows the
     dialog to confirm to open it")* VS Code opens a link clicked in a

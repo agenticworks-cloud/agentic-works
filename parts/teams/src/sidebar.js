@@ -17,6 +17,7 @@ class Sidebar {
     this.state = { chats: [], teams: [], status: null, connections: false };
     this.openers = [];
     this.clearers = [];
+    this.markReadHandlers = [];
     this.morers = [];
     this.needsMeHandlers = [];
     this.clearAllHandlers = [];
@@ -56,6 +57,8 @@ class Sidebar {
       else if (m && m.type === 'open' && m.ref) for (const fn of this.openers) fn(m.ref);
       // Clear on a Needs you row: its record's key, and the time of the message it was drawn for
       else if (m && m.type === 'clear' && typeof m.key === 'string' && typeof m.at === 'string') for (const fn of this.clearers) fn({ key: m.key, at: m.at });
+      // the number on a chat's line: the chat's id, and the time of the newest message the number counts
+      else if (m && m.type === 'markRead' && typeof m.id === 'string' && typeof m.at === 'string') for (const fn of this.markReadHandlers) fn({ id: m.id, at: m.at });
       // Needs me on a Not for you row, and Clear all on the part's head (note 610): the keys and times the check needs
       else if (m && m.type === 'needsMe' && typeof m.key === 'string' && typeof m.at === 'string') for (const fn of this.needsMeHandlers) fn({ key: m.key, at: m.at });
       else if (m && m.type === 'clearAll' && Array.isArray(m.rows)) {
@@ -116,6 +119,8 @@ class Sidebar {
   onOpen(fn) { this.openers.push(fn); }
   /** Clear on a Needs you row: fn({ key, at }), both strings. */
   onClear(fn) { this.clearers.push(fn); }
+  /** The number on a chat's line: fn({ id, at }), both strings. */
+  onMarkRead(fn) { this.markReadHandlers.push(fn); }
   /** Needs me on a Not for you row: fn({ key, at }), both strings. */
   onNeedsMe(fn) { this.needsMeHandlers.push(fn); }
   /** Clear all on the Not for you head: fn(rows), at most 200 of { key, at }. */

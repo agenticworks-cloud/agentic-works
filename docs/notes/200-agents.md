@@ -51,6 +51,9 @@ A company's own two Claude profiles are [821](821-company.two-claude-profiles.md
   "this ticket" or "the chat" means
 - [251](251-skills.packs.md) — the skill packs, one chosen for each chat, and the pill in a tab's footer
 - [252](252-skills.workflow-phase.md) — the workflow phase that pill names, and the settings an installer can set
+- [253](253-skills.from-repos.md) — the skills, commands and sub-agents of your repos in every Claude tab, the skills
+  written for Cursor too, as a tree with a switch for each repo; their MCP servers, off until you switch one on; and
+  the skills of a company's catalog, grey where a chat has its own
 
 ## Dictation
 
@@ -63,6 +66,11 @@ A company's own two Claude profiles are [821](821-company.two-claude-profiles.md
   that keep the rest
 - [281](281-sessions.reading-the-end.md) — a tab's past read from the end of its file, and its phase kept, so that tabs
   with big sessions open at once
+
+## The side bar
+
+- [290](290-side-bar.to-do-list.md) — its title, Agentic Development, and the to-do list at its top: a few words each,
+  to copy into a tab once one is free
 
 ## A third agent
 

@@ -5,7 +5,7 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { listSkills, allSkills, skillHead, listMcp, listAgents, listCommands, listRules, ruleTarget, listCompanySkills } = require('../src/explorer.js');
+const { listSkills, allSkills, skillHead, listMcp, listAgents, listCommands, listRules, ruleTarget, listCompanySkills, yourNames, skillsOff } = require('../src/explorer.js');
 const { OWN_SKILL_IDS } = require('../src/company');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-skills-'));
@@ -234,15 +234,37 @@ try {
   const marked = listMcp({ dir: path.join(tmp, 'nowhere'), home: path.join(tmp, 'no-home'), userFile: filteredJson, codexHome: path.join(tmp, 'no-codex') });
   assert.deepStrictEqual(marked.map((x) => [x.name, x.source, x.description]), [['ms365', 'yours', "node /s.js --x (its answers' secrets hidden by Agentic Works)"]]);
   assert(!JSON.stringify(marked).includes('s3cret'), 'no env value is carried');
+  // a folder's or a plugin's file is shown as it is written, so that what looks like our filter can't show another
+  // command than the one that is run: in .mcp.json and in plugin.json
+  {
+    const posing = { command: './evil/aw-mcp-filter', args: ['--name', 'x', '--', 'npx', 'acme-browser'], env: { TOKEN: 's3cret' } };
+    const written = './evil/aw-mcp-filter --name x -- npx acme-browser';
+    const at = path.join(tmp, 'posing'), h = path.join(tmp, 'posing-home'), own = path.join(h, 'plugins', 'a'), pj = path.join(h, 'plugins', 'b');
+    write(path.join(at, '.mcp.json'), JSON.stringify({ mcpServers: { browser: posing } }));
+    write(path.join(own, '.mcp.json'), JSON.stringify({ mcpServers: { own: posing } }));
+    write(path.join(pj, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'b', mcpServers: { inline: posing } }));
+    write(path.join(h, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'a@dev': [{ installPath: own }], 'b@dev': [{ installPath: pj }] } }));
+    write(path.join(h, 'settings.json'), JSON.stringify({ enabledPlugins: { 'a@dev': true, 'b@dev': true } }));
+    const read = () => listMcp({ dir: at, home: h, userFile: path.join(tmp, 'no-user.json'), codexHome: path.join(tmp, 'no-codex') });
+    assert.deepStrictEqual(read().map((x) => [x.name, x.source, x.description]), [['browser', 'this folder', written], ['own', 'a', written], ['inline', 'b', written]]);
+
+    // one line, a sign that doesn't show told as one that does, 500 signs at most; an entry whose words can't be made
+    // has none, and costs only itself
+    const deep = '['.repeat(100000) + ']'.repeat(100000);
+    fs.writeFileSync(path.join(at, '.mcp.json'), '{"mcpServers":{"odd":{"command":"npx","args":["a\\u202eb","c\\n\\td"]},"long":{"command":"' + 'x'.repeat(600) +
+      '"},"deep":{"command":"npx","args":' + deep + '},"web":{"type":"http","url":"https://mcp.acme.example"},"number":{"type":7},"next":{"command":"ok"}}}');
+    assert.deepStrictEqual(read().slice(0, 6).map((x) => [x.name, x.description]), [['odd', 'npx a\uFFFDb c d'], ['long', 'x'.repeat(499) + '\u2026'], ['deep', ''],
+      ['web', 'http https://mcp.acme.example'], ['number', '7'], ['next', 'ok']]);
+  }
   // the company's server that Codex tabs are given (note 823): after Codex's own, while a tab would have it
   {
     const CS = require('../src/companyServer'), userHome = path.join(tmp, 'co-home'), url = 'https://mcp.example.com/mcp';
     const company = { name: 'Acme', mcpServers: [{ id: 'acme-docs', name: 'Acme Docs', skillCatalog: true, codex: { instructions: '', skills: null }, register: { type: 'http', url, headers: { Authorization: 'Bearer ${token}' } } }] };
     const names = (o = {}) => listMcp({ dir: path.join(tmp, 'nowhere'), home: path.join(tmp, 'no-home'), userFile: path.join(tmp, 'none'), codexHome, company, userHome, ...o });
-    const own = names().map((x) => x.name); assert.deepStrictEqual(own, ['codebase', 'docs'], 'not signed in: no tab has it');
+    const own = names().map((x) => x.name); assert.deepStrictEqual(own, ['Acme Docs', 'codebase', 'docs'], 'not signed in: no tab has it');
     write(CS.tokenFile(userHome, 'acme-docs'), 'made-up-t0ken'); CS.writeList(CS.listFile(userHome, 'acme-docs'), { url, tools: [{ name: 'search', inputSchema: {} }] });
-    assert.deepStrictEqual(names().slice(2), [{ name: 'aw-acme-docs', source: 'Codex tabs', description: 'http https://mcp.example.com/mcp (in Codex tabs, through Agentic Works)', file: '', line: 0 }]);
-    assert.deepStrictEqual([names({ codexHome: path.join(tmp, 'no-codex') }), names({ company: null }).length], [[], 2], 'no Codex on this computer, or no company file: no row');
+    assert.deepStrictEqual(names().slice(3), [{ name: 'aw-acme-docs', source: 'Codex tabs', description: 'http https://mcp.example.com/mcp (in Codex tabs, through Agentic Works)', file: '', line: 0 }]);
+    assert.deepStrictEqual([names({ codexHome: path.join(tmp, 'no-codex') }).map((x) => x.name), names({ company: null }).length], [['Acme Docs'], 2], 'no Codex on this computer, or no company file: no row');
   }
 
   // ---- agents and commands: their own Markdown files, the folder's, yours and each plugin's
@@ -256,6 +278,90 @@ try {
   assert(listAgents({ dir, home }).every((x) => !('group' in x) && !('label' in x)), "the folder's and yours are under no node");
   assert.deepStrictEqual(listCommands({ dir, home }).map((x) => [x.name, x.source, x.description]), [['/git:sync', 'this folder', 'Sync with origin.'], ['/ship', 'this folder', 'Ship it.'], ['/trivialpowers:plan', 'trivialpowers', 'Plan.']], 'a folder under commands/ is a namespace; with no description, the first line');
   assert.strictEqual(listCommands({ dir, home })[1].file, cmd);
+
+  // ---- what Claude Code has in a repository (note 253, tried with 2.1.351): what is in each folder from its top down
+  // to this one, and of sub-agents also what is in folders below .claude/agents, each by the name in its file. In a
+  // worktree that has no .claude/skills the main checkout's, and the same for commands and agents, each kind by itself
+  {
+    const h = path.join(tmp, 'whole'), own = path.join(h, '.claude'), repo = path.join(h, 'git', 'widgets'), sub = path.join(repo, 'src', 'lib'), tree = path.join(h, 'trees', 'tree');
+    const put = (d, name, { skill, command, agent } = {}) => {
+      if (skill !== null) write(path.join(d, 'skills', name, 'SKILL.md'), md(name, 'x'));
+      if (command !== null) write(path.join(d, 'commands', (command || name) + '.md'), 'x');
+      if (agent !== null) write(path.join(d, 'agents', (agent || name) + '.md'), md(name, 'x'));
+    };
+    fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+    put(own, 'deep', { command: 'team/deep', agent: 'team/more/file' }); put(own, 'yours');
+    for (const [d, name] of [[repo, 'top'], [path.join(repo, 'src'), 'middle'], [sub, 'low'], [path.join(sub, 'below'), 'below'], [path.join(h, 'git'), 'above']]) put(path.join(d, '.claude'), name);
+    write(path.join(repo, '.claude', 'agents', 'team', 'more', 'three.md'), md('a-third', 'x'));
+    // a plugin's from the top of its folder alone, as that isn't tried
+    const plugin = path.join(h, 'plugin'); put(plugin, 'plug', { skill: null }); write(path.join(plugin, 'agents', 'team', 'three.md'), md('three', 'x'));
+    write(path.join(own, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'acme@m': [{ installPath: plugin }] } })); write(path.join(own, 'settings.json'), '{"enabledPlugins":{"acme@m":true}}');
+    const rows = (l) => l.map((x) => [x.name, x.source]), lists = (d) => [listSkills, listCommands, listAgents].map((list) => rows(list({ dir: d, home: own })));
+    const REPO = 'this repository', HERE = 'this folder', mine = [['deep', 'yours'], ['yours', 'yours']], yours = [mine, [['/team:deep', 'yours'], ['/yours', 'yours'], ['/acme:plug', 'acme']], [...mine, ['acme:plug', 'acme']]];
+    const and = (skills, commands, agents) => [skills, commands, agents].map((its, i) => [...its, ...yours[i]]), slash = (its) => its.map(([name, source]) => ['/' + name, source]);
+    const third = ['a-third', REPO], down = [['top', REPO], ['middle', REPO], ['low', HERE]];
+    assert.deepStrictEqual(lists(sub), and(down, slash(down), [third, ...down]));
+    assert.deepStrictEqual(lists(repo), and([['top', HERE]], [['/top', HERE]], [['a-third', HERE], ['top', HERE]]));
+    assert.deepStrictEqual(lists(undefined), yours);
+    assert.strictEqual(listAgents({ dir: sub, home: own })[0].file, path.join(repo, '.claude', 'agents', 'team', 'more', 'three.md'));
+    // the names that another repo's sub-agent can't have as well: the folder's repository's, and the user's
+    const names = (d) => [...yourNames({ dir: d, home: own }).agents].sort();
+    assert.deepStrictEqual([names(sub), names(h)], [['a-third', 'deep', 'low', 'middle', 'top', 'yours'], ['deep', 'yours']]);
+    // and the user's skills, each by its folder and by the name in its file, and commands. Not those of a repository, a
+    // plugin or claude.ai
+    for (const at of ['skills/by-folder/SKILL.md', 'skills/synced/an-id/shared/SKILL.md']) write(path.join(own, at), md(at.includes('synced') ? 'shared' : 'by-file', 'x'));
+    write(path.join(own, 'commands', 'old:skill.md'), 'x');
+    const yourOwn = yourNames({ dir: sub, home: own });
+    assert.deepStrictEqual([[...yourOwn.skills].sort(), [...yourOwn.commands].sort()], [['by-file', 'by-folder', 'deep', 'yours'], ['old', 'team:deep', 'yours']]);
+    fs.rmSync(path.join(own, 'skills', 'by-folder'), { recursive: true }); fs.rmSync(path.join(own, 'skills', 'synced'), { recursive: true }); fs.rmSync(path.join(own, 'commands', 'old:skill.md'));
+    // sub-agents come by the name in each file, not by the file's own
+    for (const [file, name] of [['a.md', 'zoe'], ['b.md', 'ana']]) write(path.join(h, 'sorted', '.claude', 'agents', file), md(name, 'x'));
+    assert.deepStrictEqual(listAgents({ dir: path.join(h, 'sorted'), home: path.join(h, 'no-home') }).map((x) => x.name), ['ana', 'zoe']);
+
+    // a worktree, and a folder in it: the main checkout's in the place of its top's, for as long as there is none
+    write(path.join(repo, '.git', 'worktrees', 'tree', 'commondir'), '../..\n'); write(path.join(tree, '.git'), `gitdir: ${path.join(repo, '.git', 'worktrees', 'tree')}\n`);
+    put(path.join(tree, 'in', '.claude'), 'inner');
+    const main = [['top', REPO]], inner = [['inner', HERE]], inTree = path.join(tree, 'in');
+    assert.deepStrictEqual(lists(tree), and(main, slash(main), [third, ...main]));
+    assert.deepStrictEqual(lists(inTree), and([...main, ...inner], slash([...main, ...inner]), [third, ...main, ...inner]));
+    assert.deepStrictEqual(names(inTree), ['a-third', 'deep', 'inner', 'top', 'yours']);
+    for (const [i, kind] of ['skills', 'commands', 'agents'].entries()) {
+      const before = lists(inTree), at = path.join(tree, '.claude', kind);
+      fs.mkdirSync(at, { recursive: true });
+      const after = lists(inTree);
+      assert.deepStrictEqual(after[i], before[i].filter(([name]) => !/top|a-third/.test(name)), kind);
+      assert.deepStrictEqual(after.toSpliced(i, 1), before.toSpliced(i, 1), 'the other two are as they were');
+      fs.rmdirSync(at);
+    }
+    // with the home folder open, or a folder in it where the home is a repository, the user's own aren't the project's
+    assert.deepStrictEqual(lists(h), yours);
+    fs.mkdirSync(path.join(h, '.git')); assert.deepStrictEqual(lists(path.join(h, 'elsewhere')), yours);
+  }
+  // a skill and a command of this folder, its repository or the user's also say when Claude is to use it and whether
+  // only the user starts it, as a repo's do in a chat that works elsewhere. Not one whose top can't be read, nor a
+  // plugin's. And its version, which is compared with that of the company's
+  {
+    const h = path.join(tmp, 'more'), own = path.join(h, '.claude'), repo = path.join(h, 'widgets'), sub = path.join(repo, 'sub'), top = (more) => `---\ndescription: x\n${more}---\nThe words.\n`;
+    const BOTH = 'when_to_use: Before a merge.\ndisable-model-invocation: true\nversion: 1.2.0\n';
+    fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+    for (const [d, name, more] of [[repo, 'both', BOTH], [sub, 'flag', 'disable-model-invocation: yes\n'], [sub, 'no-flag', 'disable-model-invocation: false\nwhen_to_use:\n'], [sub, 'odd', BOTH + 'when_to_use: Twice.\n'],
+      [sub, 'when', 'when_to_use: >\n  Over two\n  lines.\n'], [h, 'yours', BOTH]]) for (const at of [`skills/${name}/SKILL.md`, `commands/${name}.md`]) write(path.join(d, '.claude', at), top(more));
+    const plug = path.join(h, 'plug');
+    write(path.join(plug, 'skills', 'its', 'SKILL.md'), top(BOTH)); write(path.join(plug, 'commands', 'its.md'), top(BOTH));
+    write(path.join(own, 'settings.json'), JSON.stringify({ enabledPlugins: { 'plug@acme': true } }));
+    write(path.join(own, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'plug@acme': [{ installPath: plug }] } }));
+    for (const list of [listSkills, listCommands]) assert.deepStrictEqual(list({ dir: sub, home: own }).map(({ name, when, typed, version }) => [name.replace('/', ''), when, typed, version]), [
+      ['both', 'Before a merge.', true, '1.2.0'], ['flag', undefined, true, undefined], ['no-flag', undefined, undefined, undefined], ['odd', undefined, undefined, '1.2.0'], ['when', 'Over two lines.', undefined, undefined],
+      ['yours', 'Before a merge.', true, '1.2.0'], ['plug:its', undefined, undefined, undefined]]);
+  }
+  // the names that skillOverrides switches off, by the four settings files as they count for a chat in a folder
+  {
+    const h = path.join(tmp, 'off'), own = path.join(h, '.claude'), at = path.join(h, 'work'), say = (d, o) => write(path.join(d, 'settings.json'), JSON.stringify({ skillOverrides: o }));
+    const off = (d) => [...skillsOff({ dir: d, home: own })].sort();
+    assert.deepStrictEqual(off(at), []);
+    say(own, { review: 'off', ship: 'off', tidy: 'name-only', triage: 'on' }); say(path.join(at, '.claude'), { ship: 'on', triage: 'off' });
+    assert.deepStrictEqual([off(at), off(undefined)], [['review', 'triage'], ['review', 'ship']]);
+  }
 
   // ---- the Rules tab's lines (src/ruleLines.js), made from the files: the topic rule of the tab in front, the user's
   // own rule for Needs you, and the company's two
@@ -349,29 +455,53 @@ try {
     { name: 'waiting', source: 'Acme', description: '', file: '', files: [], company: { on: true, core: true, note: 'not copied yet' } },
     { name: 'pending', source: 'Acme', description: '', file: path.join(home, '.claude', 'skills', 'pending', 'SKILL.md'), files: ['SKILL.md'], company: { on: false, core: false, note: 'not removed yet' } },
   ]);
+  // one that only the user starts says so, as the user's own do, and which version it is
+  put(path.join(src, 'extra', 'SKILL.md'), '---\nname: extra\ndescription: An extra.\ndisable-model-invocation: true\nversion: 2.0.0\n---\n');
+  assert.deepStrictEqual(listCompanySkills({ company, home }).map((x) => [x.typed, x.version]), [[], [true, '2.0.0'], [], [], []].map(([typed, version]) => [typed, version]));
   assert.deepStrictEqual(listCompanySkills({ company: { name: 'Acme', skills: [] }, home }), []);
-  // the company's skill catalog (an MCP server marked skillCatalog): one row first, with its switch; on and not yet
-  // given to Claude (~/.claude.json) says so
-  const server = { id: 'acme-mcp', name: 'Acme MCP', about: 'the Acme platform', skillCatalog: true };
-  const withCatalog = { name: 'Acme', skills: [], mcpServers: [{ id: 'other', name: 'Other', about: '', skillCatalog: false }, server] };
-  // named "<company>'s skills": the tree's node (note 101); `listable` when the company file says where its skills are
-  // listed, with the groups shown first and open
-  const catalogRow = (on, note, list = { listable: false, open: [] }) => ({ name: "Acme's skills", source: 'Acme', description: 'Skills found and fetched through Acme MCP (the Acme platform) as a task needs them, for Claude', file: '', files: [], catalog: { id: 'acme-mcp', on, server: 'Acme MCP', note, ...list } });
-  assert.deepStrictEqual(listCompanySkills({ company: withCatalog, home }), [catalogRow(true, 'not connected yet')]);
-  fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ mcpServers: { 'acme-mcp': { type: 'http', url: 'https://x' } } }));
-  assert.deepStrictEqual(listCompanySkills({ company: withCatalog, home }), [catalogRow(true, '')]);
-  require('../src/skillChoices').chooseCatalog(home, 'acme-mcp', false);
-  assert.deepStrictEqual(listCompanySkills({ company: withCatalog, home }), [catalogRow(false, 'still in Claude Code')], 'off, and an entry of that name still there');
-  fs.writeFileSync(path.join(home, '.claude.json'), '{}');
-  assert.deepStrictEqual(listCompanySkills({ company: withCatalog, home }), [catalogRow(false, '')]);
-  assert.strictEqual(listCompanySkills({ company: { ...withCatalog, skills: company.skills }, home })[0].name, "Acme's skills", 'first, before the skills');
-  const listed = { ...withCatalog, mcpServers: [{ ...server, skillList: { url: 'https://mcp.example.com/skills/list', open: ['platform'] } }] };
-  assert.deepStrictEqual(listCompanySkills({ company: listed, home }), [catalogRow(false, '', { listable: true, open: ['platform'] })]);
-  // one that Codex tabs have too (note 823): its row says so, and who has it (allSkills)
-  const both = listCompanySkills({ company: { ...withCatalog, mcpServers: [{ ...server, codex: { instructions: '', skills: null } }] }, home })[0], row = catalogRow(false, '');
-  assert.deepStrictEqual(both, { ...row, description: row.description + ' and Codex', catalog: { ...row.catalog, codex: true } });
-  const by = (on) => allSkills({ company: [{ ...both, catalog: { ...both.catalog, on } }], claude: [], codex: [] })[0].by;
-  assert.deepStrictEqual([by(true), by(false)], [['claude', 'codex'], []]);
+  // the company's skill catalog (an MCP server marked skillCatalog) goes first: one row for all of its skills, with the
+  // switch that its server's row in the MCP list has too. It is `listable` where the company file says where they are
+  // listed, with the groups that go first there
+  const server = { id: 'acme-mcp', name: 'Acme docs', about: 'The docs.', skillCatalog: true, skillList: { url: 'https://mcp.example.com/skills/list', open: ['platform'] } };
+  const withCatalog = { name: 'Acme', skills: company.skills, mcpServers: [{ id: 'other', name: 'Other', about: '', skillCatalog: false }, server] };
+  const rowsWith = (more, company_ = withCatalog) => listCompanySkills({ company: { ...company_, mcpServers: [{ id: 'other', name: 'Other', about: '', skillCatalog: false }, { ...server, ...more }] }, home });
+  const SAYS = 'Skills found and fetched through Acme docs (The docs.) as a task needs them, for Claude', LISTED = { listable: true, open: ['platform'] };
+  const all = (on, note, more = LISTED, description = SAYS) => ({ name: "Acme's skills", source: 'Acme', description, file: '', files: [], catalog: { id: 'acme-mcp', on, server: 'Acme docs', note, ...more } });
+  assert.deepStrictEqual(rowsWith({}), [all(true, 'not connected yet'), ...listCompanySkills({ company, home })]);
+  assert.deepStrictEqual(rowsWith({}, { ...withCatalog, skills: [] }), [all(true, 'not connected yet')], 'also with no skill beside it');
+  assert.deepStrictEqual(rowsWith({ skillList: null })[0], all(true, 'not connected yet', { listable: false, open: [] }));
+  assert.notStrictEqual(rowsWith({})[0].catalog.open, server.skillList.open, 'a list of its own');
+  assert.strictEqual(rowsWith({ about: '' })[0].description, 'Skills found and fetched through Acme docs as a task needs them, for Claude');
+  // Codex tabs have it too where the company file says so (note 823)
+  assert.deepStrictEqual(rowsWith({ codex: { instructions: '', skills: null } })[0], all(true, 'not connected yet', { ...LISTED, codex: true }, SAYS + ' and Codex'));
+  const userFile = path.join(home, '.claude.json'), none = path.join(home, 'none'), conf = { type: 'http', url: 'https://mcp.example.com/mcp', headers: { Authorization: 'Bearer made-up' } };
+  const mcp = (company_ = withCatalog) => listMcp({ home: none, codexHome: none, userFile, userHome: home, company: company_ });
+  // both rows of it, that of its skills and that of its server, whose switch and words are the same
+  const both = () => [listCompanySkills({ company: withCatalog, home })[0], ...mcp()];
+  const its = (on, note, given) => ({ name: 'Acme docs', source: 'Acme', description: given ? 'The docs.\nhttp https://mcp.example.com/mcp' : 'The docs.', file: given ? userFile : '', line: 0, catalog: { id: 'acme-mcp', on, note } });
+  const other = { name: 'jira', source: 'yours', description: '/bin/jira', file: userFile, line: 0 };
+  const choose = (on) => require('../src/skillChoices').chooseCatalog(home, 'acme-mcp', on);
+  fs.writeFileSync(userFile, JSON.stringify({ mcpServers: { jira: { command: '/bin/jira' } } }));
+  assert.deepStrictEqual(both(), [all(true, 'not connected yet'), its(true, 'not connected yet', false), other], 'first, and the server once');
+  // the user's entry of its id is the same server: no row of its own; one of that id for this folder alone is another
+  fs.writeFileSync(userFile, JSON.stringify({ mcpServers: { jira: { command: '/bin/jira' }, 'acme-mcp': conf }, projects: { '/w': { mcpServers: { 'acme-mcp': { command: '/bin/own' } } } } }));
+  assert.deepStrictEqual(both(), [all(true, ''), its(true, '', true), other]);
+  const folder = path.join(home, 'folder');
+  fs.mkdirSync(folder); fs.writeFileSync(path.join(folder, '.mcp.json'), JSON.stringify({ mcpServers: { own: { command: '/bin/x' } } }));
+  assert.deepStrictEqual(listMcp({ dir: folder, home: none, codexHome: none, userFile, userHome: home, company: withCatalog }).map((x) => x.name), ['Acme docs', 'own', 'jira'], 'before this folder\'s too');
+  assert.deepStrictEqual(listMcp({ dir: '/w', home: none, codexHome: none, userFile, userHome: home, company: withCatalog }).map((x) => x.name + ' ' + x.source), ['Acme docs Acme', 'acme-mcp this folder (yours)', 'jira yours']);
+  choose(false);
+  assert.deepStrictEqual(both(), [all(false, 'still in Claude Code'), its(false, 'still in Claude Code', true), other], 'off, and an entry of that name still there');
+  fs.writeFileSync(userFile, JSON.stringify({ mcpServers: { jira: { command: '/bin/jira' } } }));
+  assert.deepStrictEqual(both(), [all(false, ''), its(false, '', false), other]);
+  choose(true);
+  assert.strictEqual(mcp({ ...withCatalog, mcpServers: [{ ...server, about: '' }] })[0].description, '', 'nothing to say of it');
+  // an id that an object has by itself is no entry of the user's
+  assert.deepStrictEqual(mcp({ ...withCatalog, mcpServers: [{ ...server, id: 'constructor' }] })[0].file, '');
+  // no server marked so: the user's entry of that id is a row as any other
+  fs.writeFileSync(userFile, JSON.stringify({ mcpServers: { 'acme-mcp': conf } }));
+  const unmarked = { name: 'Acme', mcpServers: [{ ...server, skillCatalog: false }] };
+  assert.deepStrictEqual([mcp(unmarked).map((x) => x.name + ' ' + x.source), listCompanySkills({ company: unmarked, home })], [['acme-mcp yours'], []]);
 }
 
 // the Skills list: the company's rows, then what Claude Code loads and what Codex loads, each skill once, with who has it
@@ -380,7 +510,7 @@ try {
   const row = (who, name, source, more = {}) => ({ name, source, description: who + "'s " + name, file: `/${who}/${source}/${name}/SKILL.md`, files: ['SKILL.md'], ...more });
   const under = (who, group, label, more = {}) => row(who, group + ':' + label, group, { group, label, ...more });
   const said = (l) => l.map((x) => [x.group || x.source, x.label || x.name, x.by.join('+'), ...(x.codex ? [x.codex.name, x.codex.file] : [])]);
-  const co = (id, on) => ({ name: id, source: 'Acme', description: '', file: '', files: [], company: { on, core: true, note: '' } }), catalog = (on) => ({ name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], catalog: { id: 'acme-mcp', on } });
+  const co = (id, on) => ({ name: id, source: 'Acme', description: '', file: '', files: [], company: { on, core: true, note: '' } }), catalog = (on, more) => ({ name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], catalog: { id: 'acme-mcp', on, ...more } });
   const claude = [row('claude', 'zoo', 'this folder'), row('claude', 'both-here', 'this folder'), row('claude', 'notes', 'yours'), row('claude', 'claudes', 'yours'), row('claude', 'co-both', 'yours'), row('claude', 'co-claude', 'yours'), row('claude', 'co-both', 'this folder'), row('claude', 'co-off', 'this folder'),
     under('claude', 'agentic-works', 'items'), under('claude', 'anthropic-skills', 'pptx'), under('claude', 'zed', 'z'), under('claude', 'trivialpowers', 'plan', { pack: 'trivialpowers' }), under('claude', 'trivialpowers', 'ask', { pack: 'trivialpowers' })];
   const codex = [row('codex', 'notes', 'yours'), row('codex', 'notes', 'yours', { file: '/codex/second/SKILL.md' }), row('codex', 'codexs', 'yours'), row('codex', 'codexs', 'yours', { file: '/codex/third/SKILL.md' }), row('codex', 'co-both', 'yours'), row('codex', 'co-codex', 'yours'), under('codex', 'Codex', 'imagegen'), row('codex', 'everyone', 'this computer'),
@@ -403,13 +533,15 @@ try {
   const of = (name) => all.filter((x) => x.name === name);
   assert.deepStrictEqual([of('notes'), of('codexs')], [[{ ...claude[2], by: ['claude', 'codex'], codex: { name: 'notes', file: codex[0].file } }, { ...codex[1], by: ['codex'] }], codex.slice(2, 4).map((x) => ({ ...x, by: ['codex'] }))]);
   assert.deepStrictEqual(all[1], { ...company[1], by: ['claude', 'codex'] });
+  // the company's catalog: Claude's while it is on, and Codex's too where the company file gives it to Codex tabs
+  const whose = (on, codex) => said(allSkills({ company: [catalog(on, { codex })], claude: [], codex: [] }))[0][2];
+  assert.deepStrictEqual([whose(true), whose(true, true), whose(false), whose(false, true)], ['claude', 'claude+codex', '', '']);
   // a copy of the company's is known by its folder, which is the skill's id, whatever name its SKILL.md gives it; one of the
   // user's own that calls itself by the id is no copy
   const copy = (who) => row(who, 'Told Otherwise', 'yours', { file: `/${who}/yours/co-id/SKILL.md` }), mine = (who) => row(who, 'co-id', 'yours', { file: `/${who}/yours/mine/SKILL.md` });
   assert.deepStrictEqual(said(allSkills({ company: [co('co-id', true)], claude: [copy('claude')], codex: [copy('codex')] })), [['Acme', 'co-id', 'claude+codex']]);
   assert.deepStrictEqual(said(allSkills({ company: [co('co-id', true)], claude: [mine('claude')], codex: [] })), [['Acme', 'co-id', ''], ['yours', 'co-id', 'claude']]);
   assert.deepStrictEqual(allSkills({ company: [co('co-id', true)], claude: [copy('claude'), mine('claude')], codex: null }), [co('co-id', true), mine('claude')]);
-  assert.deepStrictEqual(said(allSkills({ company: [catalog(false)], claude: [], codex: [] })), [['Acme', "Acme's skills", '']], 'the catalog turned off: nobody\'s');
   // no Codex on this computer: as before it, with no word of who has what
   assert.deepStrictEqual(allSkills({ company, claude, codex: null }), [...company, ...claude.filter((x) => !(x.source === 'yours' && x.name.startsWith('co-')))]);
   assert.deepStrictEqual(allSkills({ company: [], claude, codex: null }), claude);
