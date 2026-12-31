@@ -6,9 +6,10 @@
 # macOS (arm64, x86_64); Ubuntu 22.04+ and Debian-based Linux; RHEL/Rocky 8 and 9; Fedora. Installs VS Code if it
 # is missing and puts `code` on the PATH; uninstalls the standalone Perch, chirp, jay, kestrel and Gannet (after asking),
 # which Agentic Works replaces; installs this release's Agentic Works .vsix (SHA-256 checked), its companion extensions and the
-# GitHub CLI (signed in from Agentic Works' walkthrough, not here); sets VS Code's look and its activity-bar icons (on a
-# VS Code never started), then opens VS Code. On Linux it does this in a VS Code of its own (its own folders, a launcher
-# command and an app-launcher icon; no profile or standalone step): the user's own VS Code is not touched (note 811).
+# GitHub CLI (signed in from Agentic Works' walkthrough, not here); sets VS Code's look and its activity-bar icons
+# (once, never over the user's own), then opens VS Code. On Linux it does this in a VS Code of its own (its own folders,
+# a launcher command and an app-launcher icon; no profile or standalone step): the user's own VS Code is not touched
+# (note 811).
 # It prints a checklist, one line per step. Each step checks first, so
 # a rerun only fills in what is missing. A failed step is reported and the run goes on; the exit status is 1 when
 # any step failed. Design: docs/notes/810-install.installer.md.
@@ -35,8 +36,8 @@
 set -u
 
 # Agentic Works' version and its .vsix's SHA-256: written in by `make release`. A copy without them refuses the Agentic Works step.
-AGENTIC_WORKS_VERSION="1.1.62"
-AGENTIC_WORKS_SHA256="2e7998a7bf7cf37d33715433055813f7fa1842df9d7aa2cc225b7e7a6744f07b"
+AGENTIC_WORKS_VERSION="1.1.63"
+AGENTIC_WORKS_SHA256="c3f0d2fcc4f38aadaf50bc0bae05a558e09f4b7f63bea96da95f50e0a44bd599"
 AGENTIC_WORKS_ID="agenticworks.agentic-works"
 AGENTIC_WORKS_VSIX_URL=${AGENTIC_WORKS_INSTALL_VSIX_URL:-"https://github.com/agenticworks-cloud/agentic-works/releases/download/v$AGENTIC_WORKS_VERSION/agentic-works-$AGENTIC_WORKS_VERSION.vsix"}
 LATEST_INSTALLER="https://github.com/agenticworks-cloud/agentic-works/releases/latest/download/agentic-works-install.sh"
@@ -358,6 +359,7 @@ is_cursor() {  # true when $1, or what it links to, lives in a Cursor folder: Cu
 }
 
 CURSOR_CODE=""  # a `code` on the PATH that opens Cursor, passed over
+APP_ITSELF=""  # a `code` on the PATH that is VS Code's app itself: the command inside that app is taken instead
 OWN_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/agentic-works"  # every name's own VS Code is in a folder in it (note 811)
 
 is_own_code() {  # $1 = a `code`: true when it is an Agentic Works VS Code's <root>/bin/code, never VS Code itself
@@ -368,13 +370,29 @@ is_own_code() {  # $1 = a `code`: true when it is an Agentic Works VS Code's <ro
   return 1
 }
 
-find_code() {  # sets CODE to VS Code's CLI; false when VS Code isn't installed. A Cursor `code` is never taken for it.
-  local c found=""
-  CURSOR_CODE=""
+app_command() {  # $1 = a `code`: where it is a Mac app's own program, prints that app's command; else false
+  # With VS Code's Contents/MacOS on the PATH a Mac, to which Code and code are one name, finds VS Code's own program
+  # as `code`. Whatever it is asked, that one opens a window and ends when VS Code quits: this script waited at its
+  # first question (a user's Mac, 2026-12-28)
+  local r
+  r=$(readlink -f "$1" 2> /dev/null) || r=$1
+  case "$(printf '%s' "$r" | tr '[:upper:]' '[:lower:]')" in *.app/contents/macos/*) ;; *) return 1 ;; esac
+  printf '%s' "${r%/*/*/*}/Contents/Resources/app/bin/code"
+}
+
+find_code() {  # sets CODE to VS Code's CLI; false when VS Code isn't installed. A Cursor `code` is never taken for it,
+  # nor is VS Code's app itself: the command inside that app is
+  local c cli found=""
+  CURSOR_CODE="" APP_ITSELF=""
   while IFS= read -r c; do
     [ -n "$c" ] || continue
     if is_cursor "$c"; then [ -n "$CURSOR_CODE" ] || CURSOR_CODE=$c; continue; fi
     is_own_code "$c" && continue  # an Agentic Works VS Code's own terminal: its bin/code runs a launcher, not VS Code
+    if cli=$(app_command "$c"); then
+      [ -n "$APP_ITSELF" ] || APP_ITSELF=$c
+      [ -x "$cli" ] || continue
+      c=$cli
+    fi
     found=$c; break
   done <<EOF_CODE
 $(type -ap code 2> /dev/null)
@@ -606,6 +624,27 @@ shell_profile() {  # the login shell's profile file
   esac
 }
 
+code_before_the_app() {  # `code` is VS Code's app itself: its command goes first, for this run and for new terminals
+  local profile=$1 short=$2 dir=${CODE%/*} line
+  # What runs after the login profile, such as ~/.zshrc, can still put the app first again: the last line is for that
+  step_say "Your code command is VS Code's app itself: $APP_ITSELF"
+  step_say "In a terminal it doesn't come back until VS Code quits. New terminals get VS Code's real command;"
+  step_say "where one still doesn't, take that code off your PATH."
+  PATH="$dir:$PATH"
+  line="export PATH=\"$dir:\$PATH\""  # also where that folder is on the PATH already, after the app's
+  if [ -f "$profile" ] && grep -qxF "$line" "$profile"; then
+    step_end already "$short"
+  elif [ "$DRY_RUN" = 1 ]; then
+    step_say "\$ add to $profile, inside Agentic Works' block:"
+    step_say "$line"
+    step_end done "dry run"
+  elif profile_block_add "$profile" "$line" 2>> "$LOG"; then
+    step_end done "$short"
+  else
+    step_end failed "couldn't write $profile"
+  fi
+}
+
 ensure_path() {  # `code` on PATH for this run and, through one marked block in the login profile, new terminals
   local label="code on the PATH" profile short dir brew lines
   skipped path "$label" && return 0
@@ -619,6 +658,7 @@ ensure_path() {  # `code` on PATH for this run and, through one marked block in 
   fi
   profile=$(shell_profile)
   short=${profile#"$HOME"/}
+  if [ -n "$APP_ITSELF" ] && find_code; then code_before_the_app "$profile" "$short"; return 0; fi
   if [ -f "$profile" ] && grep -qxF "$PATH_MARK" "$profile"; then
     step_end already "$short"
     return 0
@@ -654,7 +694,7 @@ ensure_path() {  # `code` on PATH for this run and, through one marked block in 
 }
 
 kept_folder() {  # $1 = a slug: true when it names a folder Agentic Works keeps in ~/.local/share/agentic-works (note 131)
-  case $1 in jira | codeindex | voice | secret-check | secret-windows | copies-open) return 0 ;; esac
+  case $1 in jira | codeindex | voice | secret-check | secret-windows | copies-open | windows) return 0 ;; esac
   return 1
 }
 
@@ -1117,6 +1157,7 @@ ensure_companions() {  # Claude Code and ChatGPT (Perch runs their claude and co
 
 LAUNCHER=""  # ~/.local/bin/<slug>: runs VS Code on Agentic Works' own folders; the icon runs it, a company's command too
 DESKTOP=""   # the desktop entry, in the app launcher
+RULES=""     # where systemd looks for what a program in the home folder brings (note 811, When the memory runs out)
 
 launcher_text() {  # the launcher script: the code found now, written in; if that one is gone, the first non-Cursor `code`
   printf '#!/usr/bin/env bash\n'
@@ -1182,16 +1223,45 @@ file_sum() {  # $1 = a file: its SHA-256, or nothing
   if have sha256sum; then sha256sum "$1" 2> /dev/null; else shasum -a 256 "$1" 2> /dev/null; fi | { read -r sum _; printf '%s' "${sum:-}"; }
 }
 
+memory_rule_text() {  # $1 = Scope|Service: systemd's rule for one of its groups of programs
+  printf '# %s: when Linux, out of memory, stops one program, systemd leaves the others open. Its default\n' "$NAME"
+  printf '# closes them all: VS Code with every tab. Written by agentic-works-install (note 811), and written again\n'
+  printf '# when it differs; a file of this name in the same folder in ~/.config/systemd/user is yours, and wins.\n'
+  printf '[%s]\nOOMPolicy=continue\n' "$1"
+}
+
+ensure_memory_rule() {  # that rule for each name such a group can have; 0 = written, 1 = nothing to write, 2 = couldn't
+  local id dir kind file text wrote=0 failed=0
+  have systemctl || return 1
+  id=${SLUG//-/\\x2d}  # a dash, as systemd writes it in a name
+  # VS Code with its tabs and their commands (the second name: before Electron escaped the dash, September 2026); its
+  # windows' pages, started from its icon in GNOME and in KDE
+  for dir in "app-${id}_code-.scope.d" "app-${SLUG}_code-.scope.d" "app-gnome-$id-.scope.d" "app-$id@.service.d"; do
+    case $dir in *.service.d) kind=Service ;; *) kind=Scope ;; esac
+    file="$RULES/$dir/50-out-of-memory.conf"
+    [ ! -L "$file" ] || continue  # a link is the user's: one to /dev/null switches the file off
+    text=$(memory_rule_text "$kind")
+    [ "$(cat "$file" 2> /dev/null)" != "$text" ] || continue
+    { mkdir -p "$RULES/$dir" && printf '%s\n' "$text" > "$file"; } 2>> "$LOG" || { failed=1; continue; }
+    wrote=1
+  done
+  [ "$wrote" = 0 ] || run systemctl --user daemon-reload || :  # counts at once; with no user session, from the next sign-in
+  [ "$failed" = 0 ] || return 2
+  [ "$wrote" = 1 ]
+}
+
 ensure_launcher() {
   local label="Launcher" icon_src icon="vscode" kind other stale="" launcher_now desktop_now shim_now helper_src changed=0 restart=0
   [ "$OWN" = 1 ] || return 0
   skipped launcher "$label" && return 0
   LAUNCHER="$HOME/.local/bin/$SLUG"
   DESKTOP="${XDG_DATA_HOME:-$HOME/.local/share}/applications/$SLUG.desktop"
+  RULES="${XDG_DATA_HOME:-$HOME/.local/share}/systemd/user"
   step_begin "$label"
   if ! find_code && [ "$DRY_RUN" != 1 ]; then step_end failed "VS Code isn't installed"; return 0; fi
   if [ "$DRY_RUN" = 1 ]; then
     step_say "would write $LAUNCHER and $DESKTOP"
+    ! have systemctl || step_say "would write systemd's rule for when the memory runs out in $RULES"
     ensure_claude_path
     step_end done "dry run"
     return 0
@@ -1239,6 +1309,11 @@ ensure_launcher() {
       { step_end failed "couldn't write $DESKTOP"; return 0; }
     changed=1
   fi
+  ensure_memory_rule
+  case $? in
+    0) changed=1 ;;
+    2) step_say "couldn't write systemd's rule in $RULES: out of memory, all of $NAME may close" ;;
+  esac
   if [ -n "$stale" ]; then
     rm -f "$stale" 2>> "$LOG" || { step_end failed "couldn't remove $stale"; return 0; }
     changed=1
@@ -1847,6 +1922,11 @@ DOMAIN = r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}"
 TEAMS_APP = re.compile(r"^(%s):(%s|%s)$" % (GUID, GUID, DOMAIN))
 PINNED_KEY = "workbench.activity.pinnedViewlets2"
 LAYOUT_RECORD_KEY = "agenticWorks.installer.layoutWritten"  # in state.vscdb: the layout was written once; never again
+# in state.vscdb too, what Agentic Works keeps for itself there, and in that the id its notes on this install go by
+# (src/companyChoices.js: own-choices/<id>.json and .lock; note 822)
+STATE_KEY = "agenticworks.agentic-works"
+INSTALL_ID_KEY = "agenticWorks.installId"
+INSTALL_ID = re.compile(r"[0-9a-f]{16}")
 SHOWN_VIEWLETS = [
     "workbench.view.explorer",
     "workbench.view.search",
@@ -1874,6 +1954,7 @@ ACTIVITY_BAR = [
     ("jira", "workbench.view.extension.jay"),
     ("repos", "workbench.view.extension.gannet"),
 ]
+VSCODES_ICONS = ["explorer", "search", "scm", "debug", "extensions"]  # as VS Code starts a new place; the parts' follow
 BAD_ACTIVITY_BAR = ("the company file's activityBar isn't a list of %s; the default icons were written"
                     % ", ".join(name for name, _ in ACTIVITY_BAR))
 
@@ -2333,6 +2414,12 @@ def cmd_vscode_settings(args: argparse.Namespace) -> int:
     return EXIT_DONE
 
 
+def _id(entry: object) -> Optional[str]:
+    """The id of an entry in VS Code's list of icons; None when it has none, or is no entry."""
+    found = entry.get("id") if isinstance(entry, dict) else None
+    return found if isinstance(found, str) else None
+
+
 def layout_entry(existing: List[Dict], hidden_extra: List[str], shown: Optional[List[str]] = None) -> List[Dict]:
     """The activity bar: shown pinned in its order, and hidden the rest of ACTIVITY_BAR and the vendors' icons; without
     shown, the default's (Repos left to VS Code). hidden_extra (Codex's) hidden too; the rest of existing kept."""
@@ -2344,8 +2431,28 @@ def layout_entry(existing: List[Dict], hidden_extra: List[str], shown: Optional[
     hidden = hidden + [vid for vid in hidden_extra if vid not in hidden]
     entry += [{"id": vid, "pinned": False, "visible": False} for vid in hidden]
     managed = set(shown) | set(hidden)
-    entry += [e for e in existing if e.get("id") not in managed]
+    entry += [e for e in existing if _id(e) not in managed]
     return entry
+
+
+def shown_icons(entries: Iterable) -> List[str]:
+    """The names of the icons that a list of the activity bar's shows, in its order, read as Agentic Works reads them
+    (shown in src/activity-bar.py)."""
+    names = {vid: name for name, vid in ACTIVITY_BAR}
+    out = []  # type: List[str]
+    for e in entries:
+        name = names.get(_id(e))
+        if name is not None and e.get("pinned") is True and name not in out:
+            out.append(name)
+    return out
+
+
+def as_vscode_starts(entries: Iterable) -> bool:
+    """Whether a list of the activity bar's is as VS Code makes it in a new place: its own icons first, in its order,
+    and none of ACTIVITY_BAR hidden."""
+    known = {vid for _, vid in ACTIVITY_BAR}
+    return (shown_icons(entries)[:len(VSCODES_ICONS)] == VSCODES_ICONS
+            and all(e.get("pinned") is True for e in entries if _id(e) in known))
 
 
 def codex_container_ids() -> List[str]:
@@ -2504,6 +2611,21 @@ def _has_key(db: Path, key: str) -> bool:
         return False
 
 
+def _saved(db: Path, key: str) -> object:
+    """The JSON value under key in a state.vscdb; None when there is none, or it can't be read."""
+    if not db.exists():
+        return None
+    try:
+        con = sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)
+        try:
+            row = con.execute("SELECT value FROM ItemTable WHERE key = ?", (key,)).fetchone()
+        finally:
+            con.close()
+        return json.loads(row[0]) if row else None
+    except (sqlite3.Error, TypeError, ValueError):
+        return None
+
+
 def layout_recorded(db: Path) -> bool:
     """True once this installer has written the layout into this state.vscdb (it is written only once)."""
     return _has_key(db, LAYOUT_RECORD_KEY)
@@ -2512,6 +2634,61 @@ def layout_recorded(db: Path) -> bool:
 def layout_needed(db: Path) -> bool:
     """True when VS Code never started here: state.vscdb is absent or holds no activity-bar layout."""
     return not _has_key(db, PINNED_KEY)
+
+
+def own_place() -> bool:
+    """Whether the icons go where nobody had any before Agentic Works: into the profile that a setup names (--profile),
+    or on Linux into its own VS Code (note 811), the only one whose terminal is given a `code` of its own."""
+    return PROFILE is not None or bool(os.environ.get("AGENTIC_WORKS_TERMINAL_BIN"))
+
+
+def own_record(db: Path) -> Tuple[Optional[Path], dict, dict]:
+    """Agentic Works' record of the install that this state.vscdb belongs to (installOf in src/companyChoices.js): its
+    file, its helper's lock beside it, and what it has there as the person's choices and as written by itself. No file
+    where it never started."""
+    state = _saved(db, STATE_KEY)
+    install = state.get(INSTALL_ID_KEY) if isinstance(state, dict) else None
+    if not isinstance(install, str) or not INSTALL_ID.fullmatch(install):
+        return None, {}, {}
+    record = Path.home() / ".config" / "agentic-works" / "own-choices" / f"{install}.json"
+    return record, _kept(record, "chosen", dict), _kept(record, "written", dict)
+
+
+def changed_by_the_person(db: Path, entries: list, company: List[str]) -> bool:
+    """Whether the icons in this state.vscdb are the person's doing, told as Agentic Works tells it at a start, by what
+    it noted (activityBarAtStart in src/companyChoices.js; test/installerIcons.test.js holds the two together). Where it
+    noted nothing of them, somebody may have arranged them before it came: they are VS Code's own there only when they
+    are as it starts a new place."""
+    shown = shown_icons(entries)
+    if shown == company:
+        return False  # whoever put them so
+    record, chosen, written = own_record(db)
+    if "activityBar" in chosen:
+        return True
+    if "activityBar" not in written:
+        return not as_vscode_starts(entries)
+    if shown == written["activityBar"]:
+        return False
+    # Icons noted as written wait for VS Code to quit, or their helper gave up: its lock has the ones it expects to find
+    # here. One marked skipped found others, the person's.
+    lock = record.with_suffix(".lock")
+    return _kept(lock, "skipped", bool) or shown != _kept(lock, "expect", object)
+
+
+def note_written(db: Path, names: List[str]) -> None:
+    """The company's icons, now in this state.vscdb, noted in Agentic Works' record as it notes its own writes
+    (noteChange in src/companyChoices.js). Else its next start, when that goes by a newer company file than this run,
+    would take them for the person's. Where it noted none yet, that start takes those it finds for nobody's choice."""
+    record, chosen, written = own_record(db)
+    if "activityBar" not in written:
+        return
+    chosen.pop("activityBar", None)
+    written["activityBar"] = names
+    data = {"userDir": _kept(record, "userDir", str), "chosen": chosen, "written": written}
+    try:
+        _write_atomic(record, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    except OSError as exc:  # the icons are in: only a line in the installer's log
+        print(f"agentic-works-install-helper: {record}: {exc}", file=sys.stderr)
 
 
 # VS Code's first window, maximized: a fresh install opens one about 60% of the screen, too narrow for the Get
@@ -2561,24 +2738,32 @@ def maximize_last_window(state: object) -> bool:
 
 def cmd_vscode_layout(_args: argparse.Namespace) -> int:
     """Write the activity-bar layout, the hidden title-bar buttons and the panel's hidden tab once, recorded in the
-    same transaction; later runs, and a VS Code that already has a layout, are left alone."""
+    same transaction; later runs, and a VS Code that already has a layout, are left alone.
+
+    One layout gives way to a company's icons: VS Code's own, in a place of Agentic Works' own that was opened before
+    this step ran there (VS Code was open during the run, or a run stopped half way), when the person didn't change it.
+    Agentic Works does the same for VS Code's next start (note 822), all but Claude Code's and Codex's icons and the
+    title bar."""
     db = target_dir() / "globalStorage" / "state.vscdb"
     if layout_recorded(db):
         print("already set")
         return EXIT_DONE
-    if not layout_needed(db):
+    names, bad = company_activity_bar()
+    first = layout_needed(db)
+    entries = [] if first else _saved(db, PINNED_KEY)
+    if not first and not (names and own_place() and isinstance(entries, list)
+                          and not changed_by_the_person(db, entries, names)):
         print("VS Code already has an icon layout; leaving it as it is.")
         return EXIT_SKIPPED
     if vscode_running():
         print("VS Code is running: quit VS Code and rerun.")
         return EXIT_SKIPPED
-    names, bad = company_activity_bar()
     db.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(str(db))  # a Path only from 3.7
     try:
         con.execute("CREATE TABLE IF NOT EXISTS ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)")
         known = dict(ACTIVITY_BAR)
-        entry = layout_entry([], codex_container_ids(), [known[name] for name in names] if names else None)
+        entry = layout_entry(entries, codex_container_ids(), [known[name] for name in names] if names else None)
         written = datetime.now(timezone.utc).isoformat(timespec="seconds")
         con.execute("INSERT INTO ItemTable (key, value) VALUES (?, ?)", (PINNED_KEY, json.dumps(entry)))
         row = con.execute("SELECT value FROM ItemTable WHERE key = ?", (HIDDEN_COMMANDS_KEY,)).fetchone()
@@ -2593,8 +2778,10 @@ def cmd_vscode_layout(_args: argparse.Namespace) -> int:
         con.commit()
     finally:
         con.close()
-    maximize_first_window(_storage())  # the app's windows: storage.json is the user's own, whatever the profile
+    if first:  # a place opened before has had its first window
+        maximize_first_window(_storage())  # the app's windows: storage.json is the user's own, whatever the profile
     if names:
+        note_written(db, names)
         print("the company file's activity bar: " + ", ".join(names))
     elif bad:
         print(BAD_ACTIVITY_BAR)
@@ -2636,9 +2823,14 @@ BAD_AI_ICON = "the company file's icons.ai isn't an .svg file beside it, or { li
 
 
 def company_file() -> Path:
-    """The company file, where Agentic Works looks for it (src/company.js)."""
+    """The company file, where Agentic Works looks for it (src/company.js): the copy of a published one that it took
+    from its address (note 822), when there is one, before the installer's."""
     override = os.environ.get("AGENTIC_WORKS_COMPANY_FILE")
-    return Path(override) if override else Path.home() / ".config" / "agentic-works" / "company.json"
+    if override:
+        return Path(override)
+    kept = Path.home() / ".config" / "agentic-works"
+    copy = kept / "company" / "company.json"
+    return copy if copy.exists() else kept / "company.json"
 
 
 def company_data() -> Optional[Dict]:
@@ -2653,9 +2845,8 @@ def company_data() -> Optional[Dict]:
 
 
 def company_activity_bar() -> Tuple[Optional[List[str]], bool]:
-    """The names in the company file's activityBar, each once, in its order (the installer's alone: Agentic Works
-    doesn't read it). (None, False) when there's no company file Agentic Works reads or no activityBar in it; (None,
-    True) when it isn't a list of names in ACTIVITY_BAR."""
+    """The names in the company file's activityBar, each once, in its order. (None, False) when there's no company file
+    Agentic Works reads or no activityBar in it; (None, True) when it isn't a list of names in ACTIVITY_BAR."""
     data = company_data()
     if data is None or "activityBar" not in data:
         return None, False
@@ -2940,7 +3131,9 @@ apply_settings() {  # the look's keys, and codebase search when asked for, each 
   esac
 }
 
-apply_icons() {  # the activity bar's icons, the editor title bar's buttons but Agents' two and the panel's Debug Console, only on a VS Code never started (its state.vscdb has no layout yet)
+apply_icons() {  # the activity bar's icons, the editor title bar's buttons but Agents' two and the panel's Debug Console,
+  # once: on a VS Code never started (its state.vscdb has no layout yet), or a company's icons over VS Code's own in a
+  # place of Agentic Works' own that was opened before (note 810, step 6)
   look_step icons "Icons" vscode-layout "activity bar, editor title bar and panel trimmed" "couldn't write the icon layout; see $LOG"
   case $STEP_RESULT:$HELPER_OUT in
     skipped:*"already has an icon layout"*) step_say "to hide an icon, a title-bar button or a panel tab yourself, right-click it" ;;
