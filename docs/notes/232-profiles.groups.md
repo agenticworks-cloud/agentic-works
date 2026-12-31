@@ -335,7 +335,8 @@ list of new tabs doesn't have it, as it has no `＋ Add a profile…`.
   approved, or leave a Plan in which nothing was. One moved in the middle of a plan starts in Plan, and once that plan
   is approved it is put in the mode the plan was entered from. A mode picked in the footer comes before all this, and
   the footer goes on showing that one. What a process starts in by itself, as where an account has no Auto, doesn't
-  count.
+  count. Nor does where a process went that couldn't be put in Bypass when that was picked: the next one starts in it
+  ([note 211](211-agents.architecture.md#bypass-in-a-chat-that-runs), 2026-12-30).
 - **Everything else is as in a move by hand:** the conversation goes on, the prompt cache starts over, fast mode goes
   off, and an org that refuses another account's conversation gets a copy. In a tab that goes on by itself, the copy
   gets the queued messages too, and none goes back in the box, but for the message of a turn the user had stopped.
@@ -517,9 +518,9 @@ still needed. This message approves nothing: a question you asked the user is st
 - **The "+" list** shows a group as the footer's list does, with nothing ticked: the group's row opens a tab that
   follows it, on the model and effort last used there, an account's row one set to that account.
 - **A fork** is set as the tab it came from.
-- **A tab's topic** is asked on the account the tab is on. A TL;DR made ahead, and a merged pull request's note with no
-  tab open, run on the account a message would go to. Refused, they are skipped, as today, and so they are when that
-  account's limit is used up: nobody asked for them, so they go out on no usage credits *(my call)*.
+- **A tab's topic** is asked on the account the tab is on. A TL;DR made ahead runs on the account a message would go
+  to. Refused, it is skipped, as today, and so it is when that account's limit is used up: nobody asked for it, so it
+  goes out on no usage credits *(my call)*.
 
 ### What is kept, and where
 
@@ -540,7 +541,9 @@ still needed. This message approves nothing: a question you asked the user is st
   the tabs without that wait. VS Code says so a moment before they are on the disk, and killed in between it gives the
   older ones back: till then the file says that the wait is over. That storage is shared by the machine's windows, and a
   window can't tell another's tab from one that is gone. So it removes only files of no tab of its own that were last
-  written more than 90 days ago.
+  written more than 90 days ago. Since [note 225](225-tab.other-windows.md) the file also has what came back to the
+  tab's own box with no page there to take it, words and files, till a page has it; a tab that never waited gets a file
+  for that alone. A version from before that note doesn't read it.
 - **Removing a profile** removes its label too.
 
 ## Flows
@@ -723,8 +726,9 @@ Handing over:
   after any first turn. After a wait, the working time starts anew. A turn that isn't shown, such as Claude Code's own
   in a wait, has its cost in the next result that is: it can be that of an agent that worked for hours in the
   background. A cost counts only for its own conversation: that of one a `/clear` began starts at 0.
-- **What Always allowed** goes along only from account to account: a reload, a restart or a pick by hand drops it, as
-  today.
+- **What Always allowed** goes along from account to account, and to the process that a picked Bypass starts
+  ([note 211](211-agents.architecture.md#bypass-in-a-chat-that-runs), 2026-12-30). A reload, any other restart or an
+  account picked by hand drops it, as today.
 - **A restart that waited for the turn's end** is done with by the new process. A skill pack picked meanwhile waits for
   the turn's real end.
 
@@ -740,7 +744,9 @@ Waiting:
   mark, and the tab carries on when it is over. One that says nothing for a minute is shown too, so that Stop is there
   to end it; and one that was refused and says no more for a minute counts as over.
 - **At the wait's end** the process that stayed goes on, unless the next message would go to a new one anyway: the
-  machine's own request headers changed meanwhile, say.
+  machine's own request headers changed meanwhile, say. Where that is only for a Bypass that waits
+  ([note 211](211-agents.architecture.md#bypass-in-a-chat-that-runs)), a process with work in the background goes on
+  all the same, unless a message was typed in the wait (2026-12-30).
 - **A switch to Codex** as such a turn runs ends the wait and shows the turn, and the tab says that it is working:
   switch once that has ended.
 
@@ -815,8 +821,8 @@ In `parts/agents/src`, each with a test of its name but for the last four, which
 | `profileGroups.js` | The groups the labels make, their order, and the account a message goes to |
 | `profileLabels.js` | The file of the labels and of the Due date switches |
 | `groupWords.js` | A tab's lines, what the accounts' rows say, and the message that carries on |
-| `sessionGrants.js` | What Always allowed for the session, for the next account's process |
-| `waitStore.js` | What is queued in a waiting tab, as a file |
+| `sessionGrants.js` | What Always allowed for the session, for the next account's process, or the one that Bypass starts |
+| `waitStore.js` | What is queued in a waiting tab, or came back to a tab's own box with no page there to take it ([note 225](225-tab.other-windows.md)), as a file |
 | `groupHost.js` | What a window knows of its groups, the actions that make and change one, and which tabs stay on their account |
 | `carryOn.js` | How a tab goes from one of its accounts to another: before a message, at a limit, over a reload |
 | `handOver.js` | One such move in the middle of a turn, from the refusal until the next process has its messages |

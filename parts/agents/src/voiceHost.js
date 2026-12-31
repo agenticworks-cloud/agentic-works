@@ -36,6 +36,7 @@ class VoiceHost {
     this.root = o.root; this.send = o.send; this.deliver = o.deliver; this.log = o.log || (() => {});
     this.engine = null; this.engineKey = '';
     this.now = null;           // { sid, id, via, phase, timer, device, maxSeconds }: via, the prefix that started it
+    this.asked = new Map();    // the dictation another window has asked for, by its page's key, the `sid` of `now`: { onMore, words, done } (dictate)
     this.busy = false;         // a start or stop is in flight
     this.via = null;           // the prefix that last answered, NEW or OLD, asked first; null while none has
     this.bringInTimer = null;  // bringInLater's, until it fires
@@ -131,8 +132,10 @@ class VoiceHost {
     if (this.bringInTimer.unref) this.bringInTimer.unref();
   }
 
-  phase(sid, phase, extra) { this.send(sid, Object.assign({ kind: 'voice', phase }, extra)); }
-  fail(sid, text) { this.phase(sid, 'idle'); this.send(sid, { kind: 'error', text: 'Voice input: ' + text }); }
+  /** An event of a dictation, for the page that speaks: a chat's own, or the one of another window that asked. */
+  tell(sid, ev) { const a = this.asked.get(sid); if (a) a.onMore(ev); else this.send(sid, ev); }
+  phase(sid, phase, extra) { this.tell(sid, Object.assign({ kind: 'voice', phase }, extra)); }
+  fail(sid, text) { this.phase(sid, 'idle'); this.tell(sid, { kind: 'error', text: 'Voice input: ' + text }); }
   /** What a page should show for this session right now; sent again when a page is rebuilt. */
   resend(sid) { if (this.now && this.now.sid === sid) this.phase(sid, this.now.phase, { device: this.now.device, maxSeconds: this.now.maxSeconds }); }
 
@@ -203,9 +206,31 @@ class VoiceHost {
   /** Free the model's memory, wherever it is loaded. */
   unload() { if (this.engine) this.engine.stop(); return this.audio('unload'); }
 
+  /**
+   * Dictation for a page of another window (note 225), by its key: he sits at this one, and speaks there. Its button
+   * does what a chat's own does here: `what` is 'start', 'stop' or 'cancel'. A start's answer is the words, undefined
+   * when none came of it; `onMore` is told meanwhile what the chat's own page would be. Pressed once more, it stops,
+   * and the words are the first press's.
+   */
+  async dictate(what, key, onMore) {
+    if (what === 'stop') { await this.stop(key); return undefined; }
+    if (what === 'cancel') { await this.closed(key); return undefined; }
+    if (this.asked.has(key)) { await this.start(key); return undefined; }
+    const words = new Promise((done) => { this.asked.set(key, { onMore, words: undefined, done }); });
+    try { await this.start(key); } finally { if (!this.now || this.now.sid !== key) this.over(key); }   // it didn't begin
+    return words;
+  }
+  /** That dictation has ended, however it did: its window gets the words there are. */
+  over(key) {
+    const a = this.asked.get(key);
+    this.asked.delete(key);
+    if (a) a.done(a.words);
+  }
+
   async start(sid) {
     if (this.busy) return;
-    if (this.now) { if (this.now.sid === sid && this.now.phase === 'recording') return this.stop(sid); this.send(sid, { kind: 'error', text: 'Voice input: another tab is dictating.' }); return; }
+    if (this.now) { if (this.now.sid === sid && this.now.phase === 'recording') return this.stop(sid); this.tell(sid, { kind: 'error', text: 'Voice input: another tab is dictating.' }); return; }
+    const asked = this.asked.get(sid);
     this.busy = true;
     try {
       this.phase(sid, 'starting');
@@ -217,6 +242,7 @@ class VoiceHost {
       if (!(w.where === 'local' ? await this.setupLocal(w.status) : await this.setup())) { this.phase(sid, 'idle'); return; }
       const { via, answer: s } = await this.reach('start');
       if (!s || !s.ok) { this.fail(sid, (s && s.error) || 'recording could not start.'); return; }
+      if (this.asked.get(sid) !== asked) { this.audioOn(via, 'cancel', s.id); return; }   // the other window's tab has closed meanwhile (closed)
       // load the model while the user is speaking
       if (w.where === 'local') this.audioOn(via, 'warm', this.engineOpts()); else this.getEngine().start().catch(() => {});
       this.now = { sid, id: s.id, via, phase: 'recording', where: w.where, device: s.device, maxSeconds: s.maxSeconds, warned: false };
@@ -256,11 +282,11 @@ class VoiceHost {
         catch (e) { this.fail(sid, e.message); return; }
       }
       this.phase(sid, 'idle');
-      const text = String(out.text || '').trim();
-      if (!text) { this.send(sid, { kind: 'note', text: 'Voice input heard no words.' }); return; }
-      this.deliver(sid, text + ' ');
-      if (r.ended === 'max') this.send(sid, { kind: 'note', text: `Dictation stopped at the ${n.maxSeconds} second limit. Set perchAudio.maxSeconds to change it.` });
-    } finally { if (this.now === n) this.now = null; this.busy = false; }
+      const text = String(out.text || '').trim(), asked = this.asked.get(sid);
+      if (!text) { this.tell(sid, { kind: 'note', text: 'Voice input heard no words.' }); return; }
+      if (asked) asked.words = text + ' '; else this.deliver(sid, text + ' ');
+      if (r.ended === 'max') this.tell(sid, { kind: 'note', text: `Dictation stopped at the ${n.maxSeconds} second limit. Set perchAudio.maxSeconds to change it.` });
+    } finally { if (this.now === n) this.now = null; this.busy = false; this.over(sid); }
   }
 
   /** Drop the recording. Nothing is transcribed. */
@@ -269,9 +295,14 @@ class VoiceHost {
     this.now = null; clearInterval(n.timer);
     if (n.phase === 'recording') await this.audioOn(n.via, 'cancel', n.id);
     if (why) this.fail(n.sid, why); else this.phase(n.sid, 'idle');
+    this.over(n.sid);
   }
-  /** A tab that is closing takes its dictation with it. */
-  closed(sid) { if (this.now && this.now.sid === sid) return this.cancel(); return undefined; }
+  /** A tab that closes takes its dictation with it; that of another window's chat also one only beginning (start). */
+  closed(sid) {
+    if (this.now && this.now.sid === sid) return this.cancel();
+    if (this.asked.has(sid)) { this.phase(sid, 'idle'); this.over(sid); }
+    return undefined;
+  }
 
   // bringInLater's timer goes with the window; a bringIn already going finishes
   dispose() { clearTimeout(this.bringInTimer); this.bringInTimer = null; if (this.now) { clearInterval(this.now.timer); this.audioOn(this.now.via, 'cancel', this.now.id); this.now = null; } if (this.engine) this.engine.stop(); }

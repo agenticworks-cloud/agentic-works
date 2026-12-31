@@ -16,9 +16,10 @@ const { flush, knobs } = require('./stubs');
 const { open, closeAll, at, until, NAMES } = require('./groupWindow');
 const { filesBlock } = require('../src/chips');
 const { blockOf } = require('../src/itemLines');
+const { moveToAdded } = require('../src/profilePanel');
 
 const PIC = { mime: 'image/png', data: 'iVBORw0KGgo=', thumb: 'data:image/jpeg;base64,/9j/4AAQ' }, { thumb: THUMB, ...SENT } = PIC;
-const PR = { ref: 'acme/app#7', url: 'https://example.com/acme/app/pull/7' }, RECORD = (time) => `For the record: PR ${PR.ref} (${PR.url}) was merged at ${time}.`;
+const RECORD = (time) => `For the record: PR acme/app#7 (https://github.com/acme/app/pull/7) was merged at ${time}.`;
 const TLDR = { lines: ['Ana asks you to check the rotated keys.'], count: 3, unit: 'message', to: '2026-12-24T09:00:00.000Z', at: '2026-12-24T09:01:00.000Z' };
 /** A promise that settles once `open` is called. */
 const gate = () => { let open; const shut = new Promise((r) => { open = r; }); return { shut, open }; };
@@ -227,15 +228,15 @@ const counts = (agent, duration_ms, costTurn, cost, usage) => { const { emit } =
   // what went once with the turn's first message: held, it has been said; not held, it goes again with it. A sentence
   // for the record that came in during the turn is said with the next that goes
   for (const held of [true, false]) {
-    const { g, t, a } = await start(); a.finish(); g.v.fire({ type: 'setPack', sid: t.id, pack: 'pstack' }); t.handoff = { text: 'EARLIER', fits: true, messages: 1 }; t.noteMerged(PR, '10:00'); g.m.perch.showTldr(t, TLDR);
+    const { g, t, a } = await start(); a.finish(); g.v.fire({ type: 'setPack', sid: t.id, pack: 'pstack' }); t.handoff = { text: 'EARLIER', fits: true, messages: 1 }; t.records.push(RECORD('10:00')); g.m.perch.showTldr(t, TLDR);
     await g.say(t, 'again'); const was = g.agent(t), n = g.runs(t).length, whole = (records) => new RegExp(`^EARLIER\n\n${[records, blockOf(TLDR)].map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\n\n')}\n\nagain\n\n<skill_pack>\n[^]*pstack`);
-    assert.match(String(was.sent[0]), whole(RECORD('10:00'))); t.noteMerged(PR, '10:05');
+    assert.match(String(was.sent[0]), whole(RECORD('10:00'))); t.records.push(RECORD('10:05'));
     g.store.holds = held ? was.ids.slice() : []; was.refuse(five, WORDS); await agents(g, t, n + 1); const [first, ...more] = g.runs(t)[n][1], left = () => [t.handoff, t.records, t.recordsGone, t.tldr, t.packTold];
     if (held) assert.deepStrictEqual([first, left()], [CARRY, [null, [RECORD('10:05')], 1, null, 'pstack']]); else assert.match(first, whole(`${RECORD('10:00')} ${RECORD('10:05')}`));
     g.agent(t).finish(); assert.deepStrictEqual([more, left()], [[], [null, held ? [RECORD('10:05')] : [], held ? 1 : 2, null, 'pstack']]); }
   // a sentence counts once: one that went with a queued message, wherever that is in the queue, is let go as the turn
   // before it ends, and not again by the file's word. One that came in since has gone with none, and is still there
-  { const { g, t, a } = await start(); await g.say(t, 'two'); t.noteMerged(PR, '10:00'); await g.say(t, 'three'); await g.say(t, 'four'); a.finish(); t.noteMerged(PR, '10:05'); assert.deepStrictEqual([a.sent.slice(1).map(String), t.records], [['two', `${RECORD('10:00')}\n\nthree`, 'four'], [RECORD('10:05')]]);
+  { const { g, t, a } = await start(); await g.say(t, 'two'); t.records.push(RECORD('10:00')); await g.say(t, 'three'); await g.say(t, 'four'); a.finish(); t.records.push(RECORD('10:05')); assert.deepStrictEqual([a.sent.slice(1).map(String), t.records], [['two', `${RECORD('10:00')}\n\nthree`, 'four'], [RECORD('10:05')]]);
     g.store.holds = a.ids.slice(); a.refuse(five, WORDS); await agents(g, t, 2); assert.deepStrictEqual([g.runs(t)[1][1], t.records, t.recordsGone], [[CARRY], [RECORD('10:05')], 1]); }
 
   // behind the message that carries on stands word of another skill pack, where the stopped turn couldn't be told, and
@@ -328,6 +329,16 @@ const counts = (agent, duration_ms, costTurn, cost, usage) => { const { emit } =
     a.refuse(LACKS, WORDS); await g.say(t, 'late'); g.signOut('b'); asked.open(); await idle(t);
     assert.deepStrictEqual([g.runs(t).length, g.box(t), t.chips.map((c) => c.path), g.bubbles(t), g.busy(t), t.turnMessages, t.queue], [1, 'two\n\nthree\n\nlate', [notes], ['go'], [true, false], [], []]);
     assert.strictEqual(g.lines(t).pop(), pictures === 1 ? "A picture couldn't go back in the box: add it again." : "3 pictures couldn't go back in the box: add them again."); }
+  // what one that was given back had along never got there: it goes with the next message
+  { const { g, t, a } = await start(), asked = gate(), { unqueue } = a; await g.say(t, 'two'); t.records.push(RECORD('10:00')); await g.say(t, 'three'); await g.say(t, 'four'); a.unqueue = (qid) => asked.shut.then(() => unqueue.call(a, qid)); a.refuse(LACKS, WORDS); g.signOut('b'); asked.open(); await idle(t); assert.strictEqual(g.box(t), 'two\n\nthree\n\nfour');
+    await g.say(t, 'again'); assert.deepStrictEqual([g.runs(t).length, a.sent.map(String)], [1, ['go', 'two', `${RECORD('10:00')}\n\nthree`, 'four', `${RECORD('10:00')}\n\nagain`]]); }
+  // so with one that wasn't given back, or that the process had as it ended by itself, unless the file has it. What the
+  // refused turn's own message had along isn't said again
+  for (const ended of [false, true]) for (const held of [false, true]) for (const had of ['go', 'three']) {
+    const g = await open({ labels: BOTH }), t = g.tab(), asked = gate(); for (const text of ['go', 'two', 'three', 'four']) { if (text === had) t.records.push(RECORD('10:00')); await g.say(t, text); }
+    const a = g.agent(t); g.store.holds = a.ids.slice(0, held ? 4 : 1); a.unqueue = () => asked.shut; a.refuse(LACKS, WORDS); g.signOut('b'); if (ended) { a.ended = true; a.emit({ kind: 'error', text: 'it crashed' }); a.emit({ kind: 'busy', busy: false }); }
+    asked.open({ ok: false, why: 'taken' }); await idle(t); await settled(); const box = g.box(t); await g.say(t, 'again');
+    assert.deepStrictEqual([box, g.runs(t).length, String(g.agent(t).sent.at(-1))], [held ? '' : 'two\n\nthree\n\nfour', ended ? 2 : 1, held || had === 'go' ? 'again' : `${RECORD('10:00')}\n\nagain`], `${ended} ${held} ${had}`); }
   // it isn't gone on with on the refused account either, which has room again as it was signed in anew
   { const { g, t, a } = await start(), asked = gate(); a.unqueue = () => asked.shut; await g.say(t, 'two'); a.refuse(five, WORDS); g.signIn('a'); asked.open({ ok: true }); await idle(t); assert.deepStrictEqual([g.runs(t).length, g.lines(t), g.box(t)], [1, ['rate limit: rejected'], 'two']); }
 
@@ -413,9 +424,9 @@ const counts = (agent, duration_ms, costTurn, cost, usage) => { const { emit } =
     const { g, t, a } = await start(labels), wait = gate(); for (const text of texts) await g.say(t, text); g.store.holds = a.ids.slice(0, held); first(g, t, a);
     if (where === 'asked') a.unqueue = () => wait.shut; else knobs.keepDone = wait.shut;
     a.refuse(by, WORDS); if (where === 'ending') await until(() => a.disposed); return { g, t, a, through: async () => { wait.open({ ok: true }); await settled(); } }; };
-  /** × on the bubble with `text`; and what the page was told of that bubble since, in order. */
+  /** × on the bubble with `text`; and what a page, by its `events`, was told of that bubble since, in order. */
   const qidOf = (g, t, text) => g.events(t).find((e) => e.kind === 'user' && e.text === text).qid, CROSS = (g, t, text) => g.v.fire({ type: 'unqueue', sid: t.id, qid: qidOf(g, t, text) });
-  const told = (g, t, text) => g.events(t).filter((e) => e.kind !== 'user' && e.qid === qidOf(g, t, text)).map((e) => (e.kind === 'dequeued' ? 'taken up' : !e.ok ? e.why : e.quiet ? 'put back' : 'taken back'));
+  const told = (g, t, text, events = g.events(t)) => events.filter((e) => e.kind !== 'user' && e.qid === qidOf(g, t, text)).map((e) => (e.kind === 'dequeued' ? 'taken up' : !e.ok ? e.why : e.quiet ? 'put back' : 'taken back'));
 
   // the same while the messages are still being asked back: that process is let go too, as it would go on with them
   for (const [how, act] of [['Stop', STOP], ['another row', PICK('c')], ['Remove Group', (g) => g.host.remove('personal')], ['closed', CLOSE]]) {
@@ -454,6 +465,12 @@ const counts = (agent, duration_ms, costTurn, cost, usage) => { const { emit } =
     if (early) { listed.open(null); await settled(); assert.strictEqual(g.box(t), ''); } await through(); listed.open(null); await settled();
     assert.deepStrictEqual([g.runs(t).length, g.box(t).split(/\s+/), g.bubbles(t), g.lines(t).pop(), t.busy], [1, ['two', 'late'], ['go'], "A picture couldn't go back in the box: add it again.", false]);
     t.wantsFileList = () => false; await g.say(t, 'next'); assert.deepStrictEqual(g.runs(t)[1][1], ['next']); }
+  // its files are in the box all along, its turn never having come: one that is taken off there meanwhile stays off
+  for (const off of [false, true]) {
+    const { g, t, through } = await moving('ending'), listed = gate(), notes = path.join(g.m.home, 'notes.txt'); fs.writeFileSync(notes, 'notes'); t.wantsFileList = () => true; g.m.perch.codeIndex.files = () => listed.shut;
+    g.v.fire({ type: 'drop', sid: t.id, uris: [`file://${notes}`] }); await send(g, t, 'late', { chips: t.chips.map((c) => c.id) }); STOP(g, t); listed.open(null); await settled();
+    if (off) g.v.fire({ type: 'chipRemove', sid: t.id, id: t.chips[0].id }); await through();
+    assert.deepStrictEqual([g.box(t).split(/\s+/), t.chips.map((c) => c.path)], [['two', 'late'], off ? [] : [notes]], String(off)); }
 
   // a first message that the file doesn't hold is in the box too, ahead of the others, and its bubble is still there
   { const { g, t, through } = await moving('ending', { held: 0 }); await g.say(t, 'late'); STOP(g, t); await through(); assert.deepStrictEqual([g.box(t), g.bubbles(t)], ['go\n\ntwo\n\nlate', ['go']]); }
@@ -530,7 +547,7 @@ const counts = (agent, duration_ms, costTurn, cost, usage) => { const { emit } =
     refused(); if (next) { for (const qid of waitingIds) x.taken(qid); refused(); } x.emit({ kind: 'busy', busy: false }); };
   // what goes once with a message didn't get there with one refused so: it goes with the next
   for (const [act, on] of [[STOP, 'b'], [PICK('c'), 'c']]) {
-    const g = await open({ labels: BOTH }), t = g.tab(); t.handoff = { text: 'EARLIER', fits: true, messages: 1 }; g.m.perch.showTldr(t, TLDR); t.noteMerged(PR, '10:00'); await g.say(t, 'go'); await g.say(t, 'two'); g.agent(t).refuse(five, WORDS); await agents(g, t, 2);
+    const g = await open({ labels: BOTH }), t = g.tab(); t.handoff = { text: 'EARLIER', fits: true, messages: 1 }; g.m.perch.showTldr(t, TLDR); t.records.push(RECORD('10:00')); await g.say(t, 'go'); await g.say(t, 'two'); g.agent(t).refuse(five, WORDS); await agents(g, t, 2);
     const b = g.agent(t); b.interrupt = () => {}; act(g, t); refusesOn(b); await settled(); assert.deepStrictEqual([g.runs(t).length, t.profile, g.box(t), t.busy, (t.handoff || {}).text, t.records], [2, on, 'go\n\ntwo', false, 'EARLIER', [RECORD('10:00')]]);
     await g.say(t, 'next'); assert.strictEqual(String(g.agent(t).sent.pop()), `EARLIER\n\n${RECORD('10:00')}\n\n${blockOf(TLDR)}\n\nnext`); }
   // the message whose turn the user stopped is in the box; what was queued behind it, which nobody stopped, goes on in
@@ -938,7 +955,7 @@ const counts = (agent, duration_ms, costTurn, cost, usage) => { const { emit } =
   { const { g, t, a } = await start(); g.mark('b', 'seven_day', MONDAY); await g.say(t, 'two'); a.refuse(five, WORDS); await until(() => t.onward.state === 'waiting'); await settled(); assert.strictEqual(t.toTab().queued, 1); g.at(16, 1); await until(() => a.sent.length === 4); assert.deepStrictEqual([a.sent.slice(2).map(String), g.bubbles(t)], [['go', 'two'], ['go', 'two']]); }
   { const { g, t, a } = await start(); g.mark('b', 'seven_day', MONDAY); await g.say(t, 'two'); a.refuse(five, WORDS); await until(() => t.onward.state === 'waiting'); STOP(g, t); await settled(); assert.deepStrictEqual([g.box(t), g.bubbles(t), buttons(t), done(t), a.disposed], ['go\n\ntwo', ['go'], [], ['Cancelled.'], false]); }
   // what goes once with a message, held by none, goes again with it; held, it isn't sent again
-  for (const held of [true, false]) { const g = await open({ labels: BOTH }), t = g.tab(); t.handoff = { text: 'EARLIER', fits: true, messages: 1 }; t.noteMerged(PR, '10:00'); await g.say(t, 'go'); await g.say(t, 'two'); const a = g.agent(t); g.mark('b', 'seven_day', MONDAY); g.store.holds = held ? [a.ids[0]] : []; a.refuse(five, WORDS); await until(() => t.onward.state === 'waiting'); await settled(); assert.deepStrictEqual([(t.handoff || {}).text, t.records.length], held ? [undefined, 0] : ['EARLIER', 1]);
+  for (const held of [true, false]) { const g = await open({ labels: BOTH }), t = g.tab(); t.handoff = { text: 'EARLIER', fits: true, messages: 1 }; t.records.push(RECORD('10:00')); await g.say(t, 'go'); await g.say(t, 'two'); const a = g.agent(t); g.mark('b', 'seven_day', MONDAY); g.store.holds = held ? [a.ids[0]] : []; a.refuse(five, WORDS); await until(() => t.onward.state === 'waiting'); await settled(); assert.deepStrictEqual([(t.handoff || {}).text, t.records.length], held ? [undefined, 0] : ['EARLIER', 1]);
     g.at(16, 1); await until(() => a.sent.length === 4); assert.deepStrictEqual(a.sent.slice(2).map(String), held ? [AFTER(true), 'two'] : [`EARLIER\n\n${RECORD('10:00')}\n\ngo`, 'two']); }
 
   // a /clear and a message behind the refused turn: the process is in another conversation, and is let go. The tab
@@ -948,6 +965,13 @@ const counts = (agent, duration_ms, costTurn, cost, usage) => { const { emit } =
     ran.open(); delete knobs.keepDone; await settled(); g.at(16, 1); await agents(g, t, 2); assert.deepStrictEqual([g.agent(t).o.resume, g.runs(t)[1], t.onward.state], [was, ['a', [AFTER(true), '/clear', 'after']], '']); }
   // so it is where that came before the wait
   { const { g, t, a } = await start(), was = t.agentSessionId; g.mark('b', 'seven_day', MONDAY); await g.say(t, '/clear'); g.store.holds = [a.ids[0]]; a.unqueue = async () => ({ ok: false, why: 'taken' }); a.refuse(five, WORDS); a.cleared('elsewhere'); await until(() => t.onward.state === 'waiting'); await settled(); assert.deepStrictEqual([a.disposed, t.agentSessionId, t.toTab().queued, buttons(t)], [true, was, 1, [CANCEL]]); }
+
+  // it is on its way all the while, wherever it is kept: with the turn, with the wait till that turn is over, or in the
+  // queue. What he picks by then is for the conversation that comes of it (note 225, chatPicks.js). Not once it is back
+  // in the box
+  { const { g, t, a } = await start(), { emit } = a, is = () => [...[t.turnMessages, t.onward.wait?.asked || [], t.queue].map((all) => all.some((m) => m.composed.text === '/clear')), t.clearing?.composed.text], all = [is()]; g.mark('b', 'seven_day', MONDAY); await g.say(t, '/clear'); all.push(is());
+    g.store.holds = [a.ids[0]]; a.emit = (ev) => { if (ev.kind !== 'busy') emit(ev); }; a.refuse(five, WORDS); await until(() => t.onward.state === 'waiting'); all.push(is()); emit({ kind: 'busy', busy: false }); await settled(); all.push(is()); STOP(g, t); await settled(); all.push(is());
+    assert.deepStrictEqual([all, g.box(t)], [[[false, false, false, undefined], [true, false, false, '/clear'], [false, true, false, '/clear'], [false, false, true, '/clear'], [false, false, false, undefined]], '/clear']); }
 
   // the end by `credit`, an account used up that has refused nothing: its line says no more than that. The same where
   // another model is picked that no account has: Claude Code says so, and nothing is waited for
@@ -1147,6 +1171,24 @@ const counts = (agent, duration_ms, costTurn, cost, usage) => { const { emit } =
 
   // a mode picked in a wait is told to the process, which stays, and the wait goes on; a new one starts in it
   for (const other of [false, true]) { const { g, t, a } = await waiting(); await settled(); g.v.fire({ type: 'setMode', sid: t.id, value: 'plan' }); await settled(); assert.deepStrictEqual([a.modes, a.disposed, t.onward.state, buttons(t)], [['plan'], false, 'waiting', [CANCEL]]); if (other) { g.signIn('b'); await agents(g, t, 2); assert.strictEqual(g.agent(t).o.permissionMode, 'plan'); } else { g.at(16, 1); await until(() => a.sent.length === 4); assert.strictEqual(a.disposed, false); } }
+  // … but for Bypass, which that process can't be put in (note 211): the wait's end starts another, on the same account too
+  const BYPASS = 'bypassPermissions', pickBypass = async (g, t) => { g.v.fire({ type: 'setMode', sid: t.id, value: BYPASS }); await settled(); }, box = (t) => { const { mode, modeNext } = t.toTab(); return [mode, modeNext]; };
+  for (const other of [false, true]) { const { g, t, a } = await waiting(); await settled(); await pickBypass(g, t); assert.deepStrictEqual([a.modes, a.disposed, t.onward.state, box(t)], [[BYPASS], false, 'waiting', [BYPASS, undefined]]);
+    if (other) g.signIn('b'); else g.at(16, 1); await agents(g, t, 2); assert.deepStrictEqual([a.sent.length, a.disposed, g.runs(t)[1][0], g.runs(t)[1][1][1], g.agent(t).o.permissionMode, g.agent(t).o.resume, box(t)], [2, true, other ? 'b' : 'a', 'two', BYPASS, t.agentSessionId, [BYPASS, undefined]]);
+    assert.deepStrictEqual(g.lines(t), [WAIT, other ? `${SECOND} has room again, and this tab carries on with it.` : `${FIRST} has room again, and this tab carries on.`]); }
+  // … nor where that would end work in the background though nobody has sent anything: the process there goes on, and
+  // Bypass waits on, as the chat says. With a message typed in the wait, or another reason for a new process, it ends;
+  // and with another account, which that process can't go on with
+  for (const [typed, key, other] of [[false, false], [true, false], [false, true], [false, false, true]]) { const { g, t, a } = await waiting(), BEHIND = 'Bypass starts with your next message, and ends the work running in the background.', BACK = `${FIRST} has room again, and this tab carries on.`;
+    await settled(); works(a); await pickBypass(g, t); assert.deepStrictEqual([box(t), g.lines(t)], [['default', BYPASS], [WAIT, BEHIND]]); if (typed) await g.say(t, 'three'); if (key) t.keyChanged = () => true;
+    if (other) { g.signIn('b'); await agents(g, t, 2); await settled(); assert.deepStrictEqual([a.sent.length, a.disposed, g.runs(t)[1][0], g.runs(t)[1][1][1], g.agent(t).o.permissionMode, box(t), g.lines(t).slice(-1)], [2, true, 'b', 'two', BYPASS, [BYPASS, undefined], [`${SECOND} has room again, and this tab carries on with it.`]]); continue; }
+    g.at(16, 1);
+    if (!typed && !key) { await until(() => a.sent.length === 4); await settled(); assert.deepStrictEqual([sentBehind(a), a.disposed, g.runs(t).length, box(t), g.lines(t)], [[AFTER(true), 'two'], false, 1, ['default', BYPASS], [WAIT, BEHIND, BACK]]); continue; }
+    await agents(g, t, 2); await settled(); assert.deepStrictEqual([a.sent.length, a.disposed, g.runs(t)[1], g.agent(t).o.permissionMode, box(t), g.lines(t)], [2, true, ['a', [W.carryOnText({ stoppedAt: at(24, 15, 54), now: at(24, 16, 1), waited: true, same: true, background: true }), 'two', ...(typed ? ['three'] : [])]], BYPASS, [BYPASS, undefined], [WAIT, BEHIND, BACK]], `${typed} ${key}`); }
+  // … and a turn that goes on with another account goes on in it, picked since it began. The chat has said that it waits,
+  // and says it no more as it moves
+  { const { g, t, a } = await start(); await pickBypass(g, t); assert.deepStrictEqual(box(t), ['default', BYPASS]); g.store.holds = [a.ids[0]]; a.refuse(five, WORDS); await agents(g, t, 2); assert.deepStrictEqual([g.agent(t).o.permissionMode, t.busy, box(t)], [BYPASS, true, [BYPASS, undefined]]);
+    assert.deepStrictEqual(g.lines(t), ['Bypass starts with your next message after the current work. For Bypass now, press Stop with nothing queued, then send a message.', LINE]); }
 
   // each step is in the output, with ids only
   { const { g, t, a } = await start(), { traces } = g.m.ui; g.mark('b', 'seven_day', MONDAY); await g.say(t, 'two'); g.store.holds = [a.ids[0]]; const n = traces.length; a.refuse(five, WORDS); await until(() => t.onward.state === 'waiting'); await settled(); g.at(16, 1); await until(() => a.sent.length === 4);
@@ -1163,8 +1205,10 @@ const counts = (agent, duration_ms, costTurn, cost, usage) => { const { emit } =
 
   const CONTINUE = 'groupContinue', UNREAD = "The messages queued in this tab couldn't be read back.", OFFER = `${FIRST} has room again.`;
   const Store = require('../src/waitStore'), waitsOf = (g) => g.m.perch.waitsDir, fileOf = (g, t) => path.join(waitsOf(g), `${t.id}.json`), exists = (g, t) => fs.existsSync(fileOf(g, t));
-  /** Whether the tab's file has something of a wait still, not only that it is over. */
-  const filed = (g, t) => { const kept = Store.load(waitsOf(g), t.id); return kept ? !kept.over || !!kept.telling || kept.messages.length > 0 : exists(g, t); };
+  /** Whether the tab's file has something of a wait still, or for the tab's box, not only that it is over. */
+  const filed = (g, t) => { const kept = Store.load(waitsOf(g), t.id); return kept ? !kept.over || !!kept.telling || kept.messages.length > 0 || !!kept.box : exists(g, t); };
+  /** What it has: for the tab's box, and the messages that are to go somewhere yet, by their words; null for none. */
+  const onDisk = (g, t) => { const kept = Store.load(waitsOf(g), t.id); return kept && [kept.box, kept.messages.map((m) => m.composed.text)]; };
   /** The window goes, its processes with it. The conversation has a record to read back, if the tab has one. */
   const goes = (g, t) => { const id = t.agentSessionId, { transcripts } = g.store; if (id && !transcripts[id]) transcripts[id] = { events: [{ kind: 'text', text: 'a word' }], earlier: 0 }; g.m.perch.dispose(); };
   /** … and is opened again (`o`: as for g.reload): that window, and its tab for `t`. */
@@ -1192,11 +1236,11 @@ const counts = (agent, duration_ms, costTurn, cost, usage) => { const { emit } =
   { const g = await open({ labels: BOTH }), t = g.tab(), notes = path.join(g.m.home, 'notes.txt'); fs.writeFileSync(notes, 'notes'); g.mark('a', 'five_hour', FOUR); g.mark('b', 'seven_day', MONDAY); g.v.fire({ type: 'drop', sid: t.id, uris: [`file://${notes}`] });
     await send(g, t, 'look', { images: [PIC], chips: t.chips.map((c) => c.id) }); const { r, u } = await again(g, t); assert.deepStrictEqual([crosses(r, u), r.events(u).find((e) => e.kind === 'user').thumbs], [['look'], [THUMB]]); r.at(16, 1); await agents(r, u, 1);
     assert.deepStrictEqual([r.runs(u), r.agent(u).images, u.onward.state], [[['a', [`look${filesBlock('claude', [notes])}`]]], [[SENT]], '']); }
-  for (const held of [true, false]) { const g = await open({ labels: BOTH }), t = g.tab(); t.handoff = { text: 'EARLIER', fits: true, messages: 1 }; t.noteMerged(PR, '10:00'); await g.say(t, 'go'); await g.say(t, 'two'); const a = g.agent(t); g.mark('b', 'seven_day', MONDAY); t.holds = () => new Promise(() => {}); g.store.holds = held ? [a.ids[0]] : []; a.refuse(five, WORDS); await until(() => t.onward.state === 'waiting');
+  for (const held of [true, false]) { const g = await open({ labels: BOTH }), t = g.tab(); t.handoff = { text: 'EARLIER', fits: true, messages: 1 }; t.records.push(RECORD('10:00')); await g.say(t, 'go'); await g.say(t, 'two'); const a = g.agent(t); g.mark('b', 'seven_day', MONDAY); t.holds = () => new Promise(() => {}); g.store.holds = held ? [a.ids[0]] : []; a.refuse(five, WORDS); await until(() => t.onward.state === 'waiting');
     const { r, u } = await again(g, t); r.at(16, 1); await agents(r, u, 1); assert.deepStrictEqual(r.runs(u)[0][1], held ? [carried(at(24, 16, 1)), 'two'] : [`EARLIER\n\n${RECORD('10:00')}\n\ngo`, 'two'], String(held)); }
 
   // nor does it go once more where the conversation has that message after all, though a × came for it
-  { const { g, t, a } = await start(); g.mark('b', 'seven_day', MONDAY); t.noteMerged(PR, '10:00'); await g.say(t, 'two'); assert.strictEqual(a.sent[1], `${RECORD('10:00')}\n\ntwo`); t.holds = () => new Promise(() => {}); g.store.holds = [...a.ids]; a.refuse(five, WORDS); await until(() => t.onward.state === 'waiting'); CROSS(g, t, 'two');
+  { const { g, t, a } = await start(); g.mark('b', 'seven_day', MONDAY); t.records.push(RECORD('10:00')); await g.say(t, 'two'); assert.strictEqual(a.sent[1], `${RECORD('10:00')}\n\ntwo`); t.holds = () => new Promise(() => {}); g.store.holds = [...a.ids]; a.refuse(five, WORDS); await until(() => t.onward.state === 'waiting'); CROSS(g, t, 'two');
     const { r, u } = await again(g, t); await r.say(u, 'three'); r.at(16, 1); await agents(r, u, 1); assert.deepStrictEqual(r.runs(u)[0][1], [carried(at(24, 16, 1)), 'three']); }
 
   // with something in the background as the window goes: Claude is told that it ended, or, after Cancel, the user,
@@ -1371,11 +1415,12 @@ const counts = (agent, duration_ms, costTurn, cost, usage) => { const { emit } =
     const [first] = await written(g, t, STOP); goes(g, t);
     const { r, u } = await from(g, t, first);
     assert.deepStrictEqual([u.onward.state, r.lines(u), r.box(u)], ['', [], 'one']); }
-  // … in a tab whose conversation is another by the time it is taken: the one that may have the message is asked
-  { const { g, t } = await waiting(), id = t.agentSessionId; await settled();
+  // … in a tab whose conversation is another by the time it is taken: what is in the box is asked of neither
+  { const { g, t } = await waiting(); await settled();
     g.m.perch.sidebar.ready = false; g.press(t, CANCEL); await settled();
     g.agent(t).emit({ kind: 'session', id: 'cleared' });
-    assert.deepStrictEqual([t.prefill, Store.load(waitsOf(g), t.id).conversations], ['two', [id]]); }
+    const { r, u } = await again(g, t);
+    assert.deepStrictEqual([t.prefill, r.box(u), r.store.holdsAsked], ['two', 'two', undefined]); }
   // the file of a wait that has just begun, with a state that knows of none: its messages are in the box, but for those
   // that a conversation has, and each that may have them is asked
   { const { g, t, a } = await start(), older = g.m.memento.get(STATE), id = t.agentSessionId;
@@ -1412,7 +1457,7 @@ const counts = (agent, duration_ms, costTurn, cost, usage) => { const { emit } =
     g.press(t, CANCEL); await settled(); memento.update = update;
     if (next === 'a wait') await g.say(t, 'next'); else { g.m.perch.sidebar.ready = false; t.onward.late({ text: 'next', images: [], chips: [] }); }
     await settled(); stored.open(); await settled();
-    assert.deepStrictEqual([filed(g, t), Store.load(waitsOf(g), t.id).messages.map((m) => m.composed.text)], [true, ['next']], next);
+    assert.deepStrictEqual(onDisk(g, t), next === 'a wait' ? [undefined, ['next']] : [{ text: 'next', files: [] }, []], next);
   }
 
   // ---- how long the file outlives the wait
@@ -1561,6 +1606,295 @@ const counts = (agent, duration_ms, costTurn, cost, usage) => { const { emit } =
 
   // each step of a reload is in the output, with ids only
   { const { g, t } = await waiting(); await settled(); const { r, u } = await again(g, t, { at: [18, 0] }); assert.deepStrictEqual(r.m.ui.traces.flatMap((l) => l.split(`tab ${u.id.slice(0, 8)}: `).slice(1)), ['it waited as its window went, with 1 messages', "the conversation has 0 of the 1 messages that the waiting tab's process was given", 'a can go on as the window opens (room): that is offered']); }
+
+  // ---- messages that a page of another window wrote (note 225), among those of the tab's own page
+  const THERE = { block: '\n\n<ide_context>\nActive file: web.js\n</ide_context>', tag: 'web.js', what: 'file web.js', file: '/work/web.js' };
+  /**
+   * Page `key` of tab `t` in another window, web.js in front there. `was`: that page before this window was opened
+   * again, which goes on. `say`: a message from it, with a file added to its box (`file`) and pictures (`images`), if
+   * any; `cross`: × on a bubble; `stop`: Stop; `clicks`: whatever else he does there, as the page sends it; `runs`: a
+   * command of its window, by its name; `draw`: the page is drawn anew; `close`: it goes; `gone`: its window goes.
+   * `events`: all it was told, of which `back` is what came back to its box, `lines` the user's messages, and `order`
+   * how what came back and the bubbles that went follow each other. `files`: those in its box now. `waits`: its
+   * messages that no line showed as it was opened, by their numbers. `answers`: what came of what its window was asked
+   * last.
+   */
+  const elsewhere = (g, t, was, key = 'k1') => {
+    const { guests } = g.m.perch, file = path.join(g.m.home, 'theirs.txt'), sent = [], page = { file, stamp: '', n: was ? was.n : 0, adds: was ? was.adds : 0 }; fs.writeFileSync(file, 'notes');
+    const other = { pid: key === 'k1' ? 4711 : 4712, version: '1.2.0', number: 1, window: 'works', how: 'browser', same: true, send: (m) => { sent.push(JSON.parse(JSON.stringify(m))); return true; } };
+    const tell = (msg) => guests.said(other, msg), says = (msg) => tell({ t: 'say', page: key, msg: { sid: t.id, ...msg }, front: THERE }), box = () => guests.get(key)?.box || { chips: [] };
+    const events = () => sent.filter((m) => m.t === 'post' && m.msg.type === 'event').map((m) => m.msg.ev);
+    tell({ t: 'open', page: was ? key : null, have: was ? was.stamp : null, puts: 0, next: was ? 'k2' : key, chat: t.id, csp: 'https://web', base: 'https://web/r', remotes: [], seen: { visible: true, active: true } });
+    const { stamp, waits } = sent.find((m) => m.t === 'page'); Object.assign(page, { stamp, waits }); if (!was) says({ type: 'ready' });
+    return Object.assign(page, { events,
+      say(text, { file: added, images = [] } = {}) { if (added) tell({ t: 'add', page: key, n: ++page.adds, files: [file] }); page.n += 1; says({ type: 'send', text, images, n: page.n, chips: box().chips.map((c) => c.id) }); },
+      cross: (qid) => says({ type: 'unqueue', qid }), stop: () => says({ type: 'stop' }), clicks: says, runs: (run) => tell({ t: 'do', page: key, run, args: {} }), answers: (value) => tell({ t: 'answer', id: sent.filter((m) => m.t === 'ask').pop().id, value }), draw: () => says({ type: 'ready' }), close: () => tell({ t: 'close', page: key }), gone: () => guests.gone(other), files: () => box().chips.map((c) => c.path),
+      back: () => events().filter((ev) => ev.kind === 'insert'), lines: () => events().filter((ev) => ev.kind === 'user'),
+      order: () => events().map((ev) => ev.kind).filter((kind) => kind === 'insert' || kind === 'unqueued'),
+    });
+  };
+
+  // one that goes nowhere after all goes back to its page, with its file; once that has gone, to the tab's own box, in
+  // the order written. So where the tab follows no group any more, as it moves or waits, where no account can go on
+  // after all, and where the next process ends by itself or its org refuses a copy too
+  const ungrouped = async ({ g, through }) => { g.host.remove('personal'); await through(); };
+  for (const [how, where, { by, first }, end] of [
+    ...['ending', 'asked'].map((at_) => [`no group, ${at_}`, at_, {}, ungrouped]),
+    ['no account after all', 'asked', { by: LACKS }, async ({ g, through }) => { g.signOut('b'); await through(); }],
+    ['the next process ends', 'ending', {}, async ({ g, t, through }) => { await through(); await agents(g, t, 2); ends(g.agent(t), DEAD); await settled(); }],
+    ['a copy refused too', 'ending', {}, async ({ g, t, through }) => { await through(); for (const n of [2, 3]) { await agents(g, t, n); ends(g.agent(t), REFUSAL); await settled(); } }],
+    ['no group for a wait', 'asked', { first: (g) => g.mark('b', 'seven_day', MONDAY) }, async (x) => { await x.through(); assert.strictEqual(x.t.onward.state, 'waiting'); await ungrouped(x); }],
+  ]) for (const closed of [false, true]) {
+    let page; const x = await moving(where, { by, first: (g, t) => { page = elsewhere(g, t); page.say('theirs', { file: true }); if (first) first(g); } }), { g, t } = x;
+    page.say('later'); await g.say(t, 'last'); if (closed) page.close(); await end(x);
+    assert.deepStrictEqual([g.box(t), t.chips.map((c) => c.path), g.bubbles(t), t.busy], closed ? ['two\n\ntheirs\n\nlater\n\nlast', [page.file], ['go'], false] : ['two\n\nlast', [], ['go'], false], `${how} ${closed}`);
+    if (!closed) assert.deepStrictEqual([page.back(), page.files(), page.order()[0]], [[{ kind: 'insert', text: 'theirs\n\nlater', back: [1, 2] }], [page.file], 'insert'], how);
+  }
+
+  // ---- what he takes back himself goes to the box of the page where he clicked, whoever wrote it (note 225)
+  const CANCELS = { type: 'noteAction', action: CANCEL }, STOPS = { type: 'stop' }, PICKS = (id) => ({ type: 'setProfile', id }), CODEX = { type: 'switchVendor', kind: 'codex', profile: 'p-chatgpt' };
+  /**
+   * A tab that is on its way to another account (`where`, as moving has it), or waits for one ('a wait'), with a
+   * message of each of its three pages (`on`): `two` of its own, `theirs` of k1, with a file and a picture, and `more`
+   * of k3. `boxes`: what each page has back in its box, in that order: the words, the files, and which of its own
+   * messages that ends, by their numbers. `bubbles`: the user's messages that each still shows.
+   */
+  const three = async (where) => {
+    const waits = where === 'a wait', on = {}, x = await moving(waits ? 'asked' : where, { first: (g, t) => {
+      Object.assign(on, { own: { clicks: (msg) => g.v.fire({ ...msg, sid: t.id }) }, k1: elsewhere(g, t), k3: elsewhere(g, t, null, 'k3') });
+      on.k1.say('theirs', { file: true, images: [PIC] }); on.k3.say('more'); if (waits) g.mark('b', 'seven_day', MONDAY);
+    } }), { g, t } = x, theirs = [on.k1, on.k3];
+    if (waits) { await x.through(); assert.strictEqual(t.onward.state, 'waiting'); }
+    const has = (page) => [page.back().map((ev) => ev.text).join(), page.files(), page.back().flatMap((ev) => ev.back || [])];
+    const shows = (page) => { const gone = page.events().filter((ev) => ev.kind === 'unqueued').map((ev) => ev.qid); return page.lines().filter((ev) => !gone.includes(ev.qid)).map((ev) => ev.text); };
+    return { ...x, on, boxes: () => [[g.box(t), t.chips.map((c) => c.path), []], ...theirs.map(has)], bubbles: () => [g.bubbles(t), ...theirs.map(shows)] };
+  };
+  const ALL = 'two\n\ntheirs\n\nmore', NOTHING = ['', [], []];
+  for (const [how, where, act, to] of [
+    // on the page that wrote one of them, on another that did, and on the tab's own
+    ...['k1', 'k3', 'own'].flatMap((to) => [['Cancel', 'a wait', CANCELS], ['Stop', 'ending', STOPS], ['Stop', 'asked', STOPS]].map(([how, where, msg]) => [how, where, ({ on }) => on[to].clicks(msg), to])),
+    // whatever else ends one: in the footer's list, and Stop by the keyboard, in the window of the page or in this one
+    ...Object.entries({ Stop: STOPS, 'another account': PICKS('b'), 'New group…': { type: 'newGroup', name: 'mine', ids: ['a', 'c'] }, 'Continue in Codex': CODEX }).map(([how, msg]) => [how, 'a wait', ({ on }) => on.k3.clicks(msg), 'k3']),
+    ['another account', 'ending', ({ on }) => on.k3.clicks(PICKS('c')), 'k3'],
+    // a profile that he adds from that list, once the panel has it connected: in that page's window, or in this one
+    ['a profile added', 'a wait', async ({ on }) => { on.k3.clicks({ type: 'addProfile' }); await settled(); on.k3.answers('c'); }, 'k3'],
+    ['a profile added', 'a wait', ({ g, t }) => moveToAdded(g.m.perch, t.id, { id: 'c' }), 'own'],
+    ['Stop by the keyboard', 'a wait', ({ on }) => on.k3.runs('stop'), 'k3'], ['Stop by the keyboard', 'a wait', ({ g }) => g.m.commands['perch.stop'](), 'own'],
+    // and what ends it only once a model is picked, as a command has it
+    ['Continue in Codex, picked', 'a wait', ({ g }) => { g.m.picks.push((i) => i.value === ''); return g.m.commands['perch.continueInCodex'](); }, 'own'],
+    ['Continue in Codex, picked', 'a wait', ({ g, t }) => g.m.perch.continueIn('codex', { sid: t.id, model: '' }, g.m.perch.uiOf('k3')), 'k3'],
+    // that page has gone by the time they come, as the conversation's file is read first: they go as by themselves
+    ['Cancel', 'a wait', ({ on }) => { on.k3.clicks(CANCELS); on.k3.close(); }, 'none'], ['Stop', 'ending', ({ on }) => { on.k3.stop(); on.k3.close(); }, 'none'],
+    // by itself, each goes to the page that wrote it, whatever he did in the chat last
+    ['Remove Group', 'a wait', ({ g, on }) => { on.k3.clicks({ type: 'setIde', value: true }); g.host.remove('personal'); }, 'each'],
+  ]) {
+    const x = await three(where), { file } = x.on.k1; await act(x); await x.through();
+    assert.deepStrictEqual([x.boxes(), x.bubbles(), x.g.lines(x.t).includes("A picture couldn't go back in the box: add it again.")], {
+      own: [[[ALL, [file], []], NOTHING, NOTHING], [['go'], ['go'], ['go']], true],
+      k1: [[NOTHING, [ALL, [file], [1]], NOTHING], [['go'], ['go'], ['go']], false],
+      k3: [[NOTHING, NOTHING, [ALL, [file], [1]]], [['go'], ['go'], ['go']], true],
+      none: [[['two\n\nmore', [], []], ['theirs', [file], [1]], NOTHING], [['go'], ['go'], ['go', 'two', 'theirs', 'more']], false],
+      each: [[['two', [], []], ['theirs', [file], [1]], ['more', [], [1]]], [['go'], ['go'], ['go']], false],
+    }[to], `${how}, ${where}, ${to}`);
+  }
+  // so with one whose turn hadn't come as he stopped the move, or the wait: it is back behind those that were kept
+  for (const [where, to] of ['ending', 'a wait'].flatMap((x) => [[x, 'own'], [x, 'k1']])) {
+    const waits = where === 'a wait'; let page; const { g, t, through } = await moving(waits ? 'asked' : where, { first: (g, t) => { page = elsewhere(g, t); page.say('theirs'); if (waits) g.mark('b', 'seven_day', MONDAY); } }), listed = gate(); if (waits) await through();
+    t.wantsFileList = () => true; g.m.perch.codeIndex.files = () => listed.shut; assert.strictEqual(t.onward.state, waits ? 'waiting' : 'moving');
+    page.say('slow', { file: true }); if (to === 'k1') page.stop(); else STOP(g, t); await through(); listed.open(null); await settled();
+    assert.deepStrictEqual([g.box(t), t.chips.map((c) => c.path), page.back()], to === 'k1' ? ['', [], [{ kind: 'insert', text: 'two\n\ntheirs', back: [1] }, { kind: 'insert', text: 'slow', back: [2] }]] : ['two\n\ntheirs slow', [page.file], []], `${where} ${to}`);
+    if (to === 'k1') assert.deepStrictEqual(page.files(), [page.file]); }
+  // and with a wait that they began themselves, no account having room: no process was asked for them
+  for (const to of ['own', 'k1']) {
+    const g = await open({ labels: BOTH }), t = g.tab(), page = elsewhere(g, t); g.mark('a', 'five_hour', FOUR); g.mark('b', 'seven_day', MONDAY);
+    page.say('theirs', { file: true }); await g.say(t, 'two'); await settled(); assert.deepStrictEqual([t.onward.state, g.runs(t)], ['waiting', []]);
+    if (to === 'k1') page.clicks(CANCELS); else g.press(t, CANCEL); await settled();
+    assert.deepStrictEqual([[g.box(t), t.chips.map((c) => c.path)], [page.back(), page.files()], g.bubbles(t)], to === 'k1' ? [['', []], [[{ kind: 'insert', text: 'theirs\n\ntwo', back: [1] }], [page.file]], []] : [['theirs\n\ntwo', [page.file]], [[], []], []], to); }
+
+  // over a reload of the window they are that page's still, as the file says whose each is, or nothing, which is the
+  // tab's own page's: the page goes on under its key, and has them back as the wait ends by itself. With no page there
+  // by then they go to the tab's own box
+  for (const there of [true, false]) {
+    let was; const { g, t, through } = await moving('asked', { first: (g, t) => { was = elsewhere(g, t); was.say('theirs', { file: true }); g.mark('b', 'seven_day', MONDAY); } }); await through(); was.say('later'); await g.say(t, 'last');
+    assert.deepStrictEqual(Store.load(waitsOf(g), t.id).messages.map((m) => m.composed.by), [undefined, 'k1#1', 'k1#2', undefined]);
+    const { r, u } = await again(g, t), page = there ? elsewhere(r, u, was) : null, whose = (events) => events.filter((e) => e.kind === 'user').map((e) => [e.text, e.by]);
+    for (const events of [r.events(u), ...(there ? [page.lines()] : [])]) assert.deepStrictEqual(whose(events), [['two', undefined], ['theirs', 'k1#1'], ['later', 'k1#2'], ['last', undefined]]);
+    r.host.remove('personal'); await settled(); assert.deepStrictEqual([r.box(u), u.chips.map((c) => c.path)], there ? ['two\n\nlast', []] : ['two\n\ntheirs\n\nlater\n\nlast', [was.file]], String(there));
+    if (there) assert.deepStrictEqual([page.back(), page.files()], [[{ kind: 'insert', text: 'theirs\n\nlater', back: [1, 2] }], [was.file]]); }
+  // it can be back before the window has read what was said before, and shown them. Which of its messages those are is
+  // told with the page, or it would take them for ones that it is through with; and of each, then, its line, or that a
+  // turn has it. So where the wait was over, and only the file can say what became of them
+  for (const cancelled of [false, true]) {
+    let was; const { g, t, a, through } = await moving('asked', { first: (g, t) => { was = elsewhere(g, t); was.say('theirs'); was.say('more'); g.mark('b', 'seven_day', MONDAY); } }); await through(); was.say('later'); await g.say(t, 'last');
+    if (cancelled) { t.holds = () => new Promise(() => {}); g.press(t, CANCEL); await settled(); } const theirs = [2, 3].map((i) => a.ids[i]); goes(g, t); g.store.holds.push(theirs[0]);
+    const read = gate(), asked = gate(), opening = g.reload({ hold: read.shut, holdHolds: asked.shut }), r = await opening.first, u = r.same(t), page = elsewhere(r, u, was); assert.deepStrictEqual([page.waits, page.lines().map((e) => e.by)], [[1, 2, 3], []], String(cancelled));
+    read.open(); await opening; asked.open(); await settled(); page.gone(); const { waits } = elsewhere(r, u, was);
+    assert.deepStrictEqual([page.events().filter((e) => e.kind === 'dequeued').length, page.lines().map((e) => e.by), page.back(), waits], cancelled ? [1, [], [{ kind: 'insert', text: 'more\n\nlater', back: [2, 3] }], []] : [1, [undefined, 'k1#2', 'k1#3', undefined], [], []], String(cancelled)); }
+  // with no other window there yet, as the first thing that this one does once it has started, they go to the tab's own
+  // box. The page that comes then is told of none that waits, and of no line of them, and has nothing back
+  { let was; const { g, t, a, through } = await moving('asked', { first: (g, t) => { was = elsewhere(g, t); was.say('theirs', { file: true }); was.say('more'); g.mark('b', 'seven_day', MONDAY); } }); await through(); was.say('later'); await g.say(t, 'last');
+    t.holds = () => new Promise(() => {}); g.press(t, CANCEL); await settled(); goes(g, t); const r = await g.reload(), u = r.same(t); await settled(); const page = elsewhere(r, u, was);
+    assert.deepStrictEqual([r.box(u), u.chips.map((c) => c.path), filed(r, u), page.waits, page.lines(), page.back(), page.files()], ['two\n\ntheirs\n\nmore\n\nlater\n\nlast', [was.file], false, [], [], [], []]); }
+  // over by itself while the tab's own page isn't drawn, the file keeps what waits for it, and nothing of what that
+  // page has back: after one more reload it isn't in the tab's box as well
+  for (const closed of [false, true]) {
+    const { g, t } = await waiting(), page = elsewhere(g, t); page.say('theirs', { file: true }); await settled(); g.m.perch.sidebar.ready = false; if (closed) page.close(); g.host.remove('personal'); await settled();
+    assert.deepStrictEqual([page.back(), t.prefill, onDisk(g, t)], closed ? [[], 'two\n\ntheirs', [{ text: 'two\n\ntheirs', files: [page.file] }, []]] : [[{ kind: 'insert', text: 'theirs', back: [1] }], 'two', [{ text: 'two', files: [] }, []]]);
+    const { r, u } = await again(g, t); assert.deepStrictEqual([r.box(u), u.chips.map((c) => c.path), filed(r, u)], closed ? ['two\n\ntheirs', [page.file], false] : ['two', [], false]); }
+
+  // taken back with × on that page, whoever wrote it, as the turn moves: the page is told how that went once the file
+  // has said it. On the tab's own the bubble goes, or is an ordinary one, as its turn has started
+  for (const where of ['asked', 'ending']) for (const text of ['two', 'theirs']) for (const held of [3, 1]) {
+    let page; const { g, t, through } = await moving(where, { first: (g, t, a) => { page = elsewhere(g, t); page.say('theirs'); g.store.holds = a.ids.slice(0, held); } });
+    page.cross(qidOf(g, t, text)); await through(); assert.deepStrictEqual([told(g, t, text, page.events()), told(g, t, text)], held === 3 ? [['taken'], ['taken up']] : [['taken back'], ['put back']], `${where} ${text} ${held}`); }
+
+  // pictures: that page has those of its messages till a turn begins with them. Of any other the tab says that they are
+  // missed: its own page's, the turn's own message's, and all where he stopped it in another page, or that page is gone
+  for (const [to, closed] of [['k1', false], ['own', false], ['k1', true]]) {
+    const g = await open({ labels: BOTH }), t = g.tab(), page = elsewhere(g, t), over = gate(), pics = (n) => Array(n).fill(PIC), all = 'go\n\ntwo\n\nthree\n\nlate', there = to === 'k1' && !closed; page.say('go', { images: pics(3) }); page.say('two', { images: pics(4) }); await send(g, t, 'three', { images: pics(2) }); const a = g.agent(t);
+    knobs.keepDone = over.shut; a.refuse(five, WORDS); await until(() => a.disposed); page.say('late', { images: pics(1) }); if (to === 'k1') page.stop(); else STOP(g, t); if (closed) page.close(); over.open(); await settled();
+    assert.deepStrictEqual([g.box(t), page.back(), g.lines(t).pop()], [there ? '' : all, there ? [{ kind: 'insert', text: all, back: [1, 2, 3] }] : [], `${there ? 5 : 10} pictures couldn't go back in the box: add them again.`], `${to} ${closed}`); }
+
+  // kept for another account and refused there, by its org: it goes again to the copy as it was, with what was in front
+  // where it was written, never with what is here
+  { const { g, t, through } = await moving('ending', { texts: [] }), page = elsewhere(g, t), HERE = { document: { uri: { scheme: 'file', fsPath: '/work/app/office.js' }, languageId: 'javascript', getText: () => '' } }; t.ide = true; g.m.ui.editor = HERE; page.say('theirs');
+    await through(); await agents(g, t, 2); ends(g.agent(t), REFUSAL); await agents(g, t, 3); const sent = [CARRY, `theirs${THERE.block}`];
+    assert.deepStrictEqual([g.runs(t).slice(1), page.lines().slice(1).map((ev) => [ev.text, ev.by, ev.tag])], [[['b', sent], ['b', sent]], [['theirs', 'k1#1', 'web.js']]]); }
+
+  // ---- what came back to the tab's own box is on disk till its page has it (note 225). Once the window was opened
+  // again that page isn't drawn till the user shows it, for days maybe, while a page of another window goes on with the
+  // chat
+  /** What stands in the tab's own box: the words its page was given, those that wait for that page, and the files. */
+  const inBox = (g, t) => [g.box(t), t.prefill, t.chips.map((c) => c.path)];
+  /** The tab's own page is drawn. */
+  const draw = async (g) => { g.v.fire({ type: 'ready' }); await settled(); };
+  /**
+   * A tab that waited with the message `two` and the user's files `names`, till he stopped that in its own window, or
+   * `end` did, its page not drawn: all is back in its own box. The first account has room again at 4 PM. `page`: k1, of
+   * another window.
+   */
+  const undrawn = async ({ names = ['notes.txt', 'plan.txt'], end = ({ g, t }) => STOP(g, t) } = {}) => {
+    const { g, t, a } = await start(), files = names.map((name) => path.join(g.m.home, name)); for (const f of files) fs.writeFileSync(f, 'notes');
+    g.mark('b', 'seven_day', MONDAY); g.v.fire({ type: 'drop', sid: t.id, uris: files.map((f) => `file://${f}`) });
+    await send(g, t, 'two', { chips: t.chips.map((c) => c.id) }); g.store.holds = [a.ids[0]];
+    a.refuse(five, WORDS); await until(() => t.onward.state === 'waiting'); await settled();
+    const x = { g, t, page: elsewhere(g, t), files }; g.m.perch.sidebar.ready = false; await end(x); await settled();
+    return x;
+  };
+  /** On Monday evening, both accounts having room again, k1's message `one` is refused where it went: that agent. */
+  const refusedAgain = async ({ g, t, page }) => {
+    g.at(21, 5, 28); page.say('one'); await settled(); const was = g.agent(t);
+    g.store.holds = [...g.store.holds, ...was.ids]; was.refuse({ ...five, ends: at(28, 23, 0) }, WORDS); return was;
+  };
+
+  // whatever goes on in the chat meanwhile, it is there after a restart, once
+  for (const [what, act] of Object.entries({
+    'nothing more': () => {},
+    'a page of another window drawn': ({ page }) => page.draw(),
+    '× on a queued message': async ({ g, page }) => { g.at(16, 5); page.say('one'); await settled(); page.say('more'); await settled(); page.cross(page.lines().pop().qid); },
+    'a move': async (x) => { const was = await refusedAgain(x); await until(() => x.g.agent(x.t) !== was); },
+    'a move given up': async (x) => { const over = gate(); knobs.keepDone = over.shut; const was = await refusedAgain(x); await until(() => was.disposed); x.page.stop(); over.open(); },
+    'a message too late for a move that was over by itself': ({ t }) => { t.onward.givenUp = null; t.onward.late({ text: 'late', images: [], chips: [], by: 'k1#9' }); },
+    'a wait': ({ page }) => page.say('one'),
+  })) {
+    const x = await undrawn(), { g, t, files } = x, queued = what === 'a wait' ? ['one'] : []; await act(x); await settled();
+    const disk = onDisk(g, t), { r, u } = await again(g, t);
+    assert.deepStrictEqual([inBox(r, u), u.onward.state, u.queue.map((m) => m.composed.text), disk, onDisk(r, u)],
+      [['two', '', files], queued.length ? 'waiting' : '', queued, [{ text: 'two', files }, queued], [undefined, queued]], what);
+  }
+  // so after restart after restart, that page never drawn, with files and without. Once it is drawn it has them, and no
+  // later one brings them again
+  for (const names of [undefined, []]) {
+    let { g, t, files } = await undrawn({ names });
+    for (const n of [1, 2]) {
+      const { r, u } = await again(g, t, { drawn: false }); [g, t] = [r, u];
+      assert.deepStrictEqual([inBox(g, t), onDisk(g, t)], [['', 'two', files], [{ text: 'two', files }, []]], `restart ${n}`);
+    }
+    await draw(g); assert.deepStrictEqual([inBox(g, t), onDisk(g, t)], [['two', '', files], [undefined, []]]);
+    const { r, u } = await again(g, t); assert.deepStrictEqual(inBox(r, u), ['', '', []]);
+  }
+  // it is drawn behind the chat that he types in, say: they leave the keyboard there (`back`), before a restart and
+  // after one. A tab that a click shows has it
+  for (const restarted of [false, true]) for (const shown of [false, true]) {
+    let { g, t } = await undrawn(); if (restarted) { const { r, u } = await again(g, t, { drawn: false }); [g, t] = [r, u]; } if (shown) g.m.perch.focusTab(t);
+    const drawn = async () => { await draw(g); return g.events(t).filter((e) => e.kind === 'fill' || e.kind === 'caret'); };
+    assert.deepStrictEqual([await drawn(), await drawn()], [[{ kind: 'fill', text: 'two', ...(shown ? {} : { back: [] }) }], []], `${restarted} ${shown}`);
+  }
+  // the file stays as long as they wait, however long that is, and goes a minute after
+  await minutes(async ({ pass }) => {
+    const { g, t, files } = await undrawn(); await pass(); assert.deepStrictEqual(onDisk(g, t), [{ text: 'two', files }, []]);
+    await draw(g); assert.deepStrictEqual(onDisk(g, t), [undefined, []]); await pass(); assert.strictEqual(exists(g, t), false);
+  });
+  // what comes back there later is behind them, with no wait or move too
+  {
+    const { g, t, page, files } = await undrawn(); g.at(16, 5); page.say('one'); await settled(); page.close();
+    g.agent(t).emit({ kind: 'loginFailed', text: 'Failed to authenticate: The login was revoked' });
+    assert.deepStrictEqual([inBox(g, t), onDisk(g, t)], [['', 'two one', files], [{ text: 'two one', files }, []]]);
+    const { r, u } = await again(g, t); assert.deepStrictEqual(inBox(r, u), ['two one', '', files]);
+  }
+  // a file alone waits there as words do: till the page is drawn, or that file is no more
+  for (const gone of [false, true]) {
+    const { g, t } = await outAll(['one']), page = elsewhere(g, t); page.say('', { file: true }); CROSS(g, t, 'one'); await settled();
+    g.m.perch.sidebar.ready = false; page.close(); STOP(g, t); await settled(); const { r, u } = await again(g, t, { drawn: false });
+    for (const x of [[g, t], [r, u]]) assert.deepStrictEqual([inBox(...x), onDisk(...x)], [['', '', [page.file]], [{ text: '', files: [page.file] }, []]]);
+    if (gone) fs.rmSync(page.file); const two = await again(r, u, { drawn: !gone });
+    assert.deepStrictEqual([inBox(two.r, two.u), onDisk(two.r, two.u)], [['', '', gone ? [] : [page.file]], [undefined, []]], String(gone));
+  }
+  // with messages that are still asked for in the same file: all that no conversation has is back, in the order it was
+  {
+    const { g, t, page, files } = await undrawn(); g.at(16, 5); page.say('one'); await settled(); page.say('more'); await settled();
+    const { ids } = g.agent(t); t.holds = () => new Promise(() => {}); g.agent(t).refuse({ ...five, ends: EIGHT }, WORDS); await until(() => t.onward.state === 'waiting');
+    page.stop(); page.close(); await settled(); assert.deepStrictEqual(onDisk(g, t), [{ text: 'two', files }, ['one', 'more']]);
+    g.store.holds = ids.slice(0, -1); const { r, u } = await again(g, t); assert.deepStrictEqual([inBox(r, u), onDisk(r, u)], [['two more', '', files], [undefined, []]]);
+  }
+  // one that went there as the page that wrote it was away stays, though that page is back by now, under its key, and
+  // has had another back since, of a turn that no account could go on with
+  {
+    const { g, t } = await waiting(), was = elsewhere(g, t); was.say('theirs', { file: true }); await settled(); g.m.perch.sidebar.ready = false; was.close(); STOP(g, t); await settled();
+    const page = elsewhere(g, t, was); g.at(21, 5, 28); page.say('one'); page.say('more'); await settled(); const [[on]] = g.runs(t).slice(-1);
+    g.agent(t).refuse(LACKS, WORDS); g.signOut(on === 'a' ? 'b' : 'a'); await settled(); assert.deepStrictEqual([page.back().map((ev) => ev.text), t.onward.state], [['more'], '']);
+    const { r, u } = await again(g, t); assert.deepStrictEqual(inBox(r, u), ['two\n\ntheirs', '', [was.file]]);
+  }
+  // the window gone between any two writes as a wait ends there with two messages, one that came too late settled
+  // behind them: each is in the box once
+  {
+    let shots; const { g, t, files } = await undrawn({ end: async ({ g, t }) => { await g.say(t, 'three'); await settled(); shots = await written(g, t, () => { STOP(g, t); t.onward.late({ text: 'late', images: [], chips: [] }); }); } }); goes(g, t);
+    const has = shots.map(({ file }) => JSON.parse(file)); assert.ok(has.some((x) => x.box && x.messages.length) && has.some((x) => !x.box), 'both ways in the file');
+    for (const [i, shot] of shots.entries()) {
+      const { r, u } = await from(g, t, shot), [text, waits, paths] = inBox(r, u);
+      assert.deepStrictEqual([text.split(/\s+/), waits, paths], [['two', 'three', ...(/\blate\b/.test(shot.file) ? ['late'] : [])], '', files], `write ${i + 1} of ${shots.length}`);
+    }
+  }
+  // the TL;DR that is to go with the words goes with them still; and the file says when the wait began that they are of
+  {
+    const g = await open({ labels: BOTH }), t = g.tab(); g.mark('a', 'five_hour', FOUR); g.mark('b', 'seven_day', MONDAY); g.m.perch.showTldr(t, TLDR);
+    await g.say(t, 'one'); g.at(15, 58); g.m.perch.sidebar.ready = false; STOP(g, t); await settled(); assert.strictEqual(Store.load(waitsOf(g), t.id).since, at(24, 15, 54));
+    const { r, u } = await again(g, t); assert.deepStrictEqual([inBox(r, u), u.tldr && u.tldr.lines], [['one', '', []], TLDR.lines]);
+  }
+  // the file of a version before this one has such words among its messages, and is read as ever; so is one whose `box`
+  // is none (waitStore.test.js has the others)
+  for (const box of [undefined, { text: 'x', files: [1] }]) {
+    const { g, t, files } = await undrawn(); goes(g, t);
+    const composed = { text: 'two', images: [], chips: files.map((file, i) => ({ id: `c${i}`, path: file, dir: false })), body: 'two', tag: '', files: [], front: null, own: false };
+    fs.writeFileSync(fileOf(g, t), JSON.stringify({ since: 1, over: true, conversations: [t.agentSessionId], messages: [{ qid: 'q1', composed }], box }));
+    const r = await g.reload(), u = r.same(t); await settled(); assert.deepStrictEqual(inBox(r, u), ['two', '', files], JSON.stringify(box));
+  }
+  // the tab closed, what waited for its page goes with it, though the window opens with a state that has the tab yet
+  await minutes(async ({ pass }) => { const { g, t } = await undrawn(); CLOSE(g, t); await settled(); assert.deepStrictEqual(onDisk(g, t), [undefined, []]); await pass(); assert.strictEqual(exists(g, t), false); });
+  {
+    const { g, t } = await undrawn(), state = g.m.memento.get(STATE); CLOSE(g, t); await settled(); goes(g, t);
+    const { r, u } = await from(g, t, { file: fs.readFileSync(fileOf(g, t), 'utf8'), state }); assert.deepStrictEqual(inBox(r, u), ['', '', []]);
+  }
+  // they are in the box before the window that opens is set up, and it draws its tabs only once it is
+  {
+    const { GroupHost } = require('../src/groupHost'), { view } = GroupHost.prototype, ready = [], { g, t, files } = await undrawn();
+    GroupHost.prototype.view = function (...a) { ready.push(!!this.perch.profilesReady); return view.apply(this, a); };
+    try { const { r, u } = await again(g, t); assert.deepStrictEqual([inBox(r, u), new Set(ready)], [['two', '', files], new Set([true])]); } finally { GroupHost.prototype.view = view; }
+  }
+  // a page that is drawn again, with nothing that waits for it, writes nothing; and that something waits there again is
+  // in the output, without its words
+  { const { g, t } = await waiting(); await settled(); assert.deepStrictEqual(await written(g, t, () => draw(g)), []); }
+  { const { g, t } = await undrawn(), { r, u } = await again(g, t); assert.deepStrictEqual(r.m.ui.traces.flatMap((l) => l.split(`tab ${u.id.slice(0, 8)}: `).slice(1)), ['what no page had taken is in its box again', '0 messages of a wait that is over go in the box']); }
 
   // ---- Claude Code's own wait at a limit is off in a tab that follows a group, and in no other
   { const waits = []; for (const [labels, alone] of [[BOTH, false], [BOTH, true], [{}, false]]) { const g = await open({ labels }), t = g.tab(); t.alone = alone; await g.say(t, 'go'); waits.push(!!g.agent(t).o.noLimitWait); }

@@ -90,11 +90,20 @@ const pageHtml = (tab, central, o) => '<h1>Permissions</h1>' + tabHtml(tab, o) +
  * @param o.media        the Agents part's media folder (a Uri) holding permissionsTab.js and .css
  * @param o.permissions  the permissions host: tabView, centralView, setCentral
  * @param o.run          (id, ...args) => Promise, as vscode.commands.executeCommand
- * @param o.tabOf        (sid?) => { name, workdir, mode } | null: the Claude tab asked for, else the one used last
+ * @param o.tabOf        (sid, only) => { name, workdir, mode } | null: the Claude tab asked for, else the one used
+ *                       last; with `only`, that one or none
  * @param o.home         the home folder, which places print as ~
+ *
+ * guest(panel, sid) is one more page of it, in the `panel` that stands for another window's (note 225), for the Claude
+ * tab `sid` alone, or for none: { message(m), dispose() }, m being what that page says. It is drawn as the tab is, its
+ * switches are this window's, and a place clicked in it opens nothing here.
  */
 function createPermissionsTab({ vscode, media, permissions, run, tabOf, home = os.homedir() }) {
-  let panel = null, pin, stopped = false, last = null, drawing = Promise.resolve();
+  // every page that shows it, each { webview, pin, last, drawing }: the Claude tab it was opened for, if it was for
+  // one; the HTML it was sent last; and one draw at a time. `own` is the tab's, with its `panel` too; the rest are
+  // other windows'
+  const pages = new Set();
+  let own = null, stopped = false;
 
   // whether the Repos part is there to open a place's tab, and the copies it lists (undefined when it has no such list)
   const repos = async () => {
@@ -106,27 +115,27 @@ function createPermissionsTab({ vscode, media, permissions, run, tabOf, home = o
     try { const a = await run('gannet.copies'); copies = Array.isArray(a) ? a.filter((c) => c && typeof c.path === 'string') : undefined; } catch (_) { copies = undefined; }
     return { reposOn, copies };
   };
-  async function html() {
+  async function html(page) {
     let tab = null;
-    try { tab = tabOf(pin) || null; } catch (_) { tab = null; }
+    try { tab = tabOf(page.pin, page !== own) || null; } catch (_) { tab = null; }
     let view = null;
     if (tab) { try { view = { name: tab.name, ...permissions.tabView({ workdir: tab.workdir, mode: tab.mode }) }; } catch (_) { view = null; } }
     let central;
     try { central = permissions.centralView(); } catch (_) { central = { title: '', all: false, rows: [], broken: true }; }
     return pageHtml(view, central, { ...(await repos()), home });
   }
-  /** Draws the tab again; nothing is sent when it would look as it does, unless `force` (the page just started). */
-  function refresh(force) {
+  /** Draws a page again; nothing is sent when it would look as it does, unless `force` (its script just started). */
+  function draw(page, force) {
     const go = async () => {
-      if (stopped || !panel) return;
-      const p = panel, h = await html();
-      if (stopped || p !== panel || (!force && h === last)) return;
-      last = h;
-      try { await p.webview.postMessage({ type: 'html', html: h }); } catch (_) { /* closing */ }
+      const h = await html(page);
+      if (stopped || !pages.has(page) || (!force && h === page.last)) return;
+      page.last = h;
+      try { await page.webview.postMessage({ type: 'html', html: h }); } catch (_) { /* closing */ }
     };
-    drawing = drawing.then(go, go);
-    return drawing;
+    page.drawing = page.drawing.then(go, go);
+    return page.drawing;
   }
+  const refresh = () => Promise.all([...pages].map((page) => draw(page)));
 
   function shell(webview) {
     const nonce = crypto.randomBytes(16).toString('base64').replace(/[^A-Za-z0-9]/g, '');
@@ -144,24 +153,34 @@ function createPermissionsTab({ vscode, media, permissions, run, tabOf, home = o
 </html>`;
   }
 
-  async function onMessage(m) {
+  /** What a page says: that its script is there, or which switch was clicked, or which place. */
+  async function said(page, m) {
     if (stopped || !m || typeof m !== 'object') return;
-    if (m.type === 'ready') await refresh(true);
+    if (m.type === 'ready') await draw(page, true);
     else if (m.type === 'set' && typeof m.row === 'string' && typeof m.value === 'boolean') {
-      try { await permissions.setCentral(m.row, m.value); } catch (_) { /* the page shows what is kept */ }
+      try { await permissions.setCentral(m.row, m.value); } catch (_) { /* the pages show what is kept */ }
       await refresh();
-    } else if (m.type === 'place' && (m.kind === 'workspace' || m.kind === 'copy') && typeof m.path === 'string' && m.path) {
+    } else if (page === own && m.type === 'place' && (m.kind === 'workspace' || m.kind === 'copy') && typeof m.path === 'string' && m.path) {
       try { await run('gannet.openPermissions', { path: m.path }); } catch (_) { /* the Repos part is off */ }
     }
   }
 
-  function attach(p) {
-    panel = p; last = null;
+  function add(webview, pin) {
+    const page = { webview, pin, last: null, drawing: Promise.resolve() };
+    webview.options = { enableScripts: true, localResourceRoots: [media] };
+    webview.html = shell(webview);
+    pages.add(page);
+    return page;
+  }
+  function guest({ webview }, sid) {
+    const page = add(webview, sid);
+    return { message: (m) => said(page, m), dispose() { pages.delete(page); } };
+  }
+  function attach(p, pin) {
     p.title = 'Permissions';
-    p.webview.options = { enableScripts: true, localResourceRoots: [media] };
-    p.webview.html = shell(p.webview);
-    p.webview.onDidReceiveMessage(onMessage);
-    p.onDidDispose(() => { if (panel === p) { panel = null; pin = undefined; } });
+    const page = own = Object.assign(add(p.webview, pin), { panel: p });
+    p.webview.onDidReceiveMessage((m) => said(page, m));
+    p.onDidDispose(() => { pages.delete(page); own = null; });
   }
 
   // the editor groups as column.js reads them: each one's column, whether it is in front, its tabs' view types
@@ -174,23 +193,26 @@ function createPermissionsTab({ vscode, media, permissions, run, tabOf, home = o
    *  window only when every group holds chats (Sean, 2026-12-06: "can we not split the window?"). */
   async function open(sid) {
     if (stopped) return;
-    pin = typeof sid === 'string' ? sid : undefined;
-    if (panel) { panel.reveal(); await refresh(); return; }
+    const pin = typeof sid === 'string' ? sid : undefined;
+    if (own) { own.pin = pin; own.panel.reveal(); await refresh(); return; }
     const column = pickColumn(groups());
     attach(vscode.window.createWebviewPanel(VIEW_TYPE, 'Permissions', column === 'beside' ? vscode.ViewColumn.Beside : column,
-      { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [media] }));
+      { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [media] }), pin);
   }
-  /** The user turned to another Claude tab: This tab follows it instead of the one the menu named. */
-  const follow = () => { pin = undefined; return refresh(); };
+  /**
+   * The user turned to another Claude tab here: This tab follows it instead of the one the menu named. Not in another
+   * window's page, which is for the chat that it was opened from there.
+   */
+  const follow = () => { if (own) own.pin = undefined; return refresh(); };
 
   const registration = vscode.window.registerWebviewPanelSerializer(VIEW_TYPE, {
     async deserializeWebviewPanel(p) {
-      if (stopped || panel) { p.dispose(); return; }
+      if (stopped || own) { p.dispose(); return; }
       attach(p);
     },
   });
 
-  return { open, refresh: () => refresh(), follow, dispose() { stopped = true; registration.dispose(); } };
+  return { open, refresh, follow, guest, dispose() { stopped = true; registration.dispose(); } };
 }
 
 module.exports = { createPermissionsTab, tabHtml, centralHtml, pageHtml, VIEW_TYPE };

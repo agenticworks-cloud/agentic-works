@@ -72,10 +72,11 @@ The site should get the same.
   installation token for the site repo alone, with contents write only (no workflows permission: the site has no
   workflows). Neither token can write to the other repo.
 - **`make release-site` writes into awp.** It checks the published installer as today, then makes a branch,
-  `site-install-<version>`, on main, whose one change is `site/install`, for a PR: built with git plumbing, so no
-  working tree, index or current branch is touched (*Decided for the build*). Pushing that branch and opening the PR
-  are Sean's, as pushing the site was *(my call)*. When that branch already exists it stops and says so; while main
-  has no `site/` it refuses (*Built*). `SITE=` goes away.
+  `site-install-<version>`, on main, for a PR, that changes `site/install` and, since
+  [note 921](921-release.scans-by-others.md#the-scan-of-each-release), the front page's link to that release's scan:
+  built with git plumbing, so no working tree, index or current branch is touched (*Decided for the build*). Pushing
+  that branch and opening the PR are Sean's, as pushing the site was *(my call)*. When that branch already exists it
+  stops and says so; while main has no `site/` it refuses (*Built*). `SITE=` goes away.
 - **The site repo is locked like the public code repo**: a ruleset with only the App on its bypass list, so a push by
   anyone else, Sean included, is refused. Pages stays on, from main's root.
 - **Tags and releases** are the code repo's only; the site target copies none.
@@ -181,7 +182,8 @@ Both were asked, and approved as they stood *(Sean, "approve")*:
 - **`make release-site` makes its branch without a checkout:** the installer's blob, main's tree with `site/install`
   replaced (mode 100755, as the site holds it), and a commit on main, named `site-install-<version>`; the working tree
   and the current branch aren't touched. When `site/install` already holds this installer it says so and makes
-  nothing. `REPO=` names the repo, for the tests *(my call)*.
+  nothing. `REPO=` names the repo, for the tests *(my call)*. Since note 921 the front page's blob is replaced the same
+  way, with nothing but the link's SHA-256 changed.
 - **The site target runs only when Publish is given the site repo** (`SITE_REPO`), so Publish's tests of the code
   target stand as they are *(my call)*.
 - **An empty site repo stops the site target**, "The site repo is empty: nothing goes out", as a site head matching no

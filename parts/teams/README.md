@@ -66,8 +66,8 @@ chirp is not made by or affiliated with Microsoft.
   chat, or makes it with its box empty; nothing is sent. **Ask** on a
   message's hover bar opens the same chat with a
   line naming that message in its box, for your question. When the chat
-  is open in another window, the line goes on the clipboard instead
-  ([note 224](../../docs/notes/224-tab.open-chat.md)).
+  is open in another window that can't share it, the line goes on the
+  clipboard instead ([note 224](../../docs/notes/224-tab.open-chat.md)).
 - **Images and files:** pasted and attached images show in the message
   (click for full size), and documents as a card with a thumbnail of the
   first page, the name and size. Each has **Download** (to `~/Downloads`),

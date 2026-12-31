@@ -138,8 +138,8 @@ const namesZ = shell(naming('zzzzzz'));
     fs.mkdirSync(sdir, { mode: 0o755 }); fs.chmodSync(sdir, 0o755);   // a folder made before, open to others
     const values = createHeldValues();
     let procs = fake(shell(naming('k7q2xm'))('s30'));
-    let asks = 0, shown = [], answer = () => true;
-    const ask = (x) => { asks++; shown.push(x); return Promise.resolve(answer(x)); };
+    let asks = 0, shown = [], answer = () => true, waits = null;   // waits: the last ask's, whether its command waits still
+    const ask = ({ waits: w, ...x }) => { asks++; shown.push(x); waits = w; return Promise.resolve(answer(x)); };
     const server = await startSecretServer({ dir: sdir, held: values, ask, readProc: (pid) => procs(pid), pid: 4242 });
     servers.push(server);
     assert.strictEqual(server.path, path.join(sdir, 'window-4242.sock'));
@@ -205,8 +205,10 @@ const namesZ = shell(naming('zzzzzz'));
     await until(() => asks === 1, 'the ask'); await sleep(50);   // the second request in too
     assert.strictEqual(asks, 1, 'one ask for both');
     assert.deepStrictEqual(shown[0].values.map((v) => v.rule), ['AWS access key', 'Secret assignment'], 'naming both');
+    assert.strictEqual(waits(), true, 'the command waits');
     d.give(true);
     assert.deepStrictEqual([await r1, await r2], [{ value: S }, { value: S2 }]);
+    assert.strictEqual(waits(), false, 'it has its answer');
     assert.deepStrictEqual(await req('p4hd2a', 's30-three'), { value: S2 }, 'given again with no ask'); assert.strictEqual(asks, 1);
     values.hold('jira:ticket', [entry(S3, 't3wq5n', 'Secret assignment', { item: 'PROJ-7' })]);   // held only now
     d = onDemand(); answer = d.how;
@@ -219,7 +221,7 @@ const namesZ = shell(naming('zzzzzz'));
     // a Deny stands for its command: asked for again, no again, with no ask
     asks = 0; answer = denyAsk;
     procs = fake(shell(naming('k7q2xm'))('s30-no'));
-    assert.deepStrictEqual(await req('k7q2xm', 's30-no'), { refused: 'no' });
+    assert.deepStrictEqual(await req('k7q2xm', 's30-no'), { refused: 'no' }); assert.strictEqual(waits(), false);
     assert.deepStrictEqual(await req('k7q2xm', 's30-no'), { refused: 'no' }); assert.strictEqual(asks, 1);
     // the value's tab closes while the user is asked: Allow gives nothing
     values.hold('email:once', [entry(S3, 't3wq5n')]);
@@ -236,7 +238,7 @@ const namesZ = shell(naming('zzzzzz'));
     procs = fake(shell(naming('k7q2xm', 'p4hd2a'))('s30-shared'));
     const gone = req('k7q2xm', 's30-shared', { timeoutMs: 150 }), stays = req('p4hd2a', 's30-shared');
     assert.strictEqual(await gone, null, 'gave up');
-    await sleep(30);
+    await sleep(30); assert.strictEqual(waits(), true, 'for the other one');
     d.give(true);
     assert.deepStrictEqual(await stays, { value: S2 });
     assert.strictEqual(asks, 1);
@@ -244,7 +246,7 @@ const namesZ = shell(naming('zzzzzz'));
     d = onDemand(); answer = d.how; asks = 0;
     procs = fake(shell(naming('k7q2xm'))('s30-left'));
     assert.strictEqual(await req('k7q2xm', 's30-left', { timeoutMs: 150 }), null);
-    await sleep(30);
+    await sleep(30); assert.strictEqual(waits(), false, 'nobody waits for it');
     d.give(true);   // the modal's late Allow
     const d2 = onDemand(); answer = d2.how;
     const r5 = req('k7q2xm', 's30-left');
@@ -267,7 +269,7 @@ const namesZ = shell(naming('zzzzzz'));
     await until(() => asks === 1, 'the ask');
     procs = fake(shell(naming('k7q2xm'))('e'));
     assert.deepStrictEqual(await req('zzzzzz', 'e'), { refused: 'not-named' });
-    assert.deepStrictEqual(await r6, { refused: 'not-agent' });
+    assert.deepStrictEqual(await r6, { refused: 'not-agent' }); assert.strictEqual(waits(), false, 'its shell has gone');
     d.give(true);
 
     // waitMs: 50 and an ask never answered: 'time'; answering Allow after that, then asking again: a second ask
@@ -277,7 +279,7 @@ const namesZ = shell(naming('zzzzzz'));
     d = onDemand(); answer = d.how; asks = 0;
     procs = fake(shell(naming('k7q2xm'))('s30-slow'));
     const slow = () => request(quick.path, { op: 'value', handle: 'k7q2xm', shell: { pid: 30, start: 's30-slow' } }, { timeoutMs: 3000 });
-    assert.deepStrictEqual(await slow(), { refused: 'time' });
+    assert.deepStrictEqual(await slow(), { refused: 'time' }); assert.strictEqual(waits(), false, 'its time is up');
     d.give(true); await sleep(10);   // Allow, after the time is up
     d = onDemand(); answer = d.how;
     assert.deepStrictEqual(await slow(), { refused: 'time' });
@@ -291,7 +293,7 @@ const namesZ = shell(naming('zzzzzz'));
     await until(() => asks === 1, 'the ask');
     const t1 = Date.now();
     await server.close();
-    assert.strictEqual(await r7, null);
+    assert.strictEqual(await r7, null); assert.strictEqual(waits(), false, 'the server has closed');
     assert.ok(Date.now() - t1 < 1000, 'at once, not when the client gives up');
     assert.ok(!fs.existsSync(server.path), 'close() removes it');
     await server.close();

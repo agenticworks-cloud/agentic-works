@@ -200,8 +200,9 @@ class CodexAgent {
 
   /**
    * @param {string} text   what the agent receives
-   * @param {{text: string, tag?: string}} [shown]  what the transcript shows, when that differs (IDE context is attached to
-   *   the message but not repeated in the transcript)
+   * @param {{text: string, tag?: string, files?: string[], by?: string}} [shown]  what the transcript shows, when that
+   *   differs (IDE context is attached to the message but not repeated in the transcript); `by`: which page of another
+   *   window wrote it (extension.js, byOf)
    * @param {{mime: string, data: string}[]} [images]  base64
    */
   async send(text, shown, images) {
@@ -213,7 +214,7 @@ class CodexAgent {
     this.running = true;
     this.connectSaid = new Set();     // the connect links said this turn: one note for each, however many calls fail
     this.turnAbort = new AbortController();
-    this.emit(Object.assign({ kind: 'user', text: shown ? shown.text : text }, pics.length ? { images: pics.length } : {}, shown && shown.tag ? { tag: shown.tag } : {}, shown && shown.files ? { files: shown.files } : {}));
+    this.emit(Object.assign({ kind: 'user', text: shown ? shown.text : text }, pics.length ? { images: pics.length } : {}, shown && shown.tag ? { tag: shown.tag } : {}, shown && shown.files ? { files: shown.files } : {}, shown && shown.by ? { by: shown.by } : {}));
     this.emit({ kind: 'busy', busy: true });
     this._watch();                   // a resumed thread's file now; a new thread's once Codex has named it
     const t0 = Date.now();

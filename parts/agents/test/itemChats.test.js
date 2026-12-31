@@ -136,13 +136,39 @@ const DEAD = 999999999;
   assert.deepStrictEqual([C.keepClaim(waits.file, { key: 'k-waits', pid: process.ppid, window: 'works' }), fs.existsSync(waits.file)], [false, false], 'gone: not made again');
   assert.strictEqual(C.keepClaim('', { key: 'k', pid: 1, window: 'w' }), false);   // no claim: nothing written, no throw
 
-  // ---- the open-tabs list
-  const open = path.join(d, 'open');
-  C.publishOpen(open, { pid: process.ppid, window: 'works', sessions: ['s1'] });
-  assert.ok(fs.existsSync(path.join(open, process.ppid + '.json')));
-  assert.strictEqual(C.openElsewhere(open, 's1', { pid: process.pid }), 'works');
-  assert.strictEqual(C.openElsewhere(open, 's1', { pid: process.ppid }), null);
-  assert.strictEqual(C.openElsewhere(open, 's2', { pid: process.pid }), null);
+  // ---- the open-tabs list: what a window says of itself and of its tabs, and which window has a session or a tab
+  const open = path.join(d, 'open'), listed = path.join(open, process.ppid + '.json');
+  const works = { pid: process.ppid, window: 'works', how: 'desktop', sessions: ['s1', 's1b'], codex: ['c1', 'c1b'], tabs: ['t1', 't2'], sharing: true };
+  C.publishOpen(open, { ...works, now: Date.now() - 1000 });
+  const { at, ...said } = JSON.parse(fs.readFileSync(listed, 'utf8'));
+  assert.deepStrictEqual(said, works); assert.ok(at >= Date.now() - 5000 && at <= Date.now() - 1000);
+  const { sessions, codex, ...found } = { ...works, claims: false };
+  for (const id of [...sessions, ...codex, ...found.tabs]) {
+    assert.deepStrictEqual(C.openElsewhere(open, id, { pid: process.pid }), found, id);
+    assert.strictEqual(C.openElsewhere(open, id, { pid: process.ppid }), null, `${id}: not in another window than the one that looks`);
+  }
+  for (const id of ['s2', '', undefined, 'works', 'desktop']) assert.strictEqual(C.openElsewhere(open, id, { pid: process.pid }), null);
+  // whether it shares its chats, and claims its conversations, only it can say. Of an older one is known what that
+  // wrote; and what isn't as this version writes it counts for nothing
+  for (const [x, now] of [
+    [{ ...works, sharing: false }, { ...found, sharing: false }], [{ ...works, claims: true }, { ...found, claims: true }],
+    [{ pid: process.ppid, window: 'works', sessions }, { ...found, how: '', tabs: [], sharing: false }],
+    [{ ...works, window: 7, how: {}, codex: 'c1', tabs: 't1', sharing: 'yes', claims: 1 }, { ...found, window: '', how: '', tabs: [], sharing: false }],
+    [{ ...works, tabs: ['t1', 7, ''] }, { ...found, tabs: ['t1'] }],
+  ]) { C.publishOpen(open, x); assert.deepStrictEqual(C.openElsewhere(open, 's1', { pid: process.pid }), now); }
+  for (const odd of ['null', '7', '[]', '{}', 'half']) { fs.writeFileSync(listed, odd); assert.strictEqual(C.openElsewhere(open, 's1', { pid: process.pid }), null); }
+  // of two windows that have it, the one that claims nothing is found, whichever file is first; of two that claim, none
+  for (const [newer, old] of [[process.pid, process.ppid], [process.ppid, process.pid]]) {
+    C.publishOpen(open, { ...works, pid: newer, claims: true }); C.publishOpen(open, { pid: old, window: 'api', sessions });
+    assert.strictEqual(C.openElsewhere(open, 's1', { pid: 1, older: true })?.pid, old);
+    C.publishOpen(open, { ...works, pid: old, claims: true }); assert.strictEqual(C.openElsewhere(open, 's1', { pid: 1, older: true }), null);
+    C.unpublish(open, process.pid);
+  }
+  C.publishOpen(open, works);
+  // a window that reads it just as it is written again has the one or the other, whole
+  const was = fs.readFileSync(listed, 'utf8'), reader = fs.openSync(listed, 'r');
+  C.publishOpen(open, { ...works, sharing: false });
+  assert.deepStrictEqual([fs.readFileSync(reader, 'utf8'), fs.readFileSync(listed, 'utf8') === was, fs.readdirSync(open)], [was, false, [path.basename(listed)]]); fs.closeSync(reader);
   C.unpublish(open, process.ppid);
   assert.strictEqual(C.openElsewhere(open, 's1', { pid: process.pid }), null);
   C.unpublish(open, process.ppid);   // already gone: no throw
@@ -156,7 +182,7 @@ const DEAD = 999999999;
   assert.strictEqual(C.openElsewhere(open, 's4', { pid: process.pid }), null);
   assert.ok(!fs.existsSync(path.join(open, process.ppid + '.json')));
   C.publishOpen(open, { pid: process.ppid, window: 'recent', sessions: ['s4'], now: Date.now() - 2 * 60000 });
-  assert.strictEqual(C.openElsewhere(open, 's4', { pid: process.pid }), 'recent', 'two minutes old: still there');
+  assert.strictEqual(C.openElsewhere(open, 's4', { pid: process.pid }).window, 'recent', 'two minutes old: still there');
   C.unpublish(open, process.ppid);
 
   // an older version's open-tabs folder, read with `keep`: a dead window's file, or one not rewritten for long, is skipped and left
@@ -167,7 +193,7 @@ const DEAD = 999999999;
   const olderBefore = fs.readdirSync(older).sort().map((f) => [f, fs.readFileSync(path.join(older, f), 'utf8')]);
   assert.strictEqual(C.openElsewhere(older, 's5', { pid: 1, keep: true }), null, 'a dead window\'s file does not count');
   assert.strictEqual(C.openElsewhere(older, 's6', { pid: 1, keep: true }), null, 'nor a stale one');
-  assert.strictEqual(C.openElsewhere(older, 's7', { pid: 1, keep: true }), 'older', 'a live one does');
+  assert.strictEqual(C.openElsewhere(older, 's7', { pid: 1, keep: true }).window, 'older', 'a live one does');
   assert.deepStrictEqual(fs.readdirSync(older).sort().map((f) => [f, fs.readFileSync(path.join(older, f), 'utf8')]), olderBefore, 'every file is as it was');
 
   // ---- heldIn: an older version's claims, judged as `claim` does, and never written or removed

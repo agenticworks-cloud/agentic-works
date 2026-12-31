@@ -283,8 +283,8 @@ async function removeAsked(view, p) {
  * Before a sign-in's folder of its own is signed out and deleted (Remove, R57): this window's processes on it end. A
  * turn running there stops, and its tab says why; the tab's next message starts a process anew, which waits for a
  * profile when its own is gone. A sign-in waiting there in a terminal is closed, and the headless runs on the profile
- * (a tab's topic, a merge noted) are killed and waited for (Minor 1). Processes on other profiles go on. Resolves with
- * how many turns it stopped.
+ * (a tab's topic, a TL;DR) are killed and waited for (Minor 1). Processes on other profiles go on. Resolves with how
+ * many turns it stopped.
  */
 async function endProfileRuns(view, p) {
   let stopped = 0;
@@ -297,7 +297,7 @@ async function endProfileRuns(view, p) {
   }
   view.meter.endSignIn(view.signInFolder(p));
   const headless = await view.endHeadless(p.id);
-  if (headless) view.trace(`profiles: ${p.id}: ${headless} headless run${headless === 1 ? '' : 's'} on it stopped (a topic, a merge noted)`);
+  if (headless) view.trace(`profiles: ${p.id}: ${headless} headless run${headless === 1 ? '' : 's'} on it stopped (a topic, a TL;DR)`);
   return stopped;
 }
 

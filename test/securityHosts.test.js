@@ -23,7 +23,7 @@ const ESCAPED_HOST = /(?<![\w\\.-])((?:[a-z0-9-]+\\\.)+(?:com|net|org|io|ai|clou
 const COMMENT = /^\s*(\/\/|\/\*|\*|#|<!--)/;
 const EXAMPLE = /(^|\.)(example\.(com|net|org)|example|invalid|test|localhost)$|^localhost$|^127\.|^0\.0\.0\.0$/;
 const SKIPPED = new RegExp([
-  '(^|/)(test|docs|node_modules)/', '^(scripts|parts/[^/]+/scripts|\\.github|\\.superpowers)/',
+  '(^|/)(test|docs|node_modules)/', '^(scripts|parts/[^/]+/scripts|site|\\.github|\\.superpowers)/',
   '(^|/)(Makefile|package-lock\\.json|LICENSE[^/]*|\\.gitignore|\\.vscodeignore)$', '^SECURITY\\.md$',
 ].join('|'));
 
@@ -39,7 +39,8 @@ function hostsIn(line) {
   return [...new Set(found.map((h) => h.toLowerCase()))].filter((h) => !EXAMPLE.test(h));
 }
 
-/** The shipped files' text, by name: tracked text files, less what no .vsix holds (tests, docs, build scripts). */
+/** The shipped files' text, by name: tracked text files, less what no .vsix holds (tests, docs, build scripts, the site
+ *  with its copy of the installer). */
 function shipped() {
   const ls = spawnSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' });
   assert.strictEqual(ls.status, 0, `git ls-files failed: ${ls.stderr}`);
@@ -84,8 +85,8 @@ test("every host the shipped files name is in SECURITY.md's What leaves the mach
   const files = shipped();
   assert.ok(files.has('src/extension.js') && files.has('installer/agentic-works-install.sh')
     && [...files.keys()].some((f) => f.startsWith('parts/agents/audio/')), 'the scan sees the code');
-  assert.ok(![...files.keys()].some((f) => f.startsWith('test/') || f.includes('/docs/')),
-    'tests and docs are no code');
+  assert.ok(![...files.keys()].some((f) => f.startsWith('test/') || f.includes('/docs/') || f.startsWith('site/')),
+    'tests, docs and the site are no code');
   const { section, all } = securityList();
   assert.ok(section, 'SECURITY.md has a section "What leaves the machine"');
   const covered = (h) => all.has(h) || [...all].some((l) => l.startsWith('*.') && h.endsWith(l.slice(1)));

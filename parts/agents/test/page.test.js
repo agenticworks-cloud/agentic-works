@@ -62,18 +62,27 @@ const strip = (h) => h.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>
       for (const [p, v] of Object.entries(decls(r.body))) if (SHOW.includes(p)) assert.ok(got.some((x) => x[p] === v), `${twin} { ${p}: ${v} } where nothing hovers`);
     }
   }
+  // in the "+" list, how a chat of another window stands, and where a session is open (note 225), is cut at its end;
+  // where nothing hovers it wraps, as nothing would tell the rest, and where a session is open goes under its name
+  const said = (rules, sel) => rules.filter((r) => r.sels && r.sels.includes(sel)).map((r) => decls(r.body));
+  for (const sel of ['.pop .win .it .hint', '.pop .it.there .hint']) {
+    const wrap = (rules) => said(rules, sel).map((x) => [x['white-space'], x['overflow-wrap']]);
+    assert.deepStrictEqual([wrap(all.slice(0, touch)), wrap(all[touch].rules), wrap(all.slice(touch))], [[['nowrap', undefined]], [['normal', 'anywhere']], []], sel);
+  }
+  assert.deepStrictEqual(said(all[touch].rules, '.pop.profiles .it.there .hint'), [{ 'grid-column': '3 / -1' }]);
   console.log('TOUCH BUTTONS OK');
 }
 
 // `width`: the view's width as the page loads (jsdom's 1024 otherwise)
 // The host says it took each message it is sent ('sent'), as the real one does, a moment later; { gone: true } is a page
 // whose host has gone (the extension host restarted under it), which hears nothing back. In such a page, or with
-// { quick: true }, the 5 s a message's 'sent' is waited for take 50 ms
-function page(icons, marks = marksOf(icons), width, { gone = false, quick = false } = {}) {
+// { quick: true }, the 5 s a message's 'sent' is waited for take 50 ms. `shared`: as getHtml takes it, for the page of
+// a chat in a tab of another window
+function page(icons, marks = marksOf(icons), width, { gone = false, quick = false, shared = null } = {}) {
   const out = [], states = [];
-  const dom = new JSDOM(strip(getHtml({ nonce: 'n', cspSource: 'x', marks })), { runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole, beforeParse(w) {
+  const dom = new JSDOM(strip(getHtml({ nonce: 'n', cspSource: 'x', marks, shared })), { runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole, beforeParse(w) {
     if (gone || quick) { const later = w.setTimeout.bind(w); w.setTimeout = (f, ms, ...a) => later(f, ms === 5000 ? 50 : ms, ...a); }
-    const taken = (m) => { if (!gone && m && m.type === 'send') w.setTimeout(() => w.dispatchEvent(new w.MessageEvent('message', { data: { type: 'sent', sid: m.sid } })), 0); };
+    const taken = (m) => { if (!gone && m && m.type === 'send') w.setTimeout(() => w.dispatchEvent(new w.MessageEvent('message', { data: { type: 'sent', sid: m.sid, n: m.n } })), 0); };
     w.acquireVsCodeApi = () => ({ postMessage: (m) => { out.push(JSON.parse(JSON.stringify(m))); taken(m); }, setState: (x) => states.push(JSON.parse(JSON.stringify(x))), getState: () => states[states.length - 1] }); w.HTMLElement.prototype.scrollIntoView = function () {}; if (width) w.innerWidth = width; } });
   const w = dom.window, d = w.document;
   return { w, d, out, states, host: (m) => w.dispatchEvent(new w.MessageEvent('message', { data: m })), $: (s) => d.querySelector(s), $$: (s) => [...d.querySelectorAll(s)], shown: (n) => !!n && w.getComputedStyle(n).display !== 'none' && (!n.parentElement || n.parentElement === d.body || w.getComputedStyle(n.parentElement).display !== 'none') };
@@ -738,6 +747,23 @@ host({ type: 'tabs', tabs: [with_(A, { mode: 'bypassPermissions' }), B], active:
 assert.deepStrictEqual([$('#t-mode').textContent, $('#t-mode').classList.contains('risk')], ['Bypass', true], 'so is never asking');
 host({ type: 'tabs', tabs: [with_(A, { mode: 'something-new', modes: ['something-new'] }), B], active: 'a' });
 assert.strictEqual($('#t-mode').textContent, 'something-new', 'a mode this page has no name for is shown as it is');
+// one picked that waits for the next message (note 211): the box has the one that runs till then, and the menu the pick.
+// Both say when it starts, and that it ends what runs in the background
+for (const [mode, its, title, when] of [
+  ['default', { busy: true, background: [] }, 'Permission mode: Ask before edits and commands. Bypass ', 'with your next message after the current work'],
+  ['plan', { background: [{ id: 'b1' }] }, 'Permission mode: Explore and plan; change nothing. Bypass ', 'with your next message, and ends the work running in the background'],
+  ['something-new', { busy: true, background: [{ id: 'b1' }] }, 'Permission mode: Bypass ', 'with your next message after the current work, and ends the work running in the background'],
+]) {
+  host({ type: 'tabs', tabs: [with_(A, { mode, modeNext: 'bypassPermissions', ...its }), B], active: 'a' });
+  assert.deepStrictEqual([$('#t-mode').textContent, $('#t-mode').className, $('#t-mode').title], [{ default: 'Ask', plan: 'Plan' }[mode] || mode, 'tb', `${title}starts ${when}`]);
+  $('#t-mode').click(); const rows = menuItems().slice(0, 5);
+  assert.deepStrictEqual([rows.filter((x) => x.on).map((x) => x.label), rows[4].desc, rows[0].desc], [['Bypass'], `Never ask. Only for a sandbox. Starts ${when}`, 'Ask before edits and commands'], mode);
+  d.body.click();
+}
+host({ type: 'tabs', tabs: [with_(A, { mode: 'bypassPermissions' }), B], active: 'a' });
+$('#t-mode').click(); assert.deepStrictEqual([$('#t-mode').title, menuItems()[4].desc], ['Permission mode: Never ask. Only for a sandbox', 'Never ask. Only for a sandbox'], 'none waits'); d.body.click();
+host({ type: 'tabs', tabs: [with_(A, { mode: 'default', modeNext: 'something-new' }), B], active: 'a' });
+assert.strictEqual($('#t-mode').title, 'Permission mode: Ask before edits and commands. something-new starts with your next message', 'one this page has no name for');
 host({ type: 'tabs', tabs: [A, B], active: 'a' });
 
 // ---- slash commands
@@ -884,6 +910,13 @@ assert.strictEqual($('#input').value, 'ends in a space x', 'no doubled space, ev
 type(''); ev('a', { kind: 'append', text: 'y' }); assert.strictEqual($('#input').value, 'y', 'an empty box gets the text alone');
 type(''); ev('b', { kind: 'append', text: 'later' }); host({ type: 'tabs', tabs: [A, B], active: 'b' });
 assert.strictEqual($('#input').value, 'later', 'a background tab gets it in its draft');
+type(''); host({ type: 'tabs', tabs: [A, B], active: 'a' }); type('');
+
+// ---- a message that comes back by itself leaves the keyboard where it is, but in a page that has it: he may be typing
+// in the chat of an editor tab
+type('draft'); $('#input').blur(); d.hasFocus = () => false; for (const sid of ['a', 'b']) ev(sid, { kind: 'insert', text: 'of ' + sid, back: [] });
+assert.deepStrictEqual([$('#input').value, d.activeElement === d.body], ['draft of a', true]); delete d.hasFocus;
+host({ type: 'tabs', tabs: [A, B], active: 'b' }); assert.strictEqual($('#input').value, 'of b', 'a background tab gets it in its draft');
 type(''); host({ type: 'tabs', tabs: [A, B], active: 'a' }); type('');
 
 // ---- a Teams message's Ask (perch.openItemChat's fill): a line naming the message, on a line of its own after a draft,
@@ -1143,6 +1176,14 @@ ev('a', { kind: 'result', ok: true, duration_ms: 2900, usage: { input: 13822, ca
   const r2 = [...paneA.querySelectorAll('.result')].pop();
   assert(/ · out 3$/.test(r2.textContent), r2.textContent); assert(/so far ≈\$0\.500/.test(r2.title) && !/billed/.test(r2.title));
   host({ type: 'tabs', tabs: [A, B], active: 'a' });
+  // by the account of the line's own tab, which may be behind another: a page that gets ready is told of them all
+  const pw = page(ICONS), ways = { a: 'subscription', b: 'api', c: 'subscription' };
+  for (const active of ['a', 'b']) {
+    pw.host({ type: 'tabs', tabs: Object.entries(ways).map(([id, backend]) => tab({ id, kind: 'claude', title: id, backend })), active });
+    for (const sid of Object.keys(ways)) for (const e of [{ kind: 'clear' }, { kind: 'result', ok: true, cost: 0.5, costTurn: 0.02 }]) pw.host({ type: 'event', sid, ev: e });
+    assert.deepStrictEqual(pw.$$('.result').map((d) => [d.textContent, /nothing is billed/.test(d.title)]), [true, false, true].map((sub) => ['done · ≈$0.020 this turn' + (sub ? ' at API rates' : ''), sub]), active);
+  }
+  pw.w.close();
 }
 assert(/done · 2\.9s · in 13822 · cached 7680 · out 11/.test(paneA.querySelector('.result').textContent));
 // through a gateway, the result line says which models answered the turn's requests
@@ -1161,6 +1202,15 @@ ev('a', { kind: 'note', level: 'warn', text: 'Opus 5.5\'s safeguards flagged thi
   assert.deepStrictEqual([n.className, n.querySelector('a') && n.querySelector('a').href], ['msg status warn', 'https://support.claude.com/en/articles/8106465']); }
 ev('a', { kind: 'note', text: 'an ordinary note' });
 assert.strictEqual($$('#panes .pane .status').pop().className, 'msg status', 'an ordinary note is not marked');
+// what the chat says of itself while an answer is being written (aside: when a Bypass picked starts, note 211) goes
+// above that, which stays in view; at any other line, what is written so far goes until the answer is whole
+{ const log = $$('#panes .pane')[0], last = (n) => [...log.querySelectorAll('.msg')].slice(-n).map((e) => [e.className, e.textContent]);
+  const LINE = ['msg status', 'of the chat itself'], line = (more) => ev('a', { kind: 'note', text: LINE[1], ...more }), writes = (text) => ev('a', { kind: 'delta', text });
+  writes('so '); line({ aside: true }); writes('far'); assert.deepStrictEqual(last(2), [LINE, ['msg assistant md live', 'so far']]);
+  ev('a', { kind: 'text', text: 'so far so good' }); assert.deepStrictEqual(last(2), [LINE, ['msg assistant md', 'so far so good']]);
+  line({ aside: true }); assert.deepStrictEqual(last(2), [['msg assistant md', 'so far so good'], LINE], 'with nothing being written');
+  writes('so '); line(); assert.deepStrictEqual(last(2), [LINE, LINE]); writes('far'); assert.deepStrictEqual(last(2), [LINE, ['msg assistant md live', 'far']]);
+  ev('a', { kind: 'text', text: 'so far' }); assert.strictEqual(log.querySelectorAll('.live').length, 0); }
 // a tab that has been on both vendors: the way it went in its tooltip, the other's colour beside its mark (note 222)
 host({ type: 'tabs', tabs: [with_(A, { path: ['claude', 'codex', 'claude'] }), B], active: 'a' });
 { const d = $$('#tabs .tab')[0];
@@ -4296,6 +4346,12 @@ window.close();
     assert.deepStrictEqual(out8.pop(), { type: 'subagentUsage', sid: 'c' });
     p8.host({ type: 'event', sid: 'c', ev: { kind: 'result', ok: true, duration_ms: 5 } });
     assert.deepStrictEqual(out8.pop(), { type: 'subagentUsage', sid: 'c' }, 'a turn ended: what it added');
+    // a replay has the end of every turn so far, and the host reads the files for each asking: it is asked once, when
+    // all is told, and not at all where no turn has ended. The next live turn's end asks at once again
+    const asked8 = (...evs) => { out8.length = 0; for (const ev of evs) p8.host({ type: 'event', sid: 'c', ev }); return out8.splice(0); }, ASK = [{ type: 'subagentUsage', sid: 'c' }];
+    const CLEAR = { kind: 'clear' }, ONE = { kind: 'user', text: 'one' }, END = { kind: 'result', ok: true, duration_ms: 5 }, STANDS = { kind: 'busy', busy: false };
+    assert.deepStrictEqual([asked8(CLEAR, ONE, END, ONE, END), asked8(STANDS), asked8(END), asked8(STANDS)], [[], ASK, ASK, []]);
+    assert.deepStrictEqual([asked8(CLEAR, ONE), asked8(STANDS), asked8(END)], [[], [], ASK]);
     // a Claude tab has the table too, once its session is on record, and its note speaks of a Claude subscription
     p8.host({ type: 'tabs', tabs: [with_(C, { thread: true }), with_(K, { thread: true, started: true, backend: 'subscription' })], active: 'k' });
     assert(p8.shown(btn), 'a Claude tab whose session is on record offers it');
@@ -4324,6 +4380,7 @@ window.close();
     assert.deepStrictEqual([p8.shown(box()), btn.getAttribute('aria-pressed')], [false, 'false']);
     out8.length = 0; p8.host({ type: 'event', sid: 'c', ev: { kind: 'result', ok: true, duration_ms: 5 } });
     assert.deepStrictEqual(out8.filter((o) => o.type === 'subagentUsage'), []);
+    assert.deepStrictEqual(asked8(CLEAR, END, STANDS), [], 'nor does a replay');
     btn.click();
     assert.deepStrictEqual([out8.pop(), box().querySelector('.mxh .what').textContent], [{ type: 'subagentUsage', sid: 'c' }, 'This session\'s file was not found under /h/sessions.'], 'opened again: the last answer while the new one is read');
     p8.w.close();
@@ -4489,6 +4546,8 @@ window.close();
     assert.deepStrictEqual([what(), rows(), box().querySelector('.hint'), box().querySelector('table.ixsum')], ['Codebase search is on on this machine · No Python here can run codebase search (3.8 or newer, with SQLite FTS5): set agents.codebaseIndex.python.' + asOf, [['fennets', 'on', '—', '—', '—', '—', '']], null, null], 'no Python: said in the header, the switches still there, nothing to total');
     out9.length = 0; p9.host({ type: 'event', sid: 'c', ev: { kind: 'result', ok: true, duration_ms: 5 } });
     assert.deepStrictEqual(out9.pop(), { type: 'indexStatus', sid: 'c' }, 'a turn ended while open: what its searches brought up to date');
+    for (const kind of ['clear', 'result', 'result', 'busy']) p9.host({ type: 'event', sid: 'c', ev: { kind, ok: true, busy: false } });
+    assert.deepStrictEqual(out9.splice(0), [{ type: 'indexStatus', sid: 'c' }], 'a replay, with the ends of two turns: once');
     p9.host({ type: 'indexStatus', sid: 'c', at: AT, on: false, folders: [], why: 'No folder is open in this window: nothing to search.' });
     assert.deepStrictEqual([what(), box().querySelector('table'), hsw()], ['No folder is open in this window: nothing to search.', null, null]);
     box().querySelector('.mxh .x').click();
@@ -5306,6 +5365,15 @@ window.close();
     e('a', { kind: 'clear' }); e('a', { kind: 'user', text: 'q' }); e('a', { kind: 'text', text: 'the answer' }); e('a', { kind: 'user', text: 'later', dequeued: true });
     e('a', { kind: 'result', ok: true }); e('a', { kind: 'text', text: 'answer to later' });
     assert.deepStrictEqual(order(), ['U:q', 'the answer', 'line', 'U:later', 'answer to later', 'the topic'], 'a result ends the turn it waited on');
+    // the host says how many turns ended while each waited: two that one turn took up stand before its answer; one is
+    // below a turn that began by itself meanwhile; and one that the turn that ran took up stays where it was sent
+    const he = (text, ends) => ({ kind: 'user', text, ...(ends === undefined ? {} : { dequeued: true, ends }) }), said = (text) => ({ kind: 'text', text }), END = { kind: 'result', ok: true };
+    const drawn = (...evs) => { for (const ev of [{ kind: 'clear' }, ...evs]) e('a', ev); return order(); };
+    assert.deepStrictEqual(drawn(he('q'), he('one', 1), he('two', 1), said('the answer'), END, said('to both'), END), ['U:q', 'the answer', 'line', 'U:one', 'U:two', 'to both', 'line']);
+    assert.deepStrictEqual(drawn(he('q'), he('later', 2), said('the answer'), END, said('by itself'), END, said('to later'), END), ['U:q', 'the answer', 'line', 'by itself', 'line', 'U:later', 'to later', 'line']);
+    assert.deepStrictEqual(drawn(he('q'), said('first'), he('and this', 0), he('later', 1), said('the answer'), END, said('to later'), END), ['U:q', 'first', 'U:and this', 'the answer', 'line', 'U:later', 'to later', 'line']);
+    // one that waits still keeps the end, whatever line comes
+    assert.deepStrictEqual(drawn(he('q'), { kind: 'user', text: 'next', queued: true, qid: 'q-6' }, said('the answer'), END, said('by itself'), END), ['U:q', 'the answer', 'line', 'by itself', 'line', 'Q:next']);
     pq.w.close();
   }
   // the side bar dragged closed (note 101, 2026-12-20): the page says when it is at the side bar's
@@ -5489,6 +5557,25 @@ window.close();
     assert.strictEqual(u.$('#input').value, '', 'the late sent still takes the text out, so it is not sent twice');
     assert(!u.shown(lost(u)), 'and the note goes');
     u.w.close();
+  }
+
+  // ---- the page of a chat in a tab of another window (note 225) is this one, with a line and a strip more. What else
+  // is its own is in test/sharedPage.test.js
+  {
+    const drawn = (shared) => {
+      const q = page(ICONS, undefined, undefined, { shared }), more = [q.$('#runs'), q.$('#strip')], ev = (e) => q.host({ type: 'event', sid: 'a', ev: e });
+      const has = (...names) => q.host({ type: 'tabs', tabs: [tab({ id: 'a', kind: 'claude', title: 'Claude 1', chips: names.map((name) => ({ id: name, name, path: '/acme/' + name, dir: false })) })], active: 'a', single: true });
+      has('a.md', 'b.md');
+      for (const e of [{ kind: 'user', text: 'Look at a.md' }, { kind: 'text', text: 'It says *this*.' }, { kind: 'user', text: 'and then', queued: true, qid: 'q1' }, { kind: 'permission', id: 'p1', tool: 'Bash', input: { command: 'ls' }, hasSuggestions: true }]) ev(e);
+      q.$('#input').value = 'go'; q.$('#send').click(); has('c.md');
+      for (const n of [...more, q.$('script')]) if (n) n.remove();
+      const all = [more.map((n) => !!n), q.d.body.innerHTML.replace(/\s+/g, ' '), q.out]; q.w.close(); return all;
+    };
+    const [has, body, said] = drawn(null), [hasThere, bodyThere, saidThere] = drawn({ window: 'works (desktop)', key: 'k1' });
+    assert.deepStrictEqual([has, hasThere, bodyThere], [[false, false], [true, true], body]);
+    const go = { type: 'send', sid: 'a', text: 'go' };
+    assert.deepStrictEqual([said.at(-1), saidThere.at(-1)], [{ ...go, chips: ['a.md', 'b.md'] }, { ...go, n: 1, wantsFront: true, paths: ['/acme/a.md', '/acme/b.md'] }]);
+    assert.deepStrictEqual(saidThere.slice(0, -1), [{ ...said[0], key: 'k1' }, ...said.slice(1, -1)]);
   }
   if (!scriptFailed) process.exitCode = 0;   // it got here: the 1 set at the top is cleared, unless a page script failed
   console.log('PAGE OK');

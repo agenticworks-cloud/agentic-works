@@ -694,7 +694,7 @@ ensure_path() {  # `code` on PATH for this run and, through one marked block in 
 }
 
 kept_folder() {  # $1 = a slug: true when it names a folder Agentic Works keeps in ~/.local/share/agentic-works (note 131)
-  case $1 in jira | codeindex | voice | secret-check | secret-windows | copies-open) return 0 ;; esac
+  case $1 in jira | codeindex | voice | secret-check | secret-windows | copies-open | windows) return 0 ;; esac
   return 1
 }
 

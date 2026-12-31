@@ -28,6 +28,17 @@ for (const more of [{ over: true }, { over: true, telling: 'i9' }, { tldr: TLDR 
   save(dir, 'tab-1', kept([], more));
   assert.deepStrictEqual(load(dir, 'tab-1'), kept([], more));
 }
+// what waits in the tab's own box for its page (note 225), alone or beside messages; and what is no such thing, which
+// is left without the rest being lost
+const BOX = { text: 'two\n\nzwei …', files: ['/tmp/a b.txt'] };
+for (const box of [BOX, { ...BOX, files: [] }, { ...BOX, text: '' }]) for (const messages of [[], ITEMS]) {
+  save(dir, 'tab-1', kept(messages, { over: true, box }));
+  assert.deepStrictEqual(load(dir, 'tab-1'), kept(messages, { over: true, box }));
+}
+for (const box of [null, 7, 'two', [], {}, { text: 'two' }, { files: [] }, { ...BOX, text: 1 }, { ...BOX, files: 'a' }, { ...BOX, files: [1] }]) {
+  save(dir, 'tab-1', kept(ITEMS, { box }));
+  assert.deepStrictEqual(load(dir, 'tab-1'), kept(ITEMS), JSON.stringify(box));
+}
 // what isn't needed may be left out, and a TL;DR that isn't one goes nowhere
 save(dir, 'tab-1', { since: 1, messages: [], tldr: { lines: ['</tldr_ahead>'] } });
 assert.deepStrictEqual(load(dir, 'tab-1'), { since: 1, over: false, telling: '', conversations: [], tldr: null, messages: [] });

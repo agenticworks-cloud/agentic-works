@@ -69,8 +69,8 @@ function newHome(labels, due) {
 async function open({ labels = {}, due = [], beside } = {}) {
   return openOn({ labels, due, beside });
 }
-// `again`: a window that is opened again on its machine (g.reload), at `clock`
-async function openOn({ labels, due, beside, again, past, clock: starts }) {
+// `again`: a window that is opened again on its machine (g.reload), at `clock`, its page there or not (`drawn`)
+async function openOn({ labels, due, beside, again, past, clock: starts, drawn = true }) {
   delete knobs.keepDone; delete knobs.givesBack;
   const home = beside || again ? (beside || again).m.home : newHome(labels, due);
   const here = () => { process.env.HOME = home; };
@@ -90,8 +90,8 @@ async function openOn({ labels, due, beside, again, past, clock: starts }) {
   } finally { Date.now = computers; }
   m.perch.now = () => clock;
   const v = fakeView();
-  m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' });
-  await until(() => m.perch.catalog.claude);   // the models, listed as the page comes up
+  m.registered['perch.main'].resolveWebviewView(v.view);
+  if (drawn) { v.fire({ type: 'ready' }); await until(() => m.perch.catalog.claude); }   // the models, listed as the page comes up
 
   // the agents each tab has had, in order: a tab itself has only its last. By the tab, not by its id, which a window
   // that is opened again gives the same tab
@@ -177,12 +177,13 @@ async function openOn({ labels, due, beside, again, past, clock: starts }) {
      * The window is opened again, with the tabs it had as they were last saved: that window, once its tabs are back.
      * `at`: its clock, [h, min, day], else this one's. This one follows nothing any more, but what a test does in it
      * still works; one that is to go as a real one does is disposed of first (g.m.perch.dispose()). `hold`: a promise
-     * that every reading of a transcript waits for; `transcripts`: what they read, else as here. The window itself, its
-     * tabs not back yet, is `first` of what this returns, a promise too.
+     * that every reading of a transcript waits for, and `holdHolds` the look for messages in one; `transcripts`: what
+     * they read, else as here. `drawn`: false for a window whose page isn't drawn till the test does it, by its
+     * `ready`. The window itself, its tabs not back yet, is `first` of what this returns, a promise too.
      */
-    reload({ at: when, hold, transcripts = m.store.transcripts } = {}) {
+    reload({ at: when, hold, holdHolds, transcripts = m.store.transcripts, drawn } = {}) {
       g.host.dispose();
-      const first = openOn({ again: g, clock: when ? at(when[2] || 24, when[0], when[1]) : clock, past: { holds: m.store.holds, sessions: m.store.sessions, transcripts, hold } });
+      const first = openOn({ again: g, clock: when ? at(when[2] || 24, when[0], when[1]) : clock, past: { holds: m.store.holds, sessions: m.store.sessions, transcripts, hold, holdHolds }, drawn });
       const back = async () => {
         const next = await first;
         await until(() => next.m.perch.sessions.every(({ onward }) => !onward.settling && !(onward.wait && onward.wait.opening)));
@@ -277,4 +278,4 @@ async function openOn({ labels, due, beside, again, past, clock: starts }) {
   return g;
 }
 
-module.exports = { open, closeAll, at, until, NAMES };
+module.exports = { open, closeAll, at, until, NAMES, PROFILES, newHome };

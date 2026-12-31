@@ -1119,16 +1119,165 @@ test('a row draws a bell for on and a crossed bell for off, none when bell is nu
   assert.deepStrictEqual([bell(rows[1]).classList.contains('codicon-bell-slash'), bell(rows[1]).getAttribute('aria-label')], [true, 'No reminders']);
   assert.deepStrictEqual([bell(rows[2]).classList.contains('codicon-bell-slash'), bell(rows[2]).getAttribute('aria-label')], [true, 'No reminders']);
   assert.deepStrictEqual([bell(rows[3]), bell(rows[4])], [null, null]);
+  const SHAPE = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 1.5a4 4 0 0 0-4 4v2.6L2.8 10.5V12h10.4v-1.5L12 8.1V5.5a4 4 0 0 0-4-4zM6.5 13a1.5 1.5 0 0 0 3 0z" fill="currentColor"></path>';
+  assert.deepStrictEqual([0, 1].map((i) => [bell(rows[i]).title, bell(rows[i]).innerHTML]),
+    [['Remind me', SHAPE + '</svg>'], ['No reminders', SHAPE + '<path d="M2 2l12 12" stroke="currentColor" stroke-width="1.5"></path></svg>']], 'drawn here, as the pages load no icon font');
+  assert.deepStrictEqual([...bell(rows[1]).querySelectorAll('*')].map((e) => e.namespaceURI), Array(3).fill('http://www.w3.org/2000/svg'), 'a drawing to the browser too');
   assert.strictEqual(bell(rows[0]).nextElementSibling, rows[0].querySelector('button.join'), 'the bell is right before Join');
   assert.ok(bell(rows[2]) && !rows[2].querySelector('button.join'), 'no Join: the bell still shows');
 });
 
-test('clicking the bell posts {type:bell, id} and not openMeeting', () => {
+test('clicking the bell posts {type:bell, id, does} and not openMeeting: silence, or unsilence for one silenced by itself, in a series too', () => {
   const p = page({ now: T(8, 0) });
-  p.send(signedInWith(calendar({ meetings: [meeting({ id: 'a', title: 'A', joinable: true, bell: 'on' })] })));
+  p.send(signedInWith(calendar({ meetings: [
+    meeting({ id: 'a', title: 'A', joinable: true, bell: 'on' }), meeting({ id: 'b', title: 'B', bell: 'off' }), meeting({ id: 'c', title: 'C', seriesId: 'ser1', bell: 'off' }),
+  ] })));
   p.posted.length = 0;
-  click(p, todayRows(p)[0].querySelector('button.bell'));
-  assert.deepStrictEqual(p.posted.filter((m) => /Meeting|bell/.test(m.type)), [{ type: 'bell', id: 'a' }]);
+  for (const i of [0, 1, 2]) click(p, todayRows(p)[i].querySelector('button.bell'));
+  assert.deepStrictEqual(p.posted.filter((m) => /Meeting|bell/.test(m.type)),
+    [{ type: 'bell', id: 'a', does: 'silence' }, { type: 'bell', id: 'b', does: 'unsilence' }, { type: 'bell', id: 'c', does: 'unsilence' }]);
+  assert.strictEqual(p.d.querySelector('.bell-asks'), null, 'nothing to ask');
+});
+
+// The bell of a meeting in a series asks in place (note 313, "Asked in place"), in a line under the meeting's row.
+const sync = (o) => meeting(Object.assign({ id: 'sync', title: 'Acme sync', seriesId: 'ser1', joinable: true, bell: 'on' }, o));
+const LUNCH = meeting({ id: 'lunch', title: 'Lunch talk', start: T(12, 0), end: T(13, 0), bell: 'on' });
+const bellIn = (p, id = 'sync') => todayRows(p).find((r) => r.dataset.meeting === id).querySelector('button.bell');
+const asks = (p) => p.d.querySelector('.bell-asks');
+const answers = (p) => [...asks(p).querySelectorAll('button')].map((b) => b.textContent);
+const answer = (p, text) => [...asks(p).querySelectorAll('button')].find((b) => b.textContent === text);
+const done = (p) => p.posted.filter((m) => /Meeting|bell|open/.test(m.type));
+/** A click as the mouse makes it, `nth` of a double click's; whether its press and it went on to what the browser does. */
+const mouse = (p, el, nth = 1) => ['mousedown', 'click'].map((type) => el.dispatchEvent(new p.w.MouseEvent(type, { bubbles: true, cancelable: true, detail: nth })));
+/** Enter on a button, whose click the browser makes. */
+const enter = (p, el) => { el.focus(); p.key('Enter', el); click(p, el); };
+/** The page at 8:00 with these meetings and a chat, the bell of Acme sync clicked; p.again(o) sends them again, with `o`. */
+function asking(o, others = [LUNCH]) {
+  const p = page({ now: T(8, 0) });
+  p.again = (now) => p.send(signedInWith(calendar({ meetings: [sync({ ...o, ...now }), ...others] }), { chats: [row({ id: 'a' })] }));
+  p.again(); mouse(p, bellIn(p));
+  return p;
+}
+const OKR = sync({ id: 'okr', title: 'OKR weekly review', seriesId: 'ser2', start: T(14, 0), end: T(14, 30) });
+
+test('the bell of a meeting in a series asks in a line under its row, This one or The whole series, with the keyboard on the first', () => {
+  const p = asking();
+  assert.strictEqual(asks(p).outerHTML, '<div class="bell-asks" data-bell="sync" role="group" aria-label="Silence Acme sync"><span>Silence</span>'
+    + '<span class="answers"><button type="button" data-does="silence">This one</button><button type="button" data-does="silenceSeries">The whole series</button></span></div>');
+  assert.strictEqual(asks(p).previousElementSibling, todayRows(p)[0]);
+  assert.match(CSS, /\.bell-asks button \{[^}]*border: 1px solid var\(--vscode-button-secondaryBorder/, "seen as buttons, also where a theme's have no background");
+  assert.strictEqual(p.d.activeElement, answer(p, 'This one'));
+  assert.deepStrictEqual([bellIn(p).getAttribute('aria-expanded'), bellIn(p, 'lunch').getAttribute('aria-expanded')], ['true', null], 'and only a bell that asks says it opens something');
+  assert.deepStrictEqual([bellIn(p).getAttribute('title'), bellIn(p, 'lunch').title], ['', 'Remind me'], "its own tooltip would lie over the answers, and with no title at all the row's would");
+  assert.deepStrictEqual(done(p), [], 'nothing is done yet, and no chat opens');
+});
+
+test('an answer silences this one or the series, and the line goes', () => {
+  for (const [text, does] of [['This one', 'silence'], ['The whole series', 'silenceSeries']]) {
+    const p = asking();
+    click(p, answer(p, text));
+    assert.deepStrictEqual([done(p), asks(p), bellIn(p).getAttribute('aria-expanded'), bellIn(p).title], [[{ type: 'bell', id: 'sync', does }], null, 'false', 'Remind me'], text);
+  }
+});
+
+test('a double click on an answer counts once: nothing happens to the meeting that comes under the mouse as the line goes', () => {
+  const p = asking({}, [{ ...LUNCH, joinable: true }]), join = () => todayRows(p)[1].querySelector('.join');
+  const series = { type: 'bell', id: 'sync', does: 'silenceSeries' }, lunch = { type: 'bell', id: 'lunch', does: 'silence' }, joined = { type: 'joinMeeting', id: 'lunch' };
+  mouse(p, answer(p, 'The whole series'));
+  for (const [i, el] of [bellIn(p, 'lunch'), join(), todayRows(p)[1]].entries()) {
+    assert.deepStrictEqual([mouse(p, el, 2 + i), done(p)], [[false, false], [series]], 'nor does its press select a word, or take the keyboard there');
+  }
+  mouse(p, bellIn(p, 'lunch')); assert.deepStrictEqual(done(p), [series, lunch], 'the next click counts');
+  mouse(p, join()); mouse(p, join(), 2); assert.deepStrictEqual(done(p), [series, lunch, joined, joined], "and so does a double click's second elsewhere");
+});
+
+test('a double click on a bell counts once too: the question stays, unanswered, and a meeting of its own stays silenced', () => {
+  const p = asking(); mouse(p, bellIn(p)); assert.strictEqual(asks(p), null);
+  mouse(p, bellIn(p)); mouse(p, bellIn(p), 2); assert.deepStrictEqual([answers(p).length, done(p)], [2, []]);
+  mouse(p, bellIn(p, 'lunch'));
+  p.send(signedInWith(calendar({ meetings: [sync(), { ...LUNCH, bell: 'off' }] }))); mouse(p, bellIn(p, 'lunch'), 2);
+  assert.deepStrictEqual(done(p), [{ type: 'bell', id: 'lunch', does: 'silence' }]);
+});
+
+test('with the series silenced the bell asks Turn the series back on, and nothing else', () => {
+  const p = asking({ bell: 'seriesOff' });
+  assert.strictEqual(asks(p).outerHTML, '<div class="bell-asks" data-bell="sync" role="group" aria-label="Acme sync"><span class="answers"><button type="button" data-does="unsilenceSeries">Turn the series back on</button></span></div>');
+  assert.deepStrictEqual(done(p), []);
+  click(p, answer(p, 'Turn the series back on'));
+  assert.deepStrictEqual([done(p), asks(p)], [[{ type: 'bell', id: 'sync', does: 'unsilenceSeries' }], null]);
+});
+
+test('the bell again, Escape, a click elsewhere and the keyboard leaving the sidebar take the line away, with nothing silenced', () => {
+  let p = asking();
+  click(p, bellIn(p)); assert.deepStrictEqual([asks(p), done(p)], [null, []], 'the bell again');
+  click(p, bellIn(p)); assert.ok(asks(p), 'and once more');
+  p.key('Escape', p.d.activeElement);
+  assert.deepStrictEqual([asks(p), done(p), p.d.activeElement === bellIn(p)], [null, [], true], 'Escape, with the keyboard back on the bell');
+  p = asking(); click(p, p.d.querySelector('.chats .row'));
+  assert.deepStrictEqual([asks(p), done(p)], [null, [{ type: 'open', ref: { kind: 'chat', id: 'a' } }]], 'a chat, which opens');
+  p = asking(); click(p, bellIn(p, 'lunch'));
+  assert.deepStrictEqual([asks(p), done(p)], [null, [{ type: 'bell', id: 'lunch', does: 'silence' }]], "a bell with nothing to ask, which does its own meeting's");
+  p = asking(); p.key('Shift'); p.d.hasFocus = () => false; p.w.dispatchEvent(new p.w.Event('blur'));
+  assert.deepStrictEqual([asks(p), done(p), p.d.activeElement], [null, [], p.d.body], "the page without the keyboard, which it doesn't call back");
+  p = asking(); click(p, asks(p)); click(p, asks(p).firstChild);
+  assert.deepStrictEqual([answers(p).length, done(p)], [2, []], 'not a click on its own words, which opens no chat either');
+});
+
+test("the bell of another meeting in a series takes the question to its row", () => {
+  const p = asking({}, [LUNCH, OKR]);
+  click(p, bellIn(p, 'okr'));
+  assert.deepStrictEqual([p.d.querySelectorAll('.bell-asks').length, asks(p).previousElementSibling.dataset.meeting], [1, 'okr']);
+  assert.deepStrictEqual([bellIn(p).getAttribute('aria-expanded'), bellIn(p, 'okr').getAttribute('aria-expanded')], ['false', 'true']);
+  click(p, answer(p, 'The whole series'));
+  assert.deepStrictEqual(done(p), [{ type: 'bell', id: 'okr', does: 'silenceSeries' }]);
+});
+
+test('an answer by the keyboard, or Escape, leaves it on the bell, and so does the list drawn again', () => {
+  const p = asking({}, [LUNCH, OKR]), on = () => p.d.activeElement === bellIn(p, 'okr');
+  enter(p, bellIn(p, 'okr')); p.key('Escape', p.d.activeElement); assert.deepStrictEqual([asks(p), on()], [null, true]);
+  enter(p, bellIn(p, 'okr')); enter(p, answer(p, 'The whole series'));
+  assert.deepStrictEqual([done(p), asks(p), on()], [[{ type: 'bell', id: 'okr', does: 'silenceSeries' }], null, true]);
+  const how = [], { focus } = p.w.HTMLElement.prototype;
+  p.w.HTMLElement.prototype.focus = function (o) { how.push({ ...o }); focus.call(this, o); };
+  p.again(); assert.deepStrictEqual([on(), how], [true, [{ preventScroll: true }]], 'and the list scrolled where it was');
+});
+
+test("Escape in the filter's box takes the line away and clears the filter, as it always does, and the keyboard stays there", () => {
+  const p = asking(), f = p.d.querySelector('input.filter');
+  p.key('/', p.d.activeElement); f.value = 'Chat'; p.key('Escape', f);
+  assert.deepStrictEqual([asks(p), f.value, p.d.activeElement === f], [null, '', true]);
+});
+
+test('the series silenced in another window takes the question away, and no answer changes under the mouse; it never comes back by itself', () => {
+  const p = asking();
+  p.again({ bell: 'seriesOff' }); assert.deepStrictEqual([asks(p), bellIn(p).getAttribute('aria-expanded'), done(p)], [null, 'false', []]);
+  p.again(); assert.strictEqual(asks(p), null, 'turned back on there');
+  mouse(p, bellIn(p)); p.send(signedInWith(calendar({ meetings: [LUNCH] }))); p.again();
+  assert.strictEqual(asks(p), null, 'nor for a meeting that was gone and is back');
+});
+
+test('the list drawn again, by news or by the minute, leaves the question, and the keyboard where it was in it; the meeting over, it goes', () => {
+  const p = asking();
+  answer(p, 'The whole series').focus();
+  p.again(); assert.strictEqual(p.d.activeElement, answer(p, 'The whole series'), 'news');
+  p.tick(); assert.strictEqual(p.d.activeElement, answer(p, 'The whole series'), 'the minute');
+  const f = p.d.querySelector('input.filter'); f.focus();
+  p.again(); assert.deepStrictEqual([p.d.activeElement === f, answers(p).length], [true, 2], "it doesn't take the keyboard from elsewhere");
+  p.at(T(9, 30)); p.tick(); assert.strictEqual(asks(p), null);
+});
+
+test('Enter on an answer opens no selected row, and the arrows pass the question by', () => {
+  const p = asking();
+  p.key('ArrowDown'); p.key('ArrowDown');
+  assert.strictEqual(p.d.querySelector('.row.selected').dataset.meeting, 'lunch');
+  p.posted.length = 0; p.key('Enter', answer(p, 'This one'));
+  assert.deepStrictEqual(done(p), []);
+});
+
+test('a question under the meeting that is on leaves the now line after the last one past', () => {
+  const p = asking({ start: T(8, 0) }, [meeting({ id: 'early', title: 'Early', start: T(7, 0), end: T(7, 30) }), LUNCH]);
+  const line = p.d.querySelector('.now-line');
+  assert.deepStrictEqual([line.previousElementSibling.dataset.meeting, line.nextElementSibling.dataset.meeting, asks(p).previousElementSibling.dataset.meeting], ['early', 'sync', 'sync']);
 });
 
 test('an ended or all-day meeting draws no bell even when told on', () => {

@@ -246,9 +246,10 @@ function answerHider({ held, hiding, now = () => new Date() }) {
  * This window's server, on <dir>/window-<pid>.sock (0600, the folder made 0700). One request a connection, one JSON line
  * back: `any` → { any }, `holds` (a handle) → { holds }, `look` (texts) → { hits }, `value` → { value } or { refused },
  * `hide` (an MCP answer's texts, a filter's or a terminal's hook program's, with `hiding`) → { texts, notice } or
- * { refused }, anything else → {}. `ask({ values, command })` asks the user, true for Allow; `readProc` reads one
- * process (a hide's holder at its key's first hide only, note 723), and `readStarts` the starts of many at once, for
- * the timer's sweep, as agentCommand's do.
+ * { refused }, anything else → {}. `ask({ values, command, waits })` asks the user, true for Allow: `waits()` says
+ * whether the command waits for the answer still, as one that comes later allows nothing. `readProc` reads one process
+ * (a hide's holder at its key's first hide only, note 723), and `readStarts` the starts of many at once, for the
+ * timer's sweep, as agentCommand's do.
  * @returns {Promise<{ path: string, close: () => Promise<void> }>}
  */
 function startSecretServer({ dir, held, ask, readProc = procOf, readStarts = startsOf, waitMs = WAIT_MS, pid = process.pid, hiding, now = () => new Date(),
@@ -305,7 +306,8 @@ function startSecretServer({ dir, held, ask, readProc = procOf, readStarts = sta
     // each value by its rule, and where it was: never the value
     const values = handles.map((h) => held.byHandle(h)).map((x) => ({ rule: x.rule, where: whereOf(x.where) }));
     a.timer = setTimeout(() => end(a, refused('time')), waitMs);   // the time runs from when the ask is shown
-    new Promise((r) => r(ask({ values, command: found.command }))).then((yes) => decide(a, yes === true), () => decide(a, false));
+    const waits = () => a.state === 'pending';
+    new Promise((r) => r(ask({ values, command: found.command, waits }))).then((yes) => decide(a, yes === true), () => decide(a, false));
     return a;
   }
   /** Waits for the ask's answer. A request whose connection closes first gets nothing; the last one to go ends the ask. */

@@ -1607,11 +1607,14 @@ test('Agentic Works: Turn On Codebase Search turns it on through Perch\'s toggle
   await ui.vscode.commands.executeCommand('agenticWorks.goToClaude');
   assert.strictEqual(opened.length, 1, 'Go to Your Agent Tab is Agents: Open');
   const made = [];
-  ui.commands['perch.newClaude'] = () => made.push('claude');
-  ui.commands['perch.newCodex'] = () => made.push('codex');
+  ui.commands['perch.newClaude'] = (...args) => made.push(['claude', ...args]);
+  ui.commands['perch.newCodex'] = (...args) => made.push(['codex', ...args]);
   await ui.vscode.commands.executeCommand('agenticWorks.newClaudeTab');
   await ui.vscode.commands.executeCommand('agenticWorks.newCodexTab');
-  assert.deepStrictEqual(made, ['claude', 'codex'], 'either agent\'s tab, beside the page');
+  assert.deepStrictEqual(made.splice(0), [['claude'], ['codex']], 'either agent\'s tab, beside the page');
+  // what the Connect Claude form's button asks with gets to the Agents part (note 225: a tab of this window's own)
+  await ui.vscode.commands.executeCommand('agenticWorks.newClaudeTab', { own: true });
+  assert.deepStrictEqual(made, [['claude', { own: true }]]);
   await extension.deactivate();
 });
 

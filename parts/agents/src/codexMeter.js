@@ -101,4 +101,4 @@ function readCodexUsage({ home = path.join(os.homedir(), '.codex'), now = Date.n
   return { limits: null, error: files.length && failed === files.length ? 'codex-scan' : 'no-codex-data' };
 }
 
-module.exports = { readCodexUsage, parseRollout, newestRollouts, windowOf };
+module.exports = { readCodexUsage, parseRollout, newestRollouts, windowOf, tail };

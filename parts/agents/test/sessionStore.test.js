@@ -755,6 +755,26 @@ assert.deepStrictEqual(S.codexEvents([msg('user', 'a'), msg('assistant', 'A'), m
     assert.deepStrictEqual(H.turnsOf(S.claudeEvents([CM('user', 'go', 'u'), answer('half', 'a'), refused, on, answer('rest', 'b')])).map((t) => [t.user, t.items.map((i) => i.text)]), [['go', ['half', 'rest']]]);
   }
 
+  // ---- the file of a conversation as it is now, by which a tab knows that another window has written in it (note 225)
+  {
+    const same = assert.deepStrictEqual, claudeDir = mk(), home = mk(), T = (min) => NOW + min * 60000;
+    const claude = (id, o) => S.recordNow('claude', id, { dir: '/w', claudeDir, ...o }), codex = (id, o) => S.recordNow('codex', id, { dir: '/w', home, ...o });
+    const put = (file, text, at) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); fs.utimesSync(file, at / 1000, at / 1000); return file; };
+    const session = path.join(claudeDir, 'projects', '-w', 'c-1.jsonl');
+    same([claude('c-1'), codex('t-1')], [null, null]);
+    put(session, 'one\n', T(0)); same(claude('c-1'), { file: session, size: 4, time: T(0) }); put(session, 'one\ntwo\n', T(1)); same(claude('c-1'), { file: session, size: 8, time: T(1) });
+    // it moves with its folder; and an id is no path
+    const moved = path.join(claudeDir, 'projects', '-elsewhere', 'c-1.jsonl'); fs.mkdirSync(path.dirname(moved)); fs.renameSync(session, moved); same(claude('c-1'), { file: moved, size: 8, time: T(1) });
+    same([claude('../-elsewhere/c-1'), claude(''), claude(null)], [null, null, null]);
+
+    const thread = rollout(home, '2026-09-28', 't-1', ['one'], T(0)), was = codex('t-1'); same(was, { file: thread, size: 4, time: T(0) }); put(thread, 'one\ntwo\n', T(1));
+    // where it was it is looked at, and Claude's in the folder of its directory, with no look at all the others; and
+    // looked for where it is there no more
+    const { readdirSync } = fs; put(session, 'one\n', T(3)); fs.readdirSync = () => { throw new Error('all are looked through'); };
+    let now; try { now = [codex('t-1', { was }), claude('c-1')]; } finally { fs.readdirSync = readdirSync; } same(now, [{ file: thread, size: 8, time: T(1) }, { file: session, size: 4, time: T(3) }]);
+    fs.unlinkSync(thread); const other = rollout(home, '2026-09-27', 't-1', ['one'], T(2)); same(codex('t-1', { was }), { file: other, size: 4, time: T(2) }); same(codex('t-2', { was: null }), null);
+  }
+
 process.exitCode = 0;   // it got here: the 1 set at the top is cleared
 console.log('SESSIONS OK');
 })().catch((e) => { console.error('SESSIONS FAILED:', e.stack || e.message); process.exit(1); });

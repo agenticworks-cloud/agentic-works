@@ -59,6 +59,12 @@ body { padding: 0; margin: 0; font-family: var(--vscode-font-family); font-size:
 .row.meeting .bell:hover { color: var(--vscode-foreground); }
 .row.meeting .bell + .join { margin-left: 4px; }
 .row.meeting .join { flex: none; margin-left: auto; padding: 0 8px; color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+/* what a series' bell asks, under its row (bell.js): one line from some 260 px on, by the font, and in a narrower side
+   bar the answers go together to a line below */
+.bell-asks, .bell-asks .answers { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: 3px 4px; }
+.bell-asks { column-gap: 6px; padding: 1px 12px 4px 20px; font-size: 12px; color: var(--vscode-descriptionForeground); }
+.bell-asks button { padding: 0 7px; border: 1px solid var(--vscode-button-secondaryBorder, var(--vscode-button-border, transparent)); }
+.bell-asks button:hover { background: var(--vscode-button-secondaryHoverBackground); }
 .row.meeting.past { opacity: .55; }
 /* a time-off request in Today (note 314): quiet while it waits, bold once there is something to tell */
 .row.time-off .name { flex: 0 1 auto; color: inherit; }

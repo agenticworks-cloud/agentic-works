@@ -20,11 +20,12 @@ and what has not, and the limitations and the work still open.
 | `audio/test/recorder.test.js` | The recorder and its commands, with a library that plays back frames | no |
 | `test/host.test.js` | The host, against a stubbed VS Code API and stand-in agents | no |
 | `test/page.test.js` | The real page script, in jsdom | no |
+| `test/otherWindows`, `otherChats`, `sharedTab`, `windowGoes`, `oneAgent` and `secretAsk`, each `.test.js` | Chats of other windows, and the ask for a hidden value in each: two windows or more, each a process of its own, joined by real sockets, or one alone, with a stand-in for its connection ([note 211](211-agents.architecture.md#testing-two-windows)) | no |
 | `test/harness.mjs` | Live: both agents, catalogs, usage, queueing, the secret check | **yes** |
 
-`make test-offline`, in `parts/agents`, runs the first nine and the many
-added since (every test file there: `testFiles` in its `package.json`). `make
-test` there runs the live one too.
+`make test-offline`, in `parts/agents`, runs all of these but the last, and the
+many added since (every test file there: `testFiles` in its `package.json`).
+`make test` there runs the live one too.
 
 ### Rules learned the hard way
 
@@ -422,8 +423,8 @@ gateway's `model`**, or the subscription 400s on an unknown id.
      With no key named anywhere, one that Claude Code's own `/login` had saved went along, beside the gateway's token.
    - So did the small run beside a tab that names its topic, and the plugin commands run for a profile (its list, a
      skill pack's Install); and a key's model list was read on the file's key.
-   - A run with no Claude profile in the list, such as a merged PR's note or a TL;DR, was taken off a gateway the file
-     pins, but kept what the file has for it: the gateway's token, key and request headers went to Anthropic.
+   - A run with no Claude profile in the list, such as a TL;DR, was taken off a gateway the file pins, but kept what the
+     file has for it: the gateway's token, key and request headers went to Anthropic.
 
    Now the key or the token is in the process's settings too, which go over both, and a gateway's leave out the file's
    `apiKeyHelper` as the other ways' did. The rule is made in one place (`claudeAgent.backendSettings`): what a profile

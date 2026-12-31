@@ -18,6 +18,7 @@ const { install, flush, knobs } = require('./stubs');
 const { open, at, until, NAMES } = require('./groupWindow');
 const P = require('../src/profiles');
 const Share = require('../src/usageShare');
+const WaitStore = require('../src/waitStore');
 const { SHARE } = require('../src/limitRefusal');
 
 const BOTH = { a: 'personal', b: 'personal' }, FOUR = at(24, 16, 0), five = { of: 'limit', limit: 'five_hour', model: '', ends: FOUR, code: '' };
@@ -438,7 +439,7 @@ async function signIn(g, who, { time = g.now(), meanwhile = () => {} } = {}) {
   {
     const one = await open({ labels: BOTH }), two = await open({ beside: one }), { perch } = one.m, t = one.tab(), w = one.tab();
     const n = { looks: 0, tabs: 0, signals: 0, saves: 0 }, count = (on, name, as) => { const real = on[name]; on[name] = (...args) => { n[as]++; return real && real.apply(on, args); }; };
-    w.onward = { saved: () => null, queued: () => 0, view: () => null }; count(w.onward, 'look', 'looks'); count(perch, 'sendTabs', 'tabs'); count(perch, 'signalConnection', 'signals'); count(perch, 'persist', 'saves');
+    w.onward = { saved: () => null, queued: () => 0, view: () => null, messages: () => [] }; count(w.onward, 'look', 'looks'); count(perch, 'sendTabs', 'tabs'); count(perch, 'signalConnection', 'signals'); count(perch, 'persist', 'saves');
     const told = () => { const was = [n.looks, n.tabs > 0, n.signals > 0]; Object.assign(n, { looks: 0, tabs: 0, signals: 0 }); return was; }, ONCE = [1, true, true];
     t.alone = w.alone = true;
     two.host.setLabel('c', 'personal'); await until(() => n.looks); assert.deepStrictEqual([told(), one.host.groups()[0].ids], [ONCE, ['a', 'b', 'c']]);
@@ -849,6 +850,8 @@ async function signIn(g, who, { time = g.now(), meanwhile = () => {} } = {}) {
     ['default', each('dontAsk'), 'default'], ['default', each('acceptEdits', 'auto'), 'auto'], ['plan', (g, t) => says(g, t, 'default', false), 'plan'],
     ['default', (g, t) => { says(g, t, 'acceptEdits'); g.agent(t).ended = true; t.setMode('plan'); }, 'plan'],
     ['default', (g, t) => { says(g, t, 'acceptEdits'); t.setMode('bypassPermissions'); }, 'bypassPermissions'],
+    // Bypass, which a process started in another mode can't be put in, waits for the next one, wherever that one goes
+    ['default', picks(['bypassPermissions'], 'acceptEdits'), 'bypassPermissions'],
     // a change to `default` is noted as any other: it is also a pick of Ask whose word comes behind that of the pick
     // before it, with Plan picked after it too
     ['plan', each('auto', 'default'), 'default'],
@@ -939,7 +942,13 @@ async function signIn(g, who, { time = g.now(), meanwhile = () => {} } = {}) {
     const { g, t } = await inMode('default'); says(g, t, 'plan'); await moved(g, t); await drop(g, t); g.at(16, 1); await g.say(t, 'three');
     assert.strictEqual(g.agent(t).o.permissionMode, mode, what);
   }
-  for (const [drop, mode] of [[(t) => t.setMode('acceptEdits'), 'acceptEdits'], [(t) => t.restart(), 'default']]) {
+  // … and so does a mode picked for the chat in another window, but no other pick there (note 225, chatPicks.js)
+  const elsewhere = (t, its, when) => {
+    const none = { name: 0, ide: 0, on: 0, pack: 0 }, dir = path.join(path.dirname(t.view.waitsDir), 'picks');
+    WaitStore.save(dir, t.id, { version: 1, kind: 'claude', resume: t.agentSessionId, modes: {}, ...its, pickedAt: { ...none, ...when } }); t.takePicks();
+  };
+  for (const [drop, mode] of [[(t) => t.setMode('acceptEdits'), 'acceptEdits'], [(t) => t.restart(), 'default'],
+    [(t) => elsewhere(t, { modes: { [`claude:${t.agentSessionId}`]: { mode: 'acceptEdits', at: 1 } } }), 'acceptEdits'], [(t) => { elsewhere(t, { ide: !t.ide }, { ide: 1 }); assert.strictEqual(t.pickedAt.ide, 1); }, 'plan']]) {
     const { g, t } = await inMode('default'); says(g, t, 'plan'); g.mark('a', 'five_hour', FOUR);
     const ends = hold(); await g.say(t, 'two'); assert.strictEqual(!!t.agent, false); drop(t); ends(); await until(() => !t.sendWait);
     assert.strictEqual(g.agent(t).o.permissionMode, mode);
@@ -1145,7 +1154,7 @@ async function signIn(g, who, { time = g.now(), meanwhile = () => {} } = {}) {
     g.m.changeConfig({ 'claude.executable': '/opt/claude' }); fs.writeFileSync(path.join(g.m.home, '.claude', 'new.json'), '{}');
     const run = perch.backgroundClaude({ prepare }), said = `${out} ${prepare}`;
     if (!NAMES[answer]) { assert.match(run.why, typeof answer === 'string' ? new RegExp(`^${answer}$`) : answer, said); continue; }
-    assert.deepStrictEqual([run.why, run.profile, run.name, run.env.CLAUDE_CONFIG_DIR], [undefined, answer, NAMES[answer], folderOf(g, answer)], said);
+    assert.deepStrictEqual([run.why, run.profile, run.env.CLAUDE_CONFIG_DIR], [undefined, answer, folderOf(g, answer)], said);
     assert.strictEqual(fs.existsSync(path.join(folderOf(g, answer), 'new.json')), prepare, 'its folder is made ready for a run, not for the question whether one could go');
   }
 

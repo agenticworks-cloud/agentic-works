@@ -195,7 +195,8 @@ With no tab of its own, the Perch view lists the past sessions of the
 workspace folder, Claude's and Codex's together, newest first, under the
 two buttons that start a new tab. Type to search: switching to the view
 puts the focus in the search box. Click a session to open it, or to go
-to the tab already open on it. On hover (always, on a touch screen),
+to the tab already open on it, here or in
+[another window](#chats-of-your-other-windows). On hover (always, on a touch screen),
 the ✎ on a row renames the session, open or not. The ⑂ on a Claude row forks it: a
 copy of the whole conversation opens in a new tab,
 named "… (fork)", with the settings of the tab open on the original, and
@@ -242,10 +243,11 @@ puts the focus in it:
   on. The search finds them too.
 - **Rules**: a line for each rule that decides what names a tab's work and
   what is in Needs you, under headings that say who goes by it, code or the
-  AI: the topic, with the rule of the tab in front and the company's; Needs
-  you in Teams, in Email, in Jira, in Confluence and in Repos, each while it
-  is on; and what a small model then does in Teams and Email, with your own
-  rule and the company's (see below). Each has a switch, but for *Emails like
+  AI: the topic, with the rule of the tab in front (of this window's own
+  chats) and the company's; Needs you in Teams, in Email, in Jira, in
+  Confluence and in Repos, each while it is on; and what a small model then
+  does in Teams and Email, with your own rule and the company's (see below).
+  Each has a switch, but for *Emails like
   ones you picked*, which a click lists, to take one off, and your own rule
   while there is none or its file can't be read. Off, a rule of the code's
   puts nothing in Needs you: nothing is marked read or cleared, and what
@@ -290,6 +292,41 @@ anywhere else (VS Code 1.92 or later). `agents.lockGroup` turns both off.
 
 After a window reload VS Code brings the editor tabs back where they were,
 and each resumes its session.
+
+### Chats of your other windows
+
+A chat runs in the VS Code window that its tab is in. Another window on the same machine, such as VS Code on the web
+opened on your tablet, can show it in a **shared tab** and drive it: you type, answer its prompts, stop it or change its
+model from either window, and no second agent starts. A quiet line in the tab says where the chat runs.
+
+Every list of sessions begins with the chats of your other windows, a group for each window, such as "works (desktop) ·
+4 chats, 1 waits for you": the Perch view's, **Go back to** and **All sessions…** in the **+** list, and the box of
+`Agents: Sessions…`. Each row says how its chat stands: "waits for you", "working", or "done" and how long ago. A click
+opens it in a shared tab.
+
+- **A session of this folder that is open in another window** has "open in works (desktop)" on its own row as well. A
+  click on it opens it shared, and so does the chat button at the foot of the ticket, the Teams chat or the pull request
+  that it is about. ✎ renames it there. To delete it, close it there first.
+- **Two agents never run in one conversation unasked.** Where another window runs the conversation of a tab of your own,
+  your message is back in the box, and the chat says "This chat is running in works (desktop)." **Show It Here** puts a
+  shared tab in its place, with what is in the box. Where that window can't share its chats, as with an older version of
+  Agentic Works, the button is **Open Here Too**, and a click on the session in a list asks the same: a second agent
+  starts only after your yes.
+- **What you click opens where you clicked:** a file, a link, a list to pick from. A message takes along what is in
+  front in the window you write it in. The message box is each window's own.
+- **Close a shared tab,** or the browser it is in, and its chat goes on in its window.
+- **When the chat's window closes or restarts,** the chat stops, as it always does then. The shared tab says so in a
+  strip and keeps what you typed, and a message that was still waiting is back in its box. The tab goes on by itself
+  once that window is back. After 3 minutes without it the strip offers **Open It Here**, which opens the conversation
+  in this window, as a click on a closed session does.
+- **Both windows need a version of Agentic Works that can do this.** VS Code on the web has its own copy, which has to
+  be updated as well. Where the two versions don't go together, the list and the strip say which window to update.
+- **To switch it off,** set `agents.otherWindows.enabled` to false: a window then shows no other's chats and shares none
+  of its own.
+
+Only your own windows on one machine are joined, and what they tell each other stays on it
+([SECURITY.md](../../SECURITY.md#what-can-connect-to-it)). Not on Windows. The design is
+[note 225](../../docs/notes/225-tab.other-windows.md).
 
 ## Tabs
 
@@ -430,20 +467,22 @@ the **+** list as the tab is opened is your own too. (VS Code has no renaming in
 place for editor tabs, so the name is asked for in a box at the top.)
 
 The **+** in an editor tab's title bar also lists, under **Go back to**, the
-five most recent sessions that aren't open: a click brings one back. **All
-sessions…** there shows, in the same place, the past sessions of the workspace
-folder, Claude's and Codex's together, newest first, with a search box above
-them; **‹** or Escape goes back. `Agents: Sessions…` (in the title bar's **⋯**
-menu and the Command Palette) opens the same, or, with no chat tab in front, a
-box at the top of the window. Choose one to open a tab on it, or go to the tab
-already open on it. It lists the newest 200 of each agent's; a record with a
-title and no conversation is left out and not counted. The pencil on a row (F2)
-renames that session, open or not.
+five most recent sessions that aren't open in this window: a click brings one
+back. **All sessions…** there shows, in the same place, the past sessions of the
+workspace folder, Claude's and Codex's together, newest first, with a search box
+above them; **‹** or Escape goes back. In both,
+[the chats of your other windows](#chats-of-your-other-windows) stand above
+these. `Agents: Sessions…` (in the title bar's **⋯** menu and the Command
+Palette) opens the same, or, with no chat tab in front, a box at the top of the
+window. Choose one to open a tab on it, or go to the tab already open on it. It
+lists the newest 200 of each agent's; a record with a title and no conversation
+is left out and not counted. The pencil on a row (F2) renames that session, open
+or not.
 The bin deletes it, after asking: the agent's own record of the session is
 removed from this machine (Claude Code's by the Agent SDK, Codex's by
-`codex delete`), and a tab open on it is closed first. A tab you have not
-named shows the title its agent's record has, so a tab and its row in the
-list say the same name.
+`codex delete`), and a tab open on it is closed first; one in another window you
+have to close there. A tab you have not named shows the title its agent's record
+has, so a tab and its row in the list say the same name.
 
 perch keeps no list or names of its own. It reads each agent's records,
 and writes a name where that agent keeps names: for Claude, in the
@@ -715,7 +754,7 @@ a terminal, as elsewhere. See
 **Device Code** for ChatGPT, then **Change…**, and **Rename** and **Remove** on those you added. The profile Connect
 Claude set up has Connect Claude's control in place of its way's, then **Change…** unless it is the company's gateway
 profile. The company's sign-in profile has **Sign In** alone. The Sessions view's **Connections** button opens the
-page at the active tab's profile, and the list's plug at its own tab's.
+page at the profile of the active tab (of this window's own chats), and the list's plug at its own tab's.
 
 - **Change…** opens the profile's name, its icon (below) and its way's form. A Claude sign-in's, ChatGPT's and the
   one Connect Claude set up show a line in place of the form: only their name and icon change there, and a Claude
@@ -1000,7 +1039,8 @@ Agents sidebar (or the shield in the Repos sidebar's title bar), and all start o
 updated from an earlier version. The tab's **This tab** section shows, for one Claude tab, each of the ten rows, whether
 it is on or asks, and where that comes from; it follows the Claude tab used last. **Permissions…**, the last row of a
 Claude tab's permission mode menu, opens it for that tab. It opens where a file would, as a repo's tab does, and
-splits the window only when every group holds chats. See
+splits the window only when every group holds chats. In a [shared tab](#chats-of-your-other-windows) it opens the
+switches of the window that has the chat, as those are the ones the chat runs by, in a tab named for that window. See
 [note 710](../../docs/notes/710-permissions.per-folder.md#split).
 A workspace's dot folders, such as a repository's `.git`, `.vscode` and `.claude`, follow them as its other folders
 do, and so does Claude Code's own check on writing a file of its lists (one there, a `lefthook.yml`, an `.npmrc`);
@@ -1050,7 +1090,7 @@ Claude Code and a Codex tab like Codex.
 | clock | Minutes until the prompt cache goes cold. A message sent before then is billed at the cached rate. One hour on a subscription, five minutes on API or Bedrock, unless you set `promptCacheTtl`. |
 | pill | Model and effort. Opens the tab's models; a model's **›** opens its efforts ([model and effort](#model-and-effort)). |
 | `↯` | Fast mode on or off, on a model that has it ([fast mode](#fast-mode)). |
-| bolt | Permission mode: Ask, Edits, Plan, Auto, Bypass. |
+| bolt | Permission mode: Ask, Edits, Plan, Auto, Bypass. Bypass picked in a chat that is in another mode may start only with your next message, which then ends work running in the background, and a wake-up that Claude has set itself. Until then, while Claude works, the button shows the mode it works in, and a line in the chat says so. |
 | square | Send. While Claude is working it becomes Stop. |
 
 **Codex tab**: the paperclip, then the sandbox behind a shield (Read only,
@@ -1154,7 +1194,8 @@ Confluence page, a PR, a commit) has the icon a new chat would open with now, wh
 (`src/newChatIcon.js`): that of the profile you last used for a Claude tab. It calls the hidden command
 `perch.openItemChat`, which opens the item's one Claude chat, sending nothing, or makes it with
 its box empty for your question, nothing sent. A sentence naming the item goes ahead of the new chat's first message,
-unseen in its bubble. A chat open in another window is only named ([note 224](../../docs/notes/224-tab.open-chat.md)). A
+unseen in its bubble. A chat open in another window is shown here in a [shared tab](#chats-of-your-other-windows), and
+only named where that window can't share it ([note 224](../../docs/notes/224-tab.open-chat.md)). A
 PR's chat is the one that made it on this machine, if one did; one that only mentioned it doesn't count, and for a PR
 said to be another person's (`pr.mine` false) none is looked for. The chat shown has the keyboard in its box, a draft
 there left as it is. `inFront` in the result names the chat's tab when it was in front before the click, which then
@@ -1162,8 +1203,8 @@ changes little on screen. A
 Teams message's own **Ask** passes `fill`, a line naming the message: it goes in the chat's box, on a line of its own
 after a draft, and `filled` in the result says it went in. A new Claude tab whose
 first turn read an item's copy (a Teams chat's, a ticket's, a page's, a PR's or a commit's) takes the item's name when
-that turn ends, and becomes its chat if the item has none (`itemFromReads`; the parts' `itemChatOfFile` commands say
-what a file is; note 224, *A tab that read an item*).
+that turn ends, and becomes its chat if the item has none here or in a window whose chats show here (`itemFromReads`;
+the parts' `itemChatOfFile` commands say what a file is; note 224, *A tab that read an item*).
 
 **A TL;DR made ahead.** For each chat, channel and email thread in Teams' and Email's Needs you, a small model writes
 one or two short lines ahead of time, what waits on you first
@@ -1329,8 +1370,11 @@ A copy is deleted when the last tab showing its item closes, in any
 window. To use a hidden value, the agent fetches it in its own command,
 `v="$('<aw-secret>' <h>)" || exit 1`, with the full path the copy's
 header gives for `<aw-secret>`. The window that holds the value asks
-you in a modal that shows the whole command: only **Allow** gives the
-value to that command, and anything else stops the command. While the
+you in a modal that shows the whole command, and so does each window
+that a [shared tab](#chats-of-your-other-windows) joins to it: your
+first answer counts. Only **Allow** gives the value to that command, and
+anything else stops the command. An **Allow** within a second asks
+again, as a key meant for a chat may have pressed it. While the
 check is on, a value a copy hid is looked for, as it is, in later tool
 output, and an output that holds one is withheld; a short or plain
 value is not looked for. Each window serves its values on a socket in
@@ -1961,6 +2005,9 @@ itself is installed with `make install` in the repository's root.
 - `src/profileIcons.js` — a profile's icon: the icons, each way's own, and the file of the icons picked; no VS Code dependency
 - `src/groupHost.js`, `src/carryOn.js`, and what they use — groups of profiles, and how a tab goes from one account to
   another ([note 232](../../docs/notes/232-profiles.groups.md#the-modules) lists the modules)
+- `src/windowLink.js`, `src/otherWindows.js`, `src/guestPages.js`, `src/sharedTabs.js`, and what they use — the chats of
+  your other windows ([note 211](../../docs/notes/211-agents.architecture.md#modules) lists the modules)
+- `src/chatPicks.js` — what was picked for a chat, as a file, for a window that is opened later; no VS Code dependency
 - `scripts/cubeIcon.js` — draws the cube's files in `media/`; run by hand, not shipped
 - `media/cube-*.svg` — the cube, a profile's icon: still and turning, for a light and a dark theme
 - `src/voice.js`, `src/voiceHost.js` — the speech-to-text engine, and dictation

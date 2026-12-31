@@ -118,8 +118,8 @@ The intervals and switches in the tables are said as the code has them today.
 
 **`test/securityHosts.test.js`** holds the list to the code both ways *(my call, all of it)*:
 
-- **What it reads:** the tracked text files but tests, docs, build scripts, Makefiles, lockfiles, licences and
-  SECURITY.md itself, which must not vouch for its own list: what the .vsix ships, Agentic Works Audio and the
+- **What it reads:** the tracked text files but tests, docs, build scripts, the site, Makefiles, lockfiles, licences
+  and SECURITY.md itself, which must not vouch for its own list: what the .vsix ships, Agentic Works Audio and the
   installer.
 - **What counts as a host:** a URL's host (`https://`, `wss://`), a template's suffix (`https://${site}.atlassian.net`
   counts as `*.atlassian.net`), a quoted name ending in a common top-level domain, and a name escaped in a regular
@@ -171,8 +171,10 @@ For Sean; none of it is changed here.
   merging: main's ruleset requires TruffleHog alone (note 911, *The dependency audit*). The public repo gets each
   merge the review passed, or the maintainer let out, as one commit by the App. The tests run on the maintainer's
   machine, not in CI. And how a release is built and published *(my call: the wording; the facts are the notes')*.
-- **Checking a release:** the commands, the six checks, what it needs, and what it shows and doesn't.
+- **Checking a release:** the commands, the six checks, what it needs, and what it shows and doesn't; then the scan by
+  VirusTotal, since [note 921](921-release.scans-by-others.md#the-scan-of-each-release).
 - **What leaves the machine,** as above.
+- **What can connect to it,** since [note 225](225-tab.other-windows.md#who): where it listens, and who can reach that.
 
 SECURITY.md isn't in `.vscodeignore`, so it ships in the .vsix beside the README *(my call: it is harmless there)*.
 
@@ -191,6 +193,8 @@ SECURITY.md isn't in `.vscodeignore`, so it ships in the .vsix beside the README
   `npm audit` of the shipped lockfile, with their results and logs; a way to download, check and then run the
   installer, beside the pipe into bash.
 - **Build provenance:** a release built by GitHub from the tag, with its own attestation, so no one machine makes it.
+- **Scans by others,** for malicious code: [note 921](921-release.scans-by-others.md), of 2026-12-30. Its first, a scan
+  of each release by VirusTotal, is built, with a link where that status would go; the others aren't.
 - **Agentic Works Audio's .vsix,** from the Marketplace, isn't checked; nor are Claude Code and ChatGPT, which are
   their vendors'.
 

@@ -49,7 +49,8 @@ class Waiting {
   constructor(onward, next, { on, stoppedAt = 0, carry = false, first = null, messages = [] } = {}) {
     const { tab } = onward;
     this.onward = onward; this.tab = tab;
-    this.since = tab.view.now(); this.stoppedAt = stoppedAt; this.on = on || tab.profile; this.carry = carry;
+    this.since = this.last = tab.view.now();   // `last`: when the last message came
+    this.stoppedAt = stoppedAt; this.on = on || tab.profile; this.carry = carry;
     this.next = next; this.first = first;
     this.asked = messages;       // those the file hasn't been asked for yet
     // the turn its process is in: { begun, refused, answered, shown, held }, `held` its events not shown so far; null
@@ -279,6 +280,7 @@ class Waiting {
   }
   /** `message`, which the user has just sent, was queued. Where an account is offered, or may be, it is their yes. */
   typed(message) {
+    this.last = this.tab.view.now();
     if (this.unlooked || this.offered) this.said.push(message);
     if (this.offered) this.resume();
   }
@@ -422,12 +424,13 @@ class Waiting {
   /** The user ends it: what is queued goes back in the box, and nothing goes out. */
   cancel() {
     this.trace('the wait is ended');
-    this.onward.givenUp += 1; this.onward.calledOff = true;
+    this.onward.givenUp = { clicked: this.tab.clicked }; this.onward.calledOff = true;
     this.finish('Cancelled.');
   }
   finish(text) {
     const { tab, onward, turn } = this, { conversations } = onward, unread = this.asked.length > 0, asks = unread || this.sent().length > 0;
     const messages = [...this.asked, ...tab.queue.map((m) => (m.ids ? m : typedEntry(m)))];
+    for (const m of messages) m.clicked = tab.clicked;
     this.closes(text);
     tab.queue = [];
     onward.tellWork();
@@ -442,7 +445,7 @@ class Waiting {
       // no process starts beside that one
       if (this.gone) onward.settle({ messages: [], conversations, gone: this.gone });
     }
-    onward.keep({ boxed: messages.length > 0 });
+    onward.keep();
     tab.takePack();
     tab.view.sendTabs();
   }

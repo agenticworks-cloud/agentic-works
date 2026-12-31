@@ -70,16 +70,17 @@ function keepLabel(view, p, typed) {
  * vendor, setProfile (a busy tab moves after its turn); to the other vendor, the footer's switch, on the profile with
  * the model last used there (model null, R30, R31). A tab working on a turn can't switch vendor: it stays, and says
  * so. No tab, or one closed since, or a profile removed since (another window, during a sign-in's wait, Minor 2):
- * nothing moves.
+ * nothing moves. `ui` is the window it was asked from (asks.js), where another one shows that tab. What a wait or a
+ * move gives back comes to the page where the profile was added (Session.at), as with one picked there.
  */
-function moveToAdded(view, from, p) {
+function moveToAdded(view, from, p, ui) {
   const s = from ? view.get(from) : null;
   if (!s || !p) return;
   const now = view.profileOf(p.id);
   if (!now) { view.trace(`profiles: ${p.id} is no longer listed, so tab ${s.id.slice(0, 8)} stays where it is`); return; }
-  if (s.kind === now.vendor) { s.setProfile(now.id); return; }
+  if (s.kind === now.vendor) { s.at((ui && ui.key) || null, () => s.setProfile(now.id)); return; }
   if (s.busy || s.pending.size) { s.post({ kind: 'note', text: `${now.name} is added. This tab is working, so it stays where it is: pick ${now.name} in the footer once the turn has ended.` }); return; }
-  view.continueIn(now.vendor, { sid: s.id, model: null, profile: now.id }).catch((e) => view.trace(`profiles: tab ${s.id.slice(0, 8)} could not go on to ${now.name}: ${(e && e.message) || e}`));
+  view.continueIn(now.vendor, { sid: s.id, model: null, profile: now.id }, ui).catch((e) => view.trace(`profiles: tab ${s.id.slice(0, 8)} could not go on to ${now.name}: ${(e && e.message) || e}`));
 }
 
 /**
@@ -146,7 +147,8 @@ function editState(view, id) {
  * <id>/, which it made (`made`); a Claude sign-in runs from ~/.claude while no profile does and it holds no login,
  * else from a folder of its own. Once connected, the profile takes the tab the panel was asked from (moveToAdded): a
  * sign-in as its login lands, ChatGPT once logged in, any other as its check passes; one saved unchecked (Save anyway)
- * takes no tab until it is picked (R46, R50). No key goes to the page or the output.
+ * takes no tab until it is picked (R46, R50). Where another window asked for it, the tab is that window's to move
+ * (ctx.asked). No key goes to the page or the output.
  */
 async function addFromPanel(view, msg, ctx, post) {
   if (String(msg.edit || '') !== String(ctx.add.edit || '')) return;
@@ -160,8 +162,8 @@ async function addFromPanel(view, msg, ctx, post) {
   const name = String(msg.name == null ? '' : msg.name).trim();
   const wrong = P.nameError(view.profiles.list, name);   // the page checks it first; another window may have taken it since
   if (wrong) { say({ type: 'verdict', way: 'name', text: wrong, ok: false, canForce: false }); return; }
-  // the tab Add was asked from: as Add started, though the panel turns meanwhile
-  const home = require('os').homedir(), id = P.newProfileId(), { from } = ctx.add;
+  // the tab, or the window, Add was asked from: as Add started, though the panel turns meanwhile
+  const home = require('os').homedir(), id = P.newProfileId(), asker = { from: ctx.add.from, asked: ctx.asked };
   const own = (file) => `${PROFILE_ROOT}/${id}/${file}`;   // a file of the profile's own, as the list keeps it
   // saved, the panel told the new list, and the profile's own file, written for it, gone again if it can't be saved
   const save = (fields, file) => {
@@ -189,7 +191,7 @@ async function addFromPanel(view, msg, ctx, post) {
       return false;
     }
   };
-  const added = announce(view, say, at, from, name);
+  const added = announce(view, say, at, asker, name);
   // a sign-in's label, kept once it is saved, with its account: a sign-in can take long, or never land. One that
   // can't be kept undoes nothing
   const keepNewLabel = (p) => {
@@ -307,13 +309,32 @@ async function addFromPanel(view, msg, ctx, post) {
 
 /**
  * How the panel says profile `p` is added (`added(p, text, checked)`), under section `at`: the tab Add was asked from
- * (`from`) moved to it. Saved unchecked (`checked` false), no tab moves, and the panel says so (R50), by the name it
- * was added as (`name`).
+ * (`from`) moved to it, or the window that asked (`asked`, a waiter) told of it. Saved unchecked (`checked` false), no
+ * tab moves, and the panel says so (R50), by the name it was added as (`name`).
  */
-function announce(view, say, at, from, name) {
+function announce(view, say, at, { from, asked }, name) {
   return (p, text, checked = true) => {
-    say({ type: 'added', way: at, text: checked || !from ? text : `${text} The tab it was added from stays where it is until ${name} is picked in its footer.` });
-    if (checked) moveToAdded(view, from, p);
+    say({ type: 'added', way: at, text: checked || !(from || asked) ? text : `${text} The tab it was added from stays where it is until ${name} is picked in its footer.` });
+    if (!checked) return;
+    if (asked) asked.added(p.id); else moveToAdded(view, from, p);
+  };
+}
+
+/**
+ * Another window's wait for the profile the panel is to add for a tab there (note 225). `answer` gets its id once it is
+ * connected, or undefined once none can come: the panel has closed, or turned to something else (gone), and nothing
+ * begun for it is under way (during). Only the first answer counts.
+ */
+function waiter(answer) {
+  let going = 0, left = false;
+  const look = () => { if (left && !going) answer(undefined); };
+  return {
+    added: answer,
+    gone() { left = true; look(); },
+    async during(work) {
+      going++;
+      try { await work; } finally { going--; look(); }
+    },
   };
 }
 
@@ -356,7 +377,7 @@ async function privateSignIn(view, msg, ctx, post) {
     return;
   }
   ctx.privateRetry = null;
-  const added = announce(view, say, 'signIn', ctx.add.from, p.name);
+  const added = announce(view, say, 'signIn', { from: ctx.add.from, asked: ctx.asked }, p.name);
   verdict('Sign in in the terminal that opened; this panel notes it when you are done.', true);
   const landed = await view.profileSignIn(id, { quiet: true, privateWindow: true });
   await signInOver(view, p, landed, ctx, { gone, say, verdict, added });
@@ -542,4 +563,4 @@ function removeAddedFile(file) {
   try { fs.rmSync(file, { force: true }); fs.rmdirSync(require('path').dirname(file)); } catch (_) { /* left: a folder with something else in it */ }
 }
 
-module.exports = { addSection, editable, lineForm, editSection, addState, editState, addFromPanel, privateSignIn, editFromPanel, settingsChange, tabsFollow, removeAddedFile, moveToAdded };
+module.exports = { addSection, editable, lineForm, editSection, addState, editState, addFromPanel, privateSignIn, editFromPanel, settingsChange, tabsFollow, removeAddedFile, moveToAdded, waiter };

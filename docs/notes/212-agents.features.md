@@ -25,7 +25,7 @@ It takes its vendor's look through a class on the container and CSS
 | Pill | Model and effort; opens the list of models (below) |
 | `↯` | Fast mode on or off, on a model that has it (below) |
 | IDE context | On or off: the active file and selection go with each message ([note 211](211-agents.architecture.md#the-agents)) |
-| Bolt | Permission mode: Ask, Edits, Plan, Auto, Bypass |
+| Bolt | Permission mode: Ask, Edits, Plan, Auto, Bypass; the one that runs, while the tab works and Bypass waits for the next message ([note 211](211-agents.architecture.md#bypass-in-a-chat-that-runs)) |
 | Microphone | Dictation |
 | Square | Send, or Stop |
 
@@ -1082,6 +1082,10 @@ so a provider would not have reached it either.
 | `~/.local/share/agentic-works/voice/` | Voice setup; and an update, where the older version had voice installed | With consent, but for an update: where the older version had voice or the code index installed, the update sets that one up at its new place without asking, once, taking the older version's models rather than downloading them ([note 131](131-folders-under-one-name.md), "The models") |
 | `~/.local/share/agentic-works/secret-check/` | The secret check's hooks | The program (eight small files), `check.json` (mode 600: the user-level settings and **Not a secret** hashes, never a value), `folders/` (one file for each workspace folder open in a window, named by the SHA-256 of its path, mode 600: its path and the settings it sets), `asked/` (calls the user was asked about; files over 7 days old removed), and `read/` (the sessions that got text from outside, and where it first came from, mode 600; files not renewed for 30 days removed). Removed on uninstall |
 | `~/.cache/agentic-works/launches/` | A Claude process started on an Anthropic API key or a gateway: a tab's, a headless run's (a topic's beside a tab, a TL;DR's beside none), a plugin command's, a key's model list's (since 2026-12-25) | The process's settings, with its key or token in them. A new file for each, mode 600 from the start, in a folder made 700. Removed as the process ends or the window closes; those of a window that was killed, as a later one starts, once they are five minutes old, or as Agentic Works is uninstalled. If it can't be written, nothing starts ([note 213](213-agents.quality-and-open-work.md), *Backend-correct tabs*, 9) |
+| `agentic-works/` beside Claude Code's projects folder, so `~/.claude/agentic-works/` | Every minute while a window is open; and as a chat is made for an item, is written in, or has had its pull request merged | What the user's windows know of each other without a connection: the chats that each has open and those it claims, the merges noted, and those that a chat is still to be told of ([note 131](131-folders-under-one-name.md#where-things-go) has the folders). Session ids, windows' names, items' keys and pull requests' addresses, never a word of a chat. A claim is made only where there is none, so of two windows one has it |
+
+The Agents part's other folders under `~/.cache/agentic-works/` and `~/.local/share/agentic-works/`, with the sockets by
+which the user's windows show each other's chats, are in note 131 too.
 
 ### What leaves the machine
 
@@ -1104,7 +1108,11 @@ part when its thread in front does; perch then asks again which file to name to 
 ([IDE context](211-agents.architecture.md#the-agents); [note 521](521-repo-tab.branch-and-commits.md)). It
 is declared in no package.json and is not in the palette.
 
-`perch.insertText(text)` puts `text` at the end of the active tab's input box (after a space if the draft doesn't end in one; it replaces nothing already typed, unlike dictation, which inserts at the cursor) and shows that tab, without sending it; it returns `false` with no tab or no text. Not in the palette.
+`perch.insertText(text)` puts `text` at the end of the active tab's input box (after a space if the draft doesn't end in
+one; it replaces nothing already typed, unlike dictation, which inserts at the cursor) and shows that tab, without
+sending it; it returns `false` with no tab or no text. A tab on another window's chat counts too, where it was the one
+used last ([note 225](225-tab.other-windows.md)): the text goes in its box. While nothing reaches that chat it returns
+`false`, and no other tab gets the text. Not in the palette.
 
 `perch.notePrMerged(url)` tells the Claude Code session that made a GitHub PR that it was merged,
 and asks it for nothing; kestrel calls it after a merge. It takes only
@@ -1113,22 +1121,47 @@ written in the last 30 days, each with its dated files if it was trimmed
 ([note 280](280-sessions.trim-transcripts.md); src/prSessions.js): the one where the URL came back from a call that
 makes a PR (Bash's `gh pr create`, or a GitHub tool's `create_pull_request`), else the one Claude Code linked to the PR
 first (`pr-link`). Until 2026-12-27 it was else the one that mentioned it first
-([note 224](224-tab.open-chat.md#which-chat-made-a-pr)). Open in a tab (its session, or one of its
-periods): a note `{owner}/{repo}#{n} was merged (HH:MM)`, and
-`For the record: PR … was merged at HH:MM.` goes ahead of the next message the user sends there,
-which stays as typed; several join, they are saved with the tab, and they are let go once a turn
-that carried them ends. The tab is not shown or focused and nothing is sent now. Not open:
-`claude -p --resume <id> --model haiku --max-turns 1 --tools "" --strict-mcp-config --settings '{"disableAllHooks":true}'`
-runs once in the session's own folder, with the program, environment and settings of the Claude profile
-last used (with none, a plain Claude tab's) and no hooks, one run at a time, stopped after 120 s;
-done, the status bar says so for 4 s; failed, the reason and stderr's tail go to the Perch output
-channel and nothing is shown. Each merge is noted once per machine: the first window to note it
-creates a claim file for that PR in `agentic-works/noted-merges/`, next to Claude Code's projects
-folder (an older version's window's file, in `perch-noted-merges/` there, counts too and is left as
-it is), and any other window asked about it gets `duplicate` (kestrel tells every window when a PR
-merged on GitHub leaves the list). A background run that fails removes its claim, so a later ask can
-note it. Returns `{ result: 'tab' | 'background' | 'none' | 'failed' | 'duplicate', sessionId? }`.
-Not in the palette.
+([note 224](224-tab.open-chat.md#which-chat-made-a-pr)). The merge goes with the next message there, and nothing runs
+for it (src/mergeNotes.js; Sean, 2026-12-29):
+
+- **It is kept until that message,** whether the chat is open or not: in `agentic-works/merges-to-tell/`, next to
+  Claude Code's projects folder, a file for each session, named by its id, with a line of JSON for each merge: its
+  `url`, and `at`, when it was heard of, in milliseconds.
+- **The message takes it along,** from whichever window that goes. As it is given to the agent, the file is taken: it is
+  renamed before it is read, so only one window ever has it. `For the record: PR … was merged at HH:MM.` goes ahead of
+  the message, which stays as typed; on another day the time has its date, `2026-12-28 15:46`. Several join, they are
+  saved with the tab, and they are let go once a turn that carried them ends. A slash command doesn't take them. All of
+  a tab's sessions with Claude are looked for, so a chat that has gone to Codex since is told there. A queued message
+  that is taken back, or that comes back to the box by itself, has told nothing: the next one takes them along. Where a
+  file is there and can't be taken, the message goes without it, and the reason goes to the Perch output channel.
+- **What is seen** is a line, `{owner}/{repo}#{n} was merged (HH:MM)`, once in a tab: at once in a chat that is open in
+  a window which hears of the merge, else right above the message that takes it along, or below that one where it had
+  waited in the tab. The tab is not shown or focused. Where the chat isn't open, the status bar says for 4 s
+  `Noted the merge of {owner}/{repo}#{n} for "{title}"`.
+
+Each merge is noted once per machine: the first window to note it creates a claim file for that PR in
+`agentic-works/noted-merges/`, beside that folder (an older version's window's file, in `perch-noted-merges/` next to
+Claude Code's projects folder, counts too and is left as it is), and any other window asked about it gets `duplicate`
+(kestrel tells every window when a PR merged on GitHub leaves the list). Where the merge can't be kept, the claim is
+removed, so a later ask can note it, a chat that is open in that window has the sentence in its tab all the same, and
+the reason goes to the Perch output channel. Returns
+`{ result: 'tab' | 'kept' | 'none' | 'failed' | 'duplicate', sessionId? }`: `tab` where the chat is open in the window
+that was asked, `kept` where it isn't. Not in the palette.
+
+A chat that goes on in a terminal, or in another program, isn't told of the merge. The file of a chat that is never
+written in again stays, with its line for each merge.
+
+**What an older version has left.** Until 2026-12-29, a chat that was open in no window was told by a run of its own
+there: `claude -p --resume`, on Haiku and with no tools, given a sentence that ends in `reply only 'Noted.'`. Claude
+Code goes on with the model of a conversation's last answer, so such a chat went on with Haiku. Now, as a Claude tab
+starts a process on a conversation and has no model of its own to give it, it looks at the last 1 MB of the record. If
+that ends with such a note, or several, each answered in whatever words, the process is started on the model that the
+chat's own last answer before them was asked of (`modelBehind`, in src/mergeNotes.js and in `Session`). Otherwise none
+is named. Nor is one on Bedrock, or on a gateway whose file names models: Claude Code starts on the default there,
+whatever the last answer was. Two things stay:
+
+- A window of an older version goes on telling chats in that way until it is updated, where it hears of a merge first.
+- A chat that is on Haiku by choice may still go by what the run has left there about tools: that it has none.
 
 `perch.findPrSession(url)` says which Claude Code session on this machine made a GitHub PR; kestrel asks it, in the
 background, for every PR it lists. It is the same search, and returns `{ session, cwd, transcript, host, created }`
@@ -1140,8 +1173,10 @@ too), the others queued behind it. `perch.openPrSession({ url, session?, cwd?, t
 user clicks the PR's line: the session is `session` (the PR's own pr-origin record) when its record is on this machine
 (`transcript`, when that file exists and is named `<session>.jsonl`, else `<session>.jsonl` under
 `~/.claude/projects/*/`), else the one findPrSession finds. Open in a tab, or among a tab's periods: that tab is shown
-and focused, `'tab'`. Otherwise a new Claude tab resumes it and is focused, nothing sent, `'resumed'`; its process runs
-in the session's own folder, the one its record is filed under
+and focused, `'tab'`. Open in another window: its chat is shown here, `'tab'` too
+([note 225](225-tab.other-windows.md)). Where that window can't share it, the user is asked first, as a second agent
+would start; with Cancel nothing opens, and that is `'tab'` as well. Otherwise a new Claude tab resumes it and is
+focused, nothing sent, `'resumed'`; its process runs in the session's own folder, the one its record is filed under
 ([note 224](224-tab.open-chat.md#a-prs-chat-in-its-own-folder)), or in `cwd` when the record names none, and the tab
 keeps that folder as its own through reloads (`dir` in its saved state; it follows the window when the two are the
 same). A folder no longer on this machine: the window's, and the tab opens with

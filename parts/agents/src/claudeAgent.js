@@ -123,6 +123,7 @@ class ClaudeAgent {
     // it was asked says, its result the last of it; 'result', asked with no turn under way, a result that comes before
     // any turn has started; '' when nothing is
     this.fastStale = '';
+    this.noBypass = false;           // its process was not started for Bypass, which it can't be put in then (setPermissionMode)
     this.dropSettings = () => {};    // removes the file its settings are in, when they are in one (settingsFile)
     this.abort = new AbortController();
     this.done = this._run();         // settled once its process is gone, when another may go on with its session
@@ -182,6 +183,7 @@ class ClaudeAgent {
     if (this.opts.resume) { options.resume = this.opts.resume; if (this.opts.fork) options.forkSession = true; }
     if (this.opts.executable) options.pathToClaudeCodeExecutable = this.opts.executable;
     if (options.permissionMode === 'bypassPermissions' || this.opts.mayBypass) options.allowDangerouslySkipPermissions = true;
+    else this.noBypass = true;
 
     // settings with a key in them are a file, there as long as the process is (settingsFile); if it can't be written,
     // nothing starts: neither with the key in its arguments nor without it
@@ -500,8 +502,9 @@ class ClaudeAgent {
    * While a turn is running, a message is queued: Claude Code takes it up as soon as the current turn ends.
    * @param {string} text
    * @param {{mime: string, data: string}[]} [images]  base64, placed before the text, where the model reads them best
-   * @param {{text: string, tag?: string}} [shown]  what the transcript shows, when that differs (IDE context is attached to
-   *   the message but not repeated in the transcript)
+   * @param {{text: string, tag?: string, files?: string[], by?: string}} [shown]  what the transcript shows, when that
+   *   differs (IDE context is attached to the message but not repeated in the transcript); `by`: which page of another
+   *   window wrote it (extension.js, byOf)
    * @param {{qid?: string, unseen?: boolean}} [o]  `qid`: the bubble it has in the transcript already, a queued one
    *   until a turn takes it up; `unseen`: the transcript isn't told of it (no `user` event)
    * @returns {string} the id it goes under, which the conversation's file has too; '' when there is nothing to send
@@ -517,7 +520,7 @@ class ClaudeAgent {
     const id = randomUUID(), bubble = qid || (queued && !unseen ? randomUUID() : '');
     this.pending++;
     this.running = true;
-    if (!unseen) this.emit(Object.assign({ kind: 'user', text: shown ? shown.text : text, queued }, bubble ? { qid: bubble } : {}, pics.length ? { images: pics.length } : {}, shown && shown.tag ? { tag: shown.tag } : {}, shown && shown.files ? { files: shown.files } : {}));
+    if (!unseen) this.emit(Object.assign({ kind: 'user', text: shown ? shown.text : text, queued }, bubble ? { qid: bubble } : {}, pics.length ? { images: pics.length } : {}, shown && shown.tag ? { tag: shown.tag } : {}, shown && shown.files ? { files: shown.files } : {}, shown && shown.by ? { by: shown.by } : {}));
     this.emit({ kind: 'busy', busy: true });
     const content = pics.map((p) => ({ type: 'image', source: { type: 'base64', media_type: p.mime, data: p.data } }));
     if (text.trim()) content.push({ type: 'text', text });
@@ -569,9 +572,26 @@ class ClaudeAgent {
   // The selectors in the panel already show mode, effort, and model, so a successful change is silent. One made before the
   // process is there (its session's transcript is being trimmed, or a gateway's addresses asked) is how it starts, and one
   // that has ended is asked nothing: the next starts so.
+  /**
+   * Puts the process in `mode`, and tells whether the tab is in that from now on; where it isn't, the reason is said. It
+   * is too where not this process but the tab's next will be, which starts in the tab's mode: where this one ends or is
+   * let go before it answers, and in Bypass, which Claude Code refuses for good to a process that wasn't started for it
+   * (noBypass). But as root none that is started for it runs, so there it is refused.
+   * @returns {Promise<boolean>}
+   */
   async setPermissionMode(mode) {
-    if (!this.query || this.ended) { this.opts.permissionMode = mode; return; }
-    try { await this.query.setPermissionMode(mode); } catch (err) { this.emit({ kind: 'error', text: 'could not set mode: ' + String(err.message || err) }); }
+    if (!this.query || this.ended) { this.opts.permissionMode = mode; return true; }
+    try { await this.query.setPermissionMode(mode); return true; } catch (err) {
+      await new Promise(setImmediate);   // what the process leaves unanswered is refused just before its run is over
+      if (this.ended || this.abort.signal.aborted) return true;
+      let why = String(err.message || err);
+      if (mode === 'bypassPermissions' && this.noBypass && (err.errorCode === 'bypass_not_launched' || /not launched/.test(why))) {
+        if (!asRoot(processEnv(this.opts))) return true;
+        why = 'Claude Code does not run in Bypass as root';
+      }
+      this.emit({ kind: 'error', text: 'could not set mode: ' + why });
+      return false;
+    }
   }
   /** Live, session-scoped: the same layer /effort uses. An empty value returns to the model's default. */
   async setEffort(level) {
@@ -1109,6 +1129,12 @@ function processEnv(opts, inherited = process.env) {
   delete env.AGENTIC_WORKS_TOPIC_RULE;
   if (opts.topicRule) env.AGENTIC_WORKS_TOPIC_RULE = opts.topicRule;
   return env;
+}
+
+/** Whether this is root's window, for whom Claude Code starts no process for Bypass, unless its `env` says it is in a sandbox. */
+function asRoot(env) {
+  const sandbox = env.IS_SANDBOX === '1' || /^(1|true|yes|on)$/i.test(env.CLAUDE_CODE_BUBBLEWRAP);
+  return !!process.getuid && process.getuid() === 0 && !sandbox;
 }
 
 /**

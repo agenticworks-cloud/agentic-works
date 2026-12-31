@@ -25,8 +25,9 @@ curl -fsSL https://agenticworks.cloud/install | bash
 ```
 
 That is the latest release's `agentic-works-install.sh`; it is also on the
-[releases page](https://github.com/agenticworks-cloud/agentic-works/releases). The design is
-[docs/notes/101-agentic-works.md](docs/notes/101-agentic-works.md), the installer's
+[releases page](https://github.com/agenticworks-cloud/agentic-works/releases), where the notes of each release after
+1.1.62 link to VirusTotal's malware scan of its `.vsix`. [SECURITY.md](SECURITY.md#checking-a-release) says how to check
+a release yourself. The design is [docs/notes/101-agentic-works.md](docs/notes/101-agentic-works.md), the installer's
 [docs/notes/810-install.installer.md](docs/notes/810-install.installer.md).
 
 Run it without `sudo`: it asks for your password when it needs it, after listing what it adds system-wide. It:
@@ -102,6 +103,13 @@ and `repos.*`, and its commands are listed as **Agents: …**, **Teams: …**, *
 **Needs you**, the list of what waits on you in a part's side bar, has switches of its own. The **Rules** tab of the AI
 sidebar has one for each of Agentic Works' rules that put something in that list in Teams, Email, Jira, Confluence and
 Repos, and one for each rule the AI goes by ([note 613](docs/notes/613-needs-you.rule-switches.md)).
+
+**Chats of your other windows.** A chat runs in the VS Code window that its tab is in. Another window on the same
+machine, such as VS Code on the web opened on your tablet, lists it, says whether it waits for you, and shows and drives
+it in a shared tab. When the chat's window closes or restarts, the chat stops; the shared tab says so, keeps what you
+typed, and goes on once that window is back. Both windows need a version of Agentic Works that can do this. Set
+`agents.otherWindows.enabled` to false to switch it off
+([the Agents part's README](parts/agents/README.md#chats-of-your-other-windows)).
 
 The first section also has `agenticWorks.sideBar.keep`, off by default. VS Code hides the side bar when its edge is
 dragged under the minimum width, and the window then starts without it until you press Ctrl+B. With the setting on,

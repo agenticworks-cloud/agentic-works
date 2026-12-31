@@ -10,14 +10,16 @@ function makeMemento(initial) { const m = new Map(Object.entries(initial || {}))
 // - a HOME the test set itself is kept: one that differs from the HOME this file was loaded under and that no install
 //   made. It is never the real home;
 // - a reload is the same machine: an install given the saved state another install's memento dumped (the dump carries
-//   its machine under MACHINE, which JSON never sees).
+//   its machine under MACHINE, which JSON never sees). So is one given its `machine`, { home, profilesFile }: windows
+//   that are processes of their own share one so (twoWindows.js).
 const LOAD_HOME = process.env.HOME;
 const REAL_HOME = require('os').userInfo().homedir;
 const MACHINE = Symbol('machine');
 const madeDirs = new Set();   // the temp folders the installs made, removed as the run ends
 const tempDir = (prefix) => { const d = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), prefix)); madeDirs.add(d); return d; };
 process.on('exit', () => { for (const d of madeDirs) { try { require('fs').rmSync(d, { recursive: true, force: true }); } catch (_) { /* left for the system */ } } });
-function machineFor(state) {
+function machineFor(state, given) {
+  if (given) return { ...given, fresh: !require('fs').existsSync(given.profilesFile) };
   if (state && state[MACHINE]) return state[MACHINE];
   const own = process.env.HOME && process.env.HOME !== LOAD_HOME && !madeDirs.has(process.env.HOME);
   return { home: own ? process.env.HOME : tempDir('perch-host-'), profilesFile: require('path').join(tempDir('perch-profiles-'), 'profiles.json'), fresh: true };
@@ -71,6 +73,30 @@ const knobs = { relayCost: 0.0001 };   // what the fake gateway puts on each res
 // knobs.keepDone: a promise: the process of an agent disposed of is gone (`done`) once it settles; unset, at once
 // knobs.givesBack: how many of the messages queued behind a refused turn (refuse) can be taken back, from the first on;
 // unset, all of them
+// knobs.refuses: the modes that Claude Code refuses for good, each with its words, or a promise of them: { [mode]: words }
+// knobs.saysModes: whether a fake Claude says each mode that it takes, right behind its answer, as Claude Code does;
+// unset, all that it says of its mode is for a test to say
+// knobs.records: a folder where each conversation has its record, as with the real agents: what was said in it and what
+// was answered, for every window that has the folder (windowProcess.js); unset, none is kept
+/** The file of a conversation's record as it is now, as the real store says it: { file, size, time }, or null */
+function recordNow(id) {
+  const file = knobs.records && require('path').join(knobs.records, id + '.jsonl'), is = file && require('fs').statSync(file, { throwIfNoEntry: false });
+  return is ? { file, size: is.size, time: is.mtimeMs } : null;
+}
+/** A conversation's record as the real reader gives it (null without one): a turn with no answer yet ends in it too */
+function recordOf(id) {
+  const is = recordNow(id);
+  if (!is) return null;
+  const events = [], endTurn = () => { if (events.length) events.push({ kind: 'turnEnd' }); };
+  for (const line of require('fs').readFileSync(is.file, 'utf8').split('\n').filter(Boolean)) {
+    const ev = JSON.parse(line);
+    if (ev.kind === 'title') continue;   // a name is no line of it
+    if (ev.kind === 'user') endTurn();
+    events.push(ev);
+  }
+  endTurn();
+  return { events, earlier: 0 };
+}
 const PRICES = { 'claude-opus-5-5': { input_cost_per_token: 5e-6, output_cost_per_token: 2.5e-5, cache_creation_input_token_cost: 6.25e-6, cache_read_input_token_cost: 5e-7 }, 'openai.gpt-6-luna': { input_cost_per_token: 1e-7, output_cost_per_token: 5e-7, cache_creation_input_token_cost: 1.25e-7, cache_read_input_token_cost: 1e-8 }, 'xai/grok-4.6': { input_cost_per_token: 2e-6, output_cost_per_token: 6e-6, cache_read_input_token_cost: 5e-7 }, 'gpt-6.1-sol': { input_cost_per_token: 2e-6, output_cost_per_token: 1e-5, cache_creation_input_token_cost: 2.5e-6, cache_read_input_token_cost: 2e-7 } };
 let storage = null;
 /** The extension's storage directory for a test run, holding a fresh price table so a gateway turn is priced without a fetch. */
@@ -82,11 +108,13 @@ function storageDir() {
   }
   return storage;
 }
-let fakeQueued = 0, fakeSkill = 0;
+let fakeQueued = 0, fakeSkill = 0, fakeLast = 0;
 class FakeAgent {
   // its options as `o`, and as `opts` too, where the real agents keep them and the host reads them (the tab's launch env)
   constructor(o) { this.o = o; this.opts = o; this.emit = o.emit; this.claude = !!o.askPermission; this.lastAnswer = ''; this.sent = []; this.waitingIds = []; this.disposed = false; this.interrupted = 0; this.modes = []; this.efforts = []; this.models = []; this.running = false; this.held = null; this.waiting = []; this.now = o.model ? 'claude-' + o.model + '-resolved' : knobs.startsOn || 'claude-opus-resolved'; created.push(this);
     this.ids = []; this.refused = []; this.done = new Promise((r) => { this.gone = r; });
+    this.noBypass = this.claude && o.permissionMode !== 'bypassPermissions' && !o.mayBypass;   // as the real agent's: its process was not started for Bypass
+    if (!this.claude) this.setPermissionMode = undefined;   // the real Codex agent has none: its mode is its sandbox (setSandboxMode)
     // knobs.failStart: the next agent made does not start (its program exits at once), with these words
     if (knobs.failStart) { const why = knobs.failStart; knobs.failStart = null; this.ended = true; setImmediate(() => { this.emit({ kind: 'error', text: why }); this.emit({ kind: 'busy', busy: false }); }); } }
   mcpStatus() { return Promise.resolve(knobs.mcpStatus || []); }
@@ -95,7 +123,7 @@ class FakeAgent {
     const shown = this.claude ? b : a, images = (this.claude ? a : b) || [];   // the two agents take their arguments as the real ones do
     const id = this.claude ? require('crypto').randomUUID() : undefined; if (id) this.ids.push(id);
     this.sent.push(t); (this.images = this.images || []).push(images);
-    const n = images.length ? { images: images.length } : {};
+    const n = Object.assign(images.length ? { images: images.length } : {}, shown && shown.by ? { by: shown.by } : {});
     if (shown) { this.shownAs = this.shownAs || []; this.shownAs.push(shown); t = Object.assign(new String(t), { shown }); }
     if (this.running) {   // only Claude is ever sent a message mid-turn
       if (!qid && !unseen) qid = 'fq-' + (++fakeQueued);
@@ -115,8 +143,11 @@ class FakeAgent {
     this.running = true; this.refused = [];
     this.emit({ kind: 'busy', busy: true });
     // knobs.noSession: the turn gives no session id of its own; a test gives one when it likes, as a slow first turn would.
-    // A copy (fork) of the session it resumes has an id of its own, as a new session has
-    if (!knobs.noSession) this.emit({ kind: 'session', id: this.conversation || (this.o.resume && !this.o.fork ? this.o.resume : 'sess-' + created.indexOf(this)) });
+    // A copy (fork) of the session it resumes has an id of its own, as a new session has. knobs.window: a word in those
+    // ids, for windows that are processes of their own, whose agents would give the same (windowProcess.js)
+    this.session = this.conversation || (this.o.resume && !this.o.fork ? this.o.resume : 'sess-' + (knobs.window || '') + created.indexOf(this));
+    if (!knobs.noSession) this.emit({ kind: 'session', id: this.session });
+    this.record(Object.assign({ kind: 'user', queued: false }, realStore.splitIde(String(t))));
     this.emit({ kind: 'status', text: 'ready · fake' });
     if (this.claude) this.emit({ kind: 'model', id: this.now });
     // through a gateway, the relay reports each response's model: a turn here is three requests, two to one model and one to another
@@ -124,18 +155,20 @@ class FakeAgent {
     if (/^hold/.test(t) || knobs.hold) { this.held = t; return; }   // knobs.hold: every turn waits for finish()
     this.answer(t);
   }
+  /** Goes on its conversation's record, where one is kept */
+  record(ev) { if (knobs.records) require('fs').appendFileSync(require('path').join(knobs.records, this.session + '.jsonl'), JSON.stringify(ev) + '\n'); }
   answer(t) {
     // knobs.skills: Skill calls the next Claude turn makes, each { skill, args, isError, sub }: the call, then its result
     if (this.claude && knobs.skills) { for (const k of knobs.skills) { const id = 'sk-' + (++fakeSkill); this.emit({ kind: 'tool_use', id, name: 'Skill', input: Object.assign({ skill: k.skill }, k.args ? { args: k.args } : {}), sub: !!k.sub }); this.emit({ kind: 'tool_result', id, text: k.isError ? 'Unknown skill' : 'Launching skill: ' + k.skill, truncated: false, isError: !!k.isError }); } knobs.skills = null; }
     // knobs.tools: other tool calls the next Claude turn makes, each { name, input, sub }, after its Skill calls
     if (this.claude && knobs.tools) { for (const k of knobs.tools) { const id = 'tl-' + (++fakeSkill); this.emit({ kind: 'tool_use', id, name: k.name, input: k.input, sub: !!k.sub }); this.emit({ kind: 'tool_result', id, text: 'ok', truncated: false, isError: false }); } knobs.tools = null; }
     this.emit({ kind: 'delta', text: 'ans' });
-    this.lastAnswer = 'answer to ' + t; this.emit({ kind: 'text', text: this.lastAnswer });
+    this.lastAnswer = 'answer to ' + t; this.record({ kind: 'text', text: this.lastAnswer }); this.emit({ kind: 'text', text: this.lastAnswer });
     if (this.claude) { this.emit({ kind: 'responded', at: Date.now() }); this.emit({ kind: 'context', percent: 2.4, used: 20361, max: 1000000, model: this.now }); }
     if (this.claude && this.o.gateway) this.emit({ kind: 'result', ok: true, duration_ms: 1200, usage: { input: 10, cache_read: 0, output: 3 } });   // the turn's result, which carries what answered; only agents on a gateway send one here, so no other test's event sequence changes
     // knobs.results: every turn ends with its result, as the real agents' do (ok, or knobs.results === 'fail'); that of
-    // Claude's names the models that answered
-    if (knobs.results && !(this.claude && this.o.gateway)) this.emit(Object.assign({ kind: 'result', ok: knobs.results !== 'fail', duration_ms: 1 }, this.claude ? { models: [this.now] } : {}));
+    // Claude's names the models that answered, and its last message in its session, which ⑂ forks at
+    if (knobs.results && !(this.claude && this.o.gateway)) this.emit(Object.assign({ kind: 'result', ok: knobs.results !== 'fail', duration_ms: 1 }, this.claude ? { models: [this.now], at: 'last-' + (++fakeLast), session: this.session } : {}));
     this.held = null;
     if (this.waiting.length) { this.taken(this.waitingIds.shift()); this.begin(this.waiting.shift()); return; }
     this.running = false;
@@ -147,7 +180,7 @@ class FakeAgent {
     this.interrupted++;
     if (!this.running) return;
     this.held = null;
-    if (this.claude && this.o.gateway) this.emit({ kind: 'result', ok: false, duration_ms: 1200 });   // only on a gateway, as in answer()
+    if (this.claude && (this.o.gateway || knobs.results)) this.emit({ kind: 'result', ok: false, duration_ms: 1200 });   // on a gateway, or by knobs.results, as in answer(); Codex gives none
     const next = this.waiting.splice(0).map(String).join('\n\n');
     for (const qid of this.waitingIds.splice(0)) this.taken(qid);
     if (next) { this.begin(next); return; }
@@ -180,7 +213,23 @@ class FakeAgent {
   }
   /** Claude: stop one task in the background, as Claude Code would; `knobs.stopTask(id)`, when set, answers in its place */
   async stopTask(id) { (this.stops = this.stops || []).push(id); return knobs.stopTask ? knobs.stopTask(id) : { ok: true }; }
-  setPermissionMode(m) { this.modes.push(m); }
+  /**
+   * Claude: put in mode `m`, answered as the real agent does: whether the tab is in it from now on, a refusal said
+   * (knobs.refuses). Of several, one is answered after the other. The process says the mode behind that (knobs.saysModes),
+   * but none of a Bypass that it can't be put in
+   */
+  setPermissionMode(m) {
+    this.modes.push(m);
+    const taken = (this.modeSaid || Promise.resolve()).then(() => this.takesMode(m));
+    this.modeSaid = taken.then((is) => is && !(this.noBypass && m === 'bypassPermissions')).then((is) => { if (is && knobs.saysModes && !this.disposed) this.emit({ kind: 'mode', mode: m, changed: true }); });
+    return taken;
+  }
+  async takesMode(m) {
+    const why = await (knobs.refuses || {})[m];
+    if (!why || this.disposed) return true;
+    this.emit({ kind: 'error', text: `could not set mode: ${why}` });
+    return false;
+  }
   setSandboxMode(m) { this.modes.push(m); }
   // `told`: what the tab told its process of model, effort and fast mode, in the order it did, as [what, value]
   setEffort(e) { this.efforts.push(e); (this.told = this.told || []).push(['effort', e]); }
@@ -199,13 +248,29 @@ class FakeAgent {
   setBackend(b) { (this.apiKeys = this.apiKeys || []).push(b.apiKey || null); (this.backends = this.backends || []).push(b); this.o.apiKey = b.apiKey || undefined; this.o.bedrock = b.bedrock || undefined; }
 }
 
+/**
+ * The address that VS Code gives a page for the file `u` (asWebviewUri). In a window on a remote it names that by
+ * `remote`, its authority, each character that is no letter or digit as `-` and four hex digits. A local window's is
+ * a short one here, as a string.
+ */
+function pageUri(u, remote) {
+  const coded = (remote || '').replace(/[^a-z0-9]/gi, (c) => '-' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+  const authority = `${remote ? 'vscode-remote' : 'file'}+${coded}.vscode-resource.vscode-cdn.net`;
+  return { authority, path: u.path, toString: () => (remote ? `https://${encodeURIComponent(authority)}` : 'vscode-resource://host') + u.path };
+}
+
 // commandAnswers: what other extensions' commands answer, by id, from activation on (ui.commandAnswers, which a test may change)
 // context: more of the extension context the part is activated with (its extensionPath and extensionMode, say)
 // profiles: the machine's profile list before activation, as profiles.json holds it (or its profiles alone); unsaid, a
 // new machine's is DEFAULT_PROFILES, and null is none at all
-function install(state, { extensions, config, catalogs, meter, globals, voice, audio, remote, past, workspaceFolders, codeIndex, commandAnswers, company, context: contextFields, profiles, folderConfig } = {}) {
+// uiKind: how the window is open: 1 on the desktop, 2 in a browser (vscode.UIKind)
+// remote: the authority of the remote it is on, if any: `ssh-remote+host`, or a browser's `127.0.0.1:8000`. As VS Code
+// does, the window is told its kind alone (env.remoteName), its folders are local ones, and only the address of a file
+// in a page (pageUri) has the whole of it
+// machine: the one it runs on, { home, profilesFile }, where others run too (machineFor)
+function install(state, { extensions, config, catalogs, meter, globals, voice, audio, remote, past, workspaceFolders, codeIndex, commandAnswers, company, context: contextFields, profiles, folderConfig, uiKind = 1, machine: given } = {}) {
   // the machine (see machineFor): its HOME, never the real one, and its profile list
-  const machine = machineFor(state);
+  const machine = machineFor(state, given);
   require('assert').ok(machine.home && machine.home !== REAL_HOME, `install() must not run in the real home (${machine.home})`);
   process.env.HOME = machine.home;
   process.env.PERCH_PROFILES_FILE = machine.profilesFile;
@@ -218,29 +283,34 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
   const store = Object.assign({ sessions: [], failed: [], renamed: [], deleted: [], failDelete: null, lists: [], failRename: null, transcripts: {}, loads: [], phaseLoads: [], claudeUsage: {} }, past);
   store.sessions = store.sessions.map((x) => Object.assign({}, x));   // each install has records of its own
   const fakeStore = Object.assign({}, realStore, {
-    titleOf: async (kind, id) => { const x = store.sessions.find((r) => r.kind === kind && r.id === id); return x && kind === 'claude' ? { title: x.title, named: !!x.named } : null; },
+    titleOf: async (kind, id, { dir } = {}) => { (store.titled = store.titled || []).push([id, dir]); const x = store.sessions.find((r) => r.kind === kind && r.id === id); return x && kind === 'claude' ? { title: x.title, named: !!x.named } : null; },
     forkSession: async (kind, id, o) => { if (kind !== 'claude') throw new Error('Codex sessions cannot be forked here'); if (store.failFork) throw new Error(store.failFork); (store.forked = store.forked || []).push([kind, id, o]); const nid = id + '-fork'; store.sessions.unshift({ kind, id: nid, title: o.title, named: true, updatedAt: Date.now() }); return { id: nid, title: o.title }; },
     deleteSession: async (kind, id, o) => { if (store.failDelete) throw new Error(store.failDelete); store.deleted.push([kind, id, o]); store.sessions = store.sessions.filter((x) => !(x.kind === kind && x.id === id)); },
     listSessions: async (o) => { store.lists.push(o); if (store.holdList) await store.holdList; if (store.failList) throw new Error(store.failList); return { sessions: store.sessions.map((x) => Object.assign({}, x)), failed: store.failed.slice() }; },
     claudeKnows: async (id) => { (store.asked = store.asked || []).push(id); return !!store.knows; },
     // store.holds: the messages the conversation's file names, whichever conversation is asked about: which one, with
-    // the ids and the options, is kept in store.holdsAsked. store.failHolds: the file can't be read, with these words
-    claudeHolds: async (id, ids, o) => { (store.holdsAsked = store.holdsAsked || []).push([id, ids, o]); if (store.failHolds) throw new Error(store.failHolds); return new Set(ids.filter((x) => (store.holds || []).includes(x))); },
+    // the ids and the options, is kept in store.holdsAsked. store.failHolds: the file can't be read, with these words;
+    // store.holdHolds: a promise that the answer waits for
+    claudeHolds: async (id, ids, o) => { (store.holdsAsked = store.holdsAsked || []).push([id, ids, o]); if (store.holdHolds) await store.holdHolds; if (store.failHolds) throw new Error(store.failHolds); return new Set(ids.filter((x) => (store.holds || []).includes(x))); },
     claudeSessionUsage: async (id) => { const u = store.claudeUsage[id]; if (u instanceof Error) throw u; return u ? JSON.parse(JSON.stringify(u)) : null; },
+    // the words of a past session: the test's own (store.transcripts), else its record's (knobs.records).
     // store.hold: a promise every read waits for, as a read from disk takes a while; the test lets them finish. A turn's
     // end (`turnEnd`, note 221) is read only when asked for (`turns`), as the real records give it
     loadTranscript: async (kind, id, o) => {
       store.loads.push([kind, id, o]); if (store.hold) await store.hold;
-      const t = store.transcripts[id]; if (t instanceof Error) throw t;
+      const t = store.transcripts[id] || recordOf(id); if (t instanceof Error) throw t;
       const r = t ? JSON.parse(JSON.stringify(t)) : { events: [], earlier: 0 };
       if (!(o && o.turns) && Array.isArray(r.events)) r.events = r.events.filter((e) => !e || e.kind !== 'turnEnd');
       return r;
     },
+    // the file of a conversation as it is now: its record's. What it is asked with is kept in store.looks
+    recordNow: (kind, id, o) => { (store.looks = store.looks || []).push([kind, id, o]); return recordNow(id); },
     // a Claude session's phase: the `phase` of the same records. What it is asked with is kept in store.phaseLoads
     claudePhase: async (id, o) => { store.phaseLoads.push([id, o]); if (store.holdPhase) await store.holdPhase; const t = store.transcripts[id]; return (t && t.phase) || null; },
     // a Codex thread's whole record, read at once (a thread handed over whole): the same records
     codexTranscript: (id, o) => { store.loads.push(['codexTranscript', id, o]); const t = store.transcripts[id]; if (t instanceof Error) throw t; return t ? JSON.parse(JSON.stringify(t.events || [])) : []; },
-    renameSession: async (kind, id, title, o) => { const name = realStore.cleanTitle(title); if (!name) throw new Error('A session name cannot be empty.'); if (store.failRename) throw new Error(store.failRename); store.renamed.push([kind, id, name, o]); for (const x of store.sessions) if (x.kind === kind && x.id === id) { x.title = name; x.named = true; } return name; },
+    // a name goes in the conversation's record too, where one is kept, as Claude's does
+    renameSession: async (kind, id, title, o) => { const name = realStore.cleanTitle(title); if (!name) throw new Error('A session name cannot be empty.'); if (store.failRename) throw new Error(store.failRename); store.renamed.push([kind, id, name, o]); for (const x of store.sessions) if (x.kind === kind && x.id === id) { x.title = name; x.named = true; } const is = recordNow(id); if (is) require('fs').appendFileSync(is.file, JSON.stringify({ kind: 'title', title: name }) + '\n'); return name; },
   });
   const cfgBox = Object.assign({}, config);
   // an agents.* setting is kept, written and told by its key without `agents.`; one of the other parts, or Agentic
@@ -342,7 +412,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
     computeCostStats: () => { if (box.cost instanceof Error) throw box.cost; return box.cost; },
     promptCacheMinutes: (backend) => (box.cacheMinutes || ((backend || (box.bedrock ? 'api' : 'subscription')) === 'subscription' ? 60 : 5)),
   };
-  const ui = { traces: [], statusMessages: [], pendingInputs: [], quickPicks: [], bars: [], warnings: [], infos: [], errors: [], buttons: [], terminals: [], executed: [], contexts: [], answers: [], dialogs: [], picked: undefined, editor: undefined, progress: [], details: [], panels: [], serializers: {}, listeners: { config: [], extensions: [], editor: [], tabs: [], groups: [], closeTerminal: [], folders: [], windowState: [] }, folderConfig: {}, visible: undefined, inputs: [], asked: [], lists: [], opened: [], waiting: [], closedTabs: [], columns: [], group: null, groups: null, version: undefined, editorSettings: {}, configUpdates: [], failConfigUpdate: null, addedGroups: [], untitled: [], shown: [], executedWith: [], commandAnswers: commandAnswers || null, forwarded: [], external: [], copied: [], providers: {} };
+  const ui = { traces: [], statusMessages: [], pendingInputs: [], quickPicks: [], bars: [], warnings: [], infos: [], errors: [], buttons: [], terminals: [], executed: [], contexts: [], answers: [], dialogs: [], picked: undefined, editor: undefined, progress: [], details: [], panels: [], serializers: {}, listeners: { config: [], extensions: [], editor: [], tabs: [], groups: [], closeTerminal: [], folders: [], windowState: [] }, folderConfig: {}, visible: undefined, inputs: [], asked: [], lists: [], opened: [], waiting: [], closedTabs: [], columns: [], group: null, groups: null, version: undefined, editorSettings: {}, configUpdates: [], failConfigUpdate: null, addedGroups: [], untitled: [], shown: [], executedWith: [], commandAnswers: commandAnswers || null, forwarded: [], external: [], copied: [], providers: {}, remote };
   for (const [k, v] of Object.entries(folderConfig || {})) ui.folderConfig[k] = Object.assign({}, v);   // a folder's own settings, from before activation
   // a list with a search box: the test chooses a row, or presses the button on one
   const makeList = () => {
@@ -380,13 +450,14 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
     const panel = {
       viewType, title, iconPath: undefined, options, disposed: false, reveals: 0,
       viewColumn: col === -2 ? (ui.panels.filter((x) => !x.disposed).length ? 2 : 2) : col, visible: true, active: !(show && show.preserveFocus),
-      webview: { options: {}, cspSource: 'x', html: '', asWebviewUri: (u) => ({ toString: () => 'vscode-resource://host' + u.path }), postMessage: (m) => { got.push(JSON.parse(JSON.stringify(m))); return Promise.resolve(true); }, onDidReceiveMessage: (f) => { onMsg = f; return { dispose() {} }; } },
+      webview: { options: {}, cspSource: 'x', html: '', asWebviewUri: (u) => pageUri(u, ui.remote), postMessage: (m) => { got.push(JSON.parse(JSON.stringify(m))); return Promise.resolve(true); }, onDidReceiveMessage: (f) => { onMsg = f; return { dispose() {} }; } },
       onDidDispose: (f) => { gone.push(f); return { dispose() {} }; },
       onDidChangeViewState: (f) => { changed.push(f); return { dispose() {} }; },
       reveal(_c, preserveFocus) { this.reveals++; this.visible = true; if (!preserveFocus) focus(this); for (const f of changed) f({ webviewPanel: this }); },
       dispose() { if (this.disposed) return; this.disposed = true; this.visible = false; this.active = false; for (const f of gone) f(); },
-      // test helpers
-      got, fire: (m) => onMsg(m),
+      // test helpers. askedIn: the column that it was asked for in; VS Code itself doesn't say yet which one a panel
+      // made beside (-2) is in
+      askedIn: col, got, fire: (m) => onMsg(m),
       events: (sid) => got.filter((m) => m.type === 'event' && (!sid || m.sid === sid)).map((m) => m.ev),
       lastTabs: () => got.filter((m) => m.type === 'tabs').pop(),
       lastMeter: () => (got.filter((m) => m.type === 'meter').pop() || {}).meter,
@@ -403,7 +474,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
   const say = (list) => (msg, ...rest) => { list.push(msg); if (rest[0] && typeof rest[0] === 'object' && rest[0].detail) ui.details.push(rest[0].detail); const labels = rest.filter((x) => typeof x === 'string'); if (labels.length) ui.buttons.push([msg, labels]); const a = ui.answers.shift(); return Promise.resolve(a); };
   ui.progressAt = [];   // where each withProgress shows (ProgressLocation); its title and messages are in ui.progress
   const vscodeStub = {
-    workspace: { registerTextDocumentContentProvider: (scheme, provider) => { ui.providers[scheme] = provider; return { dispose() {} }; }, openTextDocument: async (uri) => { if (uri === undefined) { const doc = { uri: { scheme: 'untitled', fsPath: 'Untitled-1' }, isUntitled: true, getText: () => '' }; ui.untitled.push(doc); return doc; } return { uri }; }, workspaceFolders: (workspaceFolders || [process.cwd()]).map((fsPath) => ({ uri: { fsPath } })), getConfiguration: (section, uri) => section === 'workbench.editor' ? { get: (k) => ui.editorSettings[k] } : ({ get: (name) => { const k = keyIn(section, name), fc = uri && uri.fsPath && ui.folderConfig[uri.fsPath]; if (fc && k in fc) return fc[k]; const all = Object.assign({ 'newTabs': 'sidebar', 'claude.permissionMode': 'default', 'codex.sandboxMode': 'workspace-write', 'codex.approvalPolicy': 'never', 'ideContext': false, 'claude.gatewayEnv': '/nonexistent/perch-test/gateway-env' /* the developer's own gateway file must not reach the tests */ }, cfgBox); return k in all ? all[k] : section === 'agenticWorks' && name in all ? all[name] : ''; }, inspect: (name) => { const k = keyIn(section, name); return { globalValue: cfgBox[k], workspaceValue: (ui.workspaceConfig || {})[k], workspaceFolderValue: uri && uri.fsPath ? (ui.folderConfig[uri.fsPath] || {})[k] : undefined }; }, update: async (name, v, target) => { const k = keyIn(section, name); if (ui.failConfigUpdate) throw new Error(ui.failConfigUpdate); ui.configUpdates.push(uri && uri.fsPath ? [k, v, target, uri.fsPath] : [k, v, target]); if (target === 3 && uri && uri.fsPath) (ui.folderConfig[uri.fsPath] = ui.folderConfig[uri.fsPath] || {})[k] = v; else Object.assign(cfgBox, { [k]: v }); for (const f of ui.listeners.config) f(settingsChanged([k])); } }), onDidChangeConfiguration: (f) => { ui.listeners.config.push(f); return { dispose() {} }; }, onDidChangeWorkspaceFolders: (f) => { ui.listeners.folders.push(f); return { dispose() {} }; } },
+    workspace: { registerTextDocumentContentProvider: (scheme, provider) => { ui.providers[scheme] = provider; return { dispose() {} }; }, openTextDocument: async (uri) => { if (uri === undefined) { const doc = { uri: { scheme: 'untitled', fsPath: 'Untitled-1' }, isUntitled: true, getText: () => '' }; ui.untitled.push(doc); return doc; } return { uri }; }, workspaceFolders: (workspaceFolders || [process.cwd()]).map((fsPath) => ({ uri: { scheme: 'file', authority: '', path: fsPath, fsPath } })), getConfiguration: (section, uri) => section === 'workbench.editor' ? { get: (k) => ui.editorSettings[k] } : ({ get: (name) => { const k = keyIn(section, name), fc = uri && uri.fsPath && ui.folderConfig[uri.fsPath]; if (fc && k in fc) return fc[k]; const all = Object.assign({ 'newTabs': 'sidebar', 'claude.permissionMode': 'default', 'codex.sandboxMode': 'workspace-write', 'codex.approvalPolicy': 'never', 'ideContext': false, 'claude.gatewayEnv': '/nonexistent/perch-test/gateway-env' /* the developer's own gateway file must not reach the tests */, 'otherWindows.enabled': false /* the tests of one window make no socket: twoWindows.js has it on */ }, cfgBox); return k in all ? all[k] : section === 'agenticWorks' && name in all ? all[name] : ''; }, inspect: (name) => { const k = keyIn(section, name); return { globalValue: cfgBox[k], workspaceValue: (ui.workspaceConfig || {})[k], workspaceFolderValue: uri && uri.fsPath ? (ui.folderConfig[uri.fsPath] || {})[k] : undefined }; }, update: async (name, v, target) => { const k = keyIn(section, name); if (ui.failConfigUpdate) throw new Error(ui.failConfigUpdate); ui.configUpdates.push(uri && uri.fsPath ? [k, v, target, uri.fsPath] : [k, v, target]); if (target === 3 && uri && uri.fsPath) (ui.folderConfig[uri.fsPath] = ui.folderConfig[uri.fsPath] || {})[k] = v; else Object.assign(cfgBox, { [k]: v }); for (const f of ui.listeners.config) f(settingsChanged([k])); } }), onDidChangeConfiguration: (f) => { ui.listeners.config.push(f); return { dispose() {} }; }, onDidChangeWorkspaceFolders: (f) => { ui.listeners.folders.push(f); return { dispose() {} }; } },
     window: {
       createOutputChannel: (name) => ({ name, appendLine: (l) => ui.traces.push(l), dispose() {} }),
       setStatusBarMessage: (text, ms) => { ui.statusMessages.push([text, ms]); return { dispose() {} }; },
@@ -441,7 +512,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
     // installed unless a test's commandAnswers say it is, so asking it for its projects fails as a missing command does.
     // getCommands lists the part's own commands and the other extensions' in commandAnswers
     commands: { registerCommand: (id, fn) => { commands[id] = fn; return { dispose() {} }; }, getCommands: async () => [...Object.keys(commands), ...Object.keys(ui.commandAnswers || {})], executeCommand: async (id, ...args) => { if (ui.commandAnswers && id in ui.commandAnswers) { ui.executedWith.push([id, ...args]); return ui.commandAnswers[id](...args); } if (ui.answers && id in ui.answers) return ui.answers[id](...args); if (id.startsWith('_agenticWorks.audio.') || id.startsWith('_perch.audio.')) return companion(id, ...args); if (id === 'setContext') { ui.contexts.push(args); return; } if (id === 'gannet.workspaces' || id === 'jay.linkRules' || id === 'jay.openTicket' || id === 'jay.openPage') throw new Error("command '" + id + "' not found"); ui.executed.push(id); ui.executedWith.push([id, ...args]); } },
-    env: { clipboard: { writeText: async (t) => { ui.copied.push(t); } }, remoteName: remote, asExternalUri: async (u) => { ui.forwarded.push(u.path); return u; }, openExternal: async (u) => { ui.external.push(typeof u === 'string' ? u : u.path); return true; } },   // a string as given, as VS Code opens one
+    env: { clipboard: { writeText: async (t) => { ui.copied.push(t); } }, get remoteName() { return ui.remote && ui.remote.split('+')[0]; }, set remoteName(r) { ui.remote = r; }, uiKind, asExternalUri: async (u) => { ui.forwarded.push(u.path); return u; }, openExternal: async (u) => { ui.external.push(typeof u === 'string' ? u : u.path); return true; } },   // a string as given, as VS Code opens one
     ProgressLocation: { Notification: 15, Window: 10 },
     ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
     extensions: {
@@ -452,6 +523,8 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
     get version() { return ui.version || '1.129.1'; },
     TabInputTerminal: class {},
     ViewColumn: { Active: -1, Beside: -2, One: 1, Two: 2, Three: 3 },
+    UIKind: { Desktop: 1, Web: 2 },
+    QuickPickItemKind: { Separator: -1, Default: 0 },
     ExtensionMode: { Production: 1, Development: 2, Test: 3 },
     ThemeColor: class { constructor(id) { this.id = id; } },
     CancellationTokenSource: class { constructor() { const subs = []; this.token = { isCancellationRequested: false, onCancellationRequested: (f) => { subs.push(f); return { dispose() {} }; } }; this._subs = subs; } cancel() { if (this.token.isCancellationRequested) return; this.token.isCancellationRequested = true; for (const f of this._subs) f(); } dispose() {} },
@@ -510,7 +583,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
       },
     });
     if (req === './sessionStore') return fakeStore;
-    if (req === './codexMeter') return { readCodexUsage: () => { box.codexReads++; if (box.codex instanceof Error) throw box.codex; return box.codex; } };
+    if (req === './codexMeter') return { ...origLoad.call(this, req, parent, isMain), readCodexUsage: () => { box.codexReads++; if (box.codex instanceof Error) throw box.codex; return box.codex; } };
     // the machine's Codex login: box.codexLoggedIn (true unless said otherwise); a wait for it logs in at once, or when
     // box.codexLoginHold settles, and is counted. Its sign-in ending first (o.until: its terminal closed) ends it unlogged
     if (req === './explorer') { const give = (k) => (o) => { (box.explorerLists = box.explorerLists || []).push([k, o]); return (box[k] || []).map((x) => Object.assign({}, x)); }; return { listSkills: give('skills'), listMcp: give('mcp'), listAgents: give('agents'), listCommands: give('commands'), skillHead: () => ({}), listRules: origLoad.call(this, req, parent, isMain).listRules /* the real one: the test's home and company file */, ruleTarget: origLoad.call(this, req, parent, isMain).ruleTarget /* its lines' own */, listCompanySkills: origLoad.call(this, req, parent, isMain).listCompanySkills /* the real one too */, allSkills: origLoad.call(this, req, parent, isMain).allSkills /* and this */ }; }
@@ -558,14 +631,16 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
   // its timer cleared, so no test is reached by it. A test that wants it calls perch.voice.bringIn
   const bringInScheduled = !!perch.voice.bringInTimer;
   clearTimeout(perch.voice.bringInTimer); perch.voice.bringInTimer = null;
-  // headless runs of claude (a tab's topic, a merge noted) never reach a real program: this one ends at once, saying
-  // nothing, so a topic is left as it was. A test that wants to see them puts its own in its place.
+  // headless runs of claude (a tab's topic, a TL;DR) never reach a real program: this one ends at once, saying nothing,
+  // so a topic is left as it was. A test that wants to see them puts its own in its place.
   perch.spawnClaude = () => { const { EventEmitter } = require('events'); const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {}; setImmediate(() => c.emit('close', 0, null)); return c; };
   // so is a program's plugin list (note 251): nothing known, until a test of it takes this away (delete perch.readInstalled)
   perch.readInstalled = async () => null;
   const changeConfig = (patch) => { Object.assign(cfgBox, patch); for (const f of ui.listeners.config) f(settingsChanged(Object.keys(patch))); };
-  const waitingTab = (label) => { const t = { label, input: { viewType: 'mainThreadWebview-perch.session' } }; ui.waiting.push(t); return t; };
-  const restorePanel = (sid, title) => { const p = makePanel('perch.session', title || 'restored', { viewColumn: 2, preserveFocus: true }, {}); ui.serializers['perch.session'].deserializeWebviewPanel(p, sid === undefined ? undefined : { sid }); return p; };
+  // the editor tabs that VS Code brings back as the window starts again: one that waits, with no page, until it is
+  // shown; and one that is, or is the one in front, given to the extension with what its page had VS Code keep
+  const waitingTab = (label, { type = 'perch.session', column = 2 } = {}) => { const t = { label, input: { viewType: `mainThreadWebview-${type}` }, group: { viewColumn: column } }; ui.waiting.push(t); return t; };
+  const restorePanel = (sid, title, type = 'perch.session', { active = false } = {}) => { const p = makePanel(type, title || 'restored', { viewColumn: 2, preserveFocus: !active }, {}); ui.serializers[type].deserializeWebviewPanel(p, sid === undefined ? undefined : { sid }); return p; };
   const changeExtensions = (patch) => { for (const [k, v] of Object.entries(patch)) { if (v) installed[k] = v; else delete installed[k]; } for (const f of ui.listeners.extensions) f(); };
   const tabsChanged = (e) => { for (const f of ui.listeners.tabs) f(Object.assign({ opened: [], closed: [], changed: [] }, e)); };
   // the machine's profile list as its file holds it, or null when there is none
@@ -573,7 +648,8 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
   return { ext, context, perch, listed, registered, commands, memento, globalState, secrets, picks, cats, loads, box, ui, ibox, changeConfig, changeExtensions, restorePanel, waitingTab, tabsChanged, vbox, abox, store, vscode: vscodeStub, home: machine.home, profilesFile: machine.profilesFile, profiles: profilesNow, bringInScheduled };
 }
 
-function fakeView() {
+/** The side bar's page. `remote`: as install's, of the window that it is in. */
+function fakeView({ remote } = {}) {
   const got = []; let onMsg, onDispose, onVisible;
   return { got, fire: (m) => onMsg(m), destroy: () => onDispose(), reveal: () => { if (onVisible) onVisible(); },
     past: () => (got.filter((m) => m.type === 'past').pop() || null),
@@ -585,7 +661,7 @@ function fakeView() {
     lastBudget: () => (got.filter((m) => m.type === 'budget').pop() || {}).budget,
     commands: (kind) => got.filter((m) => m.type === 'commands' && m.kind === kind).map((m) => m.list),
     tab: (id) => (got.filter((m) => m.type === 'tabs').pop().tabs.find((x) => x.id === id)),
-    view: { webview: { options: {}, cspSource: 'x', html: '', asWebviewUri: (u) => ({ toString: () => 'vscode-resource://host' + u.path }), postMessage: (m) => got.push(JSON.parse(JSON.stringify(m))), onDidReceiveMessage: (f) => { onMsg = f; } }, onDidDispose: (f) => { onDispose = f; }, onDidChangeVisibility: (f) => { onVisible = f; }, visible: true, show() {} } };
+    view: { webview: { options: {}, cspSource: 'x', html: '', asWebviewUri: (u) => pageUri(u, remote), postMessage: (m) => got.push(JSON.parse(JSON.stringify(m))), onDidReceiveMessage: (f) => { onMsg = f; } }, onDidDispose: (f) => { onDispose = f; }, onDidChangeVisibility: (f) => { onVisible = f; }, visible: true, show() {} } };
 }
 
-module.exports = { install, fakeView, created, engines, FakeAgent, flush, CATALOGS, CODEX_LIMITS, knobs, PRICES };
+module.exports = { install, fakeView, created, engines, FakeAgent, flush, CATALOGS, CODEX_LIMITS, knobs, PRICES, DEFAULT_PROFILES };

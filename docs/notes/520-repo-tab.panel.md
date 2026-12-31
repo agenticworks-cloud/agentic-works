@@ -269,7 +269,8 @@ A click on the panel's button opens the repo's panel as a tab in the main window
   button puts the repo's one tab in that tab's group and closes the old one *(builder's call)*.
 - **Where it opens:** where a file would open, and never in a group that holds only chats *(builder's call)*. The rule,
   `pickColumn`, is in `column.js` since 2026-12-06, the same bytes in the Agents part, whose central Permissions tab
-  opens by it too ([note 710](710-permissions.per-folder.md), *The central tab*).
+  opens by it too ([note 710](710-permissions.per-folder.md), *The central tab*). A tab on another window's chat
+  counts as a chat's ([note 225](225-tab.other-windows.md)).
 - **The tab's name** is the repo's name alone, `widgets`, with the repo's icon *(Sean, 2026-11-29: "show just the
   repo name")*. While another repo of that name has a tab in the window, open or kept for after a reload (a fork and
   its own, say), both carry the owner too, `acme/widgets`, as VS Code names two files of the same name; a tab VS
@@ -1219,8 +1220,6 @@ list, still one for every Claude tab, and [note 241](241-search.across-repos.md)
 - How an index is built on request, and how the line follows it.
 - The entry skill a switch-on names. Trivialpowers calls its own `using-superpowers`, and Superpowers is expected to
   (not checked here); a plugin without one gets words that only say it is on.
-- The run that notes a merged PR in a chat that is not open (`noteInBackground`) starts Claude Code as it is set
-  up. It is one turn with no tools. Giving it the chat's choice is tidier and changes nothing that shows.
 - The icon of **New Chat Here**.
 
 <a id="stages"></a>

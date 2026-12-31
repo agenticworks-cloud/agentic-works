@@ -1,13 +1,11 @@
 'use strict';
-// files a link opens in VS Code's own viewer rather than as text (an SVG stays text, as VS Code opens it)
-const BINARY_VIEW = /\.(png|jpe?g|gif|webp|bmp|ico|pdf)$/i;
 const vscode = require('vscode');
 const { randomBytes, randomUUID } = require('crypto');
-const { ClaudeAgent, headlessLaunch, launchSettings, processEnv, isOwnerRefusal, ownerRefused } = require('./claudeAgent');
+const { ClaudeAgent, headlessLaunch, launchSettings, processEnv, ownerRefused } = require('./claudeAgent');
 const { ensureSheet: ensurePstackSheet, writtenLine: pstackWrittenLine } = require('./pstackModels');
 const { CodexAgent, codexEnv } = require('./codexAgent');
 const { getHtml } = require('./webview');
-const { NO_RULES, ASK_EVERY_MS, ASK_SOON_MS, askJira, sameRules, openThroughJira, openKey } = require('./jiraLinks');
+const { NO_RULES, ASK_EVERY_MS, ASK_SOON_MS, askJira, sameRules } = require('./jiraLinks');
 const { getGatewayFormHtml } = require('./gatewayForm');
 const { getConnectClaudeHtml } = require('./connectClaude');
 const Connections = require('./claudeConnections');
@@ -61,13 +59,14 @@ const { createNewChatIcon } = require('./newChatIcon');
 const { chooseFirstTab } = require('./firstTab');
 const Prices = require('./prices');
 const { shortModel } = require('./relay');
-const { claudeProjectsDir, claudeKnows, claudeHolds, listSessions, renameSession, deleteSession, forkSession, loadTranscript, claudePhase, lastEntries, codexTranscript, cleanTitle, ago, titleOf, sessionUsage, claudeSessionUsage } = require('./sessionStore');
+const { claudeProjectsDir, claudeKnows, claudeHolds, listSessions, renameSession, deleteSession, forkSession, loadTranscript, recordNow, claudePhase, lastEntries, codexTranscript, cleanTitle, ago, titleOf, sessionUsage, claudeSessionUsage } = require('./sessionStore');
 const Handoff = require('./handoff');
 const { text: secretText, maskText } = require('./toolSecrets');
 const { RULES: SECRET_RULES } = require('./secretCheck');   // a rule's name for the list that takes Not a secret back (note 212)
 const { startSecretValues, askText: secretAskText } = require('./secretServer');   // the values the copies hid, and their ask (note 721)
 const Topic = require('./topic');
 const PrSessions = require('./prSessions');
+const MergeNotes = require('./mergeNotes');   // the merges kept for the chats that made their PRs, till a message goes there (note 212)
 const { trimConfig, keptBySession, sizeText, tidyDaily } = require('./trimTranscripts');   // big old transcripts trimmed (note 280)
 const ItemChats = require('./itemChats');
 // a Needs you conversation's TL;DR, made ahead (note 630), its lines hidden again as the records hide them
@@ -97,17 +96,32 @@ const { LABELS_FILE } = require('./profileLabels');
 const { GroupHost } = require('./groupHost');   // the groups accounts with one label make, and which account is out (note 232)
 const { CarryOn } = require('./carryOn');   // and how a tab goes from one of a group's accounts to another
 const WaitStore = require('./waitStore');   // what is queued in a tab that waits for one
+const { createChatPicks } = require('./chatPicks');   // and what he picked for a chat, for a window that comes later
 const { addGrants } = require('./sessionGrants');   // and what was allowed for the session, which goes along
+const { createGuestPages } = require('./guestPages');   // the pages of the chats here that other windows show (note 225)
+const { here, CONNECTIONS_COMMAND } = require('./asks');   // what a click opens, in the window of the click
+const { createOtherWindows } = require('./otherWindows');   // the user's other windows, and the chats in each
+const { createChatClaims } = require('./chatClaims');   // and which of them all runs an agent on a conversation
+const { LastRead } = require('./lastRead');             // and whether another has written in it since a tab here read it
+const { SHOW, TOO, agrees, heldNote } = require('./openHere');  // what a chat says where that is another one, and its button
+const { closeFirst } = require('./windowGroups');   // why a session that another one has open isn't deleted here
+const { SHARED_TYPE } = require('./sharedTabs');   // the webview panel type of a tab here on one of those chats
+const { howOpen, linkDir, windowSaid } = require('./windowLink');
+const { isCount, isText } = require('./fits');
 
 const VENDOR = { claude: 'Claude', codex: 'Codex' };
 /** A phase as src/phase.js finds it, with Build's hints for its task count when it has them. */
 const phaseCopy = (f) => Object.assign({ phase: f.phase, skill: f.skill }, typeof f.args === 'string' ? { args: f.args } : {}, Array.isArray(f.ledgers) ? { ledgers: f.ledgers.slice() } : {});
 const MODE_NAMES = { default: 'Ask', acceptEdits: 'Edits', plan: 'Plan', auto: 'Auto', bypassPermissions: 'Bypass', 'read-only': 'Read only', 'workspace-write': 'Workspace', 'danger-full-access': 'Full access' };
 
-const MODES = {
-  claude: ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'],
-  codex: ['read-only', 'workspace-write', 'danger-full-access'],
+// each vendor's modes, in the order of its menu: the higher the number, the more its agent may do with nobody's yes, for
+// what is picked in another window (chatPicks.js). As much in Plan as in Ask: neither changes anything unasked
+const LEEWAY = {
+  claude: { default: 0, acceptEdits: 1, plan: 0, auto: 2, bypassPermissions: 3 },
+  codex: { 'read-only': 0, 'workspace-write': 1, 'danger-full-access': 2 },
 };
+const MODES = { claude: Object.keys(LEEWAY.claude), codex: Object.keys(LEEWAY.codex) };
+const CLEARS = new Set(['clear', 'reset', 'new']);   // the names that Claude Code runs its /clear by, as its command list has them
 // '' means "leave it to the agent's default". These lists are only the fallback used until the
 // agent's own model catalog has loaded; after that, each model supplies its own effort levels.
 const EFFORTS = {
@@ -125,7 +139,6 @@ const PHASES_KEY = 'perch.phaseBySession.v1', PHASES_MAX = 100;
 const STATE_KEY = 'perch.sessions.v1';
 const GATEWAY_DEFAULT_KEY = 'perch.claude.newTabsOnGateway';   // an earlier build's: true once its footer put a tab on the gateway, until on another way; read for new Claude tabs (newTabProfile) and the upgrade
 const REFUSED_LOGIN_KEY = 'perch.codex.refusedLogin';   // the authStamp of the Codex login Codex last refused here, until auth.json holds another
-const CONNECTIONS_COMMAND = 'agenticWorks.connections';   // Agentic Works' Connections page, at a row ({ row }); the Sessions view's button opens it
 // Agentic Works' Get started page, at a step ({ step }), and the button that opens it at its email step (note 821)
 const GET_STARTED_COMMAND = 'agenticWorks.getStarted';
 const OPEN_GET_STARTED = 'Open Get Started';
@@ -345,7 +358,12 @@ function tabIcon(kind, own = {}) {
 /** A tab's name without the marks a tab's title carries while its session waits, or carried while it worked before its icon spun. */
 function tabName(label) { return String(label || '').replace(/^\u25cf /, '').replace(/ \u2026$/, ''); }
 
-function isPerchTab(t) { return !!(t && t.input && typeof t.input.viewType === 'string' && t.input.viewType.endsWith(PANEL_TYPE)); }
+/** The time of day now, as 09:05. */
+function timeOfDay() { const at = new Date(); return [at.getHours(), at.getMinutes()].map((n) => String(n).padStart(2, '0')).join(':'); }
+
+const isTabOf = (type) => (t) => !!(t && t.input && typeof t.input.viewType === 'string' && t.input.viewType.endsWith(type));
+/** Whether an editor tab is a chat's: of this window's own, of another window's (note 225), and of either. */
+const isOwnTab = isTabOf(PANEL_TYPE), isSharedTab = isTabOf(SHARED_TYPE), isChatTab = (t) => isOwnTab(t) || isSharedTab(t);
 
 function isUri(v) { return !!(v && typeof v === 'object' && typeof v.scheme === 'string'); }
 
@@ -459,13 +477,15 @@ function watchEditors(context) {
   if (tg && tg.onDidChangeTabGroups) context.subscriptions.push(tg.onDidChangeTabGroups(tabs));
 }
 /**
- * This window's own remote, for a drop's vscode-remote URIs (note 223): the authorities of its workspace folders on a
- * remote (`ssh-remote+host`), while the window is remote. Not vscode.env.remoteName alone, which names the kind of remote
- * (`ssh-remote`) and not the machine. A remote window with no folder has none: its drops of remote URIs are ignored.
+ * The remote that this window is on, for a drop's vscode-remote URIs (note 223): its authority (`ssh-remote+host`), or
+ * none in a local window. VS Code tells an extension its kind alone (env.remoteName) and gives the folders as local
+ * ones. The whole of it is only in the address that a page of the window, `webview`, loads a file from:
+ * `vscode-remote+<authority>.vscode-resource…`, with each character that is no letter or digit as `-` and four hex
+ * digits.
  */
-function remoteAuthorities() {
-  if (!vscode.env || !vscode.env.remoteName) return [];
-  return (vscode.workspace.workspaceFolders || []).map((f) => f.uri).filter((u) => u && u.scheme === 'vscode-remote' && u.authority).map((u) => u.authority);
+function remoteAuthorities(webview) {
+  const [, coded] = /^vscode-remote\+([^.]+)\./.exec(webview.asWebviewUri(vscode.Uri.file('/')).authority) || [];
+  return coded ? [coded.replace(/-([0-9a-f]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))] : [];
 }
 /** The editor to read: the active one, or the last file focused while it is still open somewhere on screen. */
 function contextEditor() {
@@ -525,7 +545,6 @@ function whenClosed(term) {
   return p;
 }
 const MISSING = { claude: 'Perch runs the claude program that comes with the Claude Code extension, which is not installed here. Install it, or set agents.claude.executable to a claude program.', codex: 'Perch runs the codex program that comes with the ChatGPT extension, which is not installed here. Install it, or set agents.codex.executable to a codex program.' };
-const NOTE_TIMEOUT_MS = 120000;   // notePrMerged's headless run: stopped, and reported, if it has not ended by then
 const TOPIC_TIMEOUT_MS = 30000;   // a tab's topic: Haiku's answer is not waited for longer; the topic stays as it was
 const LINES_TIMEOUT_MS = 60000;   // a Needs you conversation's TL;DR (note 630): stopped after this, and nothing kept
 const RUNS_CAP = 100;   // Needs you's runs a day, every window's together, from local midnight (note 610): none past it
@@ -537,9 +556,9 @@ const CODEX_VERSION_FRESH_MS = 600000;   // a version heard longer ago isn't tru
 const PACK_LIST_MS = 10000;      // a plugin list (note 251): none, for what is installed, if it has not answered by then
 const PACK_INSTALL_MS = 180000;  // one command of a skill pack's Install
 const PACK_FRESH_MS = 30000;     // a plugin list read this recently is not read again as a card opens (listFresh)
-const HEADLESS_END_MS = 5000;     // Remove waits this long at most for the headless runs it kills on a profile to end (endHeadless)
+const HEADLESS_END_MS = 5000;     // a headless run that is stopped is waited for this long at most (runHeadless)
 /**
- * A headless `claude`'s --settings (a merged PR's note, a tab's topic, a plugin command): the settings its process is
+ * A headless `claude`'s --settings (a tab's topic, a TL;DR made ahead, a plugin command): the settings its process is
  * given, and no hooks at all, so the run sets nothing else going (command-line settings rank above the user's files). As
  * an object: runHeadless makes the argument of it, as its process starts.
  */
@@ -743,8 +762,16 @@ function onALine(box, text) {
   return b + '\n' + text;
 }
 
+/**
+ * `by` of what is kept or told of a message: which page of another window wrote it (guestPages.js), and its number
+ * there, as '<key>#<n>'; '<key>#0' is a page's with no number of its own. What the chat's own page wrote has none.
+ */
+const byOf = ({ by }) => (by ? { by } : {});
+/** The key and the number that a `by` has: a key is the other window's word, and may have a # of its own. */
+const writtenBy = (by) => { const [, key, n] = /^(.*)#(\d+)$/s.exec(by) || []; return { key, n: Number(n) }; };
+
 class Session {
-  constructor(view, { id, kind, title, titled, unsaved, named, mode, effort, model, fast, ide, resume, location, paneled, costSoFar, kept, profile, wayWanted, gatewayCost, gatewayEstimate, periods, left, handoff, wholes, records, dir, chosenOn, perBackend, itemKey, tip, itemWaiting, topic, pack, packTold, packMissing, packWhenIdle, alone }) {
+  constructor(view, { id, kind, title, titled, unsaved, named, mode, effort, model, fast, ide, resume, location, paneled, costSoFar, kept, profile, wayWanted, gatewayCost, gatewayEstimate, periods, left, handoff, wholes, records, dir, chosenOn, perBackend, itemKey, tip, itemWaiting, topic, pack, packTold, packMissing, packWhenIdle, alone, pickedAt }) {
     this.view = view;
     this.id = id || randomUUID();
     this.kind = kind;
@@ -801,6 +828,10 @@ class Session {
     this.inMode = null;
     this.saidMode = '';              // the mode the process there is last said, at its start the one it is started in
     this.afterPlan = '';             // for one started in the middle of a plan, the mode to go on in after it
+    // claude only, while it hasn't answered every pick of a mode (setMode): how many are `left`, and where the tab goes
+    // `back` to when the last is refused
+    this.modePicks = null;
+    this.bypassSaid = 0;             // of the Bypass picked last, what the chat has said (bypassNote): 1 that it waits, 2 also what it ends
     this.ranOn = '';                 // the profile its agent started on, or moved to (syncCodexLaunch); '' for none
     this.moveWhenIdle = false;       // a profile picked during a turn, which the process moves to once it ends (setProfile)
     // what its process was last given: on Codex, the key and Bedrock settings ({ apiKey, bedrock }, each or null); on
@@ -821,9 +852,13 @@ class Session {
     // that wasn't queued; every id it went under; what went with it once, { handoff, records, tldr, pack } (how many
     // records, the pack it told of or ''), and the tab's `handoff` and `tldr` then, as it may have others once that is
     // known; whether a turn has taken it up; and of one the user took back (unqueue), 'asked', then what the page was
-    // told, 'gone', or 'late' for one a turn had. One that was answered isn't kept: after a /clear the conversation
-    // doesn't hold it, and it would look like one that never got there
+    // told, 'gone', or 'late' for one a turn had, with that page as `asker`. One that was answered isn't kept: after a
+    // /clear the conversation doesn't hold it, and it would look like one that never got there. Of those with which a
+    // wait or a move ended, `clicked` is where he ended it, for the box that they come back to (at, putBack). Of a
+    // /clear, `cleared` once the chat is on the conversation that came of it (clearing)
     this.turnMessages = [];
+    this.turnText = [];              // what the user wrote that the running turn has: each message's { text, by } (byOf)
+    this.turnLines = [];             // and the lines of those messages, until that turn is over (isOpen)
     // claude only, what tells whether an answer ends a mark (accountSaid): when the running turn's first message went
     // out, and each queued one, by its transcript event; and what its process last said of a limit, past a turn's end
     this.turnFrom = 0; this.queuedFrom = new WeakMap(); this.limitLast = null;
@@ -848,18 +883,27 @@ class Session {
     this.collab = new Map();         // codex only: the sub-agents of the running turn, by name: { state: working|finished|interrupted, at, reports }
     this.tasksStopping = new Set();  // claude only: the ids of tasks in the background the user asked to stop, till Claude Code lists them no more
     // messages that wait in the tab itself: Codex's, for the running turn to end; and Claude's, { qid, composed },
-    // typed while the turn goes from one account to another (onward.keeps), for the next process
-    this.queue = [];
+    // typed while the turn goes from one account to another (onward.keeps), for the next process. And those that send
+    // holds back for a moment, before they are put together: { composed: { text } } alone
+    this.queue = []; this.held = [];
     this.thumbs = [];                // the thumbnails of each message sent, until the agent reports the message and they join it
     this.kept = Array.isArray(kept) ? kept : [];   // the thumbnails of every message sent with images, oldest first, saved with the tab: the agent's record has the images, not these
     this.ide = ide === undefined ? cfg('ideContext') !== false : !!ide;   // attach the active file and selection to each message, as the vendors' own panels do
+    // the box of the chat's own page: chips, atOffer, prefill and focusBox. A page that another window shows has a box
+    // of its own (guestPages.js). What comes back to it while that page isn't there is kept across a reload, words and
+    // files, till the page takes it (onward.boxed)
     // the files and folders added to the next message (note 223), { id, path, dir }: made here only, the page names them by
-    // id; not kept across a reload. atOffer: the @ list last answered, by key, which a pick names
+    // id; else not kept across a reload. atOffer: the @ list last answered, by key, which a pick names
     this.chips = []; this.atOffer = new Map();
     this.location = location === 'sidebar' || location === 'editor' ? location : view.where();   // which surface shows this tab
     this.paneled = !!paneled;        // an editor tab has been opened for it at some point, so VS Code will restore that tab
     this.prefill = '';               // text waiting for a page that is not ready yet
-    this.focusBox = false;           // the keyboard for its box, waiting for a page not ready yet (focusTab)
+    this.focusBox = false;           // the keyboard for its box, waiting for a page not ready yet (focusTab, deliver)
+    this.boxShots = [];              // pictures for its box, from that of another page, waiting for a page not ready yet (takeBox)
+    this.backs = 0;                  // how often messages were put back in a box of this chat's (putBack)
+    this.clicked = undefined;        // the page where the user does something in this chat, while that is done (at)
+    this.anyway = false;             // he has said that an agent may run here beside another window's (runAnyway); not kept over a reload
+    this.yielded = false;            // another window goes on with the chat (yields), and nothing was done with it here since (takeIt)
     // a folder of its own for the agent's process, when its session ran in another than the window's (perch.openPrSession):
     // Claude Code keeps sessions per project folder, so a resume runs where the session ran. Null follows the window.
     this.dir = typeof dir === 'string' && dir ? dir : null;
@@ -890,6 +934,7 @@ class Session {
       ? periods.filter((p) => p && (p.kind === 'claude' || p.kind === 'codex')).map((p) => Object.assign({ kind: p.kind, resume: p.resume || null, said: p.said !== false }, typeof p.note === 'string' ? { note: p.note } : {}, p.warn ? { warn: true } : {}, copyOf(p).length ? { copyOf: copyOf(p) } : {}, typeof p.profile === 'string' ? { profile: p.profile } : {}, typeof p.lost === 'string' && p.lost ? { lost: p.lost } : {}))
       : [{ kind, resume: this.agentSessionId, said: !!this.agentSessionId }];   // said: something was said in it, or it opened on a record that has words
     this.periods[this.periods.length - 1].resume = this.agentSessionId;
+    view.picks.began(this, pickedAt);   // and `pickedAt`: when each of the five that chatPicks.js keeps was picked last
     this.left = left && typeof left === 'object' ? left : {};       // a vendor this tab left: its settings and its session, for a switch back
     this.handoff = handoff && typeof handoff.text === 'string' ? handoff : null;   // the earlier conversation, sent ahead of the first message after a switch
     // how many whole threads this tab has handed over (wholeHandoff): each one's file has a name of its own, never used
@@ -909,16 +954,18 @@ class Session {
     this.ledgers = [];               // the SDD ledgers this tab's tool calls named, as ledgerOfInput found them, the newest first
     this.progressAt = 0; this.progressReading = false; this.progressAgain = false;
     this.agent = null;               // started lazily on first message
+    this.lastGone = null;            // while the one before is to end: a promise that settles once it is gone (letGo)
     this.history = [];
     this.pending = new Map();        // permission id -> resolve
     this.busy = false;
+    this.doneAt = 0;                 // when its last turn ended (view.now), 0 for none since the window opened (toRow)
     this.needsRuleWas = null;        // the user's own rule for Needs you (linesNow) as the work going on began (needsRuleSaid)
     this.attention = false;          // a prompt is waiting while the tab is not active
     this.lastStatus = this.idleStatus();
+    // what it knows of its conversations, which another window may write in while this one has no claim on them
+    this.lastRead = new LastRead(this, (of, id, was) => recordNow(of, id, { dir: this.workdir(), was }));
     // settles once that is read, or can't be: what waited in the tab as its window went is shown behind it (onward)
-    this.past = null;
-    if (this.periods.length > 1) { this.history.push(this.resumed = { kind: 'note', text: 'earlier transcript is not shown yet, the agents still have it' }); this.past = this.loadPeriods(); }
-    else if (resume) { this.history.push(this.resumed = { kind: 'note', text: `resumed ${kind} session ${String(resume).slice(0, 8)} · earlier transcript is not shown, the agent still has it` }); this.past = this.loadPast(resume); }
+    this.past = this.periods.length > 1 || resume ? this.readPast() : null;
     // its phase after that: the search can take a second or more, and the transcript waits for nothing (note 281)
     if (this.past) this.past.then(() => { if (this.kind === 'claude') this.loadPhase(this.agentSessionId); });
   }
@@ -995,8 +1042,9 @@ class Session {
   /**
    * Whether the next message is to go to a new process, as this tab's holds what is no more so: null if not, or while
    * it works; else why, in the `note` for the user, if one is due, and whether they are told of work that ends with it.
-   * A message sent (send) and a wait's end (CarryOn.resumes) go by it.
-   * @returns {{ note: string, tellsWork: boolean }|null}
+   * `bypass`: for a Bypass that waits, and nothing else. A message sent (send) and a wait's end (CarryOn.resumes) go by
+   * it.
+   * @returns {{ note: string, tellsWork: boolean, bypass?: boolean }|null}
    */
   outdated() {
     if (this.busy) return null;
@@ -1014,6 +1062,8 @@ class Session {
     if (this.keyChanged()) return on('The API key changed, so this tab restarts on the new one', true);
     if (this.namesChanged()) return on('The settings for Bedrock in ~/.claude/settings.json changed, so this tab restarts', true);
     if (this.headersChanged()) return on('The request headers for this tab (ANTHROPIC_CUSTOM_HEADERS) changed, so this tab restarts', true);
+    // Bypass, picked since its process was started in another mode: a new one is in it, and reads the same prompt cache
+    if (this.bypassWaits()) return { note: '', tellsWork: true, bypass: true };
     return null;
   }
   /**
@@ -1102,6 +1152,16 @@ class Session {
   }
 
   /**
+   * What was said in the tab's conversation is read, and goes in place of a note that says that it isn't shown. `was`:
+   * the lines the tab had of it, where it reads it again (LastRead.again).
+   */
+  readPast(was) {
+    const { kind, agentSessionId: id } = this, many = this.periods.length > 1;
+    this.history.push(this.resumed = { kind: 'note', text: many ? 'earlier transcript is not shown yet, the agents still have it' : `resumed ${kind} session ${String(id).slice(0, 8)} · earlier transcript is not shown, the agent still has it` });
+    return many ? this.loadPeriods() : this.loadPast(id, was);
+  }
+
+  /**
    * A tab that has been on both vendors: its transcript is read back from each agent's own record, in the order the tab
    * went, each record cut where the tab came back to it (Handoff.stretches), with the divider at each switch. A record's
    * stretches go to the tab's stretches on it from the newest back: Claude's record is read from its latest compaction
@@ -1110,16 +1170,16 @@ class Session {
    * (one that came with a copy) gives the oldest together to the tab's first.
    */
   async loadPeriods() {
-    const records = new Map();
+    const records = new Map(), { resumed } = this;   // its own note, as the tab can be read again meanwhile
     try {
       for (const p of this.periods) {
         const key = p.kind + ':' + p.resume;
         if (!p.resume || records.has(key)) continue;
-        const past = await loadTranscript(p.kind, p.resume, { dir: this.workdir(), limit: Infinity, turns: true });   // a tab's transcript: with its lines (note 221)
+        const past = await this.lastRead.reads(p.kind, p.resume, () => loadTranscript(p.kind, p.resume, { dir: this.workdir(), limit: Infinity, turns: true }));   // a tab's transcript: with its lines (note 221)
         records.set(key, Handoff.stretches(this.maskPast(past.events)));
       }
     } catch (_) { return; }   // the note stays: the agents have the transcript, the page does not
-    const at = this.history.indexOf(this.resumed);
+    const at = this.history.indexOf(resumed);
     if (this.disposed || at < 0) return;
     const events = [];
     // how many of the tab's stretches are on each record (a stretch with nothing said yet has nothing on record), and how
@@ -1140,7 +1200,7 @@ class Session {
     const shown = earlier ? [{ kind: 'note', text: `${earlier} earlier entries are not shown, the agents still have them` }, ...last.events] : events;
     this.history.splice(at, 1, ...shown);
     this.resumed = null;
-    if (this.history.length > MAX_HISTORY) this.history.splice(0, this.history.length - MAX_HISTORY);
+    this.cutHistory();
     this.view.replay(this);
   }
 
@@ -1201,7 +1261,7 @@ class Session {
     const from = this.where();
     if (this.kind === 'claude' && this.agentSessionId && this.phase) this.phaseOf.set(this.agentSessionId, this.phase);   // as it is now, live calls and all
     // (a way waiting on its profile leaves no profile: its way is mapped again on the way back)
-    this.left[this.kind] = { model: this.model, effort: this.effort, mode: this.mode, ...this.placeState(), costSoFar: this.costSoFar, resume: this.agentSessionId, ...(this.alone ? { alone: true } : {}) };
+    this.left[this.kind] = { model: this.model, effort: this.effort, mode: this.mode, modeAt: this.pickedAt.mode, ...this.placeState(), costSoFar: this.costSoFar, resume: this.agentSessionId, ...(this.alone ? { alone: true } : {}) };
     this.restart();
     delete this.left[kind];
     this.kind = kind;
@@ -1216,7 +1276,10 @@ class Session {
     // explicit effort the last time it was on this vendor. With no effort choice (the command, or an internal return),
     // keep the old behaviour and restore what the tab had.
     this.effort = typeof effort === 'string' ? effort : back ? back.effort : defaultEffort(kind);
-    this.mode = back && MODES[kind].includes(back.mode) ? back.mode : kind === 'codex' && this.view.codexUnsandboxedHere() ? 'danger-full-access' : defaultMode(kind);
+    // its mode: the one that it had there, or the default, or what he picked for that conversation in another window since
+    // (note 225)
+    const { mode, modeAt: at } = back && MODES[kind].includes(back.mode) ? back : { mode: kind === 'codex' && this.view.codexUnsandboxedHere() ? 'danger-full-access' : defaultMode(kind) };
+    this.view.picks.comes(this, { kind, resume: back && back.resume, mode, at });
     ({ profile: this.profile, wayWanted: this.wayWanted } = land);
     this.alone = kind === 'claude' && (mine && alone !== undefined ? alone : !!back && back.alone === true && back.profile === this.profile);
     if (kind === 'claude') this.chosenOn = this.backendKey();   // the settings it comes back with are those of where it lands
@@ -1307,19 +1370,23 @@ class Session {
   }
 
   /** Put what was said before in place of the note that says it is not shown. It is read from the agent's own record. */
-  async loadPast(id) {
-    let past; try { past = await loadTranscript(this.kind, id, { dir: this.workdir(), turns: true }); } catch (_) { return; }   // the note stays as it is: the agent has the transcript, the page does not
-    const at = this.history.indexOf(this.resumed);
+  async loadPast(id, was) {
+    const { resumed } = this;   // its own, as the tab can be read again meanwhile
+    let past; try { past = await this.lastRead.reads(this.kind, id, () => loadTranscript(this.kind, id, { dir: this.workdir(), turns: true })); } catch (_) { return; }   // the note stays as it is: the agent has the transcript, the page does not
+    const at = this.history.indexOf(resumed);
     if (this.disposed || at < 0 || !past || !past.events.length) return;
     this.maskPast(past.events);
     // the transcript speaks for itself; only what is missing from it is said, where it is missing
     const cut = past.earlier ? [{ kind: 'note', text: `${past.earlier} earlier entries are not shown, the agent still has them` }] : [];
     // the record has the images themselves, too large to show; the thumbnails saved with the tab rejoin the last messages that had images
     const withImages = past.events.filter((e) => e.kind === 'user' && e.images);
-    for (let i = withImages.length - 1, k = this.kept.length - 1; i >= 0 && k >= 0; i--, k--) if (this.kept[k].some(Boolean)) withImages[i].thumbs = this.kept[k];
+    if (was) {   // of those read again some may be another window's: a line's thumbnails go to the message of its words
+      const had = was.filter((h) => h.thumbs);
+      for (const e of withImages) { const i = had.findIndex((h) => h.text === e.text); if (i >= 0) e.thumbs = had.splice(i, 1)[0].thumbs; }
+    } else for (let i = withImages.length - 1, k = this.kept.length - 1; i >= 0 && k >= 0; i--, k--) if (this.kept[k].some(Boolean)) withImages[i].thumbs = this.kept[k];
     this.history.splice(at, 1, ...cut, ...past.events);
     this.resumed = null;
-    if (this.history.length > MAX_HISTORY) this.history.splice(0, this.history.length - MAX_HISTORY);
+    this.cutHistory();
     this.view.replay(this);
   }
 
@@ -1683,14 +1750,15 @@ class Session {
       case 'busy':
         // the next queued message starts now, staying busy, on its profile's launch as it is now (codexTurn): in a new
         // process and thread, handed the conversation, where the thread can't go on there (crossOver). Its profile unable
-        // to run a turn, it and those behind it go back in the box, and the turn's end is the tab's as with none queued; as
-        // they do behind a thread the provider refused (crossRefused)
+        // to run a turn, or the conversation another window's, it and those behind it go back in the box, and the end
+        // of the turn is the tab's as with none queued; as they do behind a thread the provider refused (crossRefused)
+        if (!ev.busy) this.turnLines = [];
         if (!ev.busy && this.kind === 'codex' && this.queue.length && this.agent && !this.stopping && !this.crossedTurn) {
-          if (this.codexTurn()) {
-            const next = this.queue.shift(), agent = this.ensureAgent(), carried = this.carry(), tell = this.packTell(next.message.text, false);
+          if (this.mayRun() && this.codexTurn(this.queue[0].message.by)) {
+            const next = this.queue.shift(), agent = this.ensureAgent(next.message.by), { first } = this.ahead(next.message.text), tell = this.packTell(next.message.text, false);
             this.markPeriod(); this.turnSent = next.message;
             this.started(next.qid); this.view.sendTabs();
-            setImmediate(() => { if (this.agent === agent) agent.send(carried + next.text + tell, next.shown, next.images); });
+            setImmediate(() => { if (this.agent === agent) agent.send(first + next.text + tell, next.shown, next.images); });
             return;
           }
           this.queueBack();
@@ -1705,11 +1773,18 @@ class Session {
         if (ev.busy && !this.busy) { this.busySince = Date.now(); this.turnFrom = this.view.now(); this.refusedTurn = false; this.refusedSaid = false; } else if (!ev.busy) this.busySince = 0;
         if (ev.busy) this.packStarting = null;      // a turn began: the process a switch started is up
         else this.packSending = null;               // a turn that ended with no result told nothing: told again with the next message
+        // a turn's end, which marks its tab in another window alone (note 225)
+        if (!ev.busy && this.busy) { this.doneAt = this.view.now(); this.view.guests.mark(this); }
         this.busy = !!ev.busy; if (!this.busy) this.collab.clear();   // a turn's sub-agents end with its process
-        if (!this.busy) { this.onward.idle(); this.turnMessages = []; }   // no message waits for its answer any more
+        // no message waits for its answer any more. Saved, as a /clear that was still on its way has come to nothing: the
+        // mode that he picked behind it is for the conversation that the chat is on (chatPicks.js)
+        if (!this.busy) { this.onward.idle(); this.turnMessages = []; this.lastRead.ended(); this.view.persist(); }
         this.view.sendTabs(); this.view.sendEvent(this.id, ev); this.post({ kind: 'status', text: this.busy ? 'working' : 'ready' });
+        this.bypassNote();                                 // a turn that began by itself is in the mode of the process there
         if (!this.busy) this.needsRuleSaid();              // before what follows can start the tab's next turn
-        if (!this.busy) this.view.saveName(this);          // a tab named before its first turn: the agent has a record to write the name to now
+        // a tab named before its first turn: the agent has a record to write the name to now; one that can't be given
+        // it is said where the turn's message was written
+        if (!this.busy) this.view.saveName(this, this.uiFor((this.turnSent || {}).by));
         // an item's new chat whose first turn ended with no session id (not signed in, the gateway down): the claim goes,
         // the tab stays a plain chat, and the next click makes another
         if (!this.busy && this.itemKey && !this.agentSessionId && this.claimFile) { ItemChats.release(this.claimFile); this.claimFile = ''; }
@@ -1744,7 +1819,7 @@ class Session {
         return;
       case 'model': this.ran(ev.id); this.view.sendTabs(); return;
       case 'granted': this.grants = addGrants(this.grants, ev.updates); return;   // a rule can hold a command
-      case 'mode': this.modeSaid(ev); return;
+      case 'mode': this.modeSaid(ev); this.view.sendTabs(); return;
       case 'fast': this.fastSaid(ev); return;   // Claude: how fast mode stands, a state of the tab
       // Claude: what Claude Code says of a usage limit, and a refusal as a record (note 232), whose own words come
       // next: the account is marked by both already, and the turn may have gone on with another (ensureAgent's emit)
@@ -1754,7 +1829,7 @@ class Session {
         this.background = Array.isArray(ev.tasks) ? ev.tasks : [];
         for (const id of this.tasksStopping) if (!this.background.some((x) => x.id === id)) this.tasksStopping.delete(id);   // stopped, or ended anyway
         if (this.onward.wait) this.view.persist();   // a wait kept over a reload says whether that ended something
-        this.view.sendTabs(); return;
+        this.view.sendTabs(); this.bypassNote(); return;
       }
       case 'compacting': this.compacting = ev.on ? this.compacting || Date.now() : 0; this.view.sendTabs(); return;   // Claude compacts its context: since when, a state of the tab too
       case 'fallback': {             // Claude: the model's safeguards refused a response, and Claude Code retried it on another model
@@ -1776,11 +1851,11 @@ class Session {
         // holds the refused login, so the next message starts a fresh one, which reads the new login
         this.relogin = true;
         const why = String(ev.text || '').replace(/^Failed to authenticate:\s*/, '').split(/\.\s/)[0].replace(/\.$/, '');
-        const back = this.turnText && String(this.turnText).trim() ? this.turnText : '';
+        const back = this.turnBack();
         // where the turn went on by itself (onward) the conversation has its message: it isn't asked for again
-        const again = this.onward.going ? '' : ', then send the message again', tail = (back ? ' The message is back in the box.' : '');
+        const again = this.onward.going ? '' : ', then send the message again', tail = (back.some((m) => this.comesBack(m)) ? ' The message is back in the box.' : '');
         this.post({ kind: 'note', nid: 'claudeLogin', text: `${ran.name}'s login no longer works${why ? ': ' + why : ''}. Sign in again${again}.` + tail, actions: [{ id: 'profileSignIn:' + ran.id, label: 'Sign In' }] });
-        if (back) this.view.deliver(this.id, back);
+        this.putBack(back);
         return;
       }
       case 'gatewayRefused': this.keyRefused(ev); return;
@@ -1807,10 +1882,10 @@ class Session {
       case 'responded': this.respondedAt = ev.at; this.view.sendTabs(); return;
       case 'result': {
         if (this.kind === 'claude') {
-          this.turnText = '';        // the next turn is another message's, or none's (dequeued)
+          this.turnText = [];        // the next turn is another message's, or none's (dequeued)
           this.stopping = false;     // nor is it the one the user stopped, with no `busy` between the two (onward)
         }
-        this.turnMessages = this.turnMessages.filter((m) => !m.up);   // and those it took up are answered
+        this.turnMessages = this.turnMessages.filter((m) => !m.up); this.turnLines = [];   // and those it took up are answered
         // the window's gateway, the company's: the walkthrough's, and the budget's (a gateway of a profile's own has neither)
         if (this.onWindowGateway() && ev.ok) gatewayAnswered();
         // the gateway budget is read after every turn's end, a refusal too: one turned away for its budget most of all
@@ -1846,7 +1921,7 @@ class Session {
         this.viaQueue = [];
         // Codex: the turn's sub-agents as they ended, each with its model and cost, under the line that ends the turn
         if (this.kind === 'codex' && this.collab.size) ev.subagents = this.collabSummary();
-        break;
+        this.history.push(ev); break;
       }
       case 'subagent': {             // Codex: a sub-agent's life, read from the thread's file (src/codexWatch.js)
         if (ev.state === 'usage') {  // and, from its own file, which model answers it and what its turns cost
@@ -1880,7 +1955,7 @@ class Session {
       case 'dequeued': {             // Claude: a turn has taken up a queued message: its words are that turn's from now, with those of any other it took up
         const h = this.started(ev.qid);
         if (h) {
-          this.turnText = [this.turnText, h.text].filter(Boolean).join('\n\n'); this.refusedSaid = false;
+          this.turnText.push({ text: h.text, ...byOf(h) }); this.refusedSaid = false;
           if (this.queuedFrom.has(h)) this.turnFrom = Math.min(this.turnFrom, this.queuedFrom.get(h));
         }
         return;
@@ -1898,6 +1973,9 @@ class Session {
         // a copy's own id (copyRefused): the period keeps the session it copies, by which the tab is still found
         if (fresh && this.copying && this.copying.of && this.agentSessionId === this.copying.of) period.copyOf = [...(period.copyOf || []).filter((id) => id !== this.copying.of), this.copying.of];
         this.agentSessionId = ev.id; period.resume = ev.id;
+        // which is no copy of the one before, whatever that one was
+        if (cleared) { const { clearing } = this; if (clearing) clearing.cleared = true; delete period.copyOf; }
+        if (fresh) { this.view.claimChat(this); this.lastRead.unsure = false; }   // no other window can know of it yet
         // its cost starts at 0. Behind a copy's first turn, the items' chats are still the conversation it copied, and
         // nothing waits for the copy to answer any more
         if (cleared) { this.costSoFar = 0; this.view.itemsCopied((this.copying && this.copying.of) || was, ev.id, 'cleared from'); this.copying = null; }
@@ -1915,29 +1993,44 @@ class Session {
         const period = this.periods[this.periods.length - 1];
         if (period && !period.said) { period.said = true; this.view.persist(); }   // this stretch of the tab has words now: it is kept, and read back
       }
-        if (!ev.queued) this.turnText = ev.text;   // the running turn's message: put back in the box if the agent's login or key is refused
+        if (!ev.queued) this.turnText = [{ text: ev.text, ...byOf(ev) }];   // the running turn's message: put back in the box if the agent's login or key is refused
         else this.queuedFrom.set(ev, this.view.now());
         if (!ev.queued && this.turnSent && !this.turnSent.shown) this.turnSent.shown = ev;   // its line: those queued after it follow it (copyRefused)
         // A queued Codex message is shown when it is queued. When its turn starts, the agent reports it again: that echo is dropped.
         if (this.kind === 'codex' && !ev.queued && this.shown && this.shown[0] === ev.text) { this.shown.shift(); return; }
         if (ev.images && this.thumbs.length) { const t = this.thumbs.shift(); if (t.some(Boolean)) ev.thumbs = t; this.keep(t); }
         if (!this.titled) { const name = ev.text.replace(/\s+/g, ' ').trim().slice(0, 28); if (name) { this.title = name; this.titled = true; this.view.sendTabs(); this.view.persist(); } }   // a message that is only an image names nothing
+        if (!ev.queued) this.turnLines = [ev];
         this.history.push(ev); break;
       case 'allowed':   // the tab's switches answered: a note in the transcript, not a card, and nothing to attend to
         ev = { kind: 'note', text: describeAllowed(ev.tool, ev.input, ev.from, require('os').homedir()) };
         this.history.push(ev); break;
       case 'secretFound': ev = this.secretNote(ev); if (!ev) return; this.history.push(ev); break;   // the check's finding as a note; its hashes stay here
-      case 'permission': case 'question':
-        if (!this.view.isVisible(this)) { this.attention = true; this.view.sendTabs(); }
-        this.history.push(ev); break;
+      case 'permission': case 'question': this.markTabs(); this.history.push(ev); break;
       case 'taken_back':   // Claude Code no longer waits for this card (ClaudeAgent._ask): the page settles the card it shows
         if (!this.takeBack(ev.id)) return;   // answered first: the answer stands, and there is nothing to settle
         break;   // not kept: the card's own entry says how it ended
       default: this.history.push(ev);
     }
-    if (this.history.length > MAX_HISTORY) this.history.splice(0, this.history.length - MAX_HISTORY);
+    this.cutHistory();
     this.view.sendEvent(this.id, ev);
     if (refusedLogin) this.loginRefused();
+  }
+  /** The transcript is kept to MAX_HISTORY lines: the oldest go, but for those of what is still open (isOpen), and the
+   *  newest, as a message's line is there before the message is in the queue. */
+  cutHistory() {
+    for (let i = 0; this.history.length > MAX_HISTORY && i < this.history.length - 1;) {
+      if (this.isOpen(this.history[i])) i++; else this.history.splice(i, 1);
+    }
+  }
+  /**
+   * Whether line `h` is a card that waits for the user, or a message that waits in the queue, or that the running turn
+   * has: a page of another window looks for the line of its own to know that its turn has begun. The tab's own state
+   * says it, not the line: a process that is let go in its turn says nothing more of the messages queued behind it.
+   */
+  isOpen(h) {
+    if (h.kind === 'permission' || h.kind === 'question') return h.async || this.pending.has(h.id);
+    return this.turnLines.includes(h) || this.queue.some((m) => m.qid === h.qid) || !!this.onward.message(h.qid);
   }
 
   /**
@@ -1999,7 +2092,7 @@ class Session {
     const recordAt = record ? this.recordsGone + this.records.push(record) - 1 : null;
     if (record) this.view.persist();
     if (allow.length || values.length) this.view.keepFound(nid, { sid: this.id, outcome: ev.outcome, tool, rules, allow, values, recordAt });
-    if (loud && !this.view.isVisible(this)) { this.attention = true; this.view.sendTabs(); }
+    if (loud) this.markTabs();
     const actions = [];
     if (allow.length) actions.push({ id: 'secretNotSecret:' + nid, label: 'Not a secret' });
     if (values.length) actions.push({ id: 'secretShow:' + nid, label: 'Show', reveal: true });   // reveal: the page shows them, and hides them again
@@ -2014,11 +2107,118 @@ class Session {
     return events;
   }
 
-  ensureAgent() {
+  /**
+   * The conversation is to be this window's (PerchView.claimChat): null once it is, or the window that has it, as
+   * heldBy says it. So has one that waits for an account with this very chat (OtherWindows.waiting): what he sends is
+   * for that wait, as another here would be kept in the same file. But for that nothing ends that runs here, or goes on
+   * after a wait of its own. A chat that this window had let go of (yields) is one of its chats again.
+   */
+  takeIt() {
+    const { view } = this, there = this.anyway || iconWorking(this) ? null : view.others.waiting(this);
+    const held = there ? view.heldBy(there) : view.claimChat(this);
+    if (this.yielded && !held) { this.yielded = false; view.publishOpen(); view.others.changed(); }
+    return held;
+  }
+  /**
+   * Whether an agent may run on this chat's conversation, which is this window's from then on (takeIt). Asked before
+   * each start of one, and for each message, as the claim can have been lost since the last. Where another window has
+   * it, what runs here ends, and the chat says where it runs (note 225).
+   */
+  mayRun() {
+    const held = this.takeIt();
+    if (held) this.givesWay(held);
+    return !held;
+  }
+  /** The claim on conversation `id` of this chat's was lost: with that of the one it is on, what runs here ends. */
+  claimLost(id) {
+    if (!this.anyway && id === this.agentSessionId) this.givesWay(this.view.heldElsewhere(this));
+  }
+  /**
+   * He has said that an agent may run here beside the one of another window (Open Here Too): from now on that one's
+   * claim stands in no message's way. What was said there meanwhile is read before the next.
+   */
+  runAnyway() { this.anyway = true; this.lastRead.unsure = true; }
+  /**
+   * What runs here on the conversation ends, as another window has that, `held` (PerchView.heldBy), or may have had it.
+   * The messages that its process hasn't answered are looked for in the conversation, once it has gone, and those that
+   * aren't there go back in the box (onward); so do those that wait here for a Codex turn. Work that it left running in
+   * the background ends with it, and the chat says so. While the chat is on its way to another account it has no
+   * process, and the next one asks (HandOver).
+   */
+  givesWay(held) {
+    const { onward } = this, background = (this.background || []).length > 0;
+    if (!onward.run) {
+      if (this.queue.length && !onward.wait) { this.shotsBack(this.queue.map(({ message: { by, offered } }) => ({ by, images: offered }))); this.queueBack(); }
+      if (this.turnMessages.length && !onward.going) { onward.conversations = [this.agentSessionId]; onward.leave(this.turnMessages); }
+      this.restart();
+      if (background) { onward.untold = false; this.post({ kind: 'note', text: 'The work this chat left running in the background was ended.' }); }   // so a wait's end doesn't say it again
+    }
+    if (held) this.post(heldNote(held));
+  }
+  /** Whether something runs in it, its turn or a task in the background, as its editor tab's icon has it. */
+  get works() { return iconWorking(this); }
+  /**
+   * The first /clear of his that is on its way, or undefined: no other conversation has come of it yet. What he picks for
+   * the chat from then on is for that one (chatPicks.js).
+   */
+  get clearing() { return this.kind === 'claude' ? [...this.onward.messages(), ...this.queue, ...this.held].find((m) => !m.cleared && CLEARS.has(skillOfSlash(m.composed.text))) : undefined; }
+  /**
+   * Whether the chat rests here, for a window that has it too, as it was opened on what this one had saved, at `began`,
+   * to go on with it (yields): nothing runs in it, no prompt waits, no message is on its way, and with what it waits
+   * for an account that window does as well, which `waits` says it does. With neither said: whether it rests, and
+   * waits for none.
+   */
+  rests(began, waits) { return !iconWorking(this) && !this.pending.size && !this.sendWait && this.onward.rests(began, waits); }
+  /**
+   * That window, `said` by name, goes on with the chat: nothing here does by itself from now on. What runs ends, and
+   * its conversations are the other's to claim, and to read, once that has gone. The tab stays as it is, and a message
+   * that he writes in it goes as any. Until one does (takeIt), the others are told of no such chat here, neither in
+   * this window's list, from then on, nor in its record (publishOpen), whatever becomes of it there: what he closes
+   * there is closed. Nor is the item held that it was made for (holdClaim), if it waits for its first message still.
+   */
+  yields(said) {
+    this.onward.yields(said);
+    this.yielded = true;
+    // a /clear that it waited with has gone there too: the chat here is in the mode of the conversation that it is on.
+    // Before its process ends, as that can save the chat by itself (letGo)
+    const { before } = this.pickedAt;
+    if (before) { this.view.picks.comes(this, { kind: this.kind, resume: this.agentSessionId, ...before }); this.view.persist(); this.view.sendTabs(); }
+    if (this.agent) {
+      this.view.trace(`tab ${this.id.slice(0, 8)}: ${said} has this chat too and was opened later, so its process here is let go`);
+      this.restart();
+    } else this.dropGrants();   // its process has gone already: what that left for the next one goes too, as with a restart
+    const gone = () => { if (!this.agent && !this.lastGone) this.view.chatClaims.drop(this.id); this.view.others.changed(); };
+    if (this.lastGone) this.lastGone.then(gone); else gone();
+    ItemChats.release(this.claimFile); this.claimFile = '';
+    this.view.publishOpen();
+  }
+  /**
+   * Another window had this chat too, and has it no more, or a third one's page of it comes here from there: what he
+   * picked for it there since, or in such a page, holds here from now on, as it was there (chatPicks.js). Nothing is
+   * said of it. Not while the chat has an agent here, which goes by what was picked here.
+   */
+  takePicks() {
+    // `before` can outlast its /clear, till the chat is saved. With none on its way, the chat's mode is its own
+    const { view, id, kind, agentSessionId: resume, periods, mode } = this, { before: _, ...its } = this.pickedAt, pickedAt = this.clearing ? this.pickedAt : its;
+    const news = this.agent ? {} : view.picks.newer({ id, kind, resume, periods, mode, pickedAt });
+    if (!news.pickedAt) return;
+    Object.assign(this, news);
+    if (news.mode) this.inMode = null;   // as with a pick here (setMode)
+    this.reconcile();
+    view.picks.began(this, news.pickedAt);
+    view.persist(); view.sendTabs();
+  }
+
+  /**
+   * This tab's process, started if there is none: for the message or the click `by` (byOf), if one asks for it. Null
+   * where another window has the conversation. Who starts one for a message asks that first (mayRun), to put it back.
+   */
+  ensureAgent(by) {
     // a Claude process that has ended (its run over: a crash, its host gone while the window slept) reads no more messages:
     // let it go, as a restart does, and start one that resumes the session (Sean, 2026-12-02)
     if (this.agent && this.agent.ended) this.restart();
     if (this.agent) return this.agent;
+    if (!this.view.hasClaim(this) && !this.mayRun()) return null;
     // the process's events, while it is this tab's: one let go (restart) still says it stopped once its run ends, which
     // is not news of the process after it (a copy, started at once: copyRefused). What a Claude one says of its account
     // counts whatever becomes of the event, and comes first: the turn may go on with another by it (onward)
@@ -2077,7 +2277,7 @@ class Session {
         noLimitWait: !!this.view.profileGroups.follows(this) || undefined,   // at a limit the tab goes on (onward)
         trace: (line) => { if (!agent.givenUp) this.view.trace(`tab ${this.id.slice(0, 8)}: ${line}`); },   // else goneOf has said it
         // off a pinned gateway the subscription does not know the gateway's model names: keep the model only if the catalog has it
-        model: this.processModel(pinned, launchCat) || undefined,
+        model: this.processModel(pinned, launchCat) || this.modelBehind({ backend, gw }) || undefined,
         effort: (!this.effortInName() && this.effort) || undefined,   // on the gateway's list the effort is in the model's name
         fast: this.fast || undefined,        // the footer's toggle: Claude Code's fast mode, from the start
         executable: prog.path || undefined,
@@ -2141,7 +2341,7 @@ class Session {
       });
     }
     agent = this.agent;
-    if (this.search) this.view.offerSearch();   // once a machine: search by meaning is an install, keywords are not
+    if (this.search) this.view.offerSearch(this.uiFor(by));   // once a machine: search by meaning is an install, keywords are not
     return this.agent;
   }
 
@@ -2256,14 +2456,18 @@ class Session {
   }
 
   /** A message sent while the agent is working is queued. Claude Code queues it itself; for Codex, whose SDK takes one
-   * turn at a time, the queue is kept here and drained as each turn ends. */
-  send(text, offered, chipIds, retryChips) {
+   * turn at a time, the queue is kept here and drained as each turn ends.
+   * @param {{ by: string, box: object, front: object|null }} [origin]  for one written in another window
+   *   (guestPages.js): which page wrote it (byOf), the box of that page, which its files are in, and what was in front
+   *   there, as ideContext gives it */
+  send(text, offered, chipIds, retryChips, origin) {
     const { onward } = this, { givenUp } = onward;
-    const send = (listed) => { try { return this.sendNow(text, offered, chipIds, retryChips, listed); } finally { onward.sent(); } };
+    const send = (listed) => { try { return this.sendNow(text, offered, chipIds, retryChips, listed, origin); } finally { onward.sent(); } };
     // its turn come, the message goes, at once unless the tab first goes to another account (settleAccount). Not where
-    // the user has ended such a move since they sent it: it goes back in the box, its files still beside it
+    // the user has ended such a move since they sent it: it goes back in the box, its files still beside it. Those of a
+    // message from another window go with it, as its page may have gone by then, and the box with them
     const turn = (listed) => {
-      if (onward.givenUp !== givenUp) { onward.late({ text: String(text || ''), images: usableImages(offered).images, chips: retryChips || [] }); return undefined; }
+      if (onward.givenUp !== givenUp) { onward.late({ text: String(text || ''), images: usableImages(offered).images, chips: origin ? this.picked(chipIds, retryChips, origin) : retryChips || [], by: origin && origin.by }); return undefined; }
       const moving = this.settleAccount();
       return moving ? moving.then(() => send(listed)) : send(listed);
     };
@@ -2279,7 +2483,8 @@ class Session {
       p = (this.sendWait || Promise.resolve()).then(go, go);
     }
     this.sendWait = p;
-    const done = () => { if (this.sendWait === p) this.sendWait = null; };
+    const held = { composed: { text: said } }, done = () => { this.held = this.held.filter((m) => m !== held); if (this.sendWait === p) this.sendWait = null; };
+    this.held.push(held);
     p.then(done, (e) => { done(); this.view.trace(`send of tab ${this.id.slice(0, 8)}: ${(e && e.message) || e}`); });
     return undefined;
   }
@@ -2317,15 +2522,19 @@ class Session {
     };
   }
 
-  sendNow(text, offered, chipIds, retryChips, listed) {
-    if (this.disposed) return;   // the tab was closed while its message waited for the list: no agent for it
-    text = String(text || '');
-    messageSent();
+  /** The files of a message, as send takes it: those of its page's box, or of the one that goes again. */
+  picked(chipIds, retryChips, origin) {
     // the chips the page showed with the message, by id: a chip added since, or an id it made up, is not among them
     const ids = Array.isArray(chipIds) ? chipIds : [];
     // Automatic retries use the original selection without touching chips added to the current draft.
-    const picked = retryChips || this.chips.filter((c) => ids.includes(c.id));
-    const hold = () => retryChips ? this.putBack([{ text, chips: retryChips }]) : this.view.deliver(this.id, text);
+    return retryChips || (origin ? origin.box : this).chips.filter((c) => ids.includes(c.id));
+  }
+
+  sendNow(text, offered, chipIds, retryChips, listed, origin) {
+    if (this.disposed) return;   // the tab was closed while its message waited for the list: no agent for it
+    text = String(text || '');
+    messageSent();
+    const by = origin && origin.by, picked = this.picked(chipIds, retryChips, origin), hold = () => this.putBack([{ text, chips: picked, by }]);
     const { images, dropped } = usableImages(offered);
     if (dropped) this.post({ kind: 'note', text: `${dropped} image${dropped > 1 ? 's' : ''} left out: a message takes ${MAX_IMAGES} images, each a PNG, JPEG, GIF, or WebP of up to 5 MB` });
     // Once a Claude conversation carries more than 20 images, the API refuses every request in which any image is 2000 px
@@ -2336,14 +2545,16 @@ class Session {
       const before = this.history.reduce((n, h) => n + (h.kind === 'user' && h.images ? h.images : 0), 0), after = before + images.length;
       if (before < MANY_IMAGES && after >= MANY_IMAGES) this.post({ kind: 'note', text: `This conversation now carries ${after} images. Past ${MANY_IMAGES}, the API refuses a conversation holding any image 2000 px or wider, which images from earlier versions of perch or from Claude Code's own reading may be. If a turn then fails with "an image could not be processed", /compact lets the earlier images go.` });
     }
-    if (!text.trim() && !images.length && !picked.length) return;
+    // nothing is left to send, here or once it is put together: a page of another window that wrote it is told so, by
+    // its number (putBack)
+    if (!text.trim() && !images.length && !picked.length) { hold(); return; }
     // the running turn is on its way to another account, or every account is out (onward): the message is kept for the
     // process there, put together now, with what stands beside it as it is written
     if (this.onward.keeps()) {
-      const composed = this.compose(text, images, picked, listed), qid = randomUUID();
-      if (!composed) return;
+      const composed = this.compose(text, images, picked, listed, origin), qid = randomUUID();
+      if (!composed) { hold(); return; }
       const line = this.showWaiting(qid, composed);
-      if (composed.chips.length) this.queuedClaudeSends.set(line, { text, chips: composed.chips });
+      if (composed.chips.length) this.queuedClaudeSends.set(line, { text, chips: composed.chips, ...byOf(composed) });
       const message = { qid, composed };
       this.onward.changes((queue) => [...queue, message]);
       this.onward.typed(message);
@@ -2361,13 +2572,13 @@ class Session {
     // a tab whose profile is listed nowhere (removed in another window, say), or not as its vendor's: the message waits
     // for another to be picked, and the pill's list opens. While the list can't be read every profile is listed nowhere,
     // and there is nothing to pick from: the note says why, and nothing opens (R15, R21)
-    if (this.profile && !this.profileOf()) { this.profileGone(); hold(); return; }
+    if (this.profile && !this.profileOf()) { this.profileGone(by); hold(); return; }
     // a tab on a profile whose own folder this window's Remove is signing out and deleting (R57): no process starts there
     // now. The message waits for another profile, and the pill's list opens, as for a profile gone
     if (this.profile && this.view.removingFolder(this.profile)) {
       this.post({ kind: 'note', text: `${this.profileOf().name} is being removed. Pick another profile in the footer, then send the message again.` });
       hold();
-      this.view.openProfiles(this);
+      this.askForProfile(by);
       return;
     }
     // a tab with no profile (its vendor had none as it opened, say) runs on none: the message waits for one, and the
@@ -2376,17 +2587,18 @@ class Session {
     if (!this.profile) {
       this.post({ kind: 'note', text: 'This tab has no profile yet. Pick one in the footer, or add one, then send the message again.' });
       hold();
-      this.view.openProfiles(this);
+      this.askForProfile(by);
       return;
     }
     // the tab's process holds what is no more so (outdated): the message goes to a new one. What ran in the background
     // ends with the old one, as with a switch of skill pack
     const old = this.outdated();
     if (old) {
-      const background = old.tellsWork && (this.background || []).length > 0;
+      const background = old.tellsWork && (this.background || []).length > 0, { grants } = this;
       this.restart();
+      if (old.bypass) this.grants = grants;   // picked on the way: what an Always allowed for the session still holds
       if (old.note) this.post({ kind: 'note', text: old.note });
-      if (background) this.post({ kind: 'note', text: 'The work this chat left running in the background was ended by the restart.' });
+      if (background) this.post({ kind: 'note', text: `The work this chat left running in the background was ended ${old.bypass ? 'as Bypass started' : 'by the restart'}.` });
     }
     // a process is to start (and its topic's run beside it): what may hold it (claudeStartHeld) keeps the message
     if (this.kind === 'claude' && (!this.agent || this.agent.ended)) {
@@ -2401,26 +2613,37 @@ class Session {
       this.view.profileChecked(p, ready);   // what the pill says of it too, with no read of its own
       if (!ready.ok) { this.post(this.codexHeld(p, ready.reason)); hold(); return; }
     }
+    // the conversation is another window's: the message is not for an agent here (note 225)
+    if (!this.mayRun()) { this.shotsBack([{ by, images }]); hold(); return; }
+    // or was, and there is something new in it: that is read first, and the message goes behind it (send waits for it)
+    if (this.lastRead.isOld()) return this.lastRead.again().then(() => this.sendNow(text, images, undefined, picked, listed, origin));
     // a Codex turn about to start runs on its profile's launch as it is now, which its process is given (R26)
-    if (this.kind === 'codex' && !this.busy && !this.codexTurn()) { hold(); return; }
+    if (this.kind === 'codex' && !this.busy && !this.codexTurn(by)) { hold(); return; }
     if (this.profile) {
       this.view.noteProfileUsed(this.profile);   // its vendor's new tabs start on it
       // which has read the list again: a profile another window removed just now is gone, and the message waits as above
-      if (!this.profileOf()) { this.profileGone(); hold(); return; }
+      if (!this.profileOf()) { this.profileGone(by); hold(); return; }
     }
     if (!this.busy) this.markPeriod();
     this.askTopic(text);
     // before the message is put together: a conversation that went to a process now ended goes ahead of this one again
-    this.ensureAgent();
-    const composed = this.compose(text, images, picked, listed);
-    if (composed) this.dispatch(composed);
+    this.ensureAgent(by);
+    const composed = this.compose(text, images, picked, listed, origin);
+    if (composed) this.dispatch(composed); else hold();
+  }
+  /**
+   * A message that was refused goes again, by itself, put together anew: with the files it had, which are in no box,
+   * and what is in front now; one of another window's page with what was in front there as it was written.
+   */
+  sendAgain({ text, offered, chips, by, there }) {
+    this.send(text, offered, undefined, chips, by ? { by, box: this, front: there } : undefined);
   }
   /** What the tab is about, asked with message `text`: in the background, the turn doesn't wait for it. */
   askTopic(text) { this.view.nameTopic(this, text).catch((e) => this.view.trace(`topic of tab ${this.id.slice(0, 8)}: ${(e && e.message) || e}`)); }
   /** The bubble of a message that waits in the tab (queue), as the agent gives that of one waiting there: its line. */
-  showWaiting(qid, { text, images, tag, files }) {
+  showWaiting(qid, { text, images, tag, files, by }) {
     const thumbs = images.map((i) => i.thumb);
-    const line = Object.assign({ kind: 'user', text, queued: true, qid }, images.length ? { images: images.length } : {}, thumbs.some(Boolean) ? { thumbs } : {}, tag ? { tag } : {}, files.length ? { files } : {});
+    const line = Object.assign({ kind: 'user', text, queued: true, qid }, images.length ? { images: images.length } : {}, thumbs.some(Boolean) ? { thumbs } : {}, tag ? { tag } : {}, files.length ? { files } : {}, by ? { by } : {});
     this.post(line);
     return line;
   }
@@ -2433,12 +2656,14 @@ class Session {
    * @param {{ mime: string, data: string, thumb: string }[]} images  usableImages' pictures
    * @param {{ id: string, path: string, dir: boolean }[]} picked  the tab's files to go with it
    * @param {{ answer: object|null }|null} listed  what the search service answered, for one that gets the file list
+   * @param {{ by: string, box: object, front: object|null }} [origin]  as send takes it
    * @returns {{ text: string, images: object[], chips: object[], body: string, tag: string, files: string[],
-   *   front: string|null, own: boolean }|null}  `chips`: the files as picked; `body`: the text, and the blocks behind
-   *   it; `tag`, `files`: what the transcript shows beside the text; `front`: the file in front; `own`: whether it is
-   *   one of Claude Code's own commands
+   *   front: string|null, own: boolean, by?: string, there?: object|null }|null}  `chips`: the files as picked; `body`:
+   *   the text, and the blocks behind it; `tag`, `files`: what the transcript shows beside the text; `front`: the file
+   *   in front; `own`: whether it is one of Claude Code's own commands; `by`, `there`: of one written in another
+   *   window, which page wrote it, and what was in front there
    */
-  compose(text, images, picked, listed) {
+  compose(text, images, picked, listed, origin) {
     // IDE context is read now, when the message is written, not later when a queued message starts. One of Claude Code's
     // own commands goes without it: they take what follows the name as their argument, and a /rename sent with the context
     // made the block the session's name (Sean, 2026-12-01). A skill started by its slash command gets it, as a message does.
@@ -2446,12 +2671,14 @@ class Session {
     // (that goes ahead of the next message; one kept for the next process, onward, goes behind another)
     const behind = !!this.handoff && !this.handoffSent && !this.onward.keeps();
     const own = this.kind === 'claude' && !behind && builtinCommand(skillOfSlash(text), this.view.commands.claude);
-    const ctx = this.ide && !own ? ideContext(this.workdir()) : null;
-    // one line in the output for each message sent with IDE context on, so a message that went without it says why
-    if (this.ide) this.view.trace(`ide context: ${ctx ? ctx.what : own ? "none (one of Claude Code's own commands)" : `none (${ideNothing()})`}`);
+    // For a message from another window it is what was in front there, and this window's is never read
+    const ctx = !this.ide || own ? null : origin ? origin.front : ideContext(this.workdir());
+    // one line in the output for each message sent with IDE context on, so a message that went without it says why. It
+    // names no file of another window's
+    if (this.ide) this.view.trace(`ide context: ${ctx ? (origin ? 'a file in its window' : ctx.what) : own ? "none (one of Claude Code's own commands)" : `none (${origin ? 'nothing in front in its window' : ideNothing()})`}`);
     // the files added to it (note 223), ahead of the IDE context; one gone since it was added is left out, and the tag says
     // so. One of Claude Code's own commands would take them as its argument: they stay for the next message
-    const files = own ? null : this.takeChips(picked);
+    const files = own ? null : this.takeChips(picked, origin ? origin.box : this);
     if (files) this.view.sendTabs();
     // the file list, after the IDE context (note 241, step 4); one line in the output for each message that asked for one
     const fl = listed && !own ? this.fileListOf(listed.answer) : null;
@@ -2463,7 +2690,8 @@ class Session {
       if (files) this.post({ kind: 'note', text: `${files.missing} file${files.missing > 1 ? 's' : ''} not found, so nothing was sent` });
       return null;
     }
-    return { text, images, chips: files ? picked : [], body, tag: tags.join(' · '), files: list ? list.files : [], front: (ctx && ctx.file) || null, own };
+    return { text, images, chips: files ? picked : [], body, tag: tags.join(' · '), files: list ? list.files : [], front: (ctx && ctx.file) || null, own,
+      ...(origin ? { by: origin.by, there: origin.front } : {}) };
   }
 
   /**
@@ -2476,20 +2704,13 @@ class Session {
   dispatch(composed, { qid, unseen, entry } = {}) {
     const { agent } = this, { text, images } = composed;
     const thumbs = images.map((i) => i.thumb), sent = images.map((i) => ({ mime: i.mime, data: i.data }));
-    const carried = this.carry();
-    // and the sentences kept for the record since the last message (noteMerged), ahead of the message, which stays as typed.
-    // A slash command goes as typed, or it would not be run: the sentences wait for the message after it
-    const noted = this.records.length && !this.recordsSent && !skillOfSlash(text) ? this.records.join(' ') + '\n\n' : '';
-    if (noted) this.recordsSent = this.records.length;
-    // then the TL;DR Ask drew (note 630), as a marked block, once: nothing of it went before he wrote. A slash
-    // command goes without it, as without the sentences
-    const tldr = this.tldr && !this.tldrSent && !skillOfSlash(text) ? ItemLines.blockOf(this.tldr) + '\n\n' : '';
-    if (tldr) this.tldrSent = true;
-    const shown = Object.assign({ text, tag: composed.tag || undefined }, composed.files.length ? { files: composed.files } : {});
+    // a queued Codex message, which he may take back, is given what goes once as its turn starts (post, busy)
+    const later = this.kind === 'codex' && this.busy, { first, carried } = later ? { first: '' } : this.ahead(text);
+    const shown = Object.assign({ text, tag: composed.tag || undefined }, composed.files.length ? { files: composed.files } : {}, byOf(composed));
     // and, last, the agent told of its skill pack (note 251), never shown: a queued Codex message is told as its turn starts.
     // Only a message that goes is told: one with nothing to send carries no rules, and leaves no switch being told
-    const tell = this.kind === 'codex' && this.busy ? '' : this.packTell(text, composed.own);
-    const full = carried + noted + tldr + composed.body + tell;
+    const tell = later ? '' : this.packTell(text, composed.own);
+    const full = first + composed.body + tell;
     // an item's new chat has its first message: from here on it is made as any chat is, recorded once it has a session id
     if (this.itemWaiting) { this.itemWaiting = false; this.view.persist(); }
     // a plain Claude tab's first turn is watched for the item it reads (note 224, "A tab that read an item"): the files its
@@ -2500,7 +2721,7 @@ class Session {
     // a workflow skill the user starts with its slash command: Claude Code runs it only when what is sent starts with it
     if (this.kind === 'claude') { const sk = skillOfSlash(full); this.setPhase(resolveSkill(sk, this.view.commands.claude), sk ? full.slice(sk.length + 1) : ''); }
     // the turn's message, as typed: sent again, to a copy (copyRefused) or a new thread (crossRefused), if refused
-    const message = { text, offered: images, chips: composed.chips };
+    const message = { text, offered: images, chips: composed.chips, ...(composed.by ? { by: composed.by, there: composed.there } : {}) };
     if (!this.busy) this.turnSent = message;
     if (this.kind !== 'codex') {
       if (sent.length && !unseen) this.thumbs.push(thumbs);   // unseen, it gets no bubble for them to join
@@ -2510,7 +2731,7 @@ class Session {
       // its entry, made before it goes: whether a turn has it from the start goes by whether one ran till now, and the
       // agent says that one does as it is given the message
       entry = Object.assign(entry || { composed, qid: '', ids: [] }, qid ? { qid } : {}, {
-        carried: { handoff: !!carried, records: noted ? this.recordsSent : 0, tldr: !!tldr, pack: tell ? this.packSending : '' },
+        carried: { ...carried, pack: tell ? this.packSending : '' },
         went: { handoff: this.handoff, tldr: this.tldr }, up: !qid && !this.busy,
       });
       if (!this.turnMessages.includes(entry)) this.turnMessages.push(entry);
@@ -2520,7 +2741,7 @@ class Session {
       const queued = unseen ? null : [...this.history].reverse().find((h) => h.kind === 'user');
       if (queued && queued.queued) {
         entry.qid = queued.qid;
-        if (message.chips.length) this.queuedClaudeSends.set(queued, { text, chips: message.chips });
+        if (message.chips.length) this.queuedClaudeSends.set(queued, { text, chips: message.chips, ...byOf(message) });
       }
       return;
     }
@@ -2535,6 +2756,25 @@ class Session {
     agent.send(full, shown, sent);
   }
 
+  /**
+   * What goes along once with message `text`, which goes to the agent now, ahead of it: `first`, '' for nothing, and
+   * `carried`, which of these it has, as a Claude message's entry keeps it. A conversation to hand over comes first.
+   */
+  ahead(text) {
+    const carried = this.carry();
+    // and the sentences kept for the record since the last message, ahead of the message, which stays as typed. The
+    // merges kept for its conversations join them here (PerchView.notePrMerged), this tab's alone to tell from now on.
+    // A slash command goes as typed, or it would not be run: the sentences wait for the message after it
+    const forRecord = !this.recordsSent && !skillOfSlash(text);
+    if (forRecord) for (const merge of this.view.takeMerges(this)) this.tellMerged(merge);
+    const noted = forRecord && this.records.length ? this.records.join(' ') + '\n\n' : '';
+    if (noted) this.recordsSent = this.records.length;
+    // then the TL;DR Ask drew (note 630), as a marked block, once: nothing of it went before he wrote. A slash
+    // command goes without it, as without the sentences
+    const tldr = this.tldr && !this.tldrSent && !skillOfSlash(text) ? ItemLines.blockOf(this.tldr) + '\n\n' : '';
+    if (tldr) this.tldrSent = true;
+    return { first: carried + noted + tldr, carried: { handoff: !!carried, records: noted ? this.recordsSent : 0, tldr: !!tldr } };
+  }
   /**
    * What goes ahead of the next message: the conversation before a switch, or a thread handed over (note 222, crossOver),
    * once; the transcript shows the words only. It is let go once a turn has ended (result): a turn that never got going
@@ -2558,13 +2798,14 @@ class Session {
    * provider can't go on: a new one is handed it as text (crossOver); its record unreadable, the message waits too.
    * Otherwise the process is given the launch, when its key or Bedrock settings are not those it has (syncCodexLaunch),
    * and the company's server as it is now (syncCompanyServer).
-   * With no profile, the machine's own Codex settings, whose login send() has held for (R22).
+   * With no profile, the machine's own Codex settings, whose login send() has held for (R22). `by`: whose message it is
+   * (byOf), for the list of profiles.
    */
-  codexTurn() {
+  codexTurn(by) {
     if (this.moveWhenIdle) { this.moveWhenIdle = false; this.post({ kind: 'note', text: `This tab is on ${this.profileName()} from the next message; the conversation continues, the prompt cache starts over.` }); }
     if (this.profile) {
       const p = this.profileOf();
-      if (!p) { this.profileGone(); return false; }
+      if (!p) { this.profileGone(by); return false; }
       const ready = profileReady(p, this.view.profileCtx());
       if (!ready.ok) { this.post(this.codexHeld(p, ready.reason)); return false; }
     }
@@ -2620,13 +2861,21 @@ class Session {
     return codexHeldNote(p, reason, { host: require('os').hostname(), refused: codexAuth.loggedIn() && this.view.codexLoginRefused(), bedrock: p.way === 'bedrock' ? this.view.codexBedrock() : null });
   }
   /**
-   * Why this tab's profile can't be found, as a message waits: listed nowhere (removed in another window, say), and the
-   * pill's list opens; or the list can't be read, when there is nothing to pick from, and nothing opens (R15).
+   * A message waits for a profile: the pill's list opens on the page of another window that wrote it (`by`, byOf) while
+   * that is there, else on the chat's own.
    */
-  profileGone() {
+  askForProfile(by) { this.view.openProfiles(this, this.view.writerOf(by, this.id)); }
+  /** What opens for message `by` of this chat (uiOf): where it was written, while that page is there, else here. */
+  uiFor(by) { return this.view.uiOf(this.view.writerOf(by, this.id)); }
+  /**
+   * Why this tab's profile can't be found, as a message waits: listed nowhere (removed in another window, say), and the
+   * pill's list opens (askForProfile); or the list can't be read, when there is nothing to pick from, and nothing opens
+   * (R15).
+   */
+  profileGone(by) {
     const store = this.view.profiles;
     if (store && !store.ok) this.post({ kind: 'note', text: `This tab's profile can't be found: profiles.json could not be read: ${store.file}. Fix the file, then send the message again.` });
-    else { this.post({ kind: 'note', text: 'This tab\'s profile is gone. Pick another in the footer, then send the message again.' }); this.view.openProfiles(this); }
+    else { this.post({ kind: 'note', text: 'This tab\'s profile is gone. Pick another in the footer, then send the message again.' }); this.askForProfile(by); }
   }
   /**
    * Why this tab has no profile it can run on, for its pill (toTab's missing), as { why, way?, text }: a way waiting on
@@ -2659,38 +2908,47 @@ class Session {
 
   /**
    * Chips for `paths` (note 223): each a usable path that is there, once; up to Chips.MAX_CHIPS. The page is told.
+   * `box`: whose they are, here, in removeChip and in takeChips: the chat's own page's, or another window's page's.
+   * `gone`: one that isn't there gets its chip too, for a message that has it already, which is to say so (takeChips).
    * @returns {number} how many were added
    */
-  addChips(paths) {
+  addChips(paths, box = this, { gone = false } = {}) {
     const fs = require('fs');
     let added = 0;
     for (const raw of Array.isArray(paths) ? paths : []) {
       const p = Chips.usablePath(raw);
-      if (!p || this.chips.some((c) => c.path === p)) continue;
-      if (this.chips.length >= Chips.MAX_CHIPS) { this.post({ kind: 'note', text: `A message takes ${Chips.MAX_CHIPS} files; the rest were left out` }); break; }
-      let st; try { st = fs.statSync(p); } catch (_) { this.view.trace(`chips: ${p} is not there`); continue; }
-      this.chips.push({ id: randomUUID().slice(0, 8), path: p, dir: st.isDirectory() });
+      if (!p || box.chips.some((c) => c.path === p)) continue;
+      if (box.chips.length >= Chips.MAX_CHIPS) { this.post({ kind: 'note', text: `A message takes ${Chips.MAX_CHIPS} files; the rest were left out` }); break; }
+      let dir = false; try { dir = fs.statSync(p).isDirectory(); } catch (_) { this.view.trace(`chips: ${box === this ? p : 'a file in its window'} is not there`); if (!gone) continue; }
+      box.chips.push({ id: randomUUID().slice(0, 8), path: p, dir });
       added++;
     }
-    if (added) this.view.sendTabs();
+    if (added && this.view.profilesReady) this.view.sendTabs();   // not before the window is set up (onward.restore)
     return added;
   }
-  removeChip(id) { const n = this.chips.length; this.chips = this.chips.filter((c) => c.id !== id); if (this.chips.length !== n) this.view.sendTabs(); }
+  removeChip(id, box = this) { const n = box.chips.length; box.chips = box.chips.filter((c) => c.id !== id); if (box.chips.length !== n) this.view.sendTabs(); }
   /** The chips a message takes, gone from the tab: the block for the agent, the transcript's tag, how many were not there. Null for none. */
-  takeChips(picked) {
+  takeChips(picked, box) {
     if (!picked.length) return null;
-    this.chips = this.chips.filter((c) => !picked.includes(c));
+    box.chips = box.chips.filter((c) => !picked.includes(c));
     const fs = require('fs'), here = picked.filter((c) => fs.existsSync(c.path)).map((c) => c.path), missing = picked.length - here.length;
     return { block: Chips.filesBlock(this.kind, here), tag: Chips.filesTag(here, missing), missing };
   }
 
   /**
-   * kestrel merged a PR this tab's session made (perch.notePrMerged): a line in the transcript, and a sentence that goes
-   * with the user's next message. Nothing is sent now, and the tab is neither shown nor focused, busy or not.
+   * A PR that this tab's session made was merged (perch.notePrMerged): a line in the transcript says so, once. Nothing
+   * is sent, and the tab is neither shown nor focused, busy or not.
    */
-  noteMerged(pr, hhmm) {
-    this.post({ kind: 'note', text: `${pr.ref} was merged (${hhmm})` });
-    this.records.push(`For the record: PR ${pr.ref} (${pr.url}) was merged at ${hhmm}.`);
+  sayMerged(merge) {
+    if (this.history.some((h) => h.merged === merge.url)) return;
+    this.post({ kind: 'note', text: MergeNotes.told(merge, this.view.now()).line, merged: merge.url });
+  }
+
+  /** The same, and a sentence for the agent that goes with the user's next message, unless one tells it already. */
+  tellMerged(merge) {
+    this.sayMerged(merge);
+    if (this.records.some((r) => r.includes(`(${merge.url}) was merged`))) return;
+    this.records.push(MergeNotes.told(merge, this.view.now()).sentence);
     this.view.persist();
   }
 
@@ -2707,20 +2965,18 @@ class Session {
   copyRefused({ copying, sent, moved }) {
     // The lines queued behind this turn go away. Their words and chips go back in the box.
     const at = sent && sent.shown ? this.history.indexOf(sent.shown) : -1;
-    const behind = at < 0 ? [] : this.history.slice(at + 1).filter((h) => h.kind === 'user');
-    for (const h of behind) if (h.queued && h.qid) this.gone(h.qid, true);
-    const queued = behind.map((h) => this.queuedClaudeSends.get(h) || h)
-      .filter((m) => String(m.text || '').trim() || (m.chips && m.chips.length));
+    const behind = at < 0 ? [] : this.history.slice(at + 1).filter((h) => h.kind === 'user').map((h) => ({ ...h, ...this.queuedClaudeSends.get(h) }));
     if (copying) this.leaveCopy(copying);
-    if (moved) { this.putBack([sent, ...queued]); return; }
+    if (moved) { this.putBack([sent, ...behind]); return; }
     if (copying) {
       this.noCopy();
-      this.putBack([sent, ...queued]);
+      this.putBack([sent, ...behind]);
       return;
     }
-    this.goOnInCopy(queued.length ? ` ${queued.length > 1 ? 'The queued messages are' : 'The queued message is'} back in the box.` : '');
-    this.putBack(queued);
-    if (sent) this.send(sent.text, sent.offered, undefined, sent.chips);
+    const queued = behind.filter((m) => this.comesBack(m)).length;
+    this.goOnInCopy(queued ? ` ${queued > 1 ? 'The queued messages are' : 'The queued message is'} back in the box.` : '');
+    this.putBack(behind);
+    if (sent) this.sendAgain(sent);
   }
   // the steps of it that a turn which went on by itself takes too (onward), where the file says what goes again
   /** The tab's next process resumes a copy of its session, which is said, with `more` behind it. */
@@ -2751,19 +3007,69 @@ class Session {
     if (moved) { this.queueBack(sent); this.view.persist(); return; }
     // the thread's provider is the other one than this turn ran on: which of OpenAI's ways made it is not known
     const here = this.codexLaunch().backend === 'bedrock', made = here ? { kind: 'codex', name: 'OpenAI', account: '', provider: 'OpenAI' } : codexWhere('bedrock');
-    const queued = this.queue.filter(({ message }) => message.text.trim() || message.chips.length).length;
+    const queued = this.queue.filter(({ message }) => this.comesBack(message)).length;
     const note = { kind: 'note', text: `This conversation was recorded on ${made.provider}, and ${here ? 'Amazon Bedrock' : 'OpenAI'} can't read its reasoning: it goes on in a new thread, handed over as text.` + (queued ? ` ${queued > 1 ? 'The queued messages are' : 'The queued message is'} back in the box.` : '') };
     if (!this.crossOver(made, note)) { this.queueBack(sent); this.view.persist(); return; }
     this.queueBack();
-    if (sent) this.send(sent.text, sent.offered, undefined, sent.chips);
+    if (sent) this.sendAgain(sent);
   }
 
-  /** Restore refused messages' words and chips to the composer. */
+  /**
+   * `does`, what the user asks for in this chat on the page at `from` (PerchView.onMessage's, null too for a command of
+   * this window): what he takes back by that comes to the box of that page (PerchView.backAt).
+   */
+  at(from, does) { this.clicked = from; try { return does(); } finally { this.clicked = undefined; } }
+  /**
+   * Messages that didn't go, each { text, chips, by, clicked, qid }, are put back in a box, words and files, in order.
+   * One that he took back himself comes to the box of the page where he `clicked` (at), whoever wrote it. Any other
+   * goes back where it was written: to the page that `by` names (byOf) while that is there, or to the one that took
+   * its place; else to the chat's own (PerchView.backAt). A page is told the numbers of its own messages among them.
+   * The bubble of one that was queued (`qid`) goes after that, as its page then lets go of what it kept of it.
+   */
   putBack(messages) {
-    const back = messages.filter(Boolean);
-    const text = back.map((m) => m.text).filter((t) => t && String(t).trim()).join('\n\n');
-    this.view.deliver(this.id, text);
-    this.addChips(back.flatMap((m) => (m.chips || []).map((c) => c.path)));
+    const all = messages.filter(Boolean), boxes = new Map();
+    this.backs++;
+    for (const m of all) { const to = this.view.backAt(m, this.id); boxes.set(to, [...(boxes.get(to) || []), m]); }
+    for (const [to, back] of boxes) {
+      const text = back.map((m) => m.text).filter((t) => t && String(t).trim()).join('\n\n');
+      this.view.deliver(this.id, text, 'insert', { by: to && `${to}#0`, back: back.map((m) => writtenBy(m.by)).flatMap(({ key, n }) => (n && key === to ? [n] : [])) });
+      this.addChips(back.flatMap((m) => (m.chips || []).map((c) => c.path)), this.view.boxOf(to, this));
+    }
+    this.onward.boxed();
+    for (const { qid } of all) this.gone(qid, true);
+  }
+  /**
+   * The pictures of such messages, each { by, images }, for the box of the chat's own page, which keeps none that it
+   * has sent; putBack has none for it. A page of another window that wrote one has its pictures still. They come with
+   * no name, and the page shows one: they get the one that it gives a picture without.
+   */
+  shotsBack(messages) {
+    this.boxShots.push(...messages.flatMap(({ by, images }) => (this.pageKeeps(by) ? [] : images.map((x) => ({ ...x, name: 'image' })))));
+    this.view.handShots(this);
+  }
+  /** Whether something of a message comes back with putBack: words, files, or the pictures its page still has. */
+  comesBack({ text, chips, by }) { return !!String(text || '').trim() || !!(chips && chips.length) || this.pageKeeps(by); }
+  /**
+   * Whether a message (`by`, byOf) goes back to the page of another window that wrote it, not to one where he `clicked`
+   * (putBack), and that page still has its pictures: it is there, and no turn has begun with the message, as then it
+   * lets go of them. Its line is a queued one's till that, or gone.
+   */
+  pageKeeps(by, clicked) { const { key } = writtenBy(by); return !!key && this.view.backAt({ by, clicked }, this.id) === key && !this.history.some((h) => h.by === by && !h.queued); }
+  /**
+   * The messages of page `key`, by their numbers, that the tab has and no line shows. In a window that has just opened
+   * these are a wait's, till the past is read (waiting.js), and those of which only the files can say what became.
+   */
+  unshown(key) {
+    const lines = new Set(this.history.map((h) => h.by)), all = [...this.onward.messages(), ...this.queue].map((m) => m.composed?.by);
+    return all.filter((by) => !lines.has(by)).map(writtenBy).flatMap((m) => (m.n && m.key === key ? [m.n] : []));
+  }
+  /**
+   * The running turn's messages as putBack takes them, where the agent's login or key is refused: their words, and the
+   * files of those that another window's page wrote. The files of the chat's own page's don't come back there.
+   */
+  turnBack() {
+    const went = [this.turnSent, ...this.turnMessages.map((m) => m.composed)].filter((m) => m && m.by);
+    return this.turnText.map((t) => ({ ...t, chips: (went.find((m) => m.by === t.by) || {}).chips }));
   }
 
   /**
@@ -2772,8 +3078,7 @@ class Session {
    * or their thread was refused (crossRefused).
    */
   queueBack(first) {
-    const back = [first, ...this.queue.map((q) => q.message)];
-    for (const q of this.queue) this.gone(q.qid, true);
+    const back = [first, ...this.queue.map(({ qid, message }) => ({ ...message, qid }))];
     this.queue = []; this.shown = [];
     this.putBack(back);
     this.view.sendTabs();          // the queue count is part of the tab
@@ -2789,14 +3094,14 @@ class Session {
     this.view.codexRefused();
     if (this.refusedTurn) return;
     this.refusedTurn = true;
-    const back = [this.turnText].concat(this.queue.map((q) => q.shown && q.shown.text)).filter((t) => t && String(t).trim());
-    for (const q of this.queue) this.gone(q.qid, true);
+    // of what the chat's own page has queued the words alone come back here, as of the turn's (turnBack)
+    const back = [...this.turnBack(), ...this.queue.map(({ qid, message: m }) => ({ ...(m.by ? m : { text: m.text }), qid }))];
     this.queue = []; this.shown = [];
-    const host = require('os').hostname();
-    this.post({ kind: 'note', nid: 'codexLogin', text: `Codex's login on ${host} was refused: ChatGPT ended its session, by a logout, a password change, a revoked session, or the same login refreshed on another machine (a copy of another machine's auth.json ends when either copy refreshes). Log in again here, with this machine's own login.` + (back.length ? ` ${back.length > 1 ? 'The messages are' : 'The message is'} back in the box.` : ''), actions: [{ id: 'codexLogin', label: 'Log In' }, { id: 'codexDevice', label: 'Device Code' }] });
-    if (back.length) this.view.deliver(this.id, back.join('\n\n'));
+    const host = require('os').hostname(), words = back.filter((m) => this.comesBack(m)).length;
+    this.post({ kind: 'note', nid: 'codexLogin', text: `Codex's login on ${host} was refused: ChatGPT ended its session, by a logout, a password change, a revoked session, or the same login refreshed on another machine (a copy of another machine's auth.json ends when either copy refreshes). Log in again here, with this machine's own login.` + (words ? ` ${words > 1 ? 'The messages are' : 'The message is'} back in the box.` : ''), actions: [{ id: 'codexLogin', label: 'Log In' }, { id: 'codexDevice', label: 'Device Code' }] });
+    this.putBack(back);
     this.view.sendTabs();
-    if (first) this.view.codexLogin(`Codex's login on ${host} was refused: ChatGPT ended its session.`);
+    if (first) this.view.codexLogin(`Codex's login on ${host} was refused: ChatGPT ended its session.`, this.uiFor((this.turnSent || {}).by));
   }
 
   /**
@@ -2813,47 +3118,72 @@ class Session {
     if (this.refusedSaid) return;
     this.refusedSaid = true;
     this.view.checkGatewayKey(this.gatewayOf(), { again: true });   // its file's key, asked again: on the window's, the walkthrough learns it no longer works
-    const agent = this.agent, moving = this.moveWhenIdle, back = [{ text: this.turnText }];
+    const agent = this.agent, moving = this.moveWhenIdle, turn = this.turnBack(), back = [];
     // only the line of a message still queued has an id: a turn that takes the message up takes it off (started)
-    const queued = this.history.filter((h) => h.qid).map((h) => ({ qid: h.qid, message: this.queuedClaudeSends.get(h) || { text: h.text } }));
-    for (const q of queued) if ((await agent.unqueue(q.qid)).ok) { this.gone(q.qid, true); back.push(q.message); }
+    const queued = this.history.filter((h) => h.qid).map((h) => ({ ...h, ...this.queuedClaudeSends.get(h) }));
+    for (const m of queued) if ((await agent.unqueue(m.qid)).ok) { this.forget(m.qid); back.push(m); }   // its bubble goes as it is put back
     this.interrupt();
     const newer = !moving && this.gatewayChanged() === 'key', why = `${status}${message ? ': ' + message : ''}`;
     const text = newer ? `The gateway refused the key this tab started with (${why}). A newer one is saved: send the message again, and this tab restarts on it.`
       : `The gateway refused this tab's key (${why}).${moving ? '' : ' Get a new key, then send the message again.'}`;
-    const words = back.filter((b) => (b.text && String(b.text).trim()) || (b.chips && b.chips.length)).length;
+    const words = [turn, ...back.map((m) => [m])].filter((lot) => lot.some((m) => this.comesBack(m))).length;   // the turn's as one
     this.post(Object.assign({ kind: 'note', nid: 'gatewayKey', text: text + (words ? ` ${words > 1 ? 'The messages are' : 'The message is'} back in the box.` : '') },
       newer || moving ? {} : { actions: [{ id: 'gatewayKey', label: 'Get a Key' }, { id: 'gatewayLeave', label: 'Leave the Gateway' }] }));
-    this.putBack(back);
+    this.putBack([...turn, ...back]);
   }
 
   /**
    * A queued message has started: its bubble is an ordinary one from now, in the page and in what is replayed. What is
    * replayed marks it (`dequeued`): it stays where it was queued, before the line of the turn it waited on, whose answer
-   * that line's ⧉ keeps (note 221). @returns {object|undefined} its line, if the transcript still has it
+   * that line's ⧉ keeps (note 221). `ends` says how many turns ended while it waited, behind whose lines it is drawn:
+   * none where the turn that ran took it up, and the same number for those that one turn took up together, if they were
+   * sent during one turn. Sent during two, they have 2 and 1, and are drawn together all the same. A turn that ended
+   * with no `result`, as when Codex's program died, isn't counted: a page that gets ready later draws the message above
+   * the rest of that turn, where the page that was there has it below its error.
+   * @returns {object|undefined} its line, if the transcript still has it
    */
   started(qid, tell = true) {
     if (!qid) return undefined;
     // a turn has it, by its id alone: its bubble has none once a × came too late (late). Of some only their
     // conversation's file can say so (onward): those stay among the turn's messages till that is asked
     for (const m of this.turnMessages) if (m.qid === qid && !this.onward.unsettled(m)) m.up = true;
-    const h = this.history.find((x) => x.kind === 'user' && x.qid === qid);
-    if (h) { h.queued = false; h.dequeued = true; delete h.qid; }
+    const at = this.history.findIndex((x) => x.kind === 'user' && x.qid === qid), h = this.history[at];
+    if (h) { h.queued = false; h.dequeued = true; h.ends = this.history.slice(at).filter((x) => x.kind === 'result').length; delete h.qid; this.turnLines.push(h); }
     if (tell) this.view.sendEvent(this.id, { kind: 'dequeued', qid });
     return h;
   }
-  /** A queued message is gone, taken back or dropped with a stopped turn: from the page, and from what is replayed. */
-  gone(qid, quiet) {
+  /**
+   * A queued message is gone, from the pages and from what is replayed: taken back, which the page that asked (`from`,
+   * onMessage's) is told as its answer, and the others as `quiet`; or, `quiet` to all, put back in the box (putBack) or
+   * dropped with a stopped turn.
+   */
+  gone(qid, quiet, from) {
     if (!qid) return;
+    this.forget(qid);
+    const ev = { kind: 'unqueued', qid, ok: true }, news = { ...ev, quiet: true };
+    this.view.sendApart(from, this.id, quiet ? news : ev, news);
+  }
+  // what went once with a message, as dispatch notes it (`carried`), hasn't got there: it goes with the next
+  undelivered({ handoff, records, tldr, pack } = {}) {
+    if (handoff) this.handoffSent = false;
+    if (records) this.recordsSent = 0;
+    if (tldr) this.tldrSent = false;
+    if (pack) this.packSending = null;
+  }
+  // what the tab itself has of that message goes, and what went along with it once goes with the next
+  forget(qid) {
+    this.undelivered(this.turnMessages.find((m) => m.qid === qid)?.carried);
     this.turnMessages = this.turnMessages.filter((m) => m.qid !== qid);   // its process hasn't got it either
     const i = this.history.findIndex((x) => x.kind === 'user' && x.qid === qid);
     if (i >= 0) this.history.splice(i, 1);
-    this.view.sendEvent(this.id, Object.assign({ kind: 'unqueued', qid, ok: true }, quiet ? { quiet: true } : {}));
   }
-  /** A queued message was taken back too late (`why`: 'taken', a turn has it, or 'unsupported'): its bubble says so. */
-  late(qid, why = 'taken') {
+  /**
+   * A queued message was taken back too late (`why`: 'taken', a turn has it, or 'unsupported'): its bubble says so on
+   * the page that asked, `from`. On the others it is an ordinary one from now, if a turn has it.
+   */
+  late(qid, why, from) {
     if (why === 'taken') this.started(qid, false);
-    this.view.sendEvent(this.id, { kind: 'unqueued', qid, ok: false, why });
+    this.view.sendApart(from, this.id, { kind: 'unqueued', qid, ok: false, why }, why === 'taken' ? { kind: 'dequeued', qid } : null);
   }
   /**
    * Claude: which of `ids`, as agent.send gave them, the file of conversation `id` names as taken up
@@ -2862,15 +3192,15 @@ class Session {
    */
   holds(ids, id) { return claudeHolds(id, ids, { dir: this.workdir() }); }
   /**
-   * Take a queued message back, at the user's word (the x on its bubble): one that waits in the tab itself from there
-   * (a Codex one, or a Claude one kept for the next process), else a Claude one from Claude Code's queue
-   * (src/claudeAgent.js, unqueue). One a turn has taken up already cannot be. Where that is the conversation's file to
-   * say (onward), as its turn goes on with another account, the page is told once it has.
+   * Take a queued message back, at the user's word (the x on its bubble, on the page `from`): one that waits in the tab
+   * itself from there (a Codex one, or a Claude one kept for the next process), else a Claude one from Claude Code's
+   * queue (src/claudeAgent.js, unqueue). One a turn has taken up already cannot be. Where that is the conversation's
+   * file to say (onward), as its turn goes on with another account, the page is told once it has.
    */
-  async unqueue(qid) {
+  async unqueue(qid, from) {
     if (!qid) return;
     const m = this.onward.message(qid);
-    if (m && !m.recall) { m.recall = 'asked'; this.onward.keep(); }   // at once: a move that begins before the answer goes by it
+    if (m && !m.recall) { Object.assign(m, { recall: 'asked', asker: from }); this.onward.keep(); }   // at once: a move that begins before the answer goes by it
     let r = { ok: false, why: 'taken' };
     const i = this.queue.findIndex((q) => q.qid === qid);
     if (i >= 0) {
@@ -2889,7 +3219,8 @@ class Session {
       if (m.recall !== 'asked' || (!r.ok && this.onward.unsettled(m))) return;
       m.recall = r.ok ? 'gone' : r.why === 'unsupported' ? '' : 'late';   // '': it runs, as the page is told
     }
-    if (r.ok) this.gone(qid); else this.late(qid, r.why || 'taken');
+    if (r.ok) this.gone(qid, false, from); else this.late(qid, r.why || 'taken', from);
+    this.view.persist();           // a /clear comes to nothing so, too
     this.view.sendTabs();          // the queue count is part of the tab
   }
 
@@ -3045,23 +3376,39 @@ class Session {
     return group.ids;
   }
 
-  /** @param {Record<string,string>} [answers]  for a question: each question's answer, by the question's text */
-  answerPermission(id, decision, answers) {
+  /** The chat has something for the user: each of its tabs that isn't in view says so, in every window. */
+  markTabs() {
+    const own = !this.view.isVisible(this); if (own) this.attention = true;
+    if (this.view.guests.mark(this) || own) this.view.sendTabs();
+    this.view.others.changed();   // also where every tab of it is in view
+  }
+  /** Nothing in the chat waits for the user: no tab of it says so. */
+  unmarkTabs() {
+    const own = this.attention; this.attention = false;
+    if (this.view.guests.mark(this, false) || own) this.view.sendTabs();
+    this.view.others.changed();
+  }
+
+  /**
+   * @param {Record<string,string>} [answers]  for a question: each question's answer, by the question's text
+   * @param {object} [origin]  as send takes it, for an answer from another window
+   */
+  answerPermission(id, decision, answers, origin) {
     const clean = answers && typeof answers === 'object' && !Array.isArray(answers) ? Object.fromEntries(Object.entries(answers).filter(([q, a]) => typeof q === 'string' && q && typeof a === 'string' && a.trim()).map(([q, a]) => [q, a.trim()])) : null;
     const r = this.pending.get(id);
     if (r) { this.pending.delete(id); r(decision === 'answer' ? { decision: clean && Object.keys(clean).length ? 'answer' : 'deny', answers: clean } : { decision }); }
     const i = this.history.findIndex((h) => (h.kind === 'permission' || h.kind === 'question') && h.id === id);
     if (i >= 0) {
-      const h = this.history[i];
-      if (h.kind === 'question') {
-        this.history[i] = { kind: 'answered', questions: h.questions, answers: clean || {} };
-        // a question Codex asked without waiting: nothing is waiting for the answer, so it goes as the next message, queued
-        // behind the turn if one is running
-        if (h.async && decision === 'answer' && clean && Object.keys(clean).length) this.send(codexAnswer(h.questions, clean));
-      }
-      else this.history[i] = { kind: 'note', text: `${h.tool}: ${decision}` };
+      const h = this.history[i], asked = h.kind === 'question', where = this.view.whereDone(origin && origin.by, this.id);
+      const text = asked ? '' : `${h.tool}: ${decision}${where ? `, in ${where}` : ''}`, said = asked ? { questions: h.questions, answers: clean || {} } : {};
+      this.history[i] = asked ? { kind: 'answered', ...said, ...(where ? { where } : {}) } : { kind: 'note', text };
+      // the card closes on every page of the chat, or says there what counted
+      this.view.sendEvent(this.id, { kind: 'settled', id, text, where, ...said });
+      // a question Codex asked without waiting: nothing is waiting for the answer, so it goes as the next message,
+      // queued behind the turn if one is running
+      if (h.async && decision === 'answer' && clean && Object.keys(clean).length) this.send(codexAnswer(h.questions, clean), undefined, undefined, undefined, origin);
     }
-    if (!this.pending.size && this.attention) { this.attention = false; this.view.sendTabs(); }
+    if (!this.pending.size) this.unmarkTabs();
   }
 
   /**
@@ -3076,18 +3423,54 @@ class Session {
     this.pending.delete(id); r({ decision: 'deny', message: 'card taken back' });
     const i = this.history.findIndex((h) => (h.kind === 'permission' || h.kind === 'question') && h.id === id);
     if (i >= 0) { const h = this.history[i]; this.history[i] = h.kind === 'question' ? { kind: 'answered', questions: h.questions, answers: {} } : { kind: 'note', text: `${h.tool}: taken back` }; }
-    if (!this.pending.size && this.attention) { this.attention = false; this.view.sendTabs(); }
+    if (!this.pending.size) this.unmarkTabs();
     return true;
   }
 
+  /**
+   * A mode picked for the tab. Claude Code can refuse one for good, with its reason said (ClaudeAgent.setPermissionMode):
+   * then the tab is where it was before the pick, or, of several not answered yet, at the last that was taken. A Bypass
+   * that only waits is no place to go back to, as another mode was picked since: then it is in the one that runs.
+   */
   setMode(value) {
     if (!MODES[this.kind].includes(value)) return;
+    const { agent, mode, inMode, afterPlan, saidMode } = this;
+    const back = this.bypassWaits() ? { mode: MODES.claude.includes(saidMode) ? saidMode : 'default', inMode: null, afterPlan: '' } : { mode, inMode, afterPlan };
     this.mode = value;
     this.inMode = null; this.afterPlan = '';   // a pick comes before wherever the process went
+    if (value !== mode) this.bypassSaid = 0;
     this.view.persist();
-    if (!this.agent) return;
-    if (this.kind === 'claude') this.agent.setPermissionMode(value);
-    else this.agent.setSandboxMode(value);                            // Codex: from the next turn
+    if (!agent) return;
+    if (this.kind === 'codex') { agent.setSandboxMode(value); return; }   // from the next turn
+    const picks = this.modePicks = this.modePicks || { left: 0, back };
+    picks.left++;
+    agent.setPermissionMode(value).then((taken) => {
+      if (taken && !(value === 'bypassPermissions' && agent.noBypass)) picks.back = { mode: value, inMode: null, afterPlan: '' };
+      if (--picks.left) return;
+      this.modePicks = null;
+      if (!taken) { Object.assign(this, picks.back); this.view.persist(); this.view.sendTabs(); }
+      this.bypassNote();
+    });
+  }
+  /**
+   * Whether Bypass, picked for the tab, waits for a new process: Claude Code lets only one that was started for it into
+   * Bypass (noBypass). The next message goes to one (outdated), and it is the same conversation. A process that has
+   * ended, in a crash, say, holds nothing up: that message starts another anyway.
+   */
+  bypassWaits() { return this.mode === 'bypassPermissions' && !!this.agent && !this.agent.ended && this.agent.noBypass; }
+  /** The mode that the page shows: the one picked, but the one that runs as long as the tab works and its Bypass waits. */
+  get shownMode() { return this.bypassWaits() && this.works ? this.saidMode : this.mode; }
+  /**
+   * Says in the chat why the footer doesn't say Bypass, once that is picked and the tab works, or begins to by itself;
+   * once, and once more where it is to end work in the background that wasn't there yet. Not while Claude Code may
+   * still refuse it, nor while the tab is on its way to its next process, which is in it.
+   */
+  bypassNote() {
+    const { busy } = this, ends = (this.background || []).length > 0, said = ends ? 2 : 1;
+    if (!this.works || !this.bypassWaits() || this.modePicks || this.onward.run || this.bypassSaid >= said) return;
+    this.bypassSaid = said;
+    // a message queued in the process, now or later, goes next there, also after Stop
+    this.post({ kind: 'note', aside: true, text: `Bypass starts with your next message${busy ? ' after the current work' : ''}${ends ? ', and ends the work running in the background' : ''}.${busy ? ' For Bypass now, press Stop with nothing queued, then send a message.' : ''}` });
   }
 
   /**
@@ -3115,8 +3498,9 @@ class Session {
     } else if (was === 'plan' && !afterPlan && this.inMode && mode === this.inMode.was) {
       this.inMode = { mode: this.inMode.from };
     // every other change is noted, `default` too: it can be a pick of Ask whose word comes behind that of the pick
-    // before it, or of an Always. But from Auto under an Auto footer, Claude Code has left it by itself
-    } else if (known(mode) && !(was === 'auto' && mode === 'default' && this.mode === 'auto')) this.inMode = { mode };
+    // before it, or of an Always. But from Auto under an Auto footer, Claude Code has left it by itself; and a Bypass
+    // that waits is the next process's, wherever this one goes
+    } else if (known(mode) && !(was === 'auto' && mode === 'default' && this.mode === 'auto')) this.inMode = this.bypassWaits() ? null : { mode };
   }
 
   /** A gateway model whose effort is part of its name (`opus-high`), as the gateway's own list names them. */
@@ -3131,6 +3515,19 @@ class Session {
    */
   processModel(pinned = this.claudeLaunch().pinned, cat = this.catalog()) {
     return this.model && (!pinned || !cat || this.standIn() || modelEntry(cat, this.model)) ? this.wireModel() : '';
+  }
+  /**
+   * The model that this Claude tab's process is started on where the tab has none to give it; '' for none, as nearly
+   * always: Claude Code goes on with that of the conversation's last answer. If that was to an older version's note of
+   * a merge, it is Haiku: then the one of the answer before is named (MergeNotes.modelBehind). It must be a name of
+   * Anthropic's own. On Bedrock and by a gateway's file the models have others, and Claude Code starts on the default
+   * there, whatever the last answer was: nothing is named. `backend` and `gw` as the launch has them.
+   */
+  modelBehind({ backend, gw }) {
+    const others = backend === 'api' || (gw && Object.keys(gw.vars).some(Gateway.isModelVar));
+    if (others || !this.agentSessionId) return '';
+    const model = MergeNotes.modelBehind(recordNow('claude', this.agentSessionId, { dir: this.workdir() })?.file);
+    return /^claude-/.test(model) ? model : '';
   }
 
   /**
@@ -3249,8 +3646,9 @@ class Session {
    * A skill pack picked on the chat's card (note 251, A switch in a chat): the default for new chats at once, and the
    * chat's own from its next message. An idle chat switches now; a busy one once it is idle (packWhenIdle), the last pick
    * counting, and one picked back to the pack it has before then is left as it is. Returns whether the pick was taken.
+   * `by` (byOf) is the page of another window that it was picked in, if it was.
    */
-  setPack(id) {
+  setPack(id, by) {
     if (!isPack(id)) return false;
     this.view.setDefaultPack(id);
     if (this.busy || this.onward.wait) {
@@ -3259,7 +3657,7 @@ class Session {
       this.packWhenIdle = id; this.view.persist(); this.view.sendTabs();   // the card marks the pick waiting
       return true;
     }
-    if (id !== this.pack) this.switchPack(id);
+    if (id !== this.pack) this.switchPack(id, by);
     return true;
   }
   /**
@@ -3274,8 +3672,9 @@ class Session {
    * The chat takes pack `id` from its next message, and says so. A running process starts again on the same chat with it
    * at once, with no message sent, so what it loaded is known before the user writes; Codex runs each turn as a process,
    * and its next one is given it. A process that does not start is said, and the next message starts the chat with it.
+   * `by`: as setPack has it.
    */
-  switchPack(id) {
+  switchPack(id, by) {
     this.pack = id; this.packMissing = null;
     this.view.persist(); this.view.sendTabs();
     if (!this.packCheck()) this.post({ kind: 'note', text: id === NO_PACK ? 'No skill pack for this chat from the next message.' : `${packLabel(id)} is on for this chat from the next message.` });
@@ -3284,9 +3683,9 @@ class Session {
     this.restart();
     if (background) this.post({ kind: 'note', text: 'The work this chat left running in the background was ended by the switch.' });
     if (this.kind !== 'claude') return;
-    if (this.claudeStartHeld()) return;   // the next message says why it cannot start, as for any
+    if (this.claudeStartHeld() || this.takeIt()) return;   // the next message says why it cannot start, as for any
     this.relogin = false;                 // the process started now is the fresh one a refused login asks for (send)
-    try { this.packStarting = this.ensureAgent(); }
+    try { this.packStarting = this.ensureAgent(by); }
     catch (e) { this.agent = null; this.packFailed((e && e.message) || String(e)); }
   }
   /**
@@ -3392,6 +3791,7 @@ class Session {
     this.restartWhenIdle = false; this.moveWhenIdle = false; this.copying = null; this.packStarting = null; this.relogin = false;
     if (!working) { this.onward.idle(gone); this.turnMessages = []; }   // else the turn goes on with them, in the next
     if (!agent) return gone;
+    this.lastGone = gone; gone.then(() => { if (this.lastGone === gone) this.lastGone = null; });
     this.packSending = null;
     agent.dispose(); this.agent = null; this.packLoad = null; this.background = []; this.tasksStopping.clear(); this.compacting = 0; this.handoffSent = false; this.recordsSent = 0; this.tldrSent = false; this.backend = ''; this.launched = null; this.actualModel = ''; this.swap = null; this.search = ''; this.via = {}; this.viaCost = null;
     this.gatewayUrl = '';            // the address its process found answering: the next may be on another gateway, whose key must not go there (headlessClaude)
@@ -3403,7 +3803,7 @@ class Session {
     // page told, so none stays in its dock, where a card waits until it is answered (note 215). The process let go, its
     // own word of them is not heard (ensureAgent's emit)
     for (const id of [...this.pending.keys()]) this.post({ kind: 'taken_back', id });
-    if (!working) { this.busy = false; this.busySince = 0; }
+    if (!working) { if (this.busy) this.doneAt = this.view.now(); this.busy = false; this.busySince = 0; }
     this.attention = false;
     this.view.sendTabs();
     return gone;
@@ -3435,20 +3835,24 @@ class Session {
     if (secretValues) secretValues.service.release(claudeTabKey(this.id));   // what its check hid in MCP answers, let go (note 723)
   }
 
-  /** `groups`: the window's groups of profiles, made once for all the tabs drawn (sendTabs). */
-  toTab(groups) {
+  /**
+   * `groups`: the window's groups of profiles, made once for all the tabs drawn (sendTabs). `attention` and `chips`:
+   * the mark, and the files in the box, of the page it is for, the chat's own unless given.
+   */
+  toTab(groups, { attention, chips } = this) {
     // the profile the tab runs on, for the footer's pill: who it is, and whether its connection has a problem, and what
     // (profileProblem); null for none. With none it can run on, the pill says why (missing)
     const p = this.profileOf(), problem = p ? this.view.profileProblem(p) : null;
     const profile = p ? { id: p.id, name: p.name, vendor: p.vendor, way: p.way, company: !!p.company, warn: problem.warn, why: problem.why } : null;
+    const { mode, shownMode } = this;
     return {
-      id: this.id, kind: this.kind, title: this.title, tip: this.tip, topic: topicsOn() ? this.topic : '', busy: this.busy, busySince: this.busy ? this.busySince || 0 : 0, attention: this.attention, started: !!this.agent,
+      id: this.id, kind: this.kind, title: this.title, tip: this.tip, topic: topicsOn() ? this.topic : '', busy: this.busy, busySince: this.busy ? this.busySince || 0 : 0, attention, started: !!this.agent,
       profile, icon: this.view.iconOf(this), missing: p ? null : this.profileMissing(),
       group: this.view.profileGroups.tabView(this, groups),   // the group its account is in, followed or not (note 232)
       session: this.kind === 'claude' ? this.agentSessionId || '' : '',   // the conversation its answers' lines belong to: ⑂ shows on those
       thread: !!this.agentSessionId,   // a session on record: its usage, thread by thread, can be read from the agent's files
       index: (vscode.workspace.workspaceFolders || []).length > 0,   // a folder is open: the footer offers the index's state and its switches
-      mode: this.mode, modes: MODES[this.kind],
+      mode: shownMode, ...(shownMode === mode ? {} : { modeNext: mode }), modes: MODES[this.kind],   // modeNext: picked, and waiting for the next message
       ...this.packView(),
       model: this.model, models: this.modelOptions(), actualModel: this.running(),
       off: this.offModel(),            // the session runs another model than the one meant: the pill names it
@@ -3467,7 +3871,7 @@ class Session {
       background: (this.background || []).map((x) => (this.tasksStopping.has(x.id) ? Object.assign({}, x, { stopping: true }) : x)),
       compacting: this.compacting || 0,    // since when Claude compacts its context, in a turn or between turns; 0 while it does not
       ide: this.ide,
-      chips: this.chips.map((c) => ({ id: c.id, name: require('path').basename(c.path) || c.path, path: c.path, dir: c.dir })),   // the path, for the chip's tooltip
+      chips: chips.map((c) => ({ id: c.id, name: require('path').basename(c.path) || c.path, path: c.path, dir: c.dir })),   // the path, for the chip's tooltip
       context: this.kind === 'claude' ? this.context : null,
       // the workflow phase, for the footer's pill (note 252); in Build, with its task count when its ledger is found (Claude)
       phase: this.phase ? Object.assign({ phase: this.phase.phase, skill: this.phase.skill }, this.phase.phase === 'Build' && this.progress ? { progress: this.progress } : {}) : null,
@@ -3535,9 +3939,35 @@ class Session {
     }
     return { kind, byProfile };
   }
+  /**
+   * The chat as the user's other windows list it (note 225).
+   * - `state`: 'waits', for the user: a prompt or a question is open in it, or its wait for an account offers to go on.
+   *   Else '' while it waits for an account, whatever runs in it (note 232): `waits` says what for. Else 'working', a
+   *   turn or a task in the background; 'done', its last turn has ended; or '', it had none since the window opened.
+   * - `doneAt`: when its last turn ended; 0 while one runs, and for none since the window opened. So one that is
+   *   'working' and has a `doneAt` has ended its turn, maybe with a question in plain words, and a task of its runs on.
+   * - `blank`: it never had a message.
+   */
+  toRow() {
+    const wait = this.onward.view();
+    const asked = this.history.some((h) => h.kind === 'question' && h.async);   // by Codex, which goes on
+    return {
+      sid: this.id, kind: this.kind, title: this.title,
+      state: this.pending.size || asked || (wait && wait.offered) ? 'waits' : wait ? '' : iconWorking(this) ? 'working' : this.doneAt ? 'done' : '',
+      doneAt: this.busy ? 0 : this.doneAt, waits: wait ? wait.text : '',
+      conversations: this.conversations(), item: this.itemKey, blank: !this.periods.some((p) => p.said),
+    };
+  }
+  /**
+   * The conversations it is found by (owner), each as `claude:<id>` or `codex:<id>`: the one it runs first, then those
+   * of the stretches before it, the last first, each with the sessions it goes on as a copy of (note 230).
+   */
+  conversations() {
+    return [...new Set([...this.periods].reverse().flatMap((p) => [p.resume, ...(p.copyOf || [])].filter(Boolean).map((id) => `${p.kind}:${id}`)))];
+  }
   // (where it is, placeState: its profile, and a Claude tab's gateway and own, as a build without profiles reads them; a
   // way waiting on its profile, those alone, which the next start maps again)
-  toState() { return { id: this.id, kind: this.kind, title: this.title, titled: this.titled, unsaved: this.unsaved, named: this.named, mode: this.mode, effort: this.effort, model: this.model, fast: this.fast || undefined, ide: this.ide, resume: this.agentSessionId, location: this.location, paneled: this.paneled, costSoFar: this.costSoFar, kept: this.kept, ...this.placeState(), alone: this.alone || undefined, gatewayCost: this.gatewayCost, gatewayEstimate: this.gatewayEstimate, periods: this.periods, left: this.left, handoff: this.handoff, wholes: this.wholes, records: this.records, dir: this.dir, chosenOn: this.chosenOn, perBackend: this.perBackend, itemKey: this.itemKey, tip: this.tip, itemWaiting: this.itemWaiting || undefined, topic: this.topic, pack: this.pack, packTold: this.packTold, packMissing: this.packMissing || undefined, packWhenIdle: this.packWhenIdle || undefined, wait: this.onward.saved() || undefined }; }
+  toState() { return { id: this.id, kind: this.kind, title: this.title, titled: this.titled, unsaved: this.unsaved, named: this.named, mode: this.mode, effort: this.effort, model: this.model, fast: this.fast || undefined, ide: this.ide, resume: this.agentSessionId, location: this.location, paneled: this.paneled, costSoFar: this.costSoFar, kept: this.kept, ...this.placeState(), alone: this.alone || undefined, gatewayCost: this.gatewayCost, gatewayEstimate: this.gatewayEstimate, periods: this.periods, left: this.left, handoff: this.handoff, wholes: this.wholes, records: this.records, dir: this.dir, chosenOn: this.chosenOn, perBackend: this.perBackend, itemKey: this.itemKey, tip: this.tip, itemWaiting: this.itemWaiting || undefined, topic: this.topic, pack: this.pack, packTold: this.packTold, packMissing: this.packMissing || undefined, packWhenIdle: this.packWhenIdle || undefined, pickedAt: this.pickedAt, wait: this.onward.saved() || undefined }; }
 
   /** Save a message's thumbnails with the tab, letting the oldest go once they would weigh too much. */
   keep(thumbs) {
@@ -3567,15 +3997,21 @@ class PerchView {
     this.permissions.refresh();   // the Repos part's workspaces; a question never waits for it
     // the central Permissions tab (note 710): This tab is the Claude tab the menu named, else the one used last
     this.permissionsTab = createPermissionsTab({ vscode, media: vscode.Uri.joinPath(this.context.extensionUri, 'media'), permissions: this.permissions,
-      run: (id, ...a) => vscode.commands.executeCommand(id, ...a), tabOf: (sid) => this.permissionsTabOf(sid) });
+      run: (id, ...a) => vscode.commands.executeCommand(id, ...a), tabOf: (sid, only) => this.permissionsTabOf(sid, only) });
     this.out = typeof vscode.window.createOutputChannel === 'function' ? vscode.window.createOutputChannel('Perch') : null;   // View › Output › Perch
-    this.spawnClaude = require('child_process').spawn;   // headless runs (notePrMerged, a tab's topic); a test puts a fake in its place
+    this.spawnClaude = require('child_process').spawn;   // headless runs (a tab's topic, a TL;DR); a test puts a fake in its place
     this.runArgv = Connections.runArgv;   // Connect Claude's Bedrock check runs the AWS CLI with it; a test puts a fake in its place
     this.keyCommandTimeoutMs = KeyCommand.TIMEOUT_MS;   // the company's key helper's timeout; a test makes it short
     this.keyCommandRunning = false;   // one key helper at a time, for the panel and the page both
     this.keyRun = null;              // the running one's last progress line and its Cancel
     this.sidebar = { view: null, ready: false };
     this.panels = new Map();         // session id -> { panel, ready, spinning }
+    this.guests = createGuestPages(this, { vscode, now: () => this.now(), log: (l) => this.trace(l) });   // the pages other windows show, in the same shape
+    this.here = here({ vscode, view: this });   // what opens in this window; for a click in a page of another's: uiOf
+    // joined by the setting (syncOthers)
+    this.others = createOtherWindows(this, { vscode, dir: linkDir(), version: ownVersion(), state: context.workspaceState, now: () => this.now(), inFront: ideContext, remotes: remoteAuthorities, log: (l) => this.trace(l) });
+    this.others.onGroups(() => this.sendWindows());
+    this.codexOffers = new Set();    // where a Codex login is offered now, by that `ui` (codexLogin)
     this.drawing = { pair: null, tabs: new Set() };   // the working icon's copy every drawing tab shows, and those tabs (panelIcon)
     this.knotDrawing = { pair: null, tabs: new Set() };   // the same for Codex tabs drawing the Codex extension's knot
     this.sessions = [];
@@ -3611,12 +4047,17 @@ class PerchView {
     this.leftGroups = new Set();     // editor groups a Perch tab has just left, looked at by unlockGroups
     this.unlockTimer = null;
     this.now = () => Date.now();     // the clock of the connection rows' times; a test puts its own in place
+    this.began = this.now();         // of two windows with the same chats the later one keeps them (Session.yields)
     this.countsNow = Date.now;       // the clock of the day's runs (runCounts, note 610); a test puts its own in place
     this.letGoMs = 15000;            // how long a process let go is waited for (Session.letGo); a test makes it short
     // the answer of perch.connectionState: when the files and settings were last read, the number last raised and the answer it was raised for
     this.conn = { filesAt: this.now(), seen: {}, number: 0, raisedFor: '', queued: false, freshMs: CONNECTION_FRESH_MS };
     this.meter = new MeterHost(context, (state, why, codex) => this.onMeter(state, why, codex), { program: () => program('claude'), now: () => this.now(), trace: (line) => this.trace(line) });
     this.meter.onSignInOpened = (dir, where) => this.syncCompanySignInOpened(dir, where);
+    // the conversations that this window has, on which no other starts an agent (claimChat); in a folder by the meter's
+    const own = this;
+    this.chatClaims = createChatClaims({ dir: this.chatClaimsDir(), me: { pid: process.pid, get window() { return own.me.window; }, get how() { return own.me.how; } },
+      now: () => this.now(), joined: (pid) => this.others.joined(pid), log: (l) => this.trace(l) });
     // the gateway budget (note 231): one reader for the window's tabs on the company's gateway; every page hears it change
     this.budget = new BudgetReader({ run: (mode, o) => this.runBudget(mode, o), store: context.globalState,
       onChange: () => this.raw({ type: 'budget', budget: this.budgetView() }), now: () => this.now(), log: (l) => this.trace(l) });
@@ -3630,6 +4071,7 @@ class PerchView {
     // too; those of windows that are gone are removed now. The pages show them too, at the head of the working line
     this.workingDir = require('path').join(storage, 'working-icons');
     this.waitsDir = require('path').join(storage, 'waits');   // what is queued in the tabs that wait for an account (note 232)
+    this.picks = createChatPicks({ dir: require('path').join(storage, 'picks'), leeway: LEEWAY, now: () => this.now(), log: (l) => this.trace(l) });
     this.workingIcons = workingIcons({ dir: this.workingDir, log: (l) => this.trace(l) });
     this.workingIcons.clearLeftovers();
     SettingsFile.clearLeftovers();   // and the settings with a key in them that such a window's processes were given
@@ -3647,7 +4089,7 @@ class PerchView {
     this.root = (context.extensionUri && (context.extensionUri.fsPath || context.extensionUri.path)) || context.extensionPath || require('path').join(__dirname, '..');
     this.voice = new VoiceHost({
       root: this.root,
-      send: (sid, ev) => this.sendEvent(sid, ev),
+      send: (sid, ev) => this.sendTo(sid, sid, ev),   // the chat's own page listens, and no other
       deliver: (sid, text) => this.deliver(sid, text),
       log: (l) => this.trace(l),
     });
@@ -3671,7 +4113,7 @@ class PerchView {
     this.profileGroups = new GroupHost(this);   // the groups of profiles, and which accounts are out (note 232); followed from start()
     this.setUpProfiles(ranBefore);   // before the tabs come back: a tab saved by an older build takes its way's profile
     this.restore();
-    this.profilesReady = true;       // from now on a change of the list redraws the tabs
+    this.profilesReady = true;       // from now on a change of the list redraws the tabs, or files added to a box
   }
 
   /** Where a new tab opens: as an editor tab, or in the sidebar view. */
@@ -3733,12 +4175,27 @@ class PerchView {
    * since the footer said Log In (MeterHost.signedInSince), its reading is asked for instead, unless the login is on
    * another account than the profile's, or on one not confirmed: only a sign-in mends that.
    */
-  meterLogin(s) {
+  meterLogin(s, ui = this.here) {
     const p = s && s.kind === 'claude' ? s.profileOf() : null, own = !!p && p.way === 'signIn', folder = own ? this.signInFolder(p) : '';
     if (!(own && (this.wrongAccountOf(p) || this.signInUnconfirmed(p.id))) && this.meter.signedInSince(folder)) return this.meter.loginChanged(folder);
-    if (own) return this.profileSignIn(p.id);
+    return this.signInAt(ui, { name: 'meterLogin', profile: (p || {}).id }, own ? p.id : this.walkthroughSignIn().p.id);
+  }
+  /** That Log In, in this window, for a tab on profile `id` (none given: on none). */
+  logIn(id) {
+    const p = this.profileOf(id);
+    if (p && p.way === 'signIn') return this.profileSignIn(p.id);
     const w = this.walkthroughSignIn();
     return this.claudeSignIn(w.email, w.p, { unlisted: !w.listed });
+  }
+  /**
+   * A sign-in of profile `id` in the window of the click: `page` as that `ui` takes it (asks.js), whose answer is
+   * whether it went through. One that did ends what the last one here found of the profile, which would keep its
+   * messages held: another window can't know of that.
+   */
+  async signInAt(ui, page, id = page.profile) {
+    const passed = await ui.page(page);
+    if (passed) this.dropVerdict(id);
+    return passed;
   }
   /**
    * Ask the Jira part which links are its own (its site, whether it shows pages, its projects), and tell every page when
@@ -3851,29 +4308,35 @@ class PerchView {
   }
   /**
    * Turn codebase search on or off for this machine: the user's settings, whatever a workspace says (note 241). Quiet
-   * from the footer's panel, which shows the new state itself.
+   * from the footer's panel, which shows the new state itself. Turned on, search by meaning is offered where the click
+   * was (`ui`): until then the setting's change, which this window hears first (searchChanged), offers it nowhere.
    */
-  async toggleSearch(quiet) {
+  async toggleSearch(quiet, ui = this.here) {
     const c = vscode.workspace.getConfiguration('agents');
-    const was = this.searchOn();
-    await c.update('codebaseIndex.enabled', !was, vscode.ConfigurationTarget.Global);
-    const usable = was || await this.probeSearch();   // turned on: the Python check runs now, and the word waits for it
+    const was = this.searchOn(), offered = this.searchOffered;
+    let usable = false;
+    this.searchOffered = true;
+    try {
+      await c.update('codebaseIndex.enabled', !was, vscode.ConfigurationTarget.Global);
+      usable = was || await this.probeSearch();   // turned on: the Python check runs now, and the word waits for it
+    } finally { this.searchOffered = offered; }
+    if (!was && usable) this.offerSearch(ui).catch((e) => this.trace(`codebase search: ${(e && e.message) || e}`));
     // turned on where it cannot run: why, in the panel's words, and nothing of the tabs, which have nothing to take up
-    if (!quiet) vscode.window.showInformationMessage(`Perch: codebase search is ${was ? 'off' : 'on'}. ${!was && !usable ? this.searchWhyNot() : 'Each tab takes it up from its next message.'}`);
+    if (!quiet) ui.message({ level: 'info', text: `Perch: codebase search is ${was ? 'off' : 'on'}. ${!was && !usable ? this.searchWhyNot() : 'Each tab takes it up from its next message.'}` });
     return !was;
   }
   /**
    * Set the switch of one copy of the panel's rows, in the machine's switches (the Agents part keeps no setting for a
    * folder any more): true or false, or null for the way back to what it borrows. A root that is no row of the panel
-   * writes nothing. The panel is answered with the new state all the same.
+   * writes nothing. The panel, in the page at `from`, is answered with the new state all the same.
    */
-  async searchFolder(s, root, on) {
+  async searchFolder(s, root, on, from) {
     const row = this.searchFolders(s).find((f) => f.root === root);
     if (row) {
       try { this.writeCopy(root, on === null ? null : on ? true : false, on !== null); }
-      catch (err) { vscode.window.showErrorMessage(`Perch: the switch for ${require('path').basename(root)} could not be written: ${String((err && err.message) || err)}`); }
+      catch (err) { this.uiOf(from).message({ level: 'error', text: `Perch: the switch for ${require('path').basename(root)} could not be written: ${String((err && err.message) || err)}` }); }
     }
-    this.indexStatus(s);
+    this.indexStatus(s, from);
   }
   /**
    * Write the switch of the copy `p` counts as: its own value (true, false), or none (null). A folder in no checkout is
@@ -3941,27 +4404,36 @@ class PerchView {
     try { ignore = { exists: true, patterns: require('fs').readFileSync(require('path').join(c.path, '.codebaseignore'), 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')) }; } catch (_) { /* none */ }
     return Object.assign(out, { index: table ? { text, row: table } : { text }, ignore });
   }
-  /** Once a machine, as a tab starts with codebase search: keywords need nothing; meaning is an install. */
-  async offerSearch() {
+  /**
+   * Once a machine, as a tab starts with codebase search: keywords need nothing; meaning is an install. It is offered
+   * in the window of the click that brought it (`ui`): a message sent there, or the switch.
+   */
+  async offerSearch(ui = this.here) {
     if (this.searchOffered || this.codeIndex.isInstalled() || this.context.globalState.get('perch.codebaseIndex.offered')) return;
     this.searchOffered = true;
-    const pick = await vscode.window.showInformationMessage('Perch: Claude and Codex tabs can search this workspace by keywords (codebase search). Install search by meaning as well? About 300 MB, once, in ~/.local/share/agentic-works/codeindex; the code never leaves this machine.', 'Install', 'Not Now', 'Turn Off');
+    const pick = await ui.message({ level: 'info', text: 'Perch: Claude and Codex tabs can search this workspace by keywords (codebase search). Install search by meaning as well? About 300 MB, once, in ~/.local/share/agentic-works/codeindex; the code never leaves this machine.', buttons: ['Install', 'Not Now', 'Turn Off'] });
     if (pick) await this.context.globalState.update('perch.codebaseIndex.offered', true);
-    if (pick === 'Install') await this.installSearch();
+    if (pick === 'Install') await this.installSearch(ui);
     else if (pick === 'Turn Off') await vscode.workspace.getConfiguration('agents').update('codebaseIndex.enabled', false, vscode.ConfigurationTarget.Global);
   }
   /**
    * Install search by meaning, its progress in a notification. The machine's search service is then stopped and started
-   * again on it (note 241); the tabs' servers only pass calls on to the service, so none of them has to move.
+   * again on it (note 241); the tabs' servers only pass calls on to the service, so none of them has to move. Pressed
+   * in another window's page (`ui`), its progress shows nowhere, and how it ended is said there: in that page as it is
+   * by then, after a break too, so by its key; or here, once it has gone.
    */
-  async installSearch() {
-    if (this.codeIndex.isInstalled()) { vscode.window.showInformationMessage('Perch: search by meaning is already installed here.'); return true; }
+  async installSearch(ui = this.here) {
+    const say = (level, text) => { this.uiOf(ui.key).message({ level, text }); };
+    if (this.codeIndex.isInstalled()) { say('info', 'Perch: search by meaning is already installed here.'); return true; }
     try {
-      await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Perch: installing search by meaning' }, (progress) => {
-        let last = 0;
-        return this.codeIndex.install((message, pct) => { progress.report({ message, increment: Math.max(0, pct - last) }); last = pct; });
-      });
-      vscode.window.showInformationMessage('Perch: search by meaning is installed. Codebase search moves to it by itself; until a workspace\'s index has its vectors, a few minutes the first time, it searches by keywords.');
+      if (ui !== this.here) await this.codeIndex.install(() => {});
+      else {
+        await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Perch: installing search by meaning' }, (progress) => {
+          let last = 0;
+          return this.codeIndex.install((message, pct) => { progress.report({ message, increment: Math.max(0, pct - last) }); last = pct; });
+        });
+      }
+      say('info', 'Perch: search by meaning is installed. Codebase search moves to it by itself; until a workspace\'s index has its vectors, a few minutes the first time, it searches by keywords.');
       // the service moves onto the private environment's Python: stopped, then started again at once, whatever the
       // wait. Neither throws
       await this.codeIndex.stopService();
@@ -3969,7 +4441,8 @@ class PerchView {
       await this.serviceTick();
       return true;
     } catch (e) {
-      vscode.window.showErrorMessage('Perch: search by meaning could not be installed: ' + String((e && e.message) || e) + ' Search by keywords goes on.');
+      this.trace(`codebase search: search by meaning could not be installed: ${(e && e.message) || e}`);
+      say('error', 'Perch: search by meaning could not be installed: ' + String((e && e.message) || e) + ' Search by keywords goes on.');
       return false;
     }
   }
@@ -4255,8 +4728,10 @@ class PerchView {
    */
   signInStarted(p) {
     (this.signInOpenedAt || (this.signInOpenedAt = new Map())).set(p.id, Date.now());
-    if (this.signInVerdicts && this.signInVerdicts.delete(p.id)) this.signalConnection();
+    this.dropVerdict(p.id);
   }
+  /** What profile `id`'s last sign-in found is over: a new one has opened, or gone through in another window. */
+  dropVerdict(id) { if (this.signInVerdicts && this.signInVerdicts.delete(id)) this.signalConnection(); }
 
   /** The last refusal or unconfirmed sentence of profile `id`'s sign-in, '' when none (or once one passed). */
   signInVerdict(id) { const v = this.signInVerdicts && this.signInVerdicts.get(id); return (v && v.text) || ''; }
@@ -4654,14 +5129,14 @@ class PerchView {
   }
   /**
    * The reader follows the window's tabs on the gateway: active while one is open and the budget applies, in view while
-   * one of them is shown and the window has the focus. The pages hear at once when the budget stops applying (the company
-   * file drops its command, the gateway file moves to another address) or starts to.
+   * one of them is shown and the window has the focus, or is shown in another window. The pages hear at once when the
+   * budget stops applying (the company file drops its command, the gateway file moves to another address) or starts to.
    */
   syncBudget(gw) {
     const applies = this.budgetApplies(gw);
     const tabs = applies ? this.sessions.filter((s) => s.onWindowGateway()) : [];   // a gateway profile's own file has no budget
     const focused = vscode.window.state ? !!vscode.window.state.focused : true;
-    this.budget.update({ active: tabs.length > 0, inView: tabs.length > 0 && focused && tabs.some((s) => this.isVisible(s)) });
+    this.budget.update({ active: tabs.length > 0, inView: tabs.some((s) => (focused && this.isVisible(s)) || this.guests.of(s.id).some((e) => e.visible)) });
     if (applies === this.budgetShown) return;
     this.budgetShown = applies;
     this.raw({ type: 'budget', budget: applies ? this.budgetView() : null });
@@ -4686,6 +5161,14 @@ class PerchView {
       env: { ...process.env, ...companyEmailEnv(c.company, this.context.globalState.get(EMAIL_KEY)) } });
     if (!r.ok && r.kind !== 'cancelled') this.trace(`gateway budget: ${mode} ${r.kind}${r.reason ? `: ${r.reason}` : ''}`);
     return r;
+  }
+  /**
+   * The budget's sign-in, clicked where `ui` is. In another window it runs there, as it may open a window; then the
+   * budget is read here, unattended, and the footers say meanwhile that a sign-in goes on.
+   */
+  budgetSignIn(ui) {
+    if (ui === this.here) this.budget.signIn();
+    else this.budget.signIn(async (_mode, { signal }) => { await ui.page({ name: 'budgetSignIn' }); return this.runBudget('read', { signal }); });
   }
 
   /** Where the gateway's file is, by the setting or the default. */
@@ -4778,10 +5261,7 @@ class PerchView {
    * (`profile:<id>`, R61), or at no row when there is no tab, or its profile is none or listed nowhere. The plug in a
    * footer's list names its own tab, s (null: none). On its own, Perch has no page to open.
    */
-  openConnections(s = this.active()) {
-    const p = s && s.profile ? this.profileOf(s.profile) : null;
-    return Promise.resolve().then(() => (p ? vscode.commands.executeCommand(CONNECTIONS_COMMAND, { row: 'profile:' + p.id }) : vscode.commands.executeCommand(CONNECTIONS_COMMAND))).catch(() => { /* Perch on its own: no Agentic Works to answer */ });
-  }
+  openConnections(s = this.active(), ui = this.here) { return ui.page({ name: 'connections', profile: (s && s.profile) || undefined }); }
 
   /** perch.sessionCount: how many Perch tabs are open, once the wait for restored tabs (and firstStart) is over. */
   async sessionCount() {
@@ -4812,12 +5292,13 @@ class PerchView {
    * perch.openTabIfNone (Agentic Works' Get started, at its Done and its "I'm done for now"; Sean, 2026-12-29: "if
    * there's no chat tab at all, open one"): once the wait for restored tabs is over, a new empty tab in an editor, of
    * the kind kindToStart says, with the keyboard in its box ('opened'). With any tab in this window, Claude or Codex, in
-   * an editor or the side bar, nothing is opened or shown ('there'). 'failed' once the window is closing.
+   * an editor or the side bar, a shared one too (note 225), nothing is opened or shown ('there'). 'failed' once the
+   * window is closing.
    */
   async openTabIfNone() {
     await this.settled;
     if (this.closing) return 'failed';
-    if (this.sessions.length) return 'there';
+    if (this.sessions.length || (vscode.window.tabGroups?.all || []).some((g) => (g.tabs || []).some(isSharedTab))) return 'there';
     this.addSession(this.kindToStart(), { location: 'editor' }).focusBox = true;   // its page isn't ready yet: replay tells it
     return 'opened';
   }
@@ -4931,7 +5412,7 @@ class PerchView {
         post({ type: 'state', state: this.gatewayFormState(this.gateway()) });
         if (this.gatewayPress) { this.gatewayPress = false; post({ type: 'getKey' }); }
       } else if (msg.type === 'openFile') this.openGatewayFile();
-      else if (msg.type === 'newTab') { if (this.tabButton('claude')) Promise.resolve(vscode.commands.executeCommand('perch.newClaudeGateway')).catch((e) => this.trace(`gateway form: ${(e && e.message) || e}`)); }
+      else if (msg.type === 'newTab') { if (this.tabButton('claude')) Promise.resolve(vscode.commands.executeCommand('perch.newClaudeGateway', { own: true })).catch((e) => this.trace(`gateway form: ${(e && e.message) || e}`)); }
       else if (msg.type === 'getKey') {
         const cg = this.companyGateway();
         if (cg) this.getCompanyKey(cg, post).catch((e) => post({ type: 'keyFailed', text: (e && e.message) || String(e) }));
@@ -4948,13 +5429,13 @@ class PerchView {
    * A Claude tab's Get a Key, under the gateway's refusal: straight to the key (Sean, 2026-12-21: Connect Claude came
    * first, and its Set Up… then the form, a page each). On the window's gateway, its form where a file would open, with
    * the company's Get a key pressed; on a gateway profile with a file of its own, Change… on that profile, whose form
-   * takes the key; off the gateway (an old note's button), Connect Claude, as before.
+   * takes the key; off the gateway (an old note's button), Connect Claude, as before. Each opens where the button was
+   * pressed (`ui`).
    */
-  getKeyFor(s) {
-    if (s && s.onWindowGateway()) { this.setUpGateway(this.fileColumn(), { getKey: !!this.companyGateway() }); return; }
+  getKeyFor(s, ui = this.here) {
+    if (s && s.onWindowGateway()) return ui.page({ name: 'gatewayKey' });
     const p = s && s.onGateway() ? s.profileOf() : null;
-    if (p) { this.addProfile({ edit: p.id }); return; }
-    vscode.commands.executeCommand('perch.connectClaude');
+    return ui.page(p ? { name: 'gatewayKey', profile: p.id } : { name: 'connectClaude' });
   }
 
   /** Where a tab that is not a chat opens: where a file would, never among the chats (column.js, note 520), as the Permissions tab does; beside them when every group holds chats. */
@@ -5024,9 +5505,9 @@ class PerchView {
    * A gateway's file (the window's, or `p`, a profile's), made from the template when there is none, so there is
    * something to fill in. Owner-readable only.
    */
-  async openGatewayFile(p = this.gatewayPath()) {
-    try { require('fs').accessSync(p); } catch (_) { try { Gateway.createTemplate(p); } catch (e) { vscode.window.showErrorMessage('Perch: could not create ' + p + '. ' + e.message); return; } }
-    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(p)));
+  async openGatewayFile(p = this.gatewayPath(), ui = this.here) {
+    try { require('fs').accessSync(p); } catch (_) { try { Gateway.createTemplate(p); } catch (e) { ui.message({ level: 'error', text: 'Perch: could not create ' + p + '. ' + e.message }); return; } }
+    await ui.page({ name: 'gatewayFile', file: p });
   }
 
   /**
@@ -5050,36 +5531,50 @@ class PerchView {
    * filled in, the way fixed; no tab moves, and the tabs on it take the change from their next message. The company's
    * profile opens Connect Claude's own mode, which sets its key; its sign-in profile is locked (note 821): nothing
    * opens, and the output says so. A sign-in, ChatGPT and the walkthrough's show a line in place of a form. A profile
-   * no longer listed is said.
-   * @param {{ from?: string, vendor?: 'claude'|'codex', edit?: string }} o
+   * no longer listed is said. With `asked`, another window asks, for a tab there (asks.js): it is called once, with the
+   * new profile's id, or with none when no profile came of it (ProfilePanel.waiter).
+   * @param {{ from?: string, vendor?: 'claude'|'codex', edit?: string, asked?: (id?: string) => void }} o
    */
-  addProfile({ from, vendor, edit } = {}) {
+  addProfile({ from, vendor, edit, asked } = {}) {
     if (edit) {
       const p = this.profileOf(edit);
-      if (!p) { this.trace(`profiles: Change… on ${edit}, which is not listed`); vscode.window.showWarningMessage('Perch: that profile is no longer listed.'); return null; }
+      if (!p) { this.trace(`profiles: Change… on ${edit}, which is not listed`); this.here.message({ level: 'warn', text: 'Perch: that profile is no longer listed.' }); return null; }
       if (p.company && p.way === 'signIn') { this.trace(`profiles: Change… on ${p.id}: the company's sign-in profile can't be changed (the company file sets it up)`); return null; }
       if (p.company) { this.trace(`profiles: Change… on ${p.id}: the company's, in Connect Claude`); return this.connectClaude(); }
       this.trace(`profiles: Change… on ${p.id}, ${p.vendor} on ${p.way}`);
       return this.connectClaude({ add: { from: '', edit: p.id } });
     }
     const s = from ? this.get(from) : null;
-    this.trace(`profiles: Add a Profile${s ? `, from ${vendor === 'codex' ? 'Codex' : 'Claude'} tab ${s.id.slice(0, 8)}` : ''}`);
-    return this.connectClaude({ add: { from: s ? s.id : '' } });
+    this.trace(`profiles: Add a Profile${asked ? ', from a tab of another window' : s ? `, from ${vendor === 'codex' ? 'Codex' : 'Claude'} tab ${s.id.slice(0, 8)}` : ''}`);
+    return this.connectClaude({ add: { from: s ? s.id : '' }, asked });
+  }
+  /**
+   * Add a profile… in the page of chat `s` at `from`: the panel, where that click was. In this window it moves the tab
+   * itself; one that another window added is read from the list, which that window has just written, and picked here.
+   */
+  async addProfileFor(s, from) {
+    const ui = this.uiOf(from);
+    if (ui === this.here) { this.addProfile({ from: s.id, vendor: s.kind }); return; }
+    const id = await ui.page({ name: 'addProfile', vendor: s.kind });
+    if (!id) return;
+    this.updateProfiles((list) => list, `reading ${id}`);
+    ProfilePanel.moveToAdded(this, s.id, { id }, ui);
   }
 
   /** Claude Code's settings file, made with an empty env block when there is none, so there is something to fill in. */
-  async openSettingsFile() {
+  async openSettingsFile(ui = this.here) {
     const fs = require('fs'), path = require('path');
     const p = this.meter.meter.settingsPath;
-    try { fs.accessSync(p); } catch (_) { try { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, '{\n  "env": {\n  }\n}\n'); } catch (e) { vscode.window.showErrorMessage('Perch: could not create ' + p + '. ' + e.message); return; } }
-    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(p)));
+    try { fs.accessSync(p); } catch (_) { try { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, '{\n  "env": {\n  }\n}\n'); } catch (e) { ui.message({ level: 'error', text: 'Perch: could not create ' + p + '. ' + e.message }); return; } }
+    await ui.page({ name: 'settingsFile', file: p });
   }
 
   /**
    * Offer the Codex login. "Log In" runs the browser sign-in here (`codex login`, which listens on a local port for the
    * browser's return) and opens its page on the user's machine; when remote, VS Code forwards the port, so the return
    * reaches this machine. That works for any user with a browser. "Device Code" is the terminal way, a link and a code,
-   * for a ChatGPT account that allows it. One offer at a time.
+   * for a ChatGPT account that allows it. Offered, and run, where the refused message was written (`ui`): one offer at
+   * a time in this window, and one in each page that another window shows. One left open keeps none from the others.
    */
   /** Whether Codex on this machine is on a login Codex has refused: the one recorded is still the one auth.json holds. A new
    * login, or a refresh by another Codex here, rewrites the file and ends it. Kept across window reloads. */
@@ -5093,22 +5588,28 @@ class PerchView {
   /** Codex has refused the login auth.json holds now. */
   codexRefused() { const st = codexAuth.authStamp(); if (st) this.context.globalState.update(REFUSED_LOGIN_KEY, st); this.signalConnection(); }
 
-  async codexLogin(why) {
-    if (this.codexLoginOpen) return;
-    this.codexLoginOpen = true;
+  async codexLogin(why, ui = this.here) {
+    if (this.codexOffers.has(ui)) return;
+    this.codexOffers.add(ui);
     try {
       const lead = why || `Codex is not logged in on ${require('os').hostname()}.`;
-      const pick = await vscode.window.showWarningMessage(`${lead} Perch runs it with your ChatGPT login, kept in ${codexAuth.codexHome()}. Log In opens ChatGPT's sign-in page in your browser. Device Code prints a link and a one-time code in a terminal instead, which ChatGPT must allow first (Settings, Security and login, App security).`, 'Log In', 'Device Code');
+      const pick = await ui.message({ level: 'warn', text: `${lead} Perch runs it with your ChatGPT login, kept in ${codexAuth.codexHome()}. Log In opens ChatGPT's sign-in page in your browser. Device Code prints a link and a one-time code in a terminal instead, which ChatGPT must allow first (Settings, Security and login, App security).`, buttons: ['Log In', 'Device Code'] });
       if (!pick) return;
-      await this.codexLoginRun(pick);
-    } finally { this.codexLoginOpen = false; }
+      await this.codexLoginAt(ui, pick === 'Device Code');
+    } finally { this.codexOffers.delete(ui); }
   }
 
   /** What a note's Log In and Device Code buttons do, and perch.codexLogin (Agentic Works' Connections page): with a login in
    * order, say so in the notes; else run the login, which is not waited for. */
-  codexSignIn(opts, said = 'Perch: Codex is logged in.') {
-    if (codexAuth.loggedIn() && !this.codexLoginRefused()) { this.codexLoginDone(); vscode.window.showInformationMessage(said); return; }
-    this.codexLoginRun(opts && opts.device === true ? 'Device Code' : 'Log In').catch((e) => this.trace(`codex login: ${(e && e.message) || e}`));
+  codexSignIn(opts, said = 'Perch: Codex is logged in.', ui = this.here) {
+    if (codexAuth.loggedIn() && !this.codexLoginRefused()) { this.codexLoginDone(); ui.message({ level: 'info', text: said }); return; }
+    this.codexLoginAt(ui, !!opts && opts.device === true).catch((e) => this.trace(`codex login: ${(e && e.message) || e}`));
+  }
+
+  /** codexLoginRun, in the window of the click. The notes here are told of a login that came there. */
+  async codexLoginAt(ui, device) {
+    await ui.page({ name: 'codexLogin', device });
+    if (codexAuth.loggedIn() && !this.codexLoginRefused()) this.codexLoginDone();
   }
 
   /** Run the Codex login the user chose ("Log In" or "Device Code"), from the notification or from a note's button. One at
@@ -5161,8 +5662,7 @@ class PerchView {
   /** Codex is logged in: every login note, in every Codex tab, says so in place of its buttons, and so in what is replayed. */
   codexLoginDone() {
     this.signalConnection();
-    const at = new Date(), hhmm = String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0');
-    const text = `Logged in on ${require('os').hostname()} at ${hhmm}: send the message again.`;
+    const text = `Logged in on ${require('os').hostname()} at ${timeOfDay()}: send the message again.`;
     for (const s of this.sessions) {
       if (s.kind !== 'codex') continue;
       let had = false;
@@ -5173,18 +5673,31 @@ class PerchView {
 
   /**
    * Puts text in a tab's box: 'insert' at the caret (dictation), 'append' at the end, replacing nothing (another
-   * extension's prompt), or 'line', on a line of its own (onALine).
+   * extension's prompt), 'line', on a line of its own (onALine), or 'fill', in place of what is there. The box is that
+   * of the page that `by` names (byOf) while that is there, else the chat's own page's. `back`: the numbers there of
+   * the messages that come back with the text, for what that page has kept of them: one with no words has its number
+   * alone. It is there for all that comes back, `[]` where none is that page's: such words take the place of nothing
+   * that is chosen in the box, and leave the keyboard where it is. Any others he asked for: they bring it to the box.
    */
-  deliver(sid, text, kind = 'insert') {
-    const s = this.get(sid); if (!s || !text) return;
-    const f = this.surface(s);
-    if (f && f.ready) this.sendEvent(sid, { kind, text });
-    else s.prefill = kind === 'line' ? onALine(s.prefill, text) : (s.prefill ? s.prefill.replace(/\s*$/, ' ') : '') + text;
+  deliver(sid, text, kind = 'insert', { by, back } = {}) {
+    const s = this.get(sid), to = this.writerOf(by, sid);
+    if (!s || !(text || (back && back.length)) || this.sendTo(to, sid, { kind, text, ...(back ? { back } : {}) })) return;
+    const box = this.boxOf(to, s);   // no page there yet: kept for it, until its replay
+    if (!back) box.focusBox = true;
+    if (kind === 'fill') box.prefill = text;
+    else box.prefill = kind === 'line' ? onALine(box.prefill, text) : (box.prefill ? box.prefill.replace(/\s*$/, ' ') : '') + text;
   }
 
-  /** For other extensions (perch.insertText): put a prompt at the end of the active tab's box and show that tab, without sending it. The page spaces it after a live draft and replaces nothing typed; a missing page gets it as prefill. */
+  /**
+   * For other extensions (perch.insertText): put a prompt at the end of the active tab's box and show that tab, without
+   * sending it. The page spaces it after a live draft and replaces nothing typed; a missing page gets it as prefill.
+   * With a tab on another window's chat used last, it is for that tab (sharedTabs.js), and no other gets it: false
+   * where nothing reaches that chat.
+   */
   insertText(text) {
-    const s = this.active(); if (!s || typeof text !== 'string' || !text) return false;
+    if (typeof text !== 'string' || !text) return false;
+    const took = this.others.tabs.insert(text); if (took !== undefined) return took;
+    const s = this.active(); if (!s) return false;
     this.deliver(s.id, text, 'append');
     this.activate(s.id);
     if (s.location === 'sidebar' && this.sidebar.view && this.sidebar.view.show) this.sidebar.view.show(true);
@@ -5192,32 +5705,36 @@ class PerchView {
   }
 
   /**
-   * For kestrel (perch.notePrMerged): a PR was merged; the Claude Code session that made it is told, and asked for nothing.
-   * Open in a tab: a note there, and a sentence that goes with the next message, the tab left as it is. Not open: Claude
-   * Code is run once, headless, on that session, with no tools and no MCP servers, to take the sentence in.
-   * @returns {Promise<{ result: 'tab'|'background'|'none'|'failed', sessionId?: string }>}
+   * For kestrel (perch.notePrMerged): a PR was merged. The merge is kept for the Claude Code session that made it, and
+   * the next message there takes it along, whenever that goes and from whichever window (Session.dispatch). Nothing
+   * runs for it, and nobody is asked for anything. A chat open here on that session says so at once.
+   * @returns {Promise<{ result: 'tab'|'kept'|'duplicate'|'none'|'failed', sessionId?: string }>}  `tab`: kept, for a
+   *   chat that is open here; `kept`: for one that isn't; `duplicate`: another window has kept it; `failed`: it can't
+   *   be kept
    */
   async notePrMerged(url) {
     const pr = PrSessions.parsePrUrl(url); if (!pr) return { result: 'none' };
-    const at = new Date(), hhmm = String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0');
+    const merge = { url, at: this.now() }, said = (line) => this.trace(`notePrMerged ${pr.ref}: ${line}`);
     let hit = null;
-    try { hit = await this.searchPr(url); } catch (e) { this.trace(`notePrMerged ${pr.ref}: the search failed: ${e.message}`); }
+    try { hit = await this.searchPr(url); } catch (e) { said(`the search failed: ${e.message}`); }
     if (!hit) return { result: 'none' };
-    // one run at a time; the same URL asked again while it waits or runs is that run, not another
-    this.noting = this.noting || new Map();
-    if (this.noting.has(url)) return this.noting.get(url);
-    // every window on this machine may be told of the same merge (kestrel sees a PR merged on GitHub leave each
-    // window's list): the first to claim it notes it, the rest stand aside
+    const sessionId = hit.id, name = sessionId.slice(0, 8), s = this.owner('claude', sessionId);
+    if (s) s.sayMerged(merge);
+    // every window on this machine may hear of the same merge (kestrel sees a PR merged on GitHub leave each window's
+    // list): the first to claim it keeps it, the rest stand aside
     const claim = this.claimMerge(url);
-    if (claim === null) { this.trace(`notePrMerged ${pr.ref}: already noted from another window`); return { result: 'duplicate', sessionId: hit.id }; }
-    const s = this.owner('claude', hit.id);
-    if (s) { s.noteMerged(pr, hhmm); this.trace(`notePrMerged ${pr.ref}: noted in tab ${s.id.slice(0, 8)} "${s.title}" for session ${hit.id.slice(0, 8)}`); return { result: 'tab', sessionId: hit.id }; }
-    const run = (this.noteChain || Promise.resolve()).then(() => this.noteInBackground(pr, hit, hhmm))
-      .then((r) => { if (r && r.result === 'failed' && claim) { try { require('fs').unlinkSync(claim); } catch (_) { /* gone already */ } } return r; })   // a failed run can be tried again
-      .finally(() => this.noting.delete(url));
-    this.noteChain = run.catch(() => {});
-    this.noting.set(url, run);
-    return run;
+    if (claim === null) { said('already noted from another window'); return { result: 'duplicate', sessionId }; }
+    if (!MergeNotes.keep(this.mergesDir(), sessionId, merge, (why) => said(`it can't be kept for session ${name}: ${why}`))) {
+      if (claim) { try { require('fs').unlinkSync(claim); } catch (_) { /* gone already */ } }   // any window may note it yet
+      if (s) s.tellMerged(merge);
+      return { result: 'failed', sessionId };
+    }
+    said(`kept for session ${name}`);
+    if (s) return { result: 'tab', sessionId };
+    let title = '';
+    try { title = (await titleOf('claude', sessionId, { dir: hit.cwd }) || {}).title; } catch (_) { /* untitled: its id */ }
+    vscode.window.setStatusBarMessage(`Noted the merge of ${pr.ref} for "${title || name}"`, 4000);
+    return { result: 'kept', sessionId };
   }
 
   /**
@@ -5283,6 +5800,8 @@ class PerchView {
    * Open in a tab, or among a tab's periods: that tab is shown and focused. Otherwise a new Claude tab resumes it, in the
    * session's own folder (Claude Code keeps sessions per project folder), and is focused; nothing is sent. A folder no
    * longer here: the window's, and the tab says so. Nothing on this machine: 'none', and nothing is done (kestrel opens GitHub).
+   * Open in another window (note 225), that one's chat is shown here; or, where it can't be, he is asked first whether
+   * it is to be opened here too, and 'tab' says so too when it isn't: nothing more is to open.
    * @param {{ url: string, session?: string, cwd?: string, transcript?: string }} spec
    * @returns {Promise<'tab'|'resumed'|'none'>}
    */
@@ -5292,9 +5811,16 @@ class PerchView {
     try {
       const found = await this.prChat(o);
       if (!found) return 'none';
-      const { s, made, gone } = await this.showSession(found.id, found.dir);
+      let shown = await this.showSession(found.id, found.dir);
+      if (shown.there && !shown.there.can) {
+        const yes = await agrees(this.here, shown.there.said);
+        if (!yes) { this.trace(`openPrSession ${label}: session ${found.id.slice(0, 8)} is open in ${shown.there.said}, and wasn't to be opened here too`); return 'tab'; }
+        shown = await this.showSession(found.id, found.dir, { anyway: true });
+      }
+      const { there, s, made, gone } = shown;
       // fill: a prompt for that chat (a reason link in kestrel), at the end of its box, never sent
       const fill = typeof o.fill === 'string' && o.fill ? o.fill : '';
+      if (there) { this.others.open(there.pid, there.sid, { fill, how: 'append' }); this.trace(`openPrSession ${label}: shown the chat of ${there.said} with session ${found.id.slice(0, 8)}`); return 'tab'; }
       this.focusTab(s);
       if (fill) this.deliver(s.id, fill, 'append');
       if (!made) { this.trace(`openPrSession ${label}: shown tab ${s.id.slice(0, 8)} "${s.title}" for session ${found.id.slice(0, 8)}`); return 'tab'; }
@@ -5321,19 +5847,42 @@ class PerchView {
   }
 
   /**
-   * A Claude session's tab: the open one, else a new tab resuming it in `dir`, its own folder (Claude Code keeps sessions
-   * per project folder). A folder no longer here: the window's, and the tab says so. Not focused, nothing sent.
-   * @returns {Promise<{ s: Session, made: boolean, gone: boolean }>}
+   * A Claude session's tab (sessionTab), a new one under the name that its record has. Or, with none made, `there`: the
+   * other window that has it open (leadsTo). `anyway`: he has said yes to a second agent on it, so only one whose chat
+   * can be shown here stands in the way of that tab.
+   * @returns {Promise<{ s: Session, made: boolean, gone: boolean } | { there: object }>}
    */
-  async showSession(id, dir) {
-    const here = cwd();
-    const gone = !!dir && !isFolder(dir);
+  async showSession(id, dir, { anyway = false } = {}) {
     let title = '';
-    if (!this.owner('claude', id)) { try { const t = await titleOf('claude', id, { dir: gone || !dir ? here : dir }); title = (t && t.title) || ''; } catch (_) { /* untitled: its id */ } }
+    if (!this.owner('claude', id)) { try { const t = await titleOf('claude', id, { dir: isFolder(dir) ? dir : cwd() }); title = (t && t.title) || ''; } catch (_) { /* untitled: its id */ } }
     // asked again after every wait: a tab may have opened on it meanwhile (a second click), and two must not write one record
-    const open = this.owner('claude', id);
+    const there = this.leadsTo({ kind: 'claude', id });
+    if (there && (there.can || !anyway)) return { there };
+    const shown = this.sessionTab('claude', id, { title, dir });
+    if (there) shown.s.runAnyway();
+    return shown;
+  }
+  /**
+   * The chat of another window that a click on a conversation leads to, as OtherWindows.where gives it: null where a
+   * tab of this window's own has it, or nobody. One with a tab here comes first, whatever has become of its window: the
+   * tab says that.
+   */
+  leadsTo({ kind, id }) {
+    if (this.owner(kind, id)) return null;
+    const tab = this.others.tabs.all().find(({ record: r }) => r.kind === kind && r.conversation === id);
+    return tab ? { pid: tab.record.pid, sid: tab.sid, said: windowSaid(tab.record), can: true } : this.others.where({ kind, id });
+  }
+  /**
+   * A session's tab: the open one, else a new tab, as `o` says (addSession), resuming it in `dir`, its own folder
+   * (Claude Code keeps sessions per project folder). A folder no longer here: the window's, and the tab says so. Not
+   * focused, nothing sent.
+   * @returns {{ s: Session, made: boolean, gone: boolean }}
+   */
+  sessionTab(kind, id, { dir, ...o }) {
+    const open = this.owner(kind, id);
     if (open) return { s: open, made: false, gone: false };
-    const s = this.addSession('claude', { resume: id, title, dir: !gone && dir && dir !== here ? dir : undefined, note: gone ? `this chat ran in ${dir}, which isn't on this machine now` : undefined });
+    const gone = !!dir && !isFolder(dir);
+    const s = this.addSession(kind, { ...o, resume: id, dir: !gone && dir && dir !== cwd() ? dir : undefined, note: gone ? `this chat ran in ${dir}, which isn't on this machine now` : undefined });
     return { s, made: true, gone };
   }
 
@@ -5345,11 +5894,14 @@ class PerchView {
    * its box empty, nothing sent, and `about` (a sentence naming the item) kept to go ahead of its first message, as
    * the tab's records do; recorded when that message's turn gives it a session id. A PR said to be another's (`pr.mine`
    * false) no chat here made: none is looked for, and a record naming one that only mentioned it goes (onlyMentioned).
-   * A chat open in another window of this machine is only named; one being made, here or elsewhere, is not made twice.
+   * A chat of another window of this machine is shown here, in a tab on that window's chat (note 225): the one that is
+   * open there for the item, also while it waits for its first message, unless a tab of this window's own is the item's
+   * chat; and else one that has the item's session. What is on record here stays. Where that window's chats can't be
+   * shown here, it is only named (`window`). A chat being made, here or elsewhere, is not made twice.
    * `inFront` names the tab shown when it was in front already, so the page he clicked on can say so. `fill` (a Teams
-   * message's Ask: a line naming the message) goes in the box of the chat shown here, on a line of its own after what he
-   * has typed there, never sent; `filled` says it went in, so the part can put it elsewhere when it did not (a chat in
-   * another window).
+   * message's Ask: a line naming the message) goes in the box of the chat shown here, on a line of its own after what
+   * he has typed there, never sent; `filled` says it went in, so the part can put it elsewhere when it did not (a chat
+   * that is only named).
    * `tldr` (note 630: the conversation's TL;DR made ahead; one that ItemLines.valid refuses is none) is drawn at the
    * end of the chat shown here, in a Claude tab not in a turn, as his message "TL;DR" labelled with what was read and
    * the lines as its answer (showTldr); a new chat given one has nothing in its box but `fill`. Nothing of it is sent:
@@ -5370,16 +5922,22 @@ class PerchView {
       const recs = ItemChats.records(this.context.globalState);
       let id = null, dir = '';
       const pr = o.pr && typeof o.pr === 'object' && typeof o.pr.url === 'string' ? o.pr : null, others = !!pr && pr.mine === false;
-      const rec = recs.get(key);
-      if (rec && typeof rec.session === 'string' && others && await this.onlyMentioned(rec, { url: pr.url, name })) {
+      let rec = recs.get(key);
+      if (typeof rec?.session !== 'string') rec = null;
+      if (rec && others && await this.onlyMentioned(rec, { url: pr.url, name })) {
         this.trace(`openItemChat ${key}: session ${rec.session.slice(0, 8)} only mentioned the PR; a new chat is made`);
         // its tab here lets the PR go now, and one in another window at its next turn (itemSession)
         const t = this.owner('claude', rec.session);
         if (t && t.itemKey === key) { this.letItemGo(t, 'it only mentioned the PR'); this.persist(); this.sendTabs(); }
         await this.keepRecord(key, () => recs.refuse(key, rec.session));
-      } else if (rec && typeof rec.session === 'string') {
-        const at = await this.sessionWhere(key, rec.session, rec.dir);
-        if (at.window) return { result: 'elsewhere', window: at.window };
+        rec = null;
+      }
+      // one that runs in another window, before a closed one of this window's: an item has one chat
+      const there = (rec && this.owner('claude', rec.session)) || this.waitingFor(key) ? null : this.itemThere(key, recs);
+      if (there) return this.showItemThere(key, there, { fill, tldr });
+      if (rec) {
+        const at = await this.sessionWhere(rec.session, rec.dir);
+        if (at.there) return this.showItemThere(key, at.there, { fill, tldr });
         if (at.id) ({ id, dir } = at);
         else { this.trace(`openItemChat ${key}: session ${rec.session.slice(0, 8)} is not on this machine now; a new chat is made`); await this.keepRecord(key, () => recs.drop(key)); }
       }
@@ -5388,7 +5946,7 @@ class PerchView {
         if (found) {
           id = found.id; dir = found.dir;
           this.trace(`openItemChat ${key}: session ${id.slice(0, 8)} is the PR's, by ${found.by}`);
-          await this.keepRecord(key, () => recs.put(key, { session: id, dir, title: name, at: Date.now() }));
+          if (!this.leadsTo({ kind: 'claude', id })?.can) await this.keepRecord(key, () => recs.put(key, { session: id, dir, title: name, at: Date.now() }));
         }
       }
       if (id) return await this.openItemSession({ key, tip, id, dir, recs, fill, tldr });
@@ -5412,34 +5970,33 @@ class PerchView {
   }
 
   /**
-   * Where an item's session is: { window } when open in another window; { id, dir } when its tab is here or its transcript
-   * is; {} when neither. Its tab open here or elsewhere counts as much as its transcript: the transcript may not be
-   * written yet. `dir` is its own folder, by the transcript: up to 1.1.60 a PR's chat was recorded with the one the
-   * PR was made in. With its own gone, it is the recorded one (`recDir`), where the chat has gone on since
-   * (openItemSession).
+   * Where an item's session is: { there }, the other window that has it open (leadsTo); { id, dir } when its tab is
+   * here or its transcript is; {} when neither. Its tab open here or elsewhere counts as much as its transcript: the
+   * transcript may not be written yet. `dir` is its own folder, by the transcript: up to 1.1.60 a PR's chat was
+   * recorded with the one the PR was made in. With its own gone, it is the recorded one (`recDir`), where the chat has
+   * gone on since (openItemSession).
    */
-  async sessionWhere(key, session, recDir) {
-    const here = this.owner('claude', session);
+  async sessionWhere(session, recDir) {
+    const here = this.owner('claude', session), there = this.leadsTo({ kind: 'claude', id: session });
+    if (there) return { there };
     const file = here ? '' : PrSessions.sessionFile(session, { root: this.claudeProjects() });
-    const window = here || file ? null : this.openElsewhere(session);
-    if (window) { this.trace(`openItemChat ${key}: session ${session.slice(0, 8)} is open in the ${window} window`); return { window }; }
     if (!file && !here) return {};
     const own = file ? await PrSessions.recordedCwd(file) : '';
     return { id: session, dir: [own, recDir].find(isFolder) || own || recDir || '' };
   }
 
   /**
-   * openItemChat's session on record: its tab, or one resuming it, shown with nothing sent, mid-turn or gone on to Codex
-   * as much as idle, `fill` on a line of its own in its box, `tldr` drawn at its end (showTldr); unless another window
-   * has it open. In a new tab resuming it, the transcript, read once the tab is made, goes in ahead of it (loadPast).
+   * openItemChat's session on record: its tab, or one resuming it, shown with nothing sent, mid-turn or gone on to
+   * Codex as much as idle, `fill` on a line of its own in its box, `tldr` drawn at its end (showTldr); or the other
+   * window's that has it open (showItemThere). In a new tab resuming it, the transcript, read once the tab is made,
+   * goes in ahead of it (loadPast).
    */
   async openItemSession({ key, tip, id, dir, recs, fill, tldr }) {
     let s = this.owner('claude', id);
     const was = s ? `for session ${id.slice(0, 8)}` : '';
     if (!s) {
-      const window = this.openElsewhere(id);
-      if (window) { this.trace(`openItemChat ${key}: session ${id.slice(0, 8)} is open in the ${window} window`); return { result: 'elsewhere', window }; }
       const shown = await this.showSession(id, dir);
+      if (shown.there) return this.showItemThere(key, shown.there, { fill, tldr });
       s = shown.s;
       // its folder gone or never known: the record takes the one it runs in now, so the note shows once
       if (shown.made && (shown.gone || !dir)) await this.keepRecord(key, () => recs.put(key, Object.assign({}, recs.get(key), { dir: s.workdir() })));
@@ -5465,13 +6022,36 @@ class PerchView {
   }
 
   /**
+   * An item's chat that another window has (`there`, as leadsTo gives it), shown here in a tab of this window, as
+   * showItemTab does with one of its own. That window draws the `tldr`, so it is in the chat in both. This one keeps no
+   * record of it: what it has on record of the item stays, for when that window has gone. Where its chats can't be
+   * shown here, nothing is done, and the answer names it.
+   */
+  showItemThere(key, { pid, sid, said, window, can }, { fill, tldr }) {
+    if (!can) { this.trace(`openItemChat ${key}: its chat is open in ${said}`); return { result: 'elsewhere', window }; }
+    const tab = this.others.tabs.get(sid), inFront = !!tab?.panel.visible;
+    this.others.open(pid, sid, { fill });
+    const drawn = !tldr || this.others.office(pid)?.send({ t: 'do', chat: sid, run: 'tldr', args: { tldr } });
+    this.trace(`openItemChat ${key}: shown the chat of ${said}${inFront ? ', in front already' : ''}${drawn ? '' : '; the TL;DR given is not drawn, as nothing reaches that window'}`);
+    return { result: 'opened', ...(inFront ? { inFront: tab.record.title } : {}), ...(fill ? { filled: true } : {}) };
+  }
+
+  /** The tab of this window that was made for an item and waits for its first message, if there is one. */
+  waitingFor(key) { return this.sessions.find((x) => x.itemKey === key && x.itemWaiting); }
+  /** The chat that a joined window has for an item (OtherWindows.whereItem), or null: not one that this window has
+   *  found not to be the item's, by its records, `recs`. */
+  itemThere(key, recs) {
+    return this.others.whereItem(key, ({ conversations }) => conversations.some((c) => recs.refused(key, c.replace('claude:', ''))));
+  }
+
+  /**
    * openItemChat's new chat: claimed, so a second click, from any window, shows the one being made instead. It waits for
    * its first message with its box empty, or `fill` in it, and a `tldr` it is given drawn. A click on the item meanwhile
    * shows it, however long it waits (its claim is written again every minute, keepClaims, and taken again after a
    * reload, restore), and draws newer lines, its box left as it is but for a `fill`.
    */
   async makeItemChat({ key, name, tip, about, fill, dir, recs, tldr }) {
-    const waiting = this.sessions.find((x) => x.itemKey === key && x.itemWaiting);
+    const waiting = this.waitingFor(key);
     if (waiting) {
       if (tip) waiting.tip = tip;
       return this.showItemTab(waiting, { fill, tldr, was: 'waiting for its first message' });
@@ -5479,8 +6059,8 @@ class PerchView {
     const c = this.claimItem(key, { pid: process.pid, window: this.windowName() });
     if (c.found) {
       // made a moment ago, here or in another window whose record has not reached this one yet: that chat, not another
-      const at = await this.sessionWhere(key, c.found.session, '');
-      if (at.window) return { result: 'elsewhere', window: at.window };
+      const at = await this.sessionWhere(c.found.session, '');
+      if (at.there) return this.showItemThere(key, at.there, { fill, tldr });
       if (!at.id) return { result: 'pending', window: c.found.window };   // its transcript not written yet, nor its tab listed
       if (!recs.get(key)) await this.keepRecord(key, () => recs.put(key, { session: at.id, dir: at.dir, title: name, at: Date.now() }));
       return await this.openItemSession({ key, tip, id: at.id, dir: at.dir, recs, fill, tldr });
@@ -5560,7 +6140,8 @@ class PerchView {
   /**
    * A plain Claude tab's first turn is over, and it read an item's copy (note 224, "A tab that read an item"): the file in
    * front if it was read, else the first one read. The tab takes the item's name, unless the user named it; and, if the
-   * item has no chat yet, it becomes the item's chat. The parts say what a file is (chirp/jay/gannet.itemChatOfFile).
+   * item has no chat yet, here or in a joined window (itemThere), it becomes the item's chat. The parts say what a file
+   * is (chirp/jay/gannet.itemChatOfFile).
    */
   async itemFromReads(s, { reads, front }) {
     const done = () => s.kind !== 'claude' || s.itemKey || s.named || !s.agentSessionId || s.disposed;
@@ -5578,9 +6159,10 @@ class PerchView {
     if (!spec || done()) return;
     const key = spec.key;
     await this.setTitle(s, spec.name);
-    const recs = ItemChats.records(this.context.globalState);
+    const recs = ItemChats.records(this.context.globalState), there = this.itemThere(key, recs);
     let why = '';
     if (recs.get(key)) why = 'the item has a chat';
+    else if (there) why = `its chat is open in ${there.said}`;
     else if (spec.pr && typeof spec.pr === 'object' && typeof spec.pr.url === 'string' && await this.prChat(spec.pr)) why = 'the PR has the chat that made it';
     else {
       const c = this.claimItem(key, { pid: process.pid, window: this.windowName() });
@@ -5621,7 +6203,8 @@ class PerchView {
    * rather than making a second chat: the claim written again (keepClaim), or taken again when it is gone or stale. A tab
    * whose item has had its chat recorded since, or whose claim another window holds now or has made the chat with, lets
    * the item go (letItemGo): the item keeps one chat. A claim that can't be read or written now is tried again in a
-   * minute. Returns whether the tab still waits for its item.
+   * minute. A tab whose chat another window goes on with (Session.yields) holds none, so that a click on the item makes
+   * its chat anew. Returns whether the tab still waits for its item.
    */
   holdClaim(s) {
     const at = { key: s.itemKey, pid: process.pid, window: this.windowName() };
@@ -5629,6 +6212,7 @@ class PerchView {
       ItemChats.release(s.claimFile); s.claimFile = '';
       this.letItemGo(s, 'its chat has been recorded since'); return false;
     }
+    if (s.yielded) return true;
     if (s.claimFile && ItemChats.keepClaim(s.claimFile, at)) return true;
     const c = this.claimItem(s.itemKey, at);
     if (c.file) { s.claimFile = c.file; return true; }
@@ -5657,19 +6241,69 @@ class PerchView {
   }
 
   /**
-   * In `agentic-works/`, beside Claude Code's projects folder: the claims on items' new chats (`item-claims`), each
-   * window's list of open sessions (`open-tabs`) and the merges noted (`noted-merges`).
+   * In `agentic-works/`, beside Claude Code's projects folder: the claims on items' new chats (`item-claims`), those on
+   * the conversations that agents run on (`chat-claims`), each window's list of open sessions (`open-tabs`), the merges
+   * noted (`noted-merges`) and those of them that a chat is still to be told of (`merges-to-tell`).
    */
   recordsDir() { const path = require('path'); return path.join(path.dirname(this.claudeProjects()), 'agentic-works'); }
   claimsDir() { return require('path').join(this.recordsDir(), 'item-claims'); }
+  chatClaimsDir() { return require('path').join(this.recordsDir(), 'chat-claims'); }
   openTabsDir() { return require('path').join(this.recordsDir(), 'open-tabs'); }
   notedDir() { return require('path').join(this.recordsDir(), 'noted-merges'); }
+  mergesDir() { return require('path').join(this.recordsDir(), 'merges-to-tell'); }
+  /** The merges that any window has kept for the conversations of chat `s`, this one's alone to tell from now on
+   *  (mergeNotes.js). None is kept for a thread of Codex's. */
+  takeMerges(s) {
+    return MergeNotes.take(this.mergesDir(), s.conversations().map((c) => c.slice(c.indexOf(':') + 1)), (why) => this.trace(`the merges kept for tab ${s.id.slice(0, 8)}: ${why}`));
+  }
   /** An older version's folder for a kind of record (ItemChats.OLD_RECORD_NAMES): read, never written or removed. */
   oldRecordsDir(kind) { const path = require('path'); return path.join(path.dirname(this.claudeProjects()), ItemChats.OLD_RECORD_NAMES[kind]); }
-  /** The name of another window that has the session open, in this version's list or an older version's, else null. */
-  openElsewhere(session) {
-    return ItemChats.openElsewhere(this.openTabsDir(), session, { pid: process.pid })
-      || ItemChats.openElsewhere(this.oldRecordsDir('openTabs'), session, { pid: process.pid, keep: true });
+  /**
+   * Another window that has a session open, or a tab, by its id, as it wrote of itself in this version's list or an
+   * older version's (ItemChats.openElsewhere), else null. With `older`, only one whose version claims no conversations.
+   */
+  openElsewhere(id, { older } = {}) {
+    return ItemChats.openElsewhere(this.openTabsDir(), id, { pid: process.pid, older })
+      || ItemChats.openElsewhere(this.oldRecordsDir('openTabs'), id, { pid: process.pid, keep: true });
+  }
+  /** All of them, each with what it has open (ItemChats.openWindows). */
+  openWindows() {
+    return [...ItemChats.openWindows(this.openTabsDir(), { pid: process.pid }), ...ItemChats.openWindows(this.oldRecordsDir('openTabs'), { pid: process.pid, keep: true })];
+  }
+  /**
+   * An agent is to run on the conversation of chat `s`, or to get a message there: the window claims it (note 225,
+   * "Never two agents on one conversation"). Null once it may; else the window that has it, as heldBy says it. A chat
+   * that has no conversation yet needs no claim: it gets that with its first turn (Session.post, `session`). Until the
+   * window had this claim another may have written there (lastRead.js).
+   *
+   * One that a window of an older version has open counts as claimed, as that one claims nothing; but not while
+   * something runs here, as it can have been opened there since. Where he has said that an agent may run here too
+   * (`anyway`), no other window stands in its way.
+   */
+  claimChat(s) {
+    const { id: sid, kind, agentSessionId: id, lastRead, anyway } = s;
+    if (!id) return null;
+    const older = anyway || iconWorking(s) ? null : this.openElsewhere(id, { older: true });
+    if (older) return this.heldBy(this.chatClaims.holder(kind, id) || older);
+    const { ours, had, by } = this.chatClaims.take({ kind, id, sid });
+    if (ours && !had && lastRead) lastRead.unsure = true;
+    return ours || anyway ? null : this.heldBy(by);
+  }
+  /** Whether it has that already, as far as it knows. */
+  hasClaim({ kind, agentSessionId: id }) { return this.chatClaims.has(kind, id); }
+  /**
+   * The other window that has the conversation of chat `s`, or waits with the chat (Session.takeIt); or null:
+   * { said, pid, sid, can }. `said` is its name as the user is told it, `sid` its chat there, '' where that isn't
+   * known, and `can` whether that can be shown here; `pid` is 0 where nobody can tell whose the claim is.
+   */
+  heldElsewhere(s) {
+    const { kind, agentSessionId: id } = s;
+    return this.heldBy(this.others.waiting(s) || this.chatClaims.holder(kind, id) || this.openElsewhere(id, { older: true }));
+  }
+  heldBy(by) {
+    if (!by) return null;
+    const { pid, sid = '' } = by;
+    return { said: pid ? windowSaid(by) : 'another window', pid, sid, can: !!sid && !!this.others.office(pid)?.same };
   }
   /** ItemChats.claim, after asking an older version's claims: a window of that version making the item's chat holds it. */
   claimItem(key, at) {
@@ -5677,6 +6311,12 @@ class PerchView {
   }
   /** What Open chat calls this window: its workspace's name, else its folder's. */
   windowName() { return vscode.workspace.name || require('path').basename(cwd()); }
+  /** This window as the user's other windows are told of it (note 225): that name, and how it is open. */
+  get me() { return { window: this.windowName(), how: howOpen({ uiKind: vscode.env.uiKind, UIKind: vscode.UIKind, remoteName: vscode.env.remoteName }) }; }
+  /** Whether this window and the user's others show each other's chats (note 225). */
+  sharing() { return cfg('otherWindows.enabled') !== false; }
+  /** They do, or neither does with the setting off. That is written first, where one that hears its end looks why. */
+  syncOthers() { this.publishOpen(); if (this.sharing()) this.others.start(); else this.others.close(); }
 
   /**
    * Show a tab and give it the focus, wherever it lives, with the keyboard in its box, what is typed there left as it is;
@@ -5689,52 +6329,38 @@ class PerchView {
       if (this.sidebar.view && this.sidebar.view.show) this.sidebar.view.show(false);
       else Promise.resolve(vscode.commands.executeCommand('perch.main.focus')).catch(() => {});
     }
-    const f = this.surface(s);
-    if (f && f.ready) this.sendEvent(s.id, { kind: 'caret' }); else s.focusBox = true;
+    if (!this.sendTo(s.id, s.id, { kind: 'caret' })) s.focusBox = true;
   }
-
   /**
-   * The headless run for notePrMerged: `claude -p --resume <id>` once, in the session's folder, on Haiku, one turn, no
-   * tools, no MCP servers. On the Claude profile last used, as a new tab starts on it; with none, the machine's own
-   * settings, as a plain tab's (backgroundClaude). Never retried; and a session its org refuses as another account's is
-   * skipped, never copied (note 230): a note put in a copy would be lost.
+   * What was in the box of another page goes to the end of that of chat `s`, whose tab comes to the front with the
+   * keyboard there: `words`, each on a line of its own, `shots`, its pictures, and `files` by their paths. In the side
+   * bar a page has one box, so the chat is in front there before its pictures come. The words and files are kept over
+   * a reload of the window till a page has them.
    */
-  async noteInBackground(pr, hit, hhmm) {
-    const sessionId = hit.id;
-    const fail = (why, stderr) => {
-      const tail = String(stderr || '').trim().split('\n').slice(-10).join('\n');
-      this.trace(`notePrMerged ${pr.ref}: could not note it in session ${sessionId.slice(0, 8)}: ${why}` + (tail ? '\n' + tail : ''));
-      return { result: 'failed', sessionId };
-    };
-    const dir = await PrSessions.recordedCwd(hit.file);
-    if (!isFolder(dir)) return fail(`the session's folder ${dir ? dir + ' is gone' : 'is not recorded'}`);
-    const run = this.backgroundClaude(); if (run.why) return fail(run.why);
-    const prompt = `For the record: PR ${pr.ref} (${pr.url}) was merged at ${hhmm} (via kestrel). Don't do anything about it now; reply only 'Noted.'`;
-    const args = ['-p', '--resume', sessionId, '--model', 'haiku', '--max-turns', '1', '--tools', '', '--strict-mcp-config', ...run.settings, prompt];
-    const ended = await this.runHeadless(run.exe, args, dir, Number(process.env.PERCH_NOTE_TIMEOUT_MS) || NOTE_TIMEOUT_MS, run.env, run.profile);   // its answer ("Noted.") is not wanted
-    if (isOwnerRefusal(ended.out) || isOwnerRefusal(ended.stderr)) {
-      this.trace(`notePrMerged ${pr.ref}: skipped: ${run.name || 'Claude'} refused session ${sessionId} as another account's, and a note is never put in a copy, where it would be lost`);
-      return { result: 'failed', sessionId };
-    }
-    if (!ended.ok) return fail(ended.why, ended.stderr);
-    let title = '';
-    try { const t = await titleOf('claude', sessionId, { dir }); title = t && t.title; } catch (_) { /* untitled: its id */ }
-    if (typeof vscode.window.setStatusBarMessage === 'function') vscode.window.setStatusBarMessage(`Noted the merge of ${pr.ref} in "${title || sessionId.slice(0, 8)}"`, 4000);
-    this.trace(`notePrMerged ${pr.ref}: noted in session ${sessionId.slice(0, 8)}, headless`);
-    return { result: 'background', sessionId };
+  takeBox(s, { words, shots, files }) {
+    for (const text of words) this.deliver(s.id, text, 'line');
+    this.focusTab(s);
+    s.boxShots.push(...shots); this.handShots(s);
+    s.addChips(files);
+    s.onward.boxed();
+  }
+  /** They go to the chat's own page once that is ready, and in the side bar once the chat is in front (sendTabs). */
+  handShots(s) {
+    if (!s.boxShots.length || (s.location !== 'editor' && this.activeId !== s.id)) return;
+    if (this.postTo(s.id, s, { type: 'frame', takeBox: { text: '', shots: s.boxShots } })) s.boxShots = [];
   }
 
   /**
-   * A headless Claude Code run in the background as it would start now (a merged PR's note, a Needs you TL;DR): the
-   * program, then the Claude profile last used, as a new tab starts on it: its sign-in's folder of its own made ready,
-   * and the profile able to start a process now, as a tab's send asks; its environment and settings (claudeLaunchOf).
-   * With none, the machine's own settings, as a plain tab's, where this window can sign in. With `prepare` false, its
-   * folder is not made ready: for a question whether a run could go, which writes nothing there (a reading of a
-   * profile may keep the account of one from before 2026-12-05, once: wrongAccountOf).
+   * A headless Claude Code run in the background as it would start now (a Needs you TL;DR): the program, then the
+   * Claude profile last used, as a new tab starts on it: its sign-in's folder of its own made ready, and the profile
+   * able to start a process now, as a tab's send asks; its environment and settings (claudeLaunchOf). With none, the
+   * machine's own settings, as a plain tab's, where this window can sign in. With `prepare` false, its folder is not
+   * made ready: for a question whether a run could go, which writes nothing there (a reading of a profile may keep the
+   * account of one from before 2026-12-05, once: wrongAccountOf).
    *
    * Where that profile is in a group, the run goes to the account a message on Haiku would go to (note 232). Nobody
    * asked for it, so it waits for none, and goes out on no usage credits: with no account that has room, it says so.
-   * @returns {{ exe: string, env: object, settings: (string|object)[], profile: string, name: string } | { why: string }}
+   * @returns {{ exe: string, env: object, settings: (string|object)[], profile: string } | { why: string }}
    */
   backgroundClaude({ prepare = true } = {}) {
     const prog = program('claude');
@@ -5749,7 +6375,7 @@ class PerchView {
     }
     if (!p) {
       const settings = this.meter && !this.meter.canRun() ? null : this.headlessSettings();
-      return settings ? { exe, env: process.env, settings, profile: '', name: '' } : { why: this.cannotSignIn() };
+      return settings ? { exe, env: process.env, settings, profile: '' } : { why: this.cannotSignIn() };
     }
     // its folder going (Remove, R57): as prepareProfile says, and also for a question that doesn't prepare it
     if (this.removingFolder(p.id)) return { why: `${p.name} is being removed.` };
@@ -5757,7 +6383,7 @@ class PerchView {
     const ready = profileReady(p, this.profileCtx()); if (!ready.ok) return { why: `${p.name}: ${ready.reason}` };
     const { gw, opts } = claudeLaunchOf(p, this.profileCtx());
     const h = headlessLaunch(opts, gw ? gw.vars.ANTHROPIC_BASE_URL : undefined);
-    return { exe, env: h.env, settings: headlessSettingsArgs(h.settings), profile: p.id, name: p.name };
+    return { exe, env: h.env, settings: headlessSettingsArgs(h.settings), profile: p.id };
   }
 
   /**
@@ -5933,23 +6559,26 @@ class PerchView {
   /**
    * Run a program headless once (`claude`, or `codex` for a Codex tab's topic or plugin commands), in `dir`, stopped after
    * `ms`: { ok, out } or { why }, with stderr's tail either way; `why` names the program run. On `profile` (its id, '' for
-   * none), kept while it runs so that Remove can end it (endHeadless). `input`: text written to its stdin, which is
-   * then piped (`claude -p` with no prompt argument reads its prompt there); without it, stdin is not open. An argument
-   * that is an object is a run's settings (headlessSettingsArgs): with a key in them, given as a file that is there while
-   * it runs (settingsFile), as any user of the machine can read its arguments.
+   * none), kept while it runs so that Remove can end it (endHeadless): its stop() kills it, and it is over once it has
+   * ended, or after HEADLESS_END_MS. `input`: text written to its stdin, which is then piped (`claude -p` with no
+   * prompt argument reads its prompt there); without it, stdin is not open. An argument that is an object is a run's
+   * settings (headlessSettingsArgs): with a key in them, given as a file that is there while it runs (settingsFile), as
+   * any user of the machine can read its arguments.
    */
   runHeadless(exe, args, dir, ms, env = process.env, profile = '', { input } = {}) {
-    const runs = this.headlessRuns || (this.headlessRuns = new Set()), run = { profile, child: null, ended: null };
+    const runs = this.headlessRuns || (this.headlessRuns = new Set()), run = { profile };
     const name = require('path').basename(String(exe || '')).replace(/\.(exe|cmd|bat)$/i, '') || 'claude';
     const piped = typeof input === 'string';
     run.ended = new Promise((resolve) => {
       let child, out = '', err = '', done = false, drop = () => {};
       const end = (r) => { if (done) return; done = true; clearTimeout(timer); runs.delete(run); drop(); resolve(Object.assign({ out, stderr: err }, r)); };
-      const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch (_) { /* gone */ } end({ why: `no answer in ${ms >= 1000 ? Math.round(ms / 1000) + ' s' : ms + ' ms'}; stopped` }); }, ms);
+      const kill = () => { try { child.kill('SIGKILL'); } catch (_) { /* gone */ } };
+      const timer = setTimeout(() => { kill(); end({ why: `no answer in ${ms >= 1000 ? Math.round(ms / 1000) + ' s' : ms + ' ms'}; stopped` }); }, ms);
       const given = (arg) => { if (typeof arg !== 'object') return arg; const own = SettingsFile.privateSettings(arg); drop = own.drop; return typeof own.settings === 'string' ? own.settings : JSON.stringify(own.settings); };
       try { child = this.spawnClaude(exe, args.map(given), { cwd: dir, env: Object.assign({}, env), stdio: [piped ? 'pipe' : 'ignore', 'pipe', 'pipe'], windowsHide: true }); }
       catch (e) { end({ why: `${name} could not start: ` + e.message }); return; }
       run.child = child; runs.add(run);
+      run.stop = () => { kill(); this.later(HEADLESS_END_MS, () => end({ why: `${name} was stopped` })); };
       if (piped && child.stdin) {
         // a program that ends before it has read it all fails the write (EPIPE): never thrown in the extension host,
         // and the run ends as its close says
@@ -5964,16 +6593,13 @@ class PerchView {
     return run.ended;
   }
   /**
-   * This window's headless runs on a profile (a tab's topic, a merge noted: runHeadless), killed, as Remove ends the
+   * This window's headless runs on a profile (a tab's topic, a TL;DR: runHeadless), killed, as Remove ends the
    * profile's processes (R57); resolves with how many, once they have ended, or after HEADLESS_END_MS.
    */
   endHeadless(id) {
     const ending = [...(this.headlessRuns || [])].filter((r) => r.profile === id);
-    for (const r of ending) { try { r.child.kill('SIGKILL'); } catch (_) { /* gone */ } }
-    if (!ending.length) return Promise.resolve(0);
-    let timer;
-    const late = new Promise((resolve) => { timer = setTimeout(resolve, HEADLESS_END_MS); });
-    return Promise.race([Promise.all(ending.map((r) => r.ended)), late]).then(() => { clearTimeout(timer); return ending.length; });
+    for (const r of ending) r.stop();
+    return Promise.all(ending.map((r) => r.ended)).then(() => ending.length);
   }
 
   /**
@@ -6231,29 +6857,33 @@ class PerchView {
   }
 
   /**
-   * The + button (note 223): files and folders from the system's dialog, as chips. VS Code's own dialog on Windows and
-   * Linux picks files or folders, never both (asked for both, it picks folders), so there it asks which first; the
-   * dialog of macOS, a remote window and the web takes both.
+   * The + button (note 223), in the page at `from`: files and folders from the system's dialog, there, as chips of that
+   * page's box.
    */
-  async attach(sid) {
+  async attach(sid, from) {
     const s = this.get(sid); if (!s) return;
-    const env = vscode.env || {}, web = vscode.UIKind && env.uiKind === vscode.UIKind.Web;
-    let files = true, folders = true;
-    if (process.platform !== 'darwin' && !env.remoteName && !web) {
-      const pick = await vscode.window.showQuickPick([{ label: '$(file) Files…', files: true }, { label: '$(folder) Folders…', files: false }], { placeHolder: `Add files or folders to the message in ${s.title}` });
-      if (!pick) return;
-      files = pick.files; folders = !pick.files;
-    }
-    const picked = await vscode.window.showOpenDialog({ canSelectMany: true, canSelectFiles: files, canSelectFolders: folders, openLabel: 'Add', defaultUri: vscode.Uri.file(s.workdir()), title: `Add to the message in ${s.title}` });
-    if (picked && picked.length) s.addChips(picked.map((u) => u.fsPath));
+    const box = this.boxOf(from, s);
+    s.addChips(await this.uiOf(from).files({ title: `Add to the message in ${s.title}`, placeHolder: `Add files or folders to the message in ${s.title}`, folder: s.workdir() }), box);
+  }
+
+  /**
+   * The microphone button in the page at `from`: `what` is 'start' or 'stop', of chat `sid`, or 'cancel', of none. In
+   * another window it is that computer's microphone (VoiceHost.dictate there): what happens on the way is told to that
+   * page alone, and the words are put in its box there (asks.js).
+   */
+  async dictate(what, sid, from) {
+    const ui = this.uiOf(from);
+    if (ui === this.here) await this.voice[what](sid);
+    else await ui.dictate({ do: what }, { onMore: (ev) => this.sendTo(from, sid, ev) });
   }
 
   /**
    * The @ list (note 223): what matches `q` under the tab's folder, or in the folder an absolute `q` names; told to the
-   * page by key, the paths kept here for the pick. The folder's listing is kept for a while: a list answers as it is typed.
+   * page at `from`, which asked, by key, the paths kept here for the pick. The folder's listing is kept for a while: a
+   * list answers as it is typed.
    */
-  async atQuery(s, q, seq) {
-    const path = require('path'), home = require('os').homedir(), base = s.workdir();
+  async atQuery(s, q, seq, from) {
+    const path = require('path'), home = require('os').homedir(), base = s.workdir(), box = this.boxOf(from, s);
     const tilde = (p) => (p === home || p.startsWith(home + path.sep) ? '~' + p.slice(home.length) : p);
     let found;
     if (Chips.isAbsoluteQuery(q)) {
@@ -6264,20 +6894,27 @@ class PerchView {
       if (!got || Date.now() - got.at > AT_LIST_MS) { got = { at: Date.now(), list: Chips.listUnder(base).catch(() => []) }; this.atLists.set(base, got); }
       found = Chips.matchEntries(await got.list, q).map((e) => ({ path: path.join(base, e.rel), name: path.basename(e.rel), dir: e.dir, hint: path.dirname(e.rel) === '.' ? '' : path.dirname(e.rel) }));
     }
-    s.atOffer = new Map(found.map((f, i) => [String(i), f.path]));
-    this.sendEvent(s.id, { kind: 'atList', seq, items: found.map((f, i) => ({ key: String(i), name: f.name, hint: f.hint, dir: f.dir })) });
+    box.atOffer = new Map(found.map((f, i) => [String(i), f.path]));
+    this.sendTo(from, s.id, { kind: 'atList', seq, items: found.map((f, i) => ({ key: String(i), name: f.name, hint: f.hint, dir: f.dir })) });
   }
 
-  /** The Claude tab the Permissions tab shows: the one named, else the one used last, else the newest; null for none. */
-  permissionsTabOf(sid) {
+  /**
+   * The Claude tab the Permissions tab shows: the one named, else the one used last, else the newest; null for none.
+   * With `only`, as in another window's page, the one named or none.
+   */
+  permissionsTabOf(sid, only = false) {
     const claude = (x) => (x && x.kind === 'claude' ? x : null);
     // the Claude tab used last before usedLast(), whose fallbacks (the sidebar's next, the newest) would beat it once the
     // focused tab has closed
-    const s = claude(this.get(sid)) || claude(this.get(this.lastClaude)) || claude(this.usedLast()) || claude(this.get(this.lastFocus)) || [...this.sessions].reverse().find((x) => x.kind === 'claude') || null;
-    return s ? { name: s.title || s.name || 'Claude', workdir: s.workdir(), mode: s.mode } : null;
+    const used = () => claude(this.get(this.lastClaude)) || claude(this.usedLast()) || claude(this.get(this.lastFocus)) || [...this.sessions].reverse().find((x) => x.kind === 'claude') || null;
+    const s = claude(this.get(sid)) || (only ? null : used());
+    return s ? { name: s.title || s.name || 'Claude', workdir: s.workdir(), mode: s.shownMode } : null;
   }
 
-  /** The tab used last: the editor tab in front, else the one last focused, else the sidebar's, else the newest. */
+  /**
+   * The tab used last of this window's own chats: the editor tab in front, else the one last focused, else the
+   * sidebar's, else the newest. Whether one on another window's chat was used later, sharedTabs.js knows (last).
+   */
   usedLast() {
     for (const [sid, e] of this.panels) if (e.panel.active) return this.get(sid);
     return this.get(this.lastFocus) || this.get(this.activeId) || this.sessions[this.sessions.length - 1] || null;
@@ -6285,8 +6922,8 @@ class PerchView {
 
   /**
    * For the Repos part's Add to Chat (perch.addToChat, note 223): `paths` as chips in the tab used last, which comes to
-   * the front; with no tab open, a new Claude tab in the first path's repo folder, else in `dir`, else beside the path.
-   * Never throws. @param {{ paths: string[], dir?: string }} spec
+   * the front, whichever window its chat runs in (note 225); with no tab open, a new Claude tab in the first path's
+   * repo folder, else in `dir`, else beside the path. Never throws. @param {{ paths: string[], dir?: string }} spec
    * @returns {Promise<{ result: 'added'|'created'|'none', sid?: string }>}
    */
   async addToChat(spec) {
@@ -6295,6 +6932,7 @@ class PerchView {
     const paths = (Array.isArray(o.paths) ? o.paths : []).map(Chips.usablePath).filter((p) => p && fs.existsSync(p));
     if (!paths.length) { this.trace('addToChat: no path that is there'); return { result: 'none' }; }
     try {
+      const shared = this.others.tabs.add(paths); if (shared) return { result: 'added', sid: shared.sid };
       let s = this.usedLast(), made = false;
       if (!s) {
         const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch (_) { return false; } };
@@ -6818,13 +7456,17 @@ class PerchView {
    * Replace and Keep, and the terminal note, survive the gateway form or any other tab in front of the panel. With `add`
    * ({ from }: the tab Add was asked from, or ''), the panel is Add a Profile (addProfile); with `add.edit` (a
    * profile's id), Change… on that profile; without, Connect Claude's own. An open panel asked for another mode,
-   * another tab's Add or another profile's Change…, turns to it.
+   * another tab's Add or another profile's Change…, turns to it. `asked` waits for the profile an Add adds, for another
+   * window (addProfile): whoever asks for the panel next, or closes it, ends that wait (ctx.asked).
    */
-  connectClaude({ add } = {}) {
+  connectClaude({ add, asked } = {}) {
     const mode = add ? Object.assign({ from: add.from || '' }, add.edit ? { edit: add.edit } : {}) : null;
     const title = !mode ? 'Connect Claude' : mode.edit ? EDIT_PANEL_TITLE : ADD_PANEL_TITLE;
+    const waits = asked ? ProfilePanel.waiter(asked) : null;
     if (this.connectPanel) {
       const ctx = this.connect;
+      if (ctx.asked) ctx.asked.gone();
+      ctx.asked = waits;
       if (JSON.stringify(mode) !== JSON.stringify(ctx.add)) {
         // a refused sign-in's Sign In in a Private Window was the form's it was offered in (ProfilePanel.privateSignIn)
         Object.assign(ctx, { add: mode, bedrockOpen: false, privateRetry: null });
@@ -6843,7 +7485,7 @@ class PerchView {
     };
     const cg = this.companyGateway();
     // closed: the panel is gone, and an Add whose check answers after that saves nothing
-    const ctx = this.connect = { panel, post, terminal: !!(cg && cg.terminal), pending: null, last: null, bedrockOpen: false, add: mode, closed: false };
+    const ctx = this.connect = { panel, post, terminal: !!(cg && cg.terminal), pending: null, last: null, bedrockOpen: false, add: mode, asked: waits, closed: false };
     panel.webview.html = getConnectClaudeHtml({ nonce: randomBytes(16).toString('hex'), cspSource: panel.webview.cspSource, newTab: this.tabButton('claude') });
     // the gateway way is the gateway form's: its save, while this panel is open, is the choice (a save from a page is the
     // page's); none while it adds a profile, whose gateway is its own. A question it leaves, Replace or Keep Mine, comes
@@ -6865,7 +7507,7 @@ class PerchView {
       const way = msg.type === 'addProfile' ? addSection(msg) : msg.type === 'privateSignIn' ? 'signIn' : String(msg.type || '');
       this.connectMessage(msg, ctx).catch((e) => post({ type: 'verdict', way, text: connectErrorText(e), ok: false, canForce: false }));
     });
-    panel.onDidDispose(() => { ctx.closed = true; this.onGatewaySaved.delete(onSaved); if (this.connectPanel === panel) { this.connectPanel = null; this.connect = null; } });
+    panel.onDidDispose(() => { ctx.closed = true; if (ctx.asked) ctx.asked.gone(); this.onGatewaySaved.delete(onSaved); if (this.connectPanel === panel) { this.connectPanel = null; this.connect = null; } });
     return panel;
   }
 
@@ -6875,8 +7517,10 @@ class PerchView {
     if (ctx.add) {
       if (msg.type === 'ready') post({ type: 'state', state: this.connectState(ctx) });
       else if (msg.type === 'bedrockPick') { ctx.bedrockOpen = true; post({ type: 'state', state: this.connectState(ctx) }); }
-      else if (msg.type === 'addProfile') await ProfilePanel.addFromPanel(this, msg, ctx, post);
-      else if (msg.type === 'privateSignIn') await ProfilePanel.privateSignIn(this, msg, ctx, post);
+      else if (msg.type === 'addProfile' || msg.type === 'privateSignIn') {
+        const work = msg.type === 'addProfile' ? ProfilePanel.addFromPanel(this, msg, ctx, post) : ProfilePanel.privateSignIn(this, msg, ctx, post);
+        await (ctx.asked ? ctx.asked.during(work) : work);
+      }
       return;
     }
     // what is said once a check or a sign-in has answered: nothing, when the panel has turned to a profile's form since,
@@ -6966,9 +7610,10 @@ class PerchView {
       case 'newTab':
         if (ctx.page) return;   // a page has no tab button
         if (!this.tabButton('claude')) return;   // nor one the company's or the person's setting hides (note 822)
-        // Agentic Works', beside the walkthrough, when Agentic Works is there; else Agents' own
-        Promise.resolve().then(() => vscode.commands.executeCommand('agenticWorks.newClaudeTab'))
-          .catch(() => vscode.commands.executeCommand('perch.newClaude'))
+        // Agentic Works', beside the walkthrough, when Agentic Works is there; else Agents' own. In this window, as the
+        // form is, also beside a tab on another window's chat
+        Promise.resolve().then(() => vscode.commands.executeCommand('agenticWorks.newClaudeTab', { own: true }))
+          .catch(() => vscode.commands.executeCommand('perch.newClaude', { own: true }))
           .catch((e) => this.trace(`connect claude: ${connectErrorText(e)}`));
         return;
       default:
@@ -7209,13 +7854,13 @@ class PerchView {
    * follows it, on the account its first message would go to, and on the group's model and effort (choiceOn); a profile
    * in a group: one set to that account.
    */
-  openNew(msg) {
+  openNew(msg, ui = this.here) {
     const name = typeof msg.name === 'string' ? msg.name : '';   // typed at the top of the list
     const groups = this.profileGroups, byGroup = typeof msg.group === 'string', group = byGroup ? groups.named(msg.group) : null;
-    if (!byGroup && typeof msg.profile !== 'string') { this.addSession(msg.kind, msg.gateway === undefined ? { name } : { name, gateway: !!msg.gateway }); return; }   // no flag: the default for new tabs decides
+    if (!byGroup && typeof msg.profile !== 'string') { this.addChat(msg.kind, msg.gateway === undefined ? { name } : { name, gateway: !!msg.gateway }, ui); return; }   // no flag: the default for new tabs decides
     const p = this.profileOf(!byGroup ? msg.profile : group ? groups.startsOn(group, typeof msg.model === 'string' ? msg.model : undefined) : '');
-    if (!p || p.vendor !== msg.kind) { vscode.window.showWarningMessage(`Perch: that ${byGroup ? 'group' : 'profile'} is no longer listed.`); return; }
-    const s = this.addSession(msg.kind, { profile: p.id, name, alone: !byGroup && !!groups.groupOf(p.id) });
+    if (!p || p.vendor !== msg.kind) { ui.message({ level: 'warn', text: `Perch: that ${byGroup ? 'group' : 'profile'} is no longer listed.` }); return; }
+    const s = this.addChat(msg.kind, { profile: p.id, name, alone: !byGroup && !!groups.groupOf(p.id) }, ui);
     if (!s) return;
     if (typeof msg.model === 'string') { s.setModel(msg.model); s.setEffort(typeof msg.effort === 'string' ? msg.effort : ''); this.sendTabs(); }
     // its model and effort not yet chosen for a profile: settled on this one as on a move to it
@@ -7540,12 +8185,12 @@ class PerchView {
   readCredentials(folder, home) { return this.meter ? this.meter.credentialsOf(Gateway.expandHome(folder, home)) : null; }
   /**
    * A tab's message waits for a profile to be picked, or a tab opens with none: the pill's list opens on its page (Task
-   * 12 draws it), where Add a profile… is. A page not there yet opens it once it is (askProfile, on its `ready`).
+   * 12 draws it), where Add a profile… is: the page at `from`, else the chat's own. That one, not there yet, opens it
+   * once it is (askProfile, on its `ready`).
    */
-  openProfiles(s) {
-    const f = this.surface(s);
-    if (f && f.ready) { s.askProfile = false; f.webview.postMessage({ type: 'openProfiles', sid: s.id }); return; }
-    s.askProfile = true;
+  openProfiles(s, from) {
+    const opened = this.postTo(from, s, { type: 'openProfiles', sid: s.id });
+    if (!this.guests.get(from)) s.askProfile = !opened;
   }
   /**
    * A sign-in's folder of its own, made ready for a process to start there (src/profileFolder.js): ~/.claude's entries
@@ -7554,7 +8199,7 @@ class PerchView {
    */
   prepareProfile(p) {
     if (!p || p.way !== 'signIn') return '';
-    // its folder going (Remove, R57): nothing makes it ready again, so no Sign In, merge note or model list starts there
+    // its folder going (Remove, R57): nothing makes it ready again, so no Sign In, TL;DR or model list starts there
     if (this.removingFolder(p.id)) return `${p.name} is being removed.`;
     const home = require('os').homedir(), folder = p.folder || '~/.claude', path = require('path');
     if (isDefaultFolder(folder, home)) return '';
@@ -7589,9 +8234,14 @@ class PerchView {
       // a tab saved by an older build has no profile: it takes the profile of the way it was on (note 230), a Codex tab
       // that of the backend every Codex tab was on, or keeps the way while the list can't be written
       const place = typeof s.profile !== 'string' ? this.profileOrWay(legacyWay(s, { windowBackend: this.meter.backend(), codexBackend: this.legacyCodexBackend() })) : null;
-      const tab = new Session(this, Object.assign({}, s, place));   // a tab saved before editor tabs existed has no location: it goes where new tabs go
+      const its = Object.assign({}, s, place);
+      // a /clear that was on its way in it is lost with the window that it was in
+      const tab = new Session(this, { ...its, ...this.picks.newer({ ...its, lost: true }) });   // a tab saved before editor tabs existed has no location: it goes where new tabs go
+      tab.savedTitle = s.title;   // what VS Code calls the tab that it has kept (openPanel)
       this.sessions.push(tab);
       tab.onward.restore(s.wait, tab.past);
+      // but one that waits for an account waits on with its /clear, in the mode picked for what that is to bring
+      if (tab.onward.wait && tab.clearing) { const { mode, pickedAt } = { ...its, ...this.picks.newer(its) }; tab.mode = mode; this.picks.began(tab, pickedAt); }
     }
     // counters are saved so a new tab never reuses the name of one that is still open
     for (const k of Object.keys(this.counters)) this.counters[k] = Math.max(this.counters[k], Number(saved.counters && saved.counters[k]) || 0);
@@ -7900,8 +8550,12 @@ class PerchView {
     if (timer.unref) timer.unref();
     this.timers.add(timer);
   }
-  /** Returns a promise that settles once VS Code has it: a moment before the disk does. */
-  persist() { const stored = this.context.workspaceState.update(STATE_KEY, { active: this.activeId, counters: this.counters, sessions: this.sessions.map((s) => s.toState()), groups: this.profileGroups.known }); this.recordPacks(); this.publishOpen(); return stored; }
+  /**
+   * Returns a promise that settles once VS Code has it: a moment before the disk does. What he picks is on the machine
+   * too (chatPicks.js), but from a window on the desktop, which can't lose its state without a word, and of a chat that
+   * another window goes on with, unless a page of a third one still shows it here: he can pick in that.
+   */
+  persist() { const files = this.me.how !== 'desktop'; for (const s of this.sessions) this.picks.saves(s, files && (!s.yielded || this.guests.of(s.id).length > 0)); const stored = this.context.workspaceState.update(STATE_KEY, { active: this.activeId, counters: this.counters, sessions: this.sessions.map((s) => s.toState()), groups: this.profileGroups.known }); this.recordPacks(); this.publishOpen(); this.others.changed(); return stored; }
   /**
    * Each open chat's pack, kept by its session past its tab (note 251, A chat's pack): a pick waiting for the turn to end
    * counts, and what its conversation was last told of goes with it. Written only when one has changed.
@@ -7934,20 +8588,32 @@ class PerchView {
     return r && isPack(r.pack) ? { pack: r.pack, told: isPack(r.told) ? r.told : r.pack } : null;
   }
 
-  /** The Claude sessions of this window's open tabs, for the other windows' Open chat (note 224); written when they change. */
+  /**
+   * What the other windows are to know of this one that they aren't joined to, or that have no connection (notes 224,
+   * 225): its name, how it is open, its tabs and their sessions, and whether it shares them. Not the tabs whose chats
+   * another goes on with (Session.yields). Written when that changes.
+   */
   publishOpen(again) {
     if (this.unpublished) return;
     // rewritten every minute even unchanged: other windows take a file not rewritten for three as a window gone, whose
     // pid may be another process's by now
     if (!this.openTimer) { this.openTimer = setInterval(() => this.publishOpen(true), 60000); if (this.openTimer.unref) this.openTimer.unref(); }
-    // a tab's Claude sessions in every period, and those each goes on as a copy of (note 230): one gone on to Codex can
-    // come back to them, and owner() finds it by them
-    const sessions = [...new Set(this.sessions.flatMap((s) => s.periods.filter((p) => p.kind === 'claude' && p.resume).flatMap((p) => [p.resume, ...(p.copyOf || [])])))];
-    if (again) this.keepClaims();   // and the claims of the tabs made for an item, still waiting for their first message
-    const list = JSON.stringify(sessions);
-    if (list === this.published && !again) return;
-    this.published = list;
-    ItemChats.publishOpen(this.openTabsDir(), { pid: process.pid, window: this.windowName(), sessions });
+    // a tab's sessions of either vendor in every period, and those each goes on as a copy of (note 230): one gone on to
+    // the other can come back to them, and owner() finds it by them
+    const own = this.sessions.filter((s) => !s.yielded), held = (kind) => [...new Set(own.flatMap((s) => s.periods.filter((p) => p.kind === kind && p.resume).flatMap((p) => [p.resume, ...(p.copyOf || [])])))];
+    // a conversation that its tab has no more is given back: the one before a /clear, or a copy that was refused
+    for (const s of this.sessions) this.chatClaims.drop(s.id, s.conversations());
+    if (again) {
+      this.keepClaims();   // and the claims of the tabs made for an item, still waiting for their first message
+      for (const { id, sid } of this.chatClaims.refresh()) this.get(sid)?.claimLost(id);
+      this.others.changed();   // a chat that another window goes on with may rest by now, with nothing said of that
+      this.sendWindows();      // nor that a turn there ended a minute longer ago, or that a window which isn't joined has closed
+    }
+    const record = { pid: process.pid, ...this.me, sessions: held('claude'), codex: held('codex'), tabs: own.map((s) => s.id), claims: true, sharing: this.sharing() };
+    const text = JSON.stringify(record);
+    if (text === this.published && !again) return;
+    this.published = text;
+    ItemChats.publishOpen(this.openTabsDir(), record);
   }
   /** The window goes: its list goes with it, and is not written again. */
   unpublishOpen() { this.unpublished = true; clearInterval(this.openTimer); this.openTimer = null; ItemChats.unpublish(this.openTabsDir(), process.pid); }
@@ -7964,25 +8630,23 @@ class PerchView {
    * but only as each is shown: a tab behind another stays a tab without a page until it is clicked. So a session
    * whose page has not come back is not thereby without a tab. A tab that has never had an editor tab (it was moved
    * here from the sidebar by a change of setting) is opened now; one that has no tab left at all is opened after a
-   * short wait, so no session is left without a surface.
+   * short wait, so no session is left without a surface. So are the tabs on other windows' chats (note 225). All these
+   * open in one column (startColumn), those that come after the wait behind the chat that is in front there by then.
    */
   start() {
     this.profileGroups.start();
-    WaitStore.sweep(this.waitsDir, this.sessions.map((s) => s.id), this.now());
-    for (const s of this.sessions) if (s.location === 'editor' && !s.paneled) this.openPanel(s, { preserveFocus: true });
-    if (this.sessions.some((s) => s.location === 'editor' && s.paneled)) {
-      this.graceTimer = setTimeout(() => {
-        this.graceTimer = null;
-        const waiting = this.waitingTabs();
-        for (const s of this.sessions) {
-          if (s.location !== 'editor' || this.panels.has(s.id)) continue;
-          const i = waiting.findIndex((t) => tabName(t.label) === s.title);
-          if (i >= 0) waiting.splice(i, 1);                    // its tab is there, waiting to be shown
-          else this.openPanel(s, { preserveFocus: true });
-        }
-      }, RESTORE_GRACE_MS);
-      if (this.graceTimer.unref) this.graceTimer.unref();
-    }
+    const ids = this.sessions.map((s) => s.id); WaitStore.sweep(this.waitsDir, ids, this.now()); this.picks.sweep(ids);
+    const opens = (s) => this.openPanel(s, { preserveFocus: true, column: this.startColumn() });
+    for (const s of this.sessions) if (s.location === 'editor' && !s.paneled) opens(s);
+    this.graceTimer = setTimeout(() => {
+      this.graceTimer = null;
+      const lost = this.tabless(this.sessions.filter((x) => x.location === 'editor' && !this.panels.has(x.id))), { tabs } = this.others, column = this.startColumn();
+      // VS Code shows each tab as it is made. He may be typing in the one in front there: it is so again after the last
+      const front = [...tabs.all(), ...this.panels.values()].filter(({ panel }) => panel.visible && panel.viewColumn === column).at(-1);
+      for (const s of lost) opens(s);
+      if (tabs.bringBack() || lost.length) front?.panel.reveal(undefined, true);
+    }, RESTORE_GRACE_MS);
+    if (this.graceTimer.unref) this.graceTimer.unref();
   }
 
   /**
@@ -8035,7 +8699,7 @@ class PerchView {
     // VS Code tells the extension of the new tab, and of a group made or closed, a moment later
     const groups = () => (vscode.window.tabGroups && vscode.window.tabGroups.all) || [];
     const until = async (ok) => { for (let n = 0; n < 20 && !ok(); n++) await new Promise((r) => setTimeout(r, 50)); return ok(); };
-    if (!(await until(() => groups().some((g) => (g.tabs || []).some(isPerchTab))))) { this.trace('the first Claude tab did not show among the editor groups within a second: the left group is left as it is'); return; }
+    if (!(await until(() => groups().some((g) => (g.tabs || []).some(isOwnTab))))) { this.trace('the first Claude tab did not show among the editor groups within a second: the left group is left as it is'); return; }
     if (this.closing) return;
     if (groups().length === 2) {
       // beside something already open (Agentic Works' Get started walkthrough): that keeps most of the width, since VS Code
@@ -8070,7 +8734,7 @@ class PerchView {
   lockGroup(panel) {
     if (cfg('lockGroup') === false) return;
     const g = vscode.window.tabGroups && vscode.window.tabGroups.activeTabGroup;
-    if (!g || !g.tabs || !g.tabs.length || !g.tabs.every(isPerchTab)) return;
+    if (!g || !g.tabs || !g.tabs.length || !g.tabs.every(isChatTab)) return;
     const a = g.activeTab, col = panel && panel.viewColumn;
     if (!panel || !a || tabName(a.label) !== tabName(panel.title) || (typeof col === 'number' && col > 0 && g.viewColumn !== col)) return;
     Promise.resolve(vscode.commands.executeCommand('workbench.action.lockEditorGroup')).catch(() => { /* an older VS Code */ });
@@ -8079,7 +8743,10 @@ class PerchView {
   /** A Perch tab closed, or went to another group, which VS Code tells as a close in the group it left: that group is looked at. */
   tabsChanged(e) {
     this.listedMarkdown.tabsChanged(e);
-    for (const t of (e && e.closed) || []) if (isPerchTab(t) && t.group) this.leftGroups.add(t.group);
+    for (const t of (e && e.closed) || []) {
+      if (isChatTab(t) && t.group) this.leftGroups.add(t.group);
+      if (isSharedTab(t)) this.others.tabs.tabClosed((title) => tabName(title) === tabName(t.label));
+    }
     if (!this.leftGroups.size || this.closing) return;
     clearTimeout(this.unlockTimer);
     this.unlockTimer = setTimeout(() => { this.unlockTimer = null; this.unlockGroups(); }, UNLOCK_DELAY_MS);
@@ -8107,36 +8774,60 @@ class PerchView {
     const locksItself = (t) => !!auto && typeof auto === 'object' && editorIds(t).some((id) => auto[id] === true);
     for (const g of left) {
       const tabs = (all.includes(g) && g.tabs) || [];
-      if (!tabs.length || tabs.some(isPerchTab) || tabs.some(locksItself)) continue;
+      if (!tabs.length || tabs.some(isChatTab) || tabs.some(locksItself)) continue;
       const elsewhere = new Set(all.filter((o) => o !== g).flatMap((o) => (o.tabs || []).flatMap(tabUris)));
       const t = tabs.find((x) => x.input && isUri(x.input.uri) && (g === active || !elsewhere.has(String(x.input.uri))));
       if (t) Promise.resolve(vscode.commands.executeCommand('workbench.action.unlockEditorGroup', t.input.uri)).catch(() => { /* the lock stays */ });
     }
   }
 
-  /** Perch's editor tabs that have no page yet: VS Code has kept them, and will ask for each when it is shown. */
-  waitingTabs() {
-    const groups = (vscode.window.tabGroups && vscode.window.tabGroups.all) || [], out = [];
-    for (const g of groups) for (const t of g.tabs || []) if (isPerchTab(t)) out.push(t);
+  /**
+   * The editor tabs of this window's own chats, or of other windows' (`shared`), that have no page yet: VS Code has
+   * kept them, and will ask for each when it is shown.
+   */
+  waitingTabs({ shared = false } = {}) {
+    const groups = (vscode.window.tabGroups && vscode.window.tabGroups.all) || [], out = [], is = shared ? isSharedTab : isOwnTab;
+    for (const g of groups) for (const t of g.tabs || []) if (is(t)) out.push(t);
     // a tab with a page is known by its name; of tabs with one name, as many are waiting as have no page
-    const have = [...this.panels.values()].map((e) => tabName(e.panel.title));
+    const have = [...(shared ? this.others.tabs.all() : this.panels.values())].map((e) => tabName(e.panel.title));
     return out.filter((t) => { const i = have.indexOf(tabName(t.label)); if (i < 0) return true; have.splice(i, 1); return false; });
+  }
+  /**
+   * Of `chats`, this window's own or other windows' (`shared`), none of which has a page here, those that have no tab
+   * either. Of chats with one name, as many have one as tabs of that name wait to be shown.
+   */
+  tabless(chats, { shared } = {}) {
+    const names = this.waitingTabs({ shared }).map((t) => tabName(t.label));
+    return chats.filter(({ title }) => { const i = names.indexOf(tabName(title)); if (i >= 0) names.splice(i, 1); return i < 0; });
+  }
+  /**
+   * The tab with the name of this `title` on another window's chat that has no page here. Undefined where several have
+   * the name, as the one meant can't be told from them.
+   */
+  waitingShared(title) {
+    const groups = (vscode.window.tabGroups && vscode.window.tabGroups.all) || [], is = (x) => tabName(x) === tabName(title), named = groups.flatMap((g) => g.tabs || []).filter((t) => isSharedTab(t) && is(t.label));
+    return named.length === 1 && !this.others.tabs.all().some(({ panel }) => is(panel.title)) ? named[0] : undefined;
   }
 
   // ---- surfaces
-  mount(webview) {
+  mount(webview) { webview.html = this.pageHtml(webview)(randomBytes(16).toString('hex')); }
+  /**
+   * What a page in `webview` may load is set there. Returns what writes the page's HTML, of a nonce and, for one that
+   * another window shows (guestPages.js), of what it says of this window: getHtml's `shared`.
+   */
+  pageHtml(webview) {
     const all = this.companyIcons(), { marks, roots } = markIcons(webview, all, this.context.extensionUri);
     // the head of a working tab's line (workingFiles): the copies and Claude's splash breathing in the part's storage, and
     // the company's working icon
     const working = [this.workingDir, ...(all.working ? [all.working.light, all.working.dark].map((f) => require('path').dirname(f)) : [])];
     webview.options = { enableScripts: true, localResourceRoots: [this.context.extensionUri, ...roots, ...working.map((d) => vscode.Uri.file(d))].filter(Boolean) };
-    webview.html = getHtml({ nonce: randomBytes(16).toString('hex'), cspSource: webview.cspSource, marks });
+    return (nonce, shared) => getHtml({ nonce, cspSource: webview.cspSource, marks, shared });
   }
 
   resolveWebviewView(webviewView) {
     this.sidebar = { view: webviewView, ready: false };
     this.mount(webviewView.webview);
-    webviewView.webview.onDidReceiveMessage((msg) => this.onMessage(msg, null));
+    webviewView.webview.onDidReceiveMessage((msg) => this.heard(msg, null));
     webviewView.onDidDispose(() => { if (this.sidebar.view === webviewView) this.sidebar = { view: null, ready: false }; });
     // in view again: the list of past sessions it shows when it holds no tab may have changed meanwhile; in view or not:
     // the gateway budget's reader is told (note 231)
@@ -8144,20 +8835,33 @@ class PerchView {
   }
 
   /**
-   * The column new editor tabs open in: beside the other Perch tabs if there are any; else the right-most editor group
-   * when it is empty and not the only one; otherwise beside the editor. With workbench.editor.closeEmptyGroups off the
-   * group the last Perch tab left stays, empty and still locked, and VS Code puts a tab opened beside past a locked group
-   * into a new one: a third column (VS Code 1.148). A column given by its number is taken, locked or not.
+   * The column new editor tabs open in: beside the other Perch tabs if there are any, this window's own before those on
+   * other windows' chats; else the right-most editor group when it is empty and not the only one; otherwise beside the
+   * editor. With workbench.editor.closeEmptyGroups off the group the last Perch tab left stays, empty and still locked,
+   * and VS Code puts a tab opened beside past a locked group into a new one: a third column (VS Code 1.148). A column
+   * given by its number is taken, locked or not.
    */
   column() {
-    for (const { panel } of this.panels.values()) if (panel.viewColumn !== undefined) return panel.viewColumn;
+    for (const { panel } of [...this.panels.values(), ...this.others.tabs.all()]) if (panel.viewColumn !== undefined) return panel.viewColumn;
     const all = (vscode.window.tabGroups && vscode.window.tabGroups.all) || [];
     let last = null;
     for (const g of all) if (g && typeof g.viewColumn === 'number' && (!last || g.viewColumn > last.viewColumn)) last = g;
     if (all.length > 1 && last && !(last.tabs || []).length) return last.viewColumn;
     return vscode.ViewColumn.Beside;
   }
-  panelTitle(s) { return (s.attention ? '● ' : '') + s.title; }
+  /**
+   * The column for the chats that come back as this window starts, its own and those of other windows: one for all.
+   * VS Code locks a chat's group by itself as its first tab opens there (workbench.editor.autoLockGroups), so of
+   * several asked for beside, each would get a group of its own. A column that is asked for by its number is made if it
+   * is the next: so it is the one after the last, or the only group while that is empty.
+   */
+  startColumn() {
+    const column = this.column(), all = (vscode.window.tabGroups && vscode.window.tabGroups.all) || [];
+    if (column !== vscode.ViewColumn.Beside || !all.length) return column;
+    return all.length === 1 && !(all[0].tabs || []).length ? all[0].viewColumn : Math.max(...all.map((g) => g.viewColumn)) + 1;
+  }
+  /** The title of a tab of chat `s`, with its mark: the chat's own tab's, unless `attention` is given. */
+  panelTitle(s, { attention } = s) { return (attention ? '● ' : '') + s.title; }
   /**
    * A tab's icon: its profile's (iconOf, note 230), still (stillIcon). While its agent works, in a turn or with a task
    * running on in the background (iconWorking): when the tab shows the company's mark (the company's own, or its
@@ -8227,8 +8931,9 @@ class PerchView {
 
   openPanel(s, { preserveFocus, column } = {}) {
     if (this.panels.has(s.id)) { this.panels.get(s.id).panel.reveal(undefined, !!preserveFocus); return; }
-    // a tab of its own may be waiting, without a page: the new tab takes its place, so the session has one tab
-    const old = this.waitingTabs().find((t) => tabName(t.label) === s.title);
+    // a tab of its own may be waiting, without a page, by the name that the chat had as the window went before: the new
+    // tab takes its place, so the session has one tab
+    const old = this.waitingTabs().find((t) => tabName(t.label) === s.savedTitle);
     if (old && vscode.window.tabGroups.close) Promise.resolve(vscode.window.tabGroups.close(old, true)).catch(() => { /* it went by itself */ });
     const panel = vscode.window.createWebviewPanel(PANEL_TYPE, this.panelTitle(s), { viewColumn: column || this.column(), preserveFocus: !!preserveFocus }, { enableScripts: true, retainContextWhenHidden: true });
     this.attachPanel(s, panel);
@@ -8241,8 +8946,8 @@ class PerchView {
     panel.title = this.panelTitle(s);
     const icon = this.panelIcon(s, entry); if (icon) panel.iconPath = icon;
     this.mount(panel.webview);
-    panel.webview.onDidReceiveMessage((msg) => this.onMessage(msg, s.id));
-    panel.onDidChangeViewState(() => { if (panel.active) { this.lockGroup(panel); this.lastFocus = s.id; this.sendRules(); if (s.kind === 'claude') { this.lastClaude = s.id; this.permissionsTab.follow(); } } if (panel.visible) this.refreshLinkRules(); if (panel.visible && s.attention && !s.pending.size) { s.attention = false; this.sendTabs(); } this.syncBudget(); });
+    panel.webview.onDidReceiveMessage((msg) => this.heard(msg, s.id));
+    panel.onDidChangeViewState(() => { if (panel.active) { this.lockGroup(panel); this.lastFocus = s.id; this.others.tabs.ownUsed(); this.sendRules(); if (s.kind === 'claude') { this.lastClaude = s.id; this.permissionsTab.follow(); } } if (panel.visible) this.refreshLinkRules(); if (panel.visible && s.attention && !s.pending.size) { s.attention = false; this.sendTabs(); } this.syncBudget(); });
     if (panel.active) setImmediate(() => { if (panel.active && this.panels.get(s.id) === entry) this.lockGroup(panel); });
     // closing the editor tab closes the session, unless the tab is going away for another reason (a move, or shutdown)
     panel.onDidDispose(() => {
@@ -8296,13 +9001,29 @@ class PerchView {
   }
   /**
    * The ask (note 721): an agent's command asks for values the copies kept from the agent. A modal names each value and
-   * shows the command whole; true only for Allow. An answer given after the command has stopped waiting allows nothing
-   * (the window's server sees to that: VS Code cannot close a modal).
+   * shows the command whole, here and in each window that a shared tab joins to this one (note 225): he may be at any
+   * of them. The first answer counts: true only for Allow. A window that has gone, or can't ask him, gives none; with
+   * none to come from any, it is no. An answer given after the first, or after the command has stopped waiting, allows
+   * nothing (the window's server sees to the latter: VS Code cannot close a modal).
+   * So the modal still stands here once another window has answered. As he closes it, he is told of that answer and of
+   * the window it came from, as he may not have given it himself; not of one that the command had stopped waiting for,
+   * by `waits()`, which allowed nothing.
    */
-  async askSecretUse({ values, command }) {
-    const { message, detail } = secretAskText({ values, command });
-    const pick = await vscode.window.showWarningMessage(message, { modal: true, detail }, { title: 'Allow' }, { title: 'Deny', isCloseAffordance: true });
-    return !!pick && pick.title === 'Allow';
+  askSecretUse({ values, command, waits }) {
+    const { message, detail } = secretAskText({ values, command }), ask = { text: message, detail };
+    const asked = [{ answer: this.here.secretUse(ask) }, ...this.others.askJoined('secretUse', ask)];   // `said`: of the others alone
+    return new Promise((done) => {
+      // the notice is what he is told of the others' first answer, '' for one that came too late: one short sentence,
+      // as VS Code shows a message with no button on one line, and cuts the rest
+      let left = asked.length, notice;
+      for (const { said, answer } of asked) answer.then((yes) => {
+        left--;
+        if (yes === undefined) { if (!left) done(false); return; }
+        if (said === undefined) { if (notice) this.here.message({ level: 'info', text: notice }); }
+        else if (notice === undefined) notice = waits() ? `Already ${yes ? 'allowed' : 'denied'} in ${said}.` : '';
+        done(yes);
+      });
+    });
   }
   /**
    * Keep what Claude Code runs outside the tabs current (note 720): the program, its settings and the entries in
@@ -8310,9 +9031,10 @@ class PerchView {
    * serves every window and Claude Code run outside them all; each of this window's folders has a file of its own with
    * the values the folder sets, else its workspace (none: no key, so the user's apply). The entries are there only while
    * the check is on for some call, by those files: with it off, each would start node for nothing. A failure goes to the
-   * trace; a settings file that cannot be given the entries is said once per activation.
+   * trace; a settings file that cannot be given the entries is said once per activation, in the window (`ui`) whose
+   * Not a secret brought it here, if it was one.
    */
-  secretFiles({ platform } = {}) {
+  secretFiles({ platform, ui = this.here } = {}) {
     if ((platform || process.platform) === 'win32') return;
     const attempt = (what, f) => { try { return f(); } catch (e) { this.trace(`secret check files: ${what}: ${(e && e.message) || e}`); return null; } };
     // inside the guard too: a throw here (a file missing, no home folder to be found) must not escape activate()
@@ -8355,7 +9077,7 @@ class PerchView {
         const path = require('path'), home = path.resolve(process.env.HOME || require('os').homedir());   // as paths() reads it
         const shown = Gateway.tildePath(file, home);
         const why = { link: 'is a link', readOnly: 'is read-only', unreadable: "couldn't be read" }[r.reason] || "isn't plain JSON";
-        vscode.window.showInformationMessage(`${shown} ${why}, so Agentic Works didn't add the secret check there: Claude Code outside the Agents tabs runs without it.`);
+        ui.message({ level: 'info', text: `${shown} ${why}, so Agentic Works didn't add the secret check there: Claude Code outside the Agents tabs runs without it.` });
       }
     }
   }
@@ -8403,25 +9125,25 @@ class PerchView {
   /**
    * Turn the secret check on or off for one folder, in that folder's own settings: the WorkspaceFolder target, as
    * codebase search's per-folder switch does; in a window of one folder, the Workspace target (the same file). The folder
-   * is the tab's (the active one's when no tab is given); when that is not clear, the user picks one.
+   * is the tab's (the active one's when no tab is given); when that is not clear, the user picks one, where he clicked
+   * (`ui`), as he is told there how it went.
    * @returns {Promise<boolean>} whether it was written
    */
-  async secretFolder(on, s) {
+  async secretFolder(on, s, ui = this.here) {
     const folders = vscode.workspace.workspaceFolders || [];
     const what = `the secret check ${on ? 'on' : 'off'}`;
-    if (!folders.length) { vscode.window.showInformationMessage(`Perch: there is no folder open to turn ${what} for; set agents.secretCheck.enabled in your settings.`); return false; }
+    if (!folders.length) { ui.message({ level: 'info', text: `Perch: there is no folder open to turn ${what} for; set agents.secretCheck.enabled in your settings.` }); return false; }
     const name = (f) => require('path').basename(f.uri.fsPath) || f.uri.fsPath;
     let f = this.sessionFolder(s === undefined ? this.active() : s);
     if (!f && folders.length === 1) f = folders[0];
     if (!f) {
-      const pick = await vscode.window.showQuickPick(folders.map((x) => ({ label: name(x), description: x.uri.fsPath, folder: x })), { placeHolder: `Turn ${what} for which folder?` });
-      if (!pick) return false;
-      f = pick.folder;
+      f = folders[await ui.pick({ items: folders.map((x) => ({ label: name(x), description: x.uri.fsPath })), placeHolder: `Turn ${what} for which folder?` })];
+      if (!f) return false;
     }
     const single = folders.length === 1 && !vscode.workspace.workspaceFile;
     try { await vscode.workspace.getConfiguration('agents', f.uri).update('secretCheck.enabled', !!on, single ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.WorkspaceFolder); }
-    catch (err) { vscode.window.showErrorMessage(`Perch: the setting for ${name(f)} could not be written: ${String((err && err.message) || err)}`); return false; }
-    vscode.window.showInformationMessage(`Perch: the secret check is ${on ? 'on' : 'off'} for ${name(f)}.`);
+    catch (err) { ui.message({ level: 'error', text: `Perch: the setting for ${name(f)} could not be written: ${String((err && err.message) || err)}` }); return false; }
+    ui.message({ level: 'info', text: `Perch: the secret check is ${on ? 'on' : 'off'} for ${name(f)}.` });
     return true;
   }
   /**
@@ -8443,21 +9165,22 @@ class PerchView {
    * A secret note's buttons that need the host (note 720): Show sends the values to the page, for that note only, as an
    * event the history does not keep; Not a secret remembers the marks (each hash, with when, its rule and length: note
    * 212), says so in place of the note's buttons (in the history too), and has the agent told with the next message. Why? is the page's own. A note past what is kept, or
-   * pressed again from an old page, is answered under itself.
+   * pressed again from an old page, is answered under itself. The values, and such an answer, go to the page at `from`
+   * alone, where the button was pressed.
    */
-  async secretAction(s, action) {
+  async secretAction(s, action, from) {
     const [, which, nid] = /^(secretNotSecret|secretShow):(secret-[0-9a-f]+)$/.exec(action) || [];
     if (!s || !which) return;
     const T = secretText, kept = this.secretFinds && this.secretFinds.get(nid);
-    const mine = kept && kept.sid === s.id ? kept : null;   // a note's values go to its own tab only
-    const say = (text) => this.sendEvent(s.id, { kind: 'noteSay', nid, text });
+    const mine = kept && kept.sid === s.id ? kept : null;   // a note's values go to its own chat only
+    const say = (text) => this.sendTo(from, s.id, { kind: 'noteSay', nid, text });
     if (which === 'secretShow') {
       if (!mine || !mine.values.length) { say(T.gone()); return; }
-      this.sendEvent(s.id, { kind: 'noteShow', nid, values: mine.values.map((x) => Object.assign({ name: x.name, value: x.value }, x.more ? { more: x.more } : {})) });
+      this.sendTo(from, s.id, { kind: 'noteShow', nid, values: mine.values.map((x) => Object.assign({ name: x.name, value: x.value }, x.more ? { more: x.more } : {})) });
       return;
     }
     if (!mine || !mine.allow.length) { say(T.forgotten()); return; }
-    try { await this.secretAllow(mine.allow); } catch (e) { say(`Not remembered: ${(e && e.message) || e}`); return; }
+    try { await this.secretAllow(mine.allow, this.uiOf(from)); } catch (e) { say(`Not remembered: ${(e && e.message) || e}`); return; }
     mine.values = [];   // not secrets, and no Show left to press: let go of them
     const text = T.remembered({ count: mine.allow.length, told: this.secretTell(s, mine) });
     const note = s.history.find((e) => e.kind === 'note' && e.nid === nid);
@@ -8490,7 +9213,7 @@ class PerchView {
    * all added, then said and written once. Beside each new hash goes when it was marked, and the rule's id and the
    * value's length when they are that (a known id, a whole positive number), so the list that takes it back can name it.
    */
-  async secretAllow(items) {
+  async secretAllow(items, ui) {
     const list = this.secretConfig().allowed, info = Object.assign({}, this.secretInfo()), add = [], at = Date.now();
     for (const x of Array.isArray(items) ? items : [items]) {
       const o = x && typeof x === 'object' ? x : { hash: x };
@@ -8500,7 +9223,7 @@ class PerchView {
       info[h] = Object.assign({ at }, SECRET_RULES.some((r) => r.id === o.rule) ? { rule: o.rule } : {}, Number.isInteger(o.length) && o.length > 0 ? { length: o.length } : {});
     }
     if (!add.length) return;
-    await this.secretKeep(list.concat(add), info);
+    await this.secretKeep(list.concat(add), info, ui);
   }
   /** What is kept beside each allowed hash: { [hash]: { at, rule?, length? } }; none for one marked before times were kept. */
   secretInfo() {
@@ -8511,11 +9234,11 @@ class PerchView {
    * Store the allowed hashes and what is kept beside them, then tell the pages and write check.json. Both updates start
    * at once: each sets its value before it returns, so a Not a secret arriving while they are written reads both.
    */
-  async secretKeep(allowed, info) {
+  async secretKeep(allowed, info, ui) {
     const gs = this.context.globalState;
     await Promise.all([gs.update(SECRET_ALLOWED_KEY, allowed), gs.update(SECRET_ALLOWED_INFO_KEY, info)]);
     this.raw(this.secretMessage());
-    this.secretFiles();
+    this.secretFiles({ ui });
   }
   async clearSecretExceptions() {
     await this.secretKeep([], {});
@@ -8548,10 +9271,56 @@ class PerchView {
     vscode.window.showInformationMessage(`Perch: the secret check will flag ${gone.size === 1 ? 'that value' : `those ${gone.size} values`} again.`);
   }
 
-  /** The page a message came from (onMessage's `from`): an editor tab's, else the sidebar's; null once it is gone. */
+  /** What is kept of the page at `from` (onMessage's), where it is one chat's: an editor tab's, or another window's. */
+  entryOf(from) { return this.panels.get(from) || this.guests.get(from); }
+  /** The page a message came from (onMessage's `from`): entryOf's, else the sidebar's; null once it is gone. */
   pageOf(from) {
-    if (from) { const e = this.panels.get(from); return e ? e.panel.webview : null; }
+    if (from) { const e = this.entryOf(from); return e ? e.panel.webview : null; }
     return this.sidebar.view ? this.sidebar.view.webview : null;
+  }
+  /** The pages that show chat `sid`, each { from, webview, ready }: its own first, then those of other windows. */
+  pagesOf(sid) {
+    const s = this.get(sid), own = this.surface(s);
+    return [...(own ? [{ from: s.location === 'editor' ? sid : null, ...own }] : []),
+      ...this.guests.of(sid).map((e) => ({ from: e.key, ...this.pageAt(e.key) }))];
+  }
+  /**
+   * The page of chat `s` at `from`, { webview, ready }: another window's by its key, null once it has gone; for any
+   * other `from` the chat's own, wherever it is by now (surface).
+   */
+  pageAt(from, s) {
+    const e = this.guests.get(from);
+    if (e) return { webview: e.panel.webview, ready: e.ready };
+    return !from || this.get(from) ? this.surface(s) : null;
+  }
+  /** The box of that page: { chips, atOffer, prefill, focusBox }. The chat has its own page's itself. */
+  boxOf(from, s) { const e = this.guests.get(from); return e ? e.box : s; }
+  /**
+   * What opens where a click in that page was (asks.js): in the other window that shows it, else here. To be had at the
+   * click, and handed down with it as `ui`: once the page has gone, this gives here, while what was handed down is
+   * still that page's, and opens nothing any more.
+   */
+  uiOf(from) { const e = this.guests.get(from); return e ? e.ui : this.here; }
+  /**
+   * The key of the page that wrote a message (`by`, byOf) while it is there, showing chat `sid`, or of the one that has
+   * its place now; else undefined.
+   */
+  writerOf(by, sid) { const e = this.guests.get(writtenBy(by).key); return e && e.sid === sid ? e.key : undefined; }
+  /**
+   * The key of the page of chat `sid` whose box a message goes back to, undefined for the chat's own page: of the one
+   * where he `clicked` for it (Session.at) while that is there; else of its writer, as when it comes back by itself.
+   */
+  backAt({ by, clicked }, sid) {
+    if (clicked === null || this.get(clicked)) return undefined;
+    return this.writerOf(`${clicked}#0`, sid) || this.writerOf(by, sid);
+  }
+  /**
+   * In which window something was done in chat `sid`, as the chat's lines name it: that of the page that `by` names
+   * (byOf), else this one. '' while no more than one window shows the chat: there it goes without saying.
+   */
+  whereDone(by, sid) {
+    const others = new Set(this.guests.of(sid).map((e) => e.guest)), e = this.guests.get(writtenBy(by).key);
+    return others.size + (this.surface(this.get(sid)) ? 1 : 0) < 2 ? '' : windowSaid(e ? e.guest : this.me);
   }
   /**
    * The page that asked for a change in the footer's list is told how it went, in `answer`: `kept` says why nothing
@@ -8564,9 +9333,29 @@ class PerchView {
   /** To every page: things that are not about one session. */
   raw(msg) {
     if (this.sidebar.ready && this.sidebar.view) this.sidebar.view.webview.postMessage(msg);
-    for (const e of this.panels.values()) if (e.ready) e.panel.webview.postMessage(msg);
+    for (const e of [...this.panels.values(), ...this.guests.all()]) if (e.ready) e.panel.webview.postMessage(msg);
   }
-  sendEvent(sid, ev) { const f = this.surface(this.get(sid)); if (f && f.ready) f.webview.postMessage({ type: 'event', sid, ev }); }
+  /** To every page of chat `sid`. It runs for each piece of each answer, so it makes no list of them (pagesOf). */
+  sendEvent(sid, ev) {
+    const f = this.surface(this.get(sid)); if (f && f.ready) f.webview.postMessage({ type: 'event', sid, ev });
+    for (const e of this.guests.of(sid)) if (e.ready) e.panel.webview.postMessage({ type: 'event', sid, ev });
+  }
+  /** To one page of chat `s`, the one at `from` (pageAt). Returns whether that is there, and ready to be told. */
+  postTo(from, s, msg) {
+    const f = this.pageAt(from, s), ready = !!(f && f.ready);
+    if (ready) f.webview.postMessage(msg);
+    return ready;
+  }
+  /** An event for that page alone: what it asked for, and what is for its box. */
+  sendTo(from, sid, ev) { return this.postTo(from, this.get(sid), { type: 'event', sid, ev }); }
+  /**
+   * The answer `ev` for that page of chat `sid`, and for every other of its pages `news` of the same, if any. A page of
+   * another window that isn't there just now has its answer as it is back (guestPages.js).
+   */
+  sendApart(from, sid, ev, news) {
+    const to = this.pageAt(from, this.get(sid)); if (!to) this.guests.missed(from, { type: 'event', sid, ev });
+    for (const p of this.pagesOf(sid)) { const say = to && p.webview === to.webview ? ev : news; if (say && p.ready) p.webview.postMessage({ type: 'event', sid, ev: say }); }
+  }
   sendTabs() {
     // the readings the tabs' profiles show: each sign-in's own, and the cost of the machine's conversations for a tab on
     // an API key or Bedrock (note 230)
@@ -8576,22 +9365,26 @@ class PerchView {
     const file = this.gateway(); this.syncGatewayContext(groups); this.syncSessionContext(); this.syncBudget(file);
     const side = this.sidebar.ready && this.sidebar.view, all = { profiles: this.profileList(), newTab: this.newTabModels(), ...this.profileGroups.view(groups) };
     if (side) side.webview.postMessage({ type: 'tabs', tabs: this.sessions.filter((s) => s.location === 'sidebar').map((s) => this.pageTab(s, null, side.webview, groups)), active: this.activeId, ...all });
+    const first = this.get(this.activeId); if (first) this.handShots(first);   // which its page has in front from now on
     this.sendWaits();
-    for (const [sid, e] of this.panels) {
-      const s = this.get(sid); if (!s) continue;
-      const title = this.panelTitle(s); if (e.panel.title !== title) e.panel.title = title;
-      // only when the tab starts or stops working (its turn, or its tasks in the background: iconWorking), or its icon
-      // changes: its profile, or the profile's pick, changed (note 230)
-      const icon = this.iconOf(s);
-      if (e.spinning !== iconWorking(s) || e.icon !== icon) { e.spinning = iconWorking(s); e.icon = icon; e.panel.iconPath = this.panelIcon(s, e); }
-    }
+    const tabs = [...this.panels, ...this.guests.all().map((e) => [e.sid, e])];   // those of other windows too
+    for (const [sid, e] of tabs) { const s = this.get(sid); if (s) this.drawTab(s, e); }
     // the pages after every icon: a tab that starts drawing gives every drawing tab a new copy, the one before removed
     // (startDrawing), and each page's working line is told of the copy its tab shows
-    for (const [sid, e] of this.panels) {
+    for (const [sid, e] of tabs) {
       const s = this.get(sid);
       if (s && e.ready) e.panel.webview.postMessage({ type: 'tabs', tabs: [this.pageTab(s, e, e.panel.webview, groups)], active: sid, single: true, ...all });
     }
+    this.others.changed();
     this.newChatIcon.look(groups);   // what the tabs' icons go by, this one goes by too
+  }
+  /** The title and the icon of a chat's tab, `e`, as they are now; each is set only when it has changed. */
+  drawTab(s, e) {
+    const title = this.panelTitle(s, e.guest ? e : s); if (e.panel.title !== title) e.panel.title = title;
+    // only when the tab starts or stops working (its turn, or its tasks in the background: iconWorking), or its icon
+    // changes: its profile, or the profile's pick, changed (note 230)
+    const icon = this.iconOf(s);
+    if (e.spinning !== iconWorking(s) || e.icon !== icon) { e.spinning = iconWorking(s); e.icon = icon; e.panel.iconPath = this.panelIcon(s, e); }
   }
   /**
    * The profiles in the one order the footer's list and the Connections page's rows both show (note 230): the user's, as
@@ -8608,7 +9401,7 @@ class PerchView {
    * as the page may load them, { light, dark }, or null for the spinner (workingFiles).
    */
   pageTab(s, e, webview, groups) {
-    const t = s.toTab(groups), f = this.workingFiles(s, e), uri = (p) => webview.asWebviewUri(vscode.Uri.file(p)).toString();
+    const t = s.toTab(groups, e && e.guest ? { attention: e.attention, chips: e.box.chips } : s), f = this.workingFiles(s, e), uri = (p) => webview.asWebviewUri(vscode.Uri.file(p)).toString();
     t.workIcon = f ? { light: uri(f.light), dark: uri(f.dark) } : null;
     return t;
   }
@@ -8633,16 +9426,21 @@ class PerchView {
     const breathing = this.splashIcons.file(vendorGlyphFile('claude'));
     return breathing ? { light: breathing, dark: breathing } : null;
   }
-  replay(s) {
-    this.sendEvent(s.id, { kind: 'clear' });
-    for (const ev of s.history) this.sendEvent(s.id, ev);
-    this.sendEvent(s.id, { kind: 'busy', busy: s.busy });
-    this.sendEvent(s.id, { kind: 'status', text: s.lastStatus });
-    // what waits for the box goes once a page takes it: a replay before then (a transcript read while a new tab's page
-    // starts) leaves it for the page's own replay. So does the keyboard for the box of a tab shown meanwhile (focusTab),
-    // given once
-    const f = this.surface(s);
-    if ((s.prefill || s.focusBox) && f && f.ready) { this.sendEvent(s.id, s.prefill ? { kind: 'fill', text: s.prefill } : { kind: 'caret' }); s.prefill = ''; s.focusBox = false; s.onward.keep(); }
+  /** Everything chat `s` has shown, to each page of it that is ready, or to the one at `from` alone. */
+  replay(s, from) {
+    for (const f of this.pagesOf(s.id)) {
+      if (!f.ready || (from !== undefined && f.from !== from)) continue;
+      const say = (ev) => f.webview.postMessage({ type: 'event', sid: s.id, ev }), box = this.boxOf(f.from, s);
+      say({ kind: 'clear' });
+      for (const ev of s.history) say(ev);
+      say({ kind: 'busy', busy: s.busy });
+      say({ kind: 'status', text: s.lastStatus });
+      // what waits for the box goes once a page takes it: a replay before then (a transcript read while a new tab's
+      // page starts) leaves it for the page's own replay. So does the keyboard for the box of a tab shown meanwhile
+      // (focusTab), given once. Words alone leave it where it is (`back`, deliver)
+      if (box.prefill || box.focusBox) { say(box.prefill ? { kind: 'fill', text: box.prefill, ...(box.focusBox ? {} : { back: [] }) } : { kind: 'caret' }); box.prefill = ''; box.focusBox = false; }
+      if (box === s) { this.handShots(s); s.onward.taken(); }
+    }
   }
   get(id) { return this.sessions.find((s) => s.id === id); }
   /** The session the user is looking at: the focused editor tab if there is one, otherwise the sidebar's active tab. */
@@ -8651,16 +9449,27 @@ class PerchView {
     return this.get(this.activeId) || null;
   }
 
-  /** @param {string|null} from  the session id of the editor tab the message came from, or null for the sidebar */
-  onMessage(msg, from) {
-    const s = msg.sid ? this.get(msg.sid) : null;
-    if (s) { this.lastFocus = s.id; if (s.kind === 'claude') this.lastClaude = s.id; }   // the tab used last, for perch.addToChat: anything done in a tab's page; the Claude tab used last, for This tab
+  /** What a page says (onMessage), as something that he does in its chat there (Session.at). */
+  heard(msg, from, front) {
+    const s = msg.sid && this.get(msg.sid), does = () => this.onMessage(msg, from, front);
+    return s ? s.at(from, does) : does();
+  }
+  /**
+   * @param {string|null} from  the page the message came from: an editor tab's by its session's id, one that another
+   *   window shows by its key (guestPages.js), the sidebar's by null
+   * @param {object|null} [front]  what is in front in that other window, as ideContext gives it
+   */
+  onMessage(msg, from, front) {
+    const guest = this.guests.get(from), s = msg.sid ? this.get(msg.sid) : null;
+    const box = this.boxOf(from, s), origin = (n) => (guest ? { by: `${from}#${n}`, box, front } : undefined);   // as Session.send takes it
+    const ui = this.uiOf(from), traced = (what) => (e) => this.trace(`${what}: ${(e && e.message) || e}`);   // what the click opens, and a word of what failed
+    if (s && !guest) { this.lastFocus = s.id; this.others.tabs.ownUsed(msg.type); if (s.kind === 'claude') this.lastClaude = s.id; }   // the tab used last, for perch.addToChat: anything done in a tab's page here; the Claude tab used last, for This tab
     switch (msg.type) {
       case 'ready': {
-        const mine = from ? this.sessions.filter((x) => x.id === from) : this.sessions.filter((x) => x.location === 'sidebar');
-        if (from) { const e = this.panels.get(from); if (!e) return; e.ready = true; } else { this.sidebar.ready = true; this.sendPast(); }
+        const shows = guest ? guest.sid : from, mine = this.sessions.filter(from ? (x) => x.id === shows : (x) => x.location === 'sidebar');
+        if (from) { const e = this.entryOf(from); if (!e) return; e.ready = true; } else { this.sidebar.ready = true; this.sendPast(); }
         this.sendTabs();                 // no tabs are created for you: a fresh workspace starts empty
-        const to = from ? this.panels.get(from).panel.webview : this.sidebar.view.webview;
+        const to = this.pageOf(from);
         to.postMessage(this.meterMessage(this.meter.state(), this.meter.codexState()));
         to.postMessage({ type: 'budget', budget: this.budgetView() });   // the gateway budget, for a gateway tab's footer (note 231)
         for (const k of Object.keys(this.commands)) if (this.commands[k].length) to.postMessage({ type: 'commands', kind: k, list: this.commands[k] });
@@ -8670,7 +9479,9 @@ class PerchView {
         to.postMessage({ type: 'indexing', indexing: this.searchBar.state });   // what the indexer does, for the footer's index pill (note 241)
         this.loadCatalogs();
         for (const x of mine) {
-          this.replay(x); this.voice.resend(x.id);
+          this.replay(x, from);
+          if (guest) continue;           // dictation, and a list that was asked for, are its own page's
+          this.voice.resend(x.id);
           if (x.askProfile) { x.askProfile = false; if (!x.profileOf() && !x.wayWanted) this.openProfiles(x); }   // still with none: its list, asked before the page was there
         }
         return;
@@ -8678,32 +9489,34 @@ class PerchView {
       case 'send': {
         if (!s) return;
         // taken: the page lets the text go only now. A page whose host has gone (the extension host restarted under it,
-        // as when VS Code updates an extension in place) hears nothing and puts the text back in its box
-        const to = from ? this.panels.get(from) : null, page = from ? to && to.panel.webview : this.sidebar.view && this.sidebar.view.webview;
-        if (page) page.postMessage({ type: 'sent', sid: s.id });
-        this.secretNote(s); s.send(msg.text, msg.images, msg.chips);
+        // as when VS Code updates an extension in place) hears nothing and puts the text back in its box. Another
+        // window's page is told by the message's number
+        const page = this.pageOf(from);
+        if (page) page.postMessage({ type: 'sent', sid: s.id, ...(guest ? { n: msg.n } : {}) });
+        this.secretNote(s); s.send(msg.text, msg.images, msg.chips, undefined, origin(msg.n));
         return;
       }
-      // files added to the message (note 223): taken off by id; the @ list asked for and picked from by key; a drop's URIs,
-      // file: only, each checked here
-      case 'chipRemove': if (s) s.removeChip(String(msg.id || '')); return;
-      case 'atQuery': if (s && typeof msg.q === 'string') this.atQuery(s, msg.q, msg.seq).catch((e) => this.trace(`@ list: ${(e && e.message) || e}`)); return;
-      case 'atPick': if (s && s.atOffer.has(String(msg.key))) s.addChips([s.atOffer.get(String(msg.key))]); return;
-      case 'drop': if (s) s.addChips(Chips.dropPaths(msg.uris, { remotes: remoteAuthorities() })); return;
-      case 'secretAllow': this.secretAllow({ hash: msg.hash, rule: msg.rule, length: msg.length }); return;   // "Not a secret" in the page's secret check: its SHA-256, with its rule and length, never the value
-      case 'secretFolderOff': if (s) this.secretFolder(false, s).then((ok) => { if (!ok) this.raw(this.secretMessage()); }); return;   // "Off for this repo" in the page's secret check; the page sends the message itself, and is set right if nothing was written
+      case 'frame': this.others.tabs.boxSaid(msg.box); return;   // what is in its box, where this window asked for that (note 225)
+      // files added to the message (note 223), in the page's own box: taken off by id; the @ list asked for and picked
+      // from by key; a drop's URIs, file: only, or its own window's remote's, each checked here
+      case 'chipRemove': if (s) s.removeChip(String(msg.id || ''), box); return;
+      case 'atQuery': if (s && typeof msg.q === 'string') this.atQuery(s, msg.q, msg.seq, from).catch((e) => this.trace(`@ list: ${(e && e.message) || e}`)); return;
+      case 'atPick': if (s && box.atOffer.has(String(msg.key))) s.addChips([box.atOffer.get(String(msg.key))], box); return;
+      case 'drop': if (s) s.addChips(Chips.dropPaths(msg.uris, { remotes: guest ? guest.remotes : remoteAuthorities(this.pageOf(from)) }), box); return;
+      case 'secretAllow': this.secretAllow({ hash: msg.hash, rule: msg.rule, length: msg.length }, ui); return;   // "Not a secret" in the page's secret check: its SHA-256, with its rule and length, never the value
+      case 'secretFolderOff': if (s) this.secretFolder(false, s, ui).then((ok) => { if (!ok) this.raw(this.secretMessage()); }); return;   // "Off for this repo" in the page's secret check; the page sends the message itself, and is set right if nothing was written
       case 'stop': if (s) s.interrupt(); return;
       case 'stopTask': if (s) s.stopTask(String(msg.task || '')); return;   // one task in the background, from the list the working line opens
-      case 'permission': if (s) s.answerPermission(msg.id, msg.decision, msg.answers); return;
-      case 'unqueue': if (s) s.unqueue(String(msg.qid || '')); return;
+      case 'permission': if (s) s.answerPermission(msg.id, msg.decision, msg.answers, origin(0)); return;
+      case 'unqueue': if (s) s.unqueue(String(msg.qid || ''), from); return;
       case 'setMode': if (s) { s.setMode(msg.value); this.sendTabs(); } return;
-      case 'openPermissions': if (s && s.kind === 'claude') this.permissionsTab.open(s.id); return;
+      case 'openPermissions': if (s && s.kind === 'claude') ui.page({ name: 'permissions', chat: s.id }).catch(traced('permissions')); return;
       case 'setEffort': if (s) { s.setEffort(msg.value); this.sendTabs(); } return;
       case 'setModel': if (s) { s.setModel(msg.value); this.sendTabs(); } return;
       // a pick in the model pill's list (note 212), a model and one of its efforts; and the fast-mode toggle beside it
       case 'setChoice': if (s) { s.choose(msg.model, msg.effort); this.sendTabs(); } return;
       case 'setFast': if (s) { s.setFast(msg.value); this.sendTabs(); } return;
-      case 'attach': this.attach(msg.sid).catch((e) => this.trace(`attach: ${(e && e.message) || e}`)); return;
+      case 'attach': this.attach(msg.sid, from).catch(traced('attach')); return;
       case 'setIde': if (s) { s.setIde(msg.value); this.sendTabs(); } return;
       // the footer's vendor menu (note 222): a model of the other vendor's, or of one of its profiles; the profile's own name
       // is model null, the model last used there (R30). A profile listed nowhere now (gone as the list was open): the tab
@@ -8716,7 +9529,7 @@ class PerchView {
         if (s) this.trace(`the page asks: tab ${s.id.slice(0, 8)} "${s.title}" ${s.kind} → ${msg.kind}, model ${JSON.stringify(msg.model)}, effort ${JSON.stringify(msg.effort)}${profile === undefined ? '' : ', profile ' + JSON.stringify(profile)}${group === undefined ? '' : ', group ' + JSON.stringify(group)}`);
         if (s && (msg.kind === 'claude' || msg.kind === 'codex')) {
           const gone = group === undefined ? !!(profile && !this.profileOf(profile)) : !this.profileGroups.named(group);
-          const done = this.continueIn(msg.kind, { sid: s.id, model: msg.model === null ? null : String(msg.model || ''), effort: typeof msg.effort === 'string' ? msg.effort : undefined, profile, group, shown, alone: msg.alone === true || undefined });
+          const done = this.continueIn(msg.kind, { sid: s.id, model: msg.model === null ? null : String(msg.model || ''), effort: typeof msg.effort === 'string' ? msg.effort : undefined, profile, group, shown, alone: msg.alone === true || undefined }, ui);
           if (gone) done.then(() => { if (s.kind === msg.kind) s.pickGone(true, group === undefined ? 'profile' : 'group'); });
         }
         return;
@@ -8728,14 +9541,14 @@ class PerchView {
         else if (s && typeof msg.id === 'string' && msg.id) { if (this.profileOf(msg.id)) s.setProfile(msg.id, this.profileGroups.groupOf(msg.id) ? { alone: true } : {}); else s.pickGone(); }
         return;
       // a skill pack picked on the chat's card (note 251)
-      case 'setPack': if (s && typeof msg.pack === 'string') s.setPack(msg.pack); return;
+      case 'setPack': if (s && typeof msg.pack === 'string') s.setPack(msg.pack, (origin(0) || {}).by); return;
       case 'installPack': if (s && typeof msg.pack === 'string') this.installPack(s.id, msg.pack).catch((e) => this.trace(`skill packs: install: ${(e && e.message) || e}`)); return;
       // a card opening (note 251, Installing): its tab's list read again, and the tabs sent with it; a read under way is the
       // answer, and one read under PACK_FRESH_MS ago, with no Install ended since, is not read again (listFresh)
       case 'packCard': if (s && !this.listFresh(s.kind, s.profile || '')) Promise.resolve(this.refreshInstalled(s.kind, s.profile || '')).catch(() => null).then(() => this.sendTabs()); return;
       // a profile's submenu opens in the footer's list: the models it would run (R45)
       case 'profileModels': if (typeof msg.id === 'string') this.askModels(msg.id); return;   // with a tab or, from the "+" list, with none
-      case 'addProfile': if (s) this.addProfile({ from: s.id, vendor: s.kind }); return;   // Add a profile…, in the footer's list
+      case 'addProfile': if (s) this.addProfileFor(s, from).catch(traced('profiles')); return;   // Add a profile…, in the footer's list
       // a profile renamed in the footer's list (its ✎, note 230): judged and written as Rename's (renameTo); the page that
       // asked is told how it went, and why when its name stays. Saved, the tabs message brings the name to every page
       case 'renameProfile': {
@@ -8778,53 +9591,47 @@ class PerchView {
       }
       // the plug at the end of the footer list's Add row: Agentic Works' Connections page, at the row of the profile of the
       // tab whose list it is (none for a tab gone meanwhile), as the Sessions view's button opens it for the active tab
-      case 'openConnections': this.openConnections(s || null); return;
+      case 'openConnections': this.openConnections(s || null, ui); return;
       case 'meterRefresh': if (msg.vendor === 'codex') this.meter.refreshCodex(); else this.meter.poll(); return;
-      // the footer's Log In, under the tab it is under (the page names none: an editor tab's is its own, the sidebar's its
-      // active tab)
-      case 'meterLogin': this.meterLogin(msg.sid ? s : from ? this.get(from) : this.get(this.activeId)); return;
+      // the footer's Log In, under the tab it is under (the page names none: an editor tab's is its own, as another
+      // window's is, the sidebar's its active tab)
+      case 'meterLogin': this.meterLogin(msg.sid ? s : this.get(guest ? guest.sid : from || this.activeId), ui); return;
       // a gateway tab's budget (note 231): the usage panel's refresh, sign in (the footer's or the panel's), and the company's
       // usage page, which the page asks for by name: it never sends a URL
       case 'budgetRefresh': this.budget.refresh(); return;
-      case 'budgetSignIn': this.budget.signIn(); return;
-      case 'usagePage': { const cg = this.companyGateway(); if (cg && cg.usagePage) Promise.resolve(vscode.env.openExternal(vscode.Uri.parse(cg.usagePage))).catch((e) => this.trace(`usage page: ${(e && e.message) || e}`)); return; }
-      case 'voiceStart': if (s) this.voice.start(s.id); return;
-      case 'voiceStop': if (s) this.voice.stop(s.id); return;
-      case 'voiceCancel': this.voice.cancel(); return;
+      case 'budgetSignIn': this.budgetSignIn(ui); return;
+      case 'usagePage': { const cg = this.companyGateway(); if (cg && cg.usagePage) ui.openAddress({ url: cg.usagePage, browser: true }).catch(traced('usage page')); return; }
+      // the microphone of the computer that the page is on
+      case 'voiceStart': if (s) this.dictate('start', s.id, from).catch(traced('dictation')); return;
+      case 'voiceStop': if (s) this.dictate('stop', s.id, from).catch(traced('dictation')); return;
+      case 'voiceCancel': this.dictate('cancel', undefined, from).catch(traced('dictation')); return;
       case 'activate': this.activate(msg.sid); if (s && s.kind === 'claude') this.permissionsTab.follow(); return;
-      case 'new': this.openNew(msg); return;
+      case 'new': this.openNew(msg, ui); return;
       case 'close': this.closeSession(msg.sid); return;
-      case 'rename': if (s) this.renameTab(s.id); return;
+      case 'rename': if (s) this.renameTab(s.id, ui); return;
       case 'setTopic': if (s && typeof msg.topic === 'string') this.putTopic(s, msg.topic); return;   // typed where the topic shows
-      case 'open': this.openTarget(msg.target, msg.listed === true); return;
+      case 'open': this.openTarget(msg.target, msg.listed === true, ui); return;
       case 'findFiles': if (s && Array.isArray(msg.paths)) this.findFiles(s, msg.paths, from); return;
-      case 'copy': vscode.env.clipboard.writeText(String(msg.text || '')); return;
-      case 'openPage': case 'openTicket': {
-        // a link to a ticket or page (a url), or a ticket key in a message: the Jira part's when it is, else the browser,
-        // given the address as a string, which VS Code opens as it is: a Uri's query it decodes and encodes again, and a Safe
-        // Links wrapper's inner "?" would come out "%253F" (note 411; note 320)
-        const browser = (u) => vscode.env.openExternal(u);
-        if (msg.type === 'openTicket' && msg.url === undefined) { openKey(vscode, msg.key).catch(() => { /* the Jira part could not, or is gone */ }); return; }
-        if (typeof msg.url !== 'string' || !/^https:\/\//i.test(msg.url)) return;
-        openThroughJira(vscode, msg.url, browser).catch(() => { /* the browser could not */ });
-        return;
-      }
+      case 'copy': ui.copy({ text: String(msg.text || '') }); return;
+      case 'openPage': case 'openTicket': case 'openExternal': this.openLink(msg, ui); return;
       case 'noteAction':             // a button under a note: the gateway file, or this tab off the gateway. Old notes keep their buttons, so each is safe to press again
-        if (typeof msg.action === 'string' && /^secret(NotSecret|Show):/.test(msg.action)) this.secretAction(s, msg.action).catch((e) => this.trace(`secret note: ${(e && e.message) || e}`));   // the secret check's notes (note 720); Why? is the page's
+        if (typeof msg.action === 'string' && /^secret(NotSecret|Show):/.test(msg.action)) this.secretAction(s, msg.action, from).catch((e) => this.trace(`secret note: ${(e && e.message) || e}`));   // the secret check's notes (note 720); Why? is the page's
         // a held message's way in, for its profile (R16): its Sign In, and its gateway's file (the profile's id after the colon)
-        else if (typeof msg.action === 'string' && msg.action.startsWith('profileSignIn:')) this.profileSignIn(msg.action.slice('profileSignIn:'.length)).catch((e) => this.trace(`sign in: ${(e && e.message) || e}`));
+        else if (typeof msg.action === 'string' && msg.action.startsWith('profileSignIn:')) this.signInAt(ui, { name: 'signIn', profile: msg.action.slice('profileSignIn:'.length) }).catch(traced('sign in'));
         // (a profile listed nowhere now has no file to open: not the window's either; a company's without one of its own has the window's)
-        else if (typeof msg.action === 'string' && msg.action.startsWith('gatewayFile:')) { const p = this.profileOf(msg.action.slice('gatewayFile:'.length)); if (p && p.way === 'gateway') this.openGatewayFile(p.gatewayFile ? Gateway.expandHome(p.gatewayFile, require('os').homedir()) : undefined); }
+        else if (typeof msg.action === 'string' && msg.action.startsWith('gatewayFile:')) { const p = this.profileOf(msg.action.slice('gatewayFile:'.length)); if (p && p.way === 'gateway') this.openGatewayFile(p.gatewayFile ? Gateway.expandHome(p.gatewayFile, require('os').homedir()) : undefined, ui); }
         else if (msg.action === 'groupCancel') { if (s) s.onward.cancel(); }   // a line of a tab that waits for an account (note 232)
         else if (msg.action === 'groupContinue') { if (s) s.onward.resume(); }   // or for a yes, after a reload
-        else if (msg.action === 'gatewayFile') this.openGatewayFile();
-        else if (msg.action === 'gatewayLeave') { if (s && s.onGateway()) { this.putOnWay(s, ''); this.openProfiles(s); } }   // off it, on none: the list, to pick where
-        else if (msg.action === 'gatewayKey') this.getKeyFor(s);   // straight to the key: the gateway's form, its Get a key pressed
-        else if (msg.action === 'needsYouRule') this.openTarget(NeedsRule.ruleFile());   // a tab's word that it changed (needsRuleSaid)
-        else if (msg.action === 'connectClaude') vscode.commands.executeCommand('perch.connectClaude');
+        else if (msg.action === SHOW.id) { if (s) this.others.tabs.showHere(s, ui).catch(traced('show it here')); }   // another window has the conversation (note 225)
+        else if (msg.action === TOO.id) { if (s) this.others.tabs.openToo(s, ui).catch(traced('open it here too')); }   // and it can't be shown here
+        else if (msg.action === 'gatewayFile') this.openGatewayFile(undefined, ui);
+        else if (msg.action === 'gatewayLeave') { if (s && s.onGateway()) { this.putOnWay(s, ''); this.openProfiles(s, from); } }   // off it, on none: the list, to pick where
+        else if (msg.action === 'gatewayKey') this.getKeyFor(s, ui);   // straight to the key: the gateway's form, its Get a key pressed
+        else if (msg.action === 'needsYouRule') this.openTarget(NeedsRule.ruleFile(), false, ui);   // a tab's word that it changed (needsRuleSaid)
+        else if (msg.action === 'connectClaude') ui.page({ name: 'connectClaude' });
         // the ways into Claude and Codex. A button may be an old note's: each acts only on what still applies
-        else if (msg.action === 'claudeSettings') this.openSettingsFile();
-        else if (msg.action === 'handoffPreview') this.previewHandoff(s);   // what the next message carries after a switch (note 222)
+        else if (msg.action === 'claudeSettings') this.openSettingsFile(ui);
+        else if (msg.action === 'handoffPreview') this.previewHandoff(s, ui);   // what the next message carries after a switch (note 222)
         else if (msg.action === 'claudeSubscription') this.putOnWay(s, 'subscription');   // this tab on that way's profile (R14)
         else if (msg.action === 'claudeApi') this.putOnWay(s, 'bedrock');
         // Log In: on a profile, a sign-in's own, unless an old note's finds it signed in since, which is said and opens
@@ -8833,18 +9640,17 @@ class PerchView {
         // as a send does, and signs nothing in: ~/.claude is signed in through its profile's Sign In only (Minor 5)
         else if ((msg.action === 'claudeLogin' || msg.action === 'claudeRelogin') && s && s.kind === 'claude' && s.profile) {
           const p = s.profileOf();
-          if (p && p.way === 'signIn' && msg.action === 'claudeLogin' && profileReady(p, this.profileCtx()).ok) vscode.window.showInformationMessage(`Perch: ${p.name} is signed in. Send your message again.`);
-          else if (p && p.way === 'signIn') this.profileSignIn(p.id).catch((e) => this.trace(`sign in: ${(e && e.message) || e}`));
+          if (p && p.way === 'signIn' && msg.action === 'claudeLogin' && profileReady(p, this.profileCtx()).ok) ui.message({ level: 'info', text: `Perch: ${p.name} is signed in. Send your message again.` });
+          else if (p && p.way === 'signIn') this.signInAt(ui, { name: 'signIn', profile: p.id }).catch(traced('sign in'));
         }
-        else if (msg.action === 'claudeLogin' || msg.action === 'claudeRelogin') { if (s && s.kind === 'claude') this.openProfiles(s); }
+        else if (msg.action === 'claudeLogin' || msg.action === 'claudeRelogin') { if (s && s.kind === 'claude') this.openProfiles(s, from); }
         else if (msg.action === 'codexChatgpt') this.putOnWay(s, 'codex:chatgpt');   // this tab on the ChatGPT login's profile
-        else if (msg.action === 'codexLogin' || msg.action === 'codexDevice') this.codexSignIn({ device: msg.action === 'codexDevice' }, 'Perch: Codex is logged in. Send your message again.');
+        else if (msg.action === 'codexLogin' || msg.action === 'codexDevice') this.codexSignIn({ device: msg.action === 'codexDevice' }, 'Perch: Codex is logged in. Send your message again.', ui);
         return;
-      case 'openExternal': { const u = String(msg.url || ''); if (/^https:\/\/(chatgpt\.com|platform\.openai\.com|claude\.ai|console\.anthropic\.com)\//.test(u)) vscode.env.openExternal(vscode.Uri.parse(u)); return; }   // the vendors' own pages, nothing else
       // every session, in the + list itself (sendAll): asked for, one renamed, one deleted
-      case 'allSessions': { const e = from && this.panels.get(from); if (e) this.sendAll(e); return; }
+      case 'allSessions': { const e = this.entryOf(from); if (e) this.sendAll(e); return; }
       case 'renameListed': case 'deleteListed': {
-        const e = from && this.panels.get(from), p = e && e.all && e.all.get(String(msg.key));
+        const e = this.entryOf(from), p = e && e.all && e.all.get(String(msg.key));
         if (p) (msg.type === 'renameListed' ? this.renameListed(e, p, msg.title) : this.deleteListed(e, p, msg.tab === true)).catch((err) => this.trace(`sessions: ${(err && err.message) || err}`));
         return;
       }
@@ -8860,16 +9666,17 @@ class PerchView {
       case 'keepSettings': this.openKeepSetting(); return;
       case 'explorerTab': if (EXPLORER_TABS.includes(msg.tab)) this.context.globalState.update(EXPLORER_TAB_KEY, msg.tab); return;   // the tab the explorer shows, for next time
       case 'renamePast': { const p = this.pastByKey && this.pastByKey.get(String(msg.key)); if (p) this.renamePast(p).then(() => this.sendPast()); return; }
-      case 'forkAt': this.forkAt(String(msg.sid), String(msg.session || ''), String(msg.at || ''), typeof msg.title === 'string' ? msg.title : ''); return;
+      case 'forkAt': this.forkAt(String(msg.sid), String(msg.session || ''), String(msg.at || ''), typeof msg.title === 'string' ? msg.title : '', ui); return;
       case 'forkPast': { const p = this.pastByKey && this.pastByKey.get(String(msg.key)); if (p) this.forkPast(p, typeof msg.title === 'string' ? msg.title : ''); return; }
       case 'openPast': { const p = this.pastByKey && this.pastByKey.get(String(msg.key)); if (p) { this.resumeSession(p); this.sendPast(); } return; }
-      case 'openRecent': { const e = from && this.panels.get(from), key = String(msg.key), p = e && ((e.recent && e.recent.get(key)) || (e.all && e.all.get(key))); if (p) { this.resumeSession(p); this.sendPast(); } return; }   // a session in the + list (sendRecent, sendAll)
-      case 'subagentUsage': this.subagentUsage(s); return;
-      case 'indexStatus': this.indexStatus(s, { totals: msg.totals === true }); return;   // totals: the panel opening, or its refresh
-      case 'searchPause': this.searchBar.toggle(); this.indexStatus(s); return;   // the panel's pause, as the status bar's
-      case 'searchToggle': this.toggleSearch(true).then(() => this.indexStatus(s), () => this.indexStatus(s)); return;
-      case 'searchFolder': this.searchFolder(s, msg.root, msg.on); return;
-      case 'searchBack': this.searchFolder(s, msg.root, null); return;
+      case 'openRecent': { const e = this.entryOf(from), key = String(msg.key), p = e && ((e.recent && e.recent.get(key)) || (e.all && e.all.get(key))); if (p) { this.resumeSession(p, ui); this.sendPast(); } return; }   // a session in the + list (sendRecent, sendAll)
+      case 'openOther': if (isCount(msg.pid) && isText(msg.chat)) ui.showChat({ pid: msg.pid, sid: msg.chat }); return;   // a chat of another window, in its group
+      case 'subagentUsage': this.subagentUsage(s, from); return;
+      case 'indexStatus': this.indexStatus(s, from, msg.totals === true); return;   // totals: the panel opening, or its refresh
+      case 'searchPause': this.searchBar.toggle(); this.indexStatus(s, from); return;   // the panel's pause, as the status bar's
+      case 'searchToggle': this.toggleSearch(true, ui).then(() => this.indexStatus(s, from), () => this.indexStatus(s, from)); return;
+      case 'searchFolder': this.searchFolder(s, msg.root, msg.on, from); return;
+      case 'searchBack': this.searchFolder(s, msg.root, null, from); return;
       default: return;
     }
   }
@@ -8878,11 +9685,12 @@ class PerchView {
    * A tab's session, thread by thread, for the table the footer's "sub-agents" opens: the main thread and every
    * sub-agent it started, each with its model, turns and tokens from its own file (sessionStore.sessionUsage for Codex,
    * claudeSessionUsage for Claude), and what those would cost at list prices, from the table the gateway's turns are
-   * priced with. Nothing is billed per token on a plan; the figures still say where the work went.
+   * priced with. Nothing is billed per token on a plan; the figures still say where the work went. It goes to the page
+   * at `from`, which asked.
    */
-  async subagentUsage(s) {
+  async subagentUsage(s, from) {
     if (!s) return;
-    const say = (o) => { const f = this.surface(s); if (f && f.ready) f.webview.postMessage(Object.assign({ type: 'subagentUsage', sid: s.id, at: Date.now(), kind: s.kind }, o)); };
+    const say = (o) => this.postTo(from, s, Object.assign({ type: 'subagentUsage', sid: s.id, at: Date.now(), kind: s.kind }, o));
     const vendor = s.kind === 'claude' ? 'Claude' : 'Codex';
     if (!s.agentSessionId) { say({ error: `This tab has no ${vendor} session yet. Its table can be read once its first turn has started.` }); return; }
     const home = codexAuth.codexHome();
@@ -8916,11 +9724,12 @@ class PerchView {
    * --status (src/codeIndex.js), on or off (an index built before a folder was turned off is still there), so a build in
    * progress shows its counts growing; and what the indexer is doing, as the status bar says it. With `totals` (the panel
    * opening, and its refresh), the service's totals over every repository it keeps up to date, or why there are none
-   * (note 241): read beside the folders, not at the panel's polls. Nothing is built here.
+   * (note 241): read beside the folders, not at the panel's polls. Nothing is built here. It goes to the page at
+   * `from`, which asked.
    */
-  async indexStatus(s, { totals = false } = {}) {
+  async indexStatus(s, from, totals) {
     if (!s) return;
-    const say = (o) => { const f = this.surface(s); if (f && f.ready) f.webview.postMessage(Object.assign({ type: 'indexStatus', sid: s.id, at: Date.now() }, o)); };
+    const say = (o) => this.postTo(from, s, Object.assign({ type: 'indexStatus', sid: s.id, at: Date.now() }, o));
     const folders = this.searchFolders(s), base = { on: this.searchOn(), indexing: null, folders, home: require('os').homedir() };   // home: the panel says ~ for it
     if (!folders.length) { say(Object.assign(base, { why: 'No folder is open in this window: nothing to search.' })); return; }
     if (!this.searchUsable) await this.probeSearch();
@@ -8952,8 +9761,10 @@ class PerchView {
    *  `pack` starts it on that skill pack rather than the default, as a fork of a tab is, and no pick gives way in it (note 221);
    *  `packTold` is what its conversation was last told of, with `pack`. A tab on a session with no `pack` given starts with the
    *  pack the chat was last on, where its session has a record (packRecord), else with the default (note 251);
-   *  `alone` sets it to `profile`, an account of a group, rather than have it follow the group (note 232) */
-  addSession(kind, { fill, location, resume, title, named, name, gateway, profile, wayWanted, dir, note, after, pack, packTold, alone } = {}) {
+   *  `alone` sets it to `profile`, an account of a group, rather than have it follow the group (note 232);
+   *  `column` is the editor column of its tab; `quiet`: another window is to show it (addChat), so here it takes no
+   *  focus, nor the place of the side bar's tab */
+  addSession(kind, { fill, location, resume, title, named, name, gateway, profile, wayWanted, dir, note, after, pack, packTold, alone, column, quiet = false } = {}) {
     if (kind !== 'claude' && kind !== 'codex') return null;
     if (kind === 'claude' && typeof profile !== 'string') ({ profile, wayWanted } = this.newTabProfile(gateway, resume));
     else if (kind === 'codex' && typeof profile !== 'string') ({ profile, wayWanted } = this.lastProfile('codex'));   // Codex's last used, else none
@@ -8971,22 +9782,33 @@ class PerchView {
       : { kind, ...(own ? { title: own, titled: true, named: true, unsaved: true } : { title: `${vendor} ${++this.counters[kind]}` }), mode, location: location || this.where(), profile, wayWanted, dir, pack, alone });
     const i = after ? this.sessions.findIndex((t) => t.id === after) : -1;
     if (i >= 0) this.sessions.splice(i + 1, 0, s); else this.sessions.push(s);
+    if (!quiet) this.others.tabs.ownUsed();   // it comes to the front
     if (kind === 'codex') this.companyServer();   // its tools asked for when due, before a message (note 823)
     this.raw(this.secretMessage());   // the pages hear the new tab's own secret check (its folder's setting)
     if (mode) s.history.push({ kind: 'note', text: `Codex runs without a sandbox on ${require('os').hostname()}: the kernel forbids the user namespaces its sandbox needs.` });
     if (note) s.history.unshift({ kind: 'note', text: note });   // ahead of the resumed transcript, which loads in place of its own note
-    if (fill) s.prefill = fill;
+    if (fill) { s.prefill = fill; s.focusBox = true; }
     if (gaveWay) s.history.push({ kind: 'note', text: gaveWay });   // said in the chat that starts with the company's pack
     s.packCheck(false, (ev) => s.history.push(ev));   // a default its program and profile lack: it starts without one, and says so (note 251)
     // its vendor has no profile (none listed, or none to start on): its pill's list opens, where Add a profile… is
     // (design 230)
     const none = !s.profile && !s.wayWanted;
-    if (s.location === 'editor') { const e = after && this.panels.get(after); this.openPanel(s, e && e.panel.viewColumn ? { column: e.panel.viewColumn } : {}); this.sendTabs(); if (none) this.openProfiles(s); return s; }     // its page asks for the replay when it is ready
-    this.activeId = s.id;
+    if (s.location === 'editor') { const e = after && this.panels.get(after); this.openPanel(s, { preserveFocus: quiet, column: column || (e && e.panel.viewColumn) || undefined }); this.sendTabs(); if (none) this.openProfiles(s); return s; }     // its page asks for the replay when it is ready
+    if (!quiet || !this.activeId) this.activeId = s.id;
     this.persist();
     this.sendTabs();
     this.replay(s);
     if (none) this.openProfiles(s);
+    return s;
+  }
+  /**
+   * A chat made for a click (addSession): in front, or for a click in another window (`ui`) in front there. That one's
+   * box alone gets `fill`; here its tab opens without the focus, and nothing is in its box.
+   */
+  addChat(kind, { fill, ...o }, ui = this.here) {
+    if (ui === this.here) return this.addSession(kind, { ...o, fill });
+    const s = this.addSession(kind, { ...o, quiet: true });
+    if (s) ui.showChat({ sid: s.id, fill });
     return s;
   }
 
@@ -9031,16 +9853,20 @@ class PerchView {
    */
   async showSessions() {
     const front = this.frontPage();
-    if (!front) return this.pickSession();
-    front.panel.webview.postMessage({ type: 'openNewTab', recent: true, all: true });
-    await this.sendRecent(front);
+    return front ? this.openNewList(front, true) : this.pickSession();
+  }
+
+  /** The "+" list opens in an editor tab's page (e, its panel's entry; note 221), with `all` on every session. */
+  async openNewList(e, all) {
+    e.panel.webview.postMessage({ type: 'openNewTab', recent: true, ...(all ? { all } : {}) });
+    await this.sendRecent(e);
     return null;
   }
 
   async pickNew() {
-    // a Perch tab in front: its page opens the "+" list (note 221)
+    // a Perch tab in front: its page opens the list
     const front = this.frontPage();
-    if (front) { front.panel.webview.postMessage({ type: 'openNewTab', recent: true }); await this.sendRecent(front); return null; }
+    if (front) return this.openNewList(front);
     const pick = await vscode.window.showQuickPick(this.freshKinds().map((k) => ({ label: k.label, description: k.description, kind: k.kind, gateway: k.gateway })), { placeHolder: 'New Perch tab' });
     return pick ? this.addSession(pick.kind, { gateway: pick.gateway }) : null;
   }
@@ -9053,10 +9879,10 @@ class PerchView {
   async sendRecent(e) {
     const gen = e.recentGen = (e.recentGen || 0) + 1;
     let res; try { res = await listSessions({ dir: cwd(), limit: 200 }); } catch (_) { res = { sessions: [], failed: ['claude', 'codex'] }; }
-    if (gen !== e.recentGen || ![...this.panels.values()].includes(e)) return;   // asked again since, or its tab closed
-    const list = res.sessions.filter((p) => !this.owner(p.kind, p.id)).slice(0, RECENT);
-    e.recent = new Map(list.map((p) => [p.kind + ':' + p.id, p]));
-    e.panel.webview.postMessage({ type: 'recent', rows: [...e.recent].map(([key, p]) => ({ key, kind: p.kind, title: p.title, when: ago(p.updatedAt) })), failed: res.failed || [] });
+    if (gen !== e.recentGen || !this.hasPage(e)) return;   // asked again since, or its tab closed
+    const list = res.sessions.filter((p) => !this.owner(p.kind, p.id)).slice(0, RECENT), seenThere = this.seenThere();
+    e.recent = new Map(list.map((p) => [p.kind + ':' + p.id, seenThere(p)]));
+    e.panel.webview.postMessage(this.withWindows({ type: 'recent', rows: [...e.recent].map(([key, p]) => ({ key, kind: p.kind, title: p.title, when: ago(p.updatedAt), elsewhere: p.elsewhere })), failed: res.failed || [] }));
   }
 
   /**
@@ -9070,16 +9896,17 @@ class PerchView {
     if (gen !== e.allGen || !this.hasPage(e)) return;
     const key = (p) => p.kind + ':' + p.id;
     e.all = new Map(res.list.map((x) => [key(x.past), x.past]));
-    e.panel.webview.postMessage({ type: 'allSessions', rows: res.list.map((x) => ({ key: key(x.past), kind: x.past.kind, title: x.past.title, how: x.how, when: x.when, open: x.open, tab: !!this.tabOn(x.past) })), failed: res.failed || [] });
+    e.panel.webview.postMessage(this.withWindows({ type: 'allSessions', rows: res.list.map((x) => ({ key: key(x.past), kind: x.past.kind, title: x.past.title, how: x.how, when: x.when, open: x.open, tab: !!this.tabOn(x.past), elsewhere: x.past.elsewhere })), failed: res.failed || [] }));
   }
-  hasPage(e) { return [...this.panels.values()].includes(e); }
+  /** Whether the page with entry `e` is there still, an editor tab's or another window's. */
+  hasPage(e) { return [...this.panels.values(), ...this.guests.all()].includes(e); }
   /** What came of a rename or a delete in that list, told to its page, and the sidebar's list read again. */
   tellListed(e, past, what) {
     if (this.hasPage(e)) e.panel.webview.postMessage(Object.assign({ type: 'listed', key: past.kind + ':' + past.id }, what));
     this.sendPast();
   }
   async renameListed(e, past, title) {
-    const { name, error } = await this.renameTo(past, title);
+    const { name, error } = await this.renameTo(past, title, e.ui);
     if (!name) return;
     // the name a click opens it under, too
     if (!error) for (const m of [e.all, e.recent]) { const k = past.kind + ':' + past.id; if (m && m.has(k)) m.set(k, Object.assign({}, m.get(k), { title: name })); }
@@ -9098,21 +9925,25 @@ class PerchView {
     if (i < 0) return;
     this.recordPacks();   // its pack, kept past it: a tab restored from a build before the record has none until now
     if (this.lastClaude === id) this.lastClaude = null;
-    const s = this.sessions[i];
+    const s = this.sessions[i], gone = Promise.all([s.goneOf(s.agent), s.lastGone]);
     this.voice.closed(id);
     ItemChats.release(s.claimFile); s.claimFile = '';   // closed before its session id came: the next click makes the item's chat again
     s.dispose();
-    s.onward.discard();   // what was queued in it, if it waited for an account
+    gone.then(() => this.chatClaims.drop(id));   // till then its process may write to its conversation, or one let go before
+    // what is kept by the tab's id goes with it, unless another window has the very same chat (note 225): then that is
+    // its chat's too
+    const last = !this.openElsewhere(id), rule = last && Topic.ruleFile(id);
+    if (last) s.onward.discard();   // what was queued in it, if it waited for an account
     this.dropFound(id);   // its secret notes' hashes and values
-    try { Handoff.removeHandoffs(id); } catch (_) { /* nothing written */ }
-    const rule = Topic.ruleFile(id);   // its topic rule goes with it
-    if (rule) try { require('fs').rmSync(rule, { force: true }); } catch (_) { /* it stays, for no other tab has its id */ }
+    if (last) try { Handoff.removeHandoffs(id); } catch (_) { /* nothing written */ }
+    if (rule) try { require('fs').rmSync(rule, { force: true }); } catch (_) { /* it stays, for no other tab has its id */ }   // its topic rule
+    this.guests.ended(id);   // its tabs in other windows say so
     this.sessions.splice(i, 1);
     const e = this.panels.get(id);
     if (e) { this.panels.delete(id); e.panel.dispose(); }
     if (this.activeId === id) { const side = this.sessions.filter((x) => x.location === 'sidebar'); const at = this.sessions.slice(0, i).filter((x) => x.location === 'sidebar').length; const next = side[Math.min(at, side.length - 1)]; this.activeId = next ? next.id : null; }
     if (!this.sessions.length) this.counters = { claude: 0, codex: 0 };   // nothing open, nothing to collide with: numbering starts over
-    s.onward.unfileAfter(this.persist());
+    const stored = this.persist(); if (last) { s.onward.unfileAfter(stored); this.picks.drop(id); }
     this.sendTabs();
     this.sendRules();   // the tab in front now, its rule
   }
@@ -9132,28 +9963,38 @@ class PerchView {
         try { if ((await stat(f)).isFile()) { files[p] = f; return; } } catch (_) { /* not there */ }
       }
     }));
-    const e = from ? this.panels.get(from) : null, page = from ? e && e.panel.webview : this.sidebar.view && this.sidebar.view.webview;
+    const page = this.pageOf(from);
     if (page) page.postMessage({ type: 'foundFiles', sid: s.id, asked: paths, files });
   }
 
   /**
-   * A link in an answer that names a file, as `path`, `path#L12`, `path#L12-L20`, or `path:12`. It is looked for in every
-   * workspace folder. `listed`: a row of the side bar's lists, whose Markdown opens rendered (listedMarkdown.js).
+   * A link that is an address, by the message of the page: one to a ticket or a page, or a ticket's key in a message,
+   * which opens in the Jira part, else in the browser; or one of the vendors' own pages, nothing else, in the browser.
+   * It opens in the window of the click (`ui`), and needs no other. Returns whether it is such a message.
    */
-  async openTarget(target, listed = false) {
-    const fs = require('fs'), path = require('path');
-    // beside the sessions, not among them: in the first group that is not theirs
-    const beside = () => { const other = ((vscode.window.tabGroups && vscode.window.tabGroups.all) || []).find((g) => !(g.tabs || []).some(isPerchTab)); return other ? other.viewColumn : vscode.ViewColumn.Beside; };
-    if (target === Topic.DEFAULT_RULE || target === NeedsRule.DEFAULT_RULE || RuleLines.codeRule(target)) {
-      // Agentic Works' own rules, from the Rules tab: read-only, the extension's documents. They are always rendered,
-      // and no choice is read from them: VS Code doesn't turn such a document's text back into its page
-      try { await vscode.commands.executeCommand('vscode.open', vscode.Uri.parse(target), { viewColumn: beside() }); }
-      catch (e) { vscode.window.showWarningMessage(`Perch: Agentic Works' own rule could not be shown. ${e.message}`); }
-      return;
+  openLink(msg, ui) {
+    if (msg.type === 'openExternal') {
+      const url = String(msg.url || '');
+      if (/^https:\/\/(chatgpt\.com|platform\.openai\.com|claude\.ai|console\.anthropic\.com)\//.test(url)) ui.openAddress({ url, browser: true });
+      return true;
     }
+    if (msg.type !== 'openPage' && msg.type !== 'openTicket') return false;
+    const byKey = msg.type === 'openTicket' && msg.url === undefined;
+    if (byKey || (typeof msg.url === 'string' && /^https:\/\//i.test(msg.url))) ui.openAddress(byKey ? { ticket: String(msg.key) } : { url: msg.url }).catch(() => { /* neither the Jira part nor the browser could */ });
+    return true;
+  }
+  /**
+   * A link in an answer that names a file, as `path`, `path#L12`, `path#L12-L20`, or `path:12`. It is looked for in every
+   * workspace folder here, and opens in the window of the click (`ui`), beside the chats there. `listed`: a row of the
+   * side bar's lists, whose Markdown opens rendered (listedMarkdown.js).
+   */
+  async openTarget(target, listed = false, ui = this.here) {
+    const fs = require('fs'), path = require('path');
+    const own = this.ownRule(target);   // one of Agentic Works' own, from the Rules tab: the extension's document in this window, its text in another
+    if (own) { await ui.showText({ text: own, language: 'markdown' }, { at: target }); return; }
     if (target === NeedsRule.ruleFile()) {   // the user's own rule for Needs you, from the Rules tab: made first when there is none
       try { target = NeedsRule.toOpen(); }
-      catch (e) { vscode.window.showWarningMessage(`Perch: your rule for Needs you could not be opened. ${e.message}`); return; }
+      catch (e) { ui.message({ level: 'warn', text: `Perch: your rule for Needs you could not be opened. ${e.message}` }); return; }
     }
     const m = /^(.*?)(?:#L(\d+)(?:-L?(\d+))?|:(\d+)(?::\d+)?)?$/.exec(String(target || '').replace(/^file:\/\//, ''));
     let file = m[1]; try { file = decodeURIComponent(file); } catch (_) { /* it is not encoded */ }
@@ -9161,15 +10002,15 @@ class PerchView {
     const from = Number(m[2] || m[4]) || 0, to = Math.max(from, Number(m[3]) || 0);
     const roots = [...new Set([...(vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath), cwd()])];
     const hit = (path.isAbsolute(file) ? [file] : roots.map((r) => path.join(r, file))).find((p) => { try { return fs.statSync(p).isFile(); } catch (_) { return false; } });
-    if (!hit) { vscode.window.showWarningMessage(`Perch: ${file} is not a file in this workspace.`); return; }
-    try {
-      const viewColumn = beside();
-      // an image or a PDF is not text, which openTextDocument refuses: VS Code opens it as the Explorer would
-      if (BINARY_VIEW.test(hit)) { await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(hit), { viewColumn }); return; }
-      if (listed && !from && ListedMarkdown.is(hit)) { await this.listedMarkdown.open(vscode.Uri.file(hit), viewColumn); return; }
-      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(hit));
-      await vscode.window.showTextDocument(doc, Object.assign({ viewColumn }, from ? { selection: new vscode.Range(from - 1, 0, to - 1, 0) } : {}));
-    } catch (e) { vscode.window.showWarningMessage(`Perch: ${file} could not be opened. ${e.message}`); }
+    if (!hit) { ui.message({ level: 'warn', text: `Perch: ${file} is not a file in this workspace.` }); return; }
+    await ui.showFile({ file: hit, from, to, listed });
+  }
+  /** The text of Agentic Works' own rule at that address, as the document that activate provides; '' for any other. */
+  ownRule(address) { return RuleLines.codeRule(address) || (address === NeedsRule.DEFAULT_RULE ? NeedsRule.defaultRule() : address === Topic.DEFAULT_RULE ? Topic.defaultRule() : ''); }
+  /** Where a file opens in this window: beside the chats, not among them, in the first group that has none. */
+  besideChats() {
+    const other = ((vscode.window.tabGroups && vscode.window.tabGroups.all) || []).find((g) => !(g.tabs || []).some(isChatTab));
+    return other ? other.viewColumn : vscode.ViewColumn.Beside;
   }
 
   // ---- names, and the sessions of the past
@@ -9177,13 +10018,13 @@ class PerchView {
    * Name a tab. The name also goes into the agent's own record of the session, so every client shows the same one.
    * @returns {Promise<boolean>} false if there was no name to give
    */
-  async setTitle(s, title) {
+  async setTitle(s, title, ui) {
     const name = cleanTitle(title);
     if (!s || !name) return false;
     s.title = name; s.titled = true; s.unsaved = true; s.named = true;
     this.persist();
     this.sendTabs();
-    await this.saveName(s);
+    await this.saveName(s, ui);
     return true;
   }
 
@@ -9222,7 +10063,7 @@ class PerchView {
       try { if (await agent.rename(s.title)) return; }
       catch (e) { this.trace(`tab "${s.title}": its process did not take the name (${(e && e.message) || e}), so it is written to the record`); }
     }
-    await renameSession(r.kind, r.id, s.title, { dir: s.workdir() });
+    await s.lastRead.writes(r.kind, r.id, () => renameSession(r.kind, r.id, s.title, { dir: s.workdir() }));
   }
   /** Give an open tab the title of its record, unless the name is the user's. @returns {boolean} whether it changed */
   adoptTitle(s, t) {
@@ -9235,8 +10076,12 @@ class PerchView {
     return true;
   }
 
-  /** Write a tab's name to its agent's record. A tab that has not had a turn has no record yet: this runs again when its first turn ends. */
-  async saveName(s) {
+  /**
+   * Write a tab's name to its agent's record. A tab that has not had a turn has no record yet: this runs again when its
+   * first turn ends. A record that can't be given it is said where the tab was named, or that turn's message written
+   * (`ui`).
+   */
+  async saveName(s, ui = this.here) {
     if (!s.unsaved || !s.agentSessionId) return;
     s.unsaved = false;                 // tried once: a record that cannot be written is not retried after every turn
     this.persist();
@@ -9245,37 +10090,41 @@ class PerchView {
     if (!records.some((r) => r.kind === s.kind && r.id === s.agentSessionId)) records.push({ kind: s.kind, id: s.agentSessionId });
     for (const r of records) {
       try { await this.writeName(s, r); }
-      catch (e) { vscode.window.showWarningMessage(`Perch: this tab keeps its name, but ${r.kind === 'claude' ? 'Claude Code' : 'Codex'}'s record of the session could not be given it. ${e.message}`); }
+      catch (e) { ui.message({ level: 'warn', text: `Perch: this tab keeps its name, but ${r.kind === 'claude' ? 'Claude Code' : 'Codex'}'s record of the session could not be given it. ${e.message}` }); }
     }
   }
 
-  askName(current) {
-    return vscode.window.showInputBox({ title: 'Rename session', value: current, prompt: 'The name is saved with the session, so it is the same wherever the session is listed.', validateInput: (v) => (cleanTitle(v) ? null : 'A name cannot be empty.') });
+  askName(current, ui = this.here) {
+    return ui.input({ title: 'Rename session', value: current, prompt: 'The name is saved with the session, so it is the same wherever the session is listed.', empty: 'A name cannot be empty.' });
   }
 
-  async renameTab(id) {
+  async renameTab(id, ui) {
     const s = (id && this.get(id)) || this.active();
     if (!s) return;
-    const name = await this.askName(s.title);
-    if (name !== undefined) await this.setTitle(s, name);
+    const name = await this.askName(s.title, ui);
+    if (name !== undefined) await this.setTitle(s, name, ui);
   }
 
   /**
    * The sessions an editor tab clicked in VS Code may be (Rename… in its right-click menu). VS Code tells the tab's group
    * by an id no extension can look up, and its place in the group: so, in every group with a tab of Perch's at that
    * place, the sessions of that tab's name, in front or behind as the tab is. Nearly always one. `waiting`: VS Code has
-   * kept the tab without its page.
+   * kept the tab without its page. For a tab on another window's chat it is `shared` (sharedTabs.js), in place of `s`.
    */
   clickedTabs(index) {
     const out = [];
     for (const g of (vscode.window.tabGroups && vscode.window.tabGroups.all) || []) {
       const t = (g.tabs || [])[index];
-      if (!isPerchTab(t)) continue;
-      const name = tabName(t.label);
+      if (!isChatTab(t)) continue;
+      const name = tabName(t.label), is = (panel) => panel.viewColumn === g.viewColumn && tabName(panel.title) === name && !!panel.visible === !!t.isActive;
+      if (isSharedTab(t)) {
+        for (const shared of this.others.tabs.all()) if (is(shared.panel)) out.push({ shared, column: g.viewColumn });
+        continue;
+      }
       for (const s of this.sessions) {
         if (s.location !== 'editor' || out.some((x) => x.s === s)) continue;
         const e = this.panels.get(s.id);
-        if (e ? e.panel.viewColumn === g.viewColumn && tabName(e.panel.title) === name && !!e.panel.visible === !!t.isActive : !t.isActive && tabName(s.title) === name) out.push({ s, column: g.viewColumn, waiting: !e });
+        if (e ? is(e.panel) : !t.isActive && tabName(s.title) === name) out.push({ s, column: g.viewColumn, waiting: !e });
       }
     }
     return out;
@@ -9283,14 +10132,18 @@ class PerchView {
   /**
    * Rename… in an editor tab's right-click menu (Sean, 2026-12-22): the tab clicked, which need not be the one in front.
    * Where it may be one of several, they are listed to pick from; where none is found, that is said, and nothing renamed.
-   * A tab without its page is given it: VS Code would go on showing the old name on the one it has kept.
+   * A tab without its page is given it: VS Code would go on showing the old name on the one it has kept. A chat of
+   * another window is renamed there.
    */
   async renameClicked(at) {
     const found = at && Number.isInteger(at.editorIndex) ? this.clickedTabs(at.editorIndex) : [];
     if (!found.length) { vscode.window.showWarningMessage('Perch: which tab was clicked could not be told. Open the tab, then run Agents: Rename Active Tab….'); return; }
+    const rowOf = ({ s, shared }) => (shared ? { label: tabName(shared.panel.title), whose: windowSaid(shared.record) } : { label: s.title, whose: s.kind === 'claude' ? 'Claude' : 'Codex' });
     const hit = found.length === 1 ? found[0] : await vscode.window.showQuickPick(
-      found.map((x) => ({ label: x.s.title, description: `${x.s.kind === 'claude' ? 'Claude' : 'Codex'} · editor group ${x.column}`, ...x })), { title: 'Rename which tab?' });
+      found.map((x) => { const { label, whose } = rowOf(x); return { label, description: `${whose} · editor group ${x.column}`, ...x }; }), { title: 'Rename which tab?' });
     if (!hit) return;
+    // a tab of either kind may have been closed while he was asked: nothing is renamed then
+    if (hit.shared) { if (this.others.tabs.all().includes(hit.shared)) this.others.run('rename', {}, hit.shared); return; }
     const name = await this.askName(hit.s.title);
     if (name === undefined || hit.s.disposed) return;
     if (hit.waiting) this.openPanel(hit.s, { column: hit.column });
@@ -9304,11 +10157,10 @@ class PerchView {
    * (setTopic, putTopic). Haiku goes on as before ("Haiku allowed"): it is given this topic, its SAME keeps it, and a new
    * topic of its own replaces it.
    */
-  async setTopic(id) {
+  async setTopic(id, ui = this.here) {
     const s = (id && this.get(id)) || this.active();
     if (!s || !topicsOn()) return;   // switched off: not offered (package.json's menus), nor done when run anyway
-    const now = s.topic || '';
-    const typed = await vscode.window.showInputBox({ title: 'Topic', value: now, valueSelection: [0, now.length], prompt: 'A few words on what this tab is about, shown while it works. Haiku may name a new one when the conversation moves on; empty clears it.', validateInput: (v) => (String(v).trim().replace(/\s+/g, ' ').length > Topic.TYPED ? `Up to ${Topic.TYPED} characters.` : null) });
+    const typed = await ui.input({ title: 'Topic', value: s.topic || '', select: true, prompt: 'A few words on what this tab is about, shown while it works. Haiku may name a new one when the conversation moves on; empty clears it.', max: Topic.TYPED, tooLong: `Up to ${Topic.TYPED} characters.` });
     if (typed === undefined || s.disposed) return;
     this.putTopic(s, typed);
   }
@@ -9333,23 +10185,41 @@ class PerchView {
   }
   /** The tab running a past session, or none. */
   tabOn(past) { return this.sessions.find((s) => s.kind === past.kind && s.agentSessionId === past.id); }
-  /** A past session given a name: { name, error }, name '' when there was none to give, error '' once it is saved. */
-  async renameTo(past, title) {
+  /**
+   * A past session given a name: { name, error }, name '' when there was none to give, error '' once it is saved. The
+   * chat that runs it gives it that, also another window's (note 225).
+   */
+  async renameTo(past, title, ui) {
     const name = cleanTitle(title), open = this.tabOn(past);
     if (!name) return { name: '', error: '' };
-    if (open) { await this.setTitle(open, name); return { name, error: '' }; }
+    if (open) { await this.setTitle(open, name, ui); return { name, error: '' }; }
+    const there = this.others.where(past);
+    if (there && !there.before) return { name, error: this.others.rename(there, name) ? '' : closeFirst(there.said) };
     try { await renameSession(past.kind, past.id, name, { dir: cwd() }); }
     catch (e) { return { name, error: `the session could not be renamed. ${e.message}` }; }
     return { name, error: '' };
   }
 
   /**
+   * The other window that a past session can't be deleted for, as OtherWindows.where gives it, or null: its agent would
+   * lose the record, or write it again. It has the session open, or claims it, as it does before any list can say so.
+   * With a tab of this window's own on the session, one that has it open and runs nothing is in nobody's way: it may
+   * have the very same chats, and a browser that has gone.
+   */
+  hasOpen(past) {
+    const open = this.tabOn(past), there = this.others.where(past);
+    if (there && (there.can || !open)) return there;
+    return open ? this.heldElsewhere(open) : this.heldBy(this.chatClaims.holder(past.kind, past.id));
+  }
+  /**
    * Delete a past session, from the list: asked first, in a dialog that waits, since the agent's record of the conversation
    * is removed from this machine and cannot be brought back. A tab open on it is closed first: its agent would write the
-   * record again.
+   * record again. One that another window has open isn't deleted, nor asked about.
    */
   async deletePast(past) {
     if (!past || !past.id) return;
+    const there = this.hasOpen(past);
+    if (there) { vscode.window.showErrorMessage('Perch: ' + closeFirst(there.said)); return; }
     const vendor = past.kind === 'claude' ? 'Claude Code' : 'Codex';
     const open = this.tabOn(past);
     const pick = await vscode.window.showWarningMessage(`Delete "${past.title}"?`, { modal: true, detail: `${vendor}'s record of this session is removed from this machine and cannot be brought back.${open ? ' Its tab is open and will be closed.' : ''}` }, 'Delete');
@@ -9361,51 +10231,84 @@ class PerchView {
   async removePast(past) {
     let codex;
     if (past.kind === 'codex') { const prog = program('codex'); if (prog.from === 'none') return MISSING.codex; codex = prog.path || 'codex'; }
-    const open = this.tabOn(past);
+    const there = this.hasOpen(past), open = this.tabOn(past);   // looked for again: he may have taken his time to answer
+    if (there) return closeFirst(there.said);
     if (open) this.closeSession(open.id);
     try { await deleteSession(past.kind, past.id, { dir: cwd(), codex }); }
     catch (e) { return `the session could not be deleted. ${e.message}`; }
     return '';
   }
 
-  /** Open a tab on a past session, or go to the tab that is already open on it: two agents must not write one record. */
   /**
    * The open tab a vendor's record belongs to: the one running it, else one that ran it before a switch (note 222), or
    * that goes on in a copy of it (note 230).
    */
-  owner(kind, id) { return this.sessions.find((s) => s.kind === kind && s.agentSessionId === id) || this.sessions.find((s) => s.periods.some((p) => p.kind === kind && (p.resume === id || (Array.isArray(p.copyOf) && p.copyOf.includes(id))))) || null; }
+  owner(kind, id) { return this.sessions.find((s) => s.kind === kind && s.agentSessionId === id) || this.sessions.find((s) => s.conversations().includes(`${kind}:${id}`)) || null; }
 
-  resumeSession(past) {
+  /**
+   * Open a tab on a past session, or go to the tab that is open on it already, here or in another window (note 225):
+   * two agents must not write one record. Where the chat of a window that has it can't be shown, he is asked first, in
+   * the window of the click, `ui`. `anyway`: he has said yes to that. Gives the tab, where it is this window's own.
+   */
+  resumeSession(past, ui = this.here, anyway = false) {
     const open = this.owner(past.kind, past.id);   // a record a tab switched away from opens that tab, not a second one
-    if (!open) return this.addSession(past.kind, { resume: past.id, title: past.title });
-    this.activate(open.id);
-    if (open.location === 'sidebar' && this.sidebar.view && this.sidebar.view.show) this.sidebar.view.show(true);
-    return open;
+    if (open) { ui.showChat({ sid: open.id }); return open; }
+    const there = ui === this.here ? this.leadsTo(past) : this.others.where(past);
+    if (there && there.can) { ui.showChat({ pid: there.pid, sid: there.sid }); return null; }
+    if (there && !anyway) return this.resumeToo(past, ui, there.said);
+    const s = this.addChat(past.kind, { resume: past.id, title: past.title }, ui);
+    if (there) s.runAnyway();
+    return s;
+  }
+  /** He is asked whether it is to be opened here too, as the window `said` has it open: once he has said yes, how
+   *  things stand is looked at again. */
+  async resumeToo(past, ui, said) {
+    if (!await agrees(ui, said)) return null;
+    const s = this.resumeSession(past, ui, true);
+    this.sendPast();
+    return s;
+  }
+
+  /** `msg`, which tells a page of this folder's sessions, with the groups of the user's other windows, if any. */
+  withWindows(msg, windows = this.others.groups()) { return windows.length ? { ...msg, windows } : msg; }
+  /**
+   * How a list shows a session of this folder that no tab here has: with `elsewhere`, the name of the other window that
+   * has it open, and the name of its tab there (OtherWindows.openThere, read once for the list); else as it is.
+   */
+  seenThere() {
+    const there = this.others.openThere(this.openWindows());
+    return (p) => { const at = there.get(p.kind + ':' + p.id); return at ? { ...p, ...at } : p; };
   }
 
   /**
    * This folder's sessions, both agents', newest first, as the full lists show them (pickSession, sendAll): each its
-   * record (past), whose it is (how: the way a tab open on it has gone, else its agent), its age, and whether a tab has it.
+   * record (past), whose it is (how: the way a tab open on it has gone, else its agent), its age, and whether a tab has
+   * it, here (open) or in another window (past.elsewhere).
    */
   async listed() {
-    const { sessions, failed } = await listSessions({ dir: cwd(), limit: 200 });
+    const { sessions, failed } = await listSessions({ dir: cwd(), limit: 200 }), seenThere = this.seenThere();
     return { failed, list: sessions.map((p) => {
       const open = this.owner(p.kind, p.id), running = !!open && open.kind === p.kind && open.agentSessionId === p.id;
       if (running) this.adoptTitle(open, p);   // an open tab and its row say the same name: the record's, unless the user named the tab
-      return { past: open && open.unsaved ? Object.assign({}, p, { title: open.title }) : p, open: !!open, when: ago(p.updatedAt),
+      return { past: !open ? seenThere(p) : open.unsaved ? Object.assign({}, p, { title: open.title }) : p, open: !!open, when: ago(p.updatedAt),
         how: open && open.path() ? open.path().map((k) => VENDOR[k]).join(' → ') : p.kind === 'claude' ? 'Claude' : 'Codex' };
     }) };
   }
 
   /**
    * The list of past sessions of this folder in VS Code's own box, where no Perch tab is in front to show it (showSessions),
-   * from both agents: type to search, choose one to open it, or rename it. With
+   * from both agents: type to search, choose one to open it, or rename it. Above them, under a line with its name, the
+   * chats of each of the user's other windows (note 225), or why they aren't there, which is no row to open. With
    * fresh, a new tab of each kind comes first: for Agents: Open, where no tab is there to have a +.
    */
   async pickSession({ fresh: withNew = false } = {}) {
     const qp = vscode.window.createQuickPick();
     qp.title = 'Perch sessions'; qp.placeholder = 'Search sessions…'; qp.matchOnDescription = true; qp.busy = true;
-    qp.onDidAccept(() => { const it = qp.selectedItems[0]; qp.hide(); if (it && it.fresh) this.addSession(it.fresh, { gateway: it.gateway }); else if (it) this.resumeSession(it.past); });
+    qp.onDidAccept(() => {
+      const it = qp.selectedItems[0]; if (it && it.note) return;
+      qp.hide();
+      if (it && it.fresh) this.addSession(it.fresh, { gateway: it.gateway }); else if (it && it.there) this.here.showChat(it.there); else if (it) this.resumeSession(it.past);
+    });
     // the box that asks for the name takes the list's place, so the list is opened again afterwards, with the new name in it
     qp.onDidTriggerItemButton(async (e) => { qp.hide(); if (e.button && e.button.tooltip === 'Delete session') await this.deletePast(e.item.past); else await this.renamePast(e.item.past); await this.pickSession({ fresh: withNew }); });
     qp.onDidHide(() => qp.dispose());
@@ -9414,8 +10317,11 @@ class PerchView {
     const rename = { iconPath: new vscode.ThemeIcon('edit'), tooltip: 'Rename session' }, del = { iconPath: new vscode.ThemeIcon('trash'), tooltip: 'Delete session' };
     // shown whatever is typed
     const fresh = (withNew ? this.freshKinds() : []).map((k) => ({ label: `$(add) New ${k.tab}`, fresh: k.kind, gateway: k.gateway, alwaysShow: true }));
-    qp.items = fresh.concat(list.map(({ past, how, when, open }) => (
-      { label: past.title, description: [how, when, open ? 'open' : ''].filter(Boolean).join(' · '), iconPath: this.stillIcon(past.kind), buttons: [rename, del], past })));
+    const theirs = this.others.groups().flatMap((g) => [{ label: g.head, kind: vscode.QuickPickItemKind.Separator }, ...(g.note ? [{ label: g.note, note: true }] : []),
+      ...g.rows.map((x) => ({ label: x.title || '(untitled)', description: x.word, iconPath: this.stillIcon(x.kind), there: { pid: g.pid, sid: x.sid } }))]);
+    if (theirs.length) theirs.push({ label: '', kind: vscode.QuickPickItemKind.Separator });   // and a line above this folder's own
+    qp.items = fresh.concat(theirs, list.map(({ past, how, when, open }) => (
+      { label: past.title, description: [how, when, past.elsewhere ? 'open in ' + past.elsewhere : open ? 'open' : ''].filter(Boolean).join(' · '), iconPath: this.stillIcon(past.kind), buttons: [rename, del], past })));
     const missing = failed.map((k) => (k === 'claude' ? 'Claude Code' : 'Codex')).join(' and ');
     if (!list.length) qp.placeholder = missing ? `The sessions of ${missing} could not be read` : 'No past sessions in this folder';
     else if (missing) qp.title = `Perch sessions · those of ${missing} could not be read`;
@@ -9516,6 +10422,33 @@ class PerchView {
     this.waitsTold = told;
     this.sidebar.view.webview.postMessage({ type: 'waits', waits });
   }
+  /**
+   * What the Sessions list says of the user's other windows (note 225): `windows`, a group each of their chats, and
+   * `there`, by its row's key, what the row has of a session that one of them has open and no tab here
+   * (OtherWindows.openThere). By the rows as last listed; but what those windows wrote of themselves is read each time,
+   * as one of them may have closed since. A session keeps the name that its chat has there (pastByKey): ✎ offers it,
+   * and a tab that a click opens gets it.
+   */
+  windowsNow() {
+    const open = this.others.openThere(this.openWindows()), there = {};
+    for (const [key, p] of this.pastByKey || []) {
+      if (!open.has(key) || this.owner(p.kind, p.id)) continue;
+      there[key] = open.get(key);
+      if (there[key].title !== undefined) p.title = there[key].title;
+    }
+    return { windows: this.others.groups(), there };
+  }
+  /**
+   * That told to the sidebar as a chat of theirs changes, and each minute (publishOpen), with no list read: not where
+   * its page was told so last, nor before its first list, which has it.
+   */
+  sendWindows() {
+    if (!this.sidebar.ready || !this.windowsTold) return;
+    const now = this.windowsNow(), told = JSON.stringify(now);
+    if (told === this.windowsTold) return;
+    this.windowsTold = told;
+    this.sidebar.view.webview.postMessage({ type: 'windows', ...now });
+  }
   /** The Sessions tab's switch for big old transcripts (note 280): the three settings, told again as they change. */
   sendTrim() {
     if (this.sidebar.view && this.sidebar.ready) this.sidebar.view.webview.postMessage({ type: 'trim', trim: trimConfig(cfg) });
@@ -9613,7 +10546,9 @@ class PerchView {
     }
     const tab = this.context.globalState.get(EXPLORER_TAB_KEY) || 'sessions';
     const waits = this.waitsNow(); this.waitsTold = JSON.stringify(waits);
-    this.sidebar.view.webview.postMessage({ type: 'past', tab, skills, rules: this.rulesNow(), mcp, agents, commands, sessions, waits, failed: res.failed || [], trim: trimConfig(cfg), keep: this.keepNow() });
+    const now = this.windowsNow(); this.windowsTold = JSON.stringify(now);
+    for (const x of sessions) Object.assign(x, now.there[x.key]);
+    this.sidebar.view.webview.postMessage(this.withWindows({ type: 'past', tab, skills, rules: this.rulesNow(), mcp, agents, commands, sessions, waits, failed: res.failed || [], trim: trimConfig(cfg), keep: this.keepNow() }, now.windows));
   }
 
   /**
@@ -9687,22 +10622,22 @@ class PerchView {
   /**
    * ⑂ on an answer's line: a copy of the tab's Claude session up to and including that answer, in a tab right after it,
    * set as the tab was at the click, its skill pack too. The tab it came from is not touched. A copy or a tab that can't be
-   * made says why; the page is told when it is done, or not, whatever happens (forkDone).
+   * made says why; the page is told when it is done, or not, whatever happens (forkDone). `ui`: where the click was.
    */
-  async forkAt(sid, session, at, typed = '') {
+  async forkAt(sid, session, at, typed = '', ui = this.here) {
     try {
       const from = this.get(sid);
       if (!from || from.kind !== 'claude' || !at) return;
-      if (!session || session !== from.agentSessionId) { vscode.window.showWarningMessage('Perch: that answer is from an earlier conversation of this tab.'); return; }
+      if (!session || session !== from.agentSessionId) { ui.message({ level: 'warn', text: 'Perch: that answer is from an earlier conversation of this tab.' }); return; }
       const { profile, wayWanted, alone, model, effort, mode, dir, location, pack, packTold } = from;   // as at the click: the tab may change while the copy is made
       const named = cleanTitle(typed);   // the name typed in ⑂'s box: the tab's own, as a rename's is
       const got = await forkSession('claude', session, { dir: from.workdir(), title: named || cleanTitle(from.title) + ' (fork)', upTo: at });
       if (!got || !got.id) return;
-      const s = this.addSession('claude', { resume: got.id, title: got.title, named: !!named, profile, wayWanted, alone, dir, location, pack, after: sid });
+      const s = this.addChat('claude', { resume: got.id, title: got.title, named: !!named, profile, wayWanted, alone, dir, location, pack, after: sid }, ui);
       // the copy's conversation was last told of packs what its tab's was (packTell)
       if (s) { s.model = model; s.effort = effort; s.mode = mode; s.packTold = packTold; this.persist(); this.sendTabs(); }
       this.sendPast();
-    } catch (err) { vscode.window.showErrorMessage('Perch: ' + String((err && err.message) || err)); }
+    } catch (err) { ui.message({ level: 'error', text: 'Perch: ' + String((err && err.message) || err) }); }
     finally { this.raw({ type: 'forkDone', sid, at }); }
   }
 
@@ -9719,6 +10654,7 @@ class PerchView {
   activate(id) {
     const s = this.get(id);
     if (!s) return;
+    this.others.tabs.ownUsed();
     if (s.location === 'editor') { this.openPanel(s); if (s.attention && !s.pending.size) { s.attention = false; this.sendTabs(); } return; }
     this.activeId = id;
     if (s.attention && !s.pending.size) s.attention = false;
@@ -9742,7 +10678,7 @@ class PerchView {
     }
     this.persist();
     this.sendTabs();
-    if (location === 'sidebar') { this.replay(s); if (this.sidebar.view && this.sidebar.view.show) this.sidebar.view.show(true); }
+    if (location === 'sidebar') { this.replay(s, null); if (this.sidebar.view && this.sidebar.view.show) this.sidebar.view.show(true); }
   }
   moveAll(location) { for (const s of this.sessions.slice()) this.move(s.id, location); }
 
@@ -9761,57 +10697,94 @@ class PerchView {
    *   alone?: boolean }} [o]  the model picked, null for the one last used on the profile (R30), none to ask; the
    *   profile picked, of that vendor (R31), or the group and the account whose models it showed, or an account of a
    *   group by its own row (switchVendor)
+   * @param {object} [ui]  where the click was (uiOf): what there is to say, and to pick, comes up there
    */
-  async continueIn(kind, { sid, model, effort, profile, group, shown, alone } = {}) {
+  async continueIn(kind, { sid, model, effort, profile, group, shown, alone } = {}, ui = this.here) {
     const s = sid ? this.get(sid) : this.active(), V = VENDOR[kind];
-    if (!s) { vscode.window.showInformationMessage('Perch: no tab is active.'); return; }
-    if (s.kind === kind) { vscode.window.showInformationMessage(`Perch: "${s.title}" is on ${V} already. Its model is chosen from the pill under the message box.`); return; }
-    if (s.busy || s.pending.size) { vscode.window.showInformationMessage(`Perch: "${s.title}" is working. Switch once its turn has ended.`); return; }
+    const say = (text) => { ui.message({ level: 'info', text }); };
+    if (!s) { say('Perch: no tab is active.'); return; }
+    if (s.kind === kind) { say(`Perch: "${s.title}" is on ${V} already. Its model is chosen from the pill under the message box.`); return; }
+    if (s.busy || s.pending.size) { say(`Perch: "${s.title}" is working. Switch once its turn has ended.`); return; }
     const cat = s.destinationCatalog(kind);
     const items = [{ label: 'default' + (cat && cat.defaultModel && cat.defaultModel.label ? ' · ' + cat.defaultModel.label : ''), value: '' }, ...((cat && cat.models) || []).map((m) => ({ label: m.label, description: m.value, value: m.value }))];
     // from the footer's menu the model is chosen there (or, by a profile's name, is the one last used on it); from the
     // command, here
-    const pick = typeof model === 'string' ? items.find((i) => i.value === model) || { label: model, value: model } : model === null ? { value: null } : await vscode.window.showQuickPick(items, { placeHolder: `Continue "${s.title}" on ${V} with…` });
+    const pick = typeof model === 'string' ? items.find((i) => i.value === model) || { label: model, value: model } : model === null ? { value: null } : items[await ui.pick({ items, placeHolder: `Continue "${s.title}" on ${V} with…` })];
     if (!pick) return;
     // While the conversation is read, nothing of a wait goes out. Its end shows a turn that was held back, if one runs
-    const works = () => s.onward.cancel() && (s.busy || s.pending.size > 0);
-    if (works()) { vscode.window.showInformationMessage(`Perch: "${s.title}" is working. Switch once its turn has ended.`); return; }
-    const failed = (what, err) => vscode.window.showErrorMessage(`Perch: could not ${what}: ` + String((err && err.message) || err));
+    const works = () => s.at(ui.key || null, () => s.onward.cancel()) && (s.busy || s.pending.size > 0);
+    if (works()) { say(`Perch: "${s.title}" is working. Switch once its turn has ended.`); return; }
+    const failed = (what, err) => { ui.message({ level: 'error', text: `Perch: could not ${what}: ` + String((err && err.message) || err) }); };
     let h;
     try { h = await s.prepareHandoff(); } catch (err) { failed('read this tab\'s conversation', err); return; }
     // no confirmation: nothing is sent until the user sends, and a switch straight back costs nothing (a stretch in which
     // nothing was said is dropped). What goes is said on the divider, whose Preview shows it
-    if (works()) { vscode.window.showInformationMessage(`Perch: "${s.title}" is working. Switch once its turn has ended.`); return; }
+    if (works()) { say(`Perch: "${s.title}" is working. Switch once its turn has ended.`); return; }
     if (s.busy || s.pending.size || s.kind === kind) return;   // it started working, or switched, while the conversation was read
     // a thread to go back to that can't be read, or a hand-off's file that can't be written: the tab stays as it was
     try { s.switchVendor(kind, { model: pick.value, effort, handoff: h, profile, group, shown, alone }); } catch (err) { failed('hand this tab\'s conversation over', err); return; }
-    this.activate(s.id);
+    if (ui === this.here) this.activate(s.id);
   }
 
-  /** The conversation a switched tab sends with its next message, as text, in an editor; after it has gone, a word that it has. */
-  async previewHandoff(s) {
+  /**
+   * The conversation a switched tab sends with its next message, as text, in an editor where the click was (`ui`);
+   * after it has gone, a word that it has.
+   */
+  async previewHandoff(s, ui = this.here) {
     if (!s) return;
-    if (!s.handoff) { vscode.window.showInformationMessage('Perch: the conversation went with the first message after the switch; the agent has it now.'); return; }
-    const doc = await vscode.workspace.openTextDocument({ content: s.handoff.text, language: 'markdown' });
-    await vscode.window.showTextDocument(doc, { preview: true });
+    if (!s.handoff) { ui.message({ level: 'info', text: 'Perch: the conversation went with the first message after the switch; the agent has it now.' }); return; }
+    await ui.showText({ text: s.handoff.text, language: 'markdown' });
   }
 
-  async handoff() {
-    const from = this.active();
+  /**
+   * The last answer of chat `from`, for the box of another chat or of a new one: picked, and in front then, where it
+   * was asked for (`ui`).
+   */
+  async handoff(from = this.active(), ui = this.here) {
     const text = from ? from.lastAnswer() : '';
-    if (!text) { vscode.window.showInformationMessage('The active Perch tab has no answer to hand off yet.'); return; }
+    if (!text) { ui.message({ level: 'info', text: 'The active Perch tab has no answer to hand off yet.' }); return; }
     const items = [
       ...this.sessions.filter((s) => s.id !== from.id).map((s) => ({ label: s.title, description: s.kind, sid: s.id })),
       ...this.freshKinds().map((k) => ({ label: `New ${k.tab}`, description: k.kind, kind: k.kind, gateway: k.gateway })),
     ];
-    const pick = await vscode.window.showQuickPick(items, { placeHolder: `Send the last answer from "${from.title}" to…` });
+    const pick = items[await ui.pick({ items, placeHolder: `Send the last answer from "${from.title}" to…` })];
     if (!pick) return;
-    if (!pick.sid) { this.addSession(pick.kind, { fill: text, location: from.location, gateway: pick.gateway }); return; }
-    const to = this.get(pick.sid);
-    this.activate(pick.sid);
-    const f = this.surface(to);
-    if (f && f.ready) this.sendEvent(pick.sid, { kind: 'fill', text }); else to.prefill = text;
-    if (to.location === 'sidebar' && this.sidebar.view) this.sidebar.view.show(true);
+    if (pick.sid) await ui.showChat({ sid: pick.sid, fill: text });
+    else this.addChat(pick.kind, { fill: text, location: from.location, gateway: pick.gateway }, ui);
+  }
+
+  /**
+   * A command run in another window, with a tab on chat `sid` in front there (the page `from`, guestPages.js): what the
+   * command does here for the tab in front, `run` being its name. What it opens, opens there. Or, with no page, what
+   * that window knows of the chat: a name that it was given there, or a TL;DR made ahead for the item it is for
+   * (showTldr).
+   */
+  async doFor(from, sid, run, { title, tldr }) {
+    const s = this.get(sid), page = this.guests.get(from), ui = this.uiOf(from);
+    switch (run) {
+      case 'handoff': return this.handoff(s, ui);
+      case 'continueInCodex': return this.continueIn('codex', { sid }, ui);
+      case 'continueInClaude': return this.continueIn('claude', { sid }, ui);
+      case 'rename': return this.renameTab(sid, ui);
+      case 'topic': return this.setTopic(sid, ui);
+      case 'stop': return s.at(from, () => s.interrupt());
+      case 'voice': return this.dictate('start', sid, from);
+      case 'voiceCancel': return this.dictate('cancel', undefined, from);
+      case 'permissions': return ui.page({ name: 'permissions', ...(s.kind === 'claude' ? { chat: sid } : {}) });   // a Codex chat has none under This tab
+      case 'meterLogin': return this.meterLogin(s, ui);
+      case 'meterRefresh': return this.meter.poll();
+      case 'refreshModels': return this.loadCatalogs(true);
+      case 'new': return this.openNewList(page);
+      case 'sessions': return this.openNewList(page, true);
+      case 'newClaude': return this.addChat('claude', {}, ui);
+      case 'newClaudeGateway': return this.addChat('claude', { gateway: true }, ui);
+      case 'newCodex': return this.addChat('codex', {}, ui);
+      case 'secretCheckOff': return this.secretFolder(false, s, ui);
+      case 'secretCheckOn': return this.secretFolder(true, s, ui);
+      // the name is set here in any case; what of it can't be written is for nobody in front of this window
+      case 'setTitle': return this.setTitle(s, title, { message: ({ text }) => this.trace(`other windows: ${text}`) });
+      case 'tldr': return this.showTldr(s, ItemLines.valid(tldr));
+    }
   }
 
   /** A line in the Perch output channel: what the page asked and what the host did, for the few things worth tracing. */
@@ -9826,11 +10799,12 @@ class PerchView {
     for (const s of this.sessions) if (s.location === 'editor') s.paneled = false;
     this.persist();
     this.closing = true;
-    for (const { panel } of [...this.panels.values()]) panel.dispose();
+    for (const { panel } of [...this.panels.values(), ...this.others.tabs.all()]) panel.dispose();
     this.panels.clear();
   }
 
   dispose() {
+    this.others.close();             // first: its chats go from the other windows' lists with it, not one by one
     if (this.switchingOff) this.closeTabs();
     this.closing = true;             // the editor tabs are going away with the window, not being closed by the user
     clearTimeout(this.graceTimer);
@@ -9864,6 +10838,7 @@ class PerchView {
     this.searchBar.dispose();
     this.codeIndex.removeScope(this.windowId);
     this.releaseClaims();
+    this.chatClaims.dropAll();       // here alone, its agents told to end by now (deactivate comes before that)
     if (this.out) { try { this.out.dispose(); } catch (_) { /* already gone */ } }
   }
 }
@@ -9887,7 +10862,7 @@ function activate(context) {
   // the Rules tab follows the rules tabs' agents write; Agentic Works' own are read-only documents of the extension's scheme
   try { perch.watchRules(); } catch (e) { perch.trace(`rules: their folders are not followed: ${(e && e.message) || e}`); }
   context.subscriptions.push(vscode.workspace.registerTextDocumentContentProvider(Topic.RULE_SCHEME,
-    { provideTextDocumentContent: (uri) => RuleLines.codeRule(String(uri)) || (String(uri) === NeedsRule.DEFAULT_RULE ? NeedsRule.defaultRule() : Topic.defaultRule()) }));
+    { provideTextDocumentContent: (uri) => perch.ownRule(String(uri)) || Topic.defaultRule() }));
   // terminal claude's gateway address follows the company address that answers: at a tab's start, and once now
   perch.onGatewayResolved.add((baseUrl) => perch.syncTerminalBaseUrl(baseUrl));
   // and a gateway saved again: terminal claude follows its address and key, where Agentic Works wrote them
@@ -9895,15 +10870,26 @@ function activate(context) {
   perch.checkTerminalBaseUrl().catch((e) => perch.trace(`terminal claude: the address check failed: ${(e && e.message) || e}`));
   const tg = vscode.window.tabGroups;
   if (tg && tg.onDidChangeTabs) context.subscriptions.push(tg.onDidChangeTabs((e) => perch.tabsChanged(e)));
+  // whether a tab on another window's chat is in front (note 225): then the command is run in that window, by the name
+  // `run` (guestPages.js). Never for { own: true }, which a page or a list of this window's own asks with: VS Code
+  // hears up to a quarter of a second after a click in a page that the page has the focus
+  const there = (run, o) => !o?.own && perch.others.run(run);
+  // a command for the tab in front: there, and then never here; else `here` is what it does
+  const thereOr = (run, here) => (o) => (there(run, o) ? undefined : here());
+  // a tab with words for its box is this window's own, whatever is in front
+  const newTab = (kind, run) => (spec) => { const o = tabFill(spec); return !o.fill && there(run, spec) ? undefined : perch.addSession(kind, o); };
+  // a tab on another window's chat is always in an editor: with one in front, nothing moves
+  const moves = (move) => () => { if (!perch.others.front()) move(); };
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider('perch.main', toldSideBar(context, 'perch.main', perch), { webviewOptions: { retainContextWhenHidden: true } }),
     vscode.window.registerWebviewPanelSerializer(PANEL_TYPE, perch),
-    vscode.commands.registerCommand('perch.new', () => perch.pickNew()),
+    vscode.window.registerWebviewPanelSerializer(SHARED_TYPE, { deserializeWebviewPanel: async (panel, state) => perch.others.tabs.restore(panel, state, (title) => tabName(title) === tabName(panel.title)) }),
+    vscode.commands.registerCommand('perch.new', thereOr('new', () => perch.pickNew())),
     vscode.commands.registerCommand('perch.newInSidebar', () => perch.pickNewInSidebar()),
     vscode.commands.registerCommand('perch.open', () => perch.open()),
-    vscode.commands.registerCommand('perch.newClaude', (spec) => perch.addSession('claude', tabFill(spec))),
-    vscode.commands.registerCommand('perch.newClaudeGateway', () => perch.addSession('claude', { gateway: true })),
-    vscode.commands.registerCommand('perch.newCodex', (spec) => perch.addSession('codex', tabFill(spec))),
+    vscode.commands.registerCommand('perch.newClaude', newTab('claude', 'newClaude')),
+    vscode.commands.registerCommand('perch.newClaudeGateway', thereOr('newClaudeGateway', () => perch.addSession('claude', { gateway: true }))),
+    vscode.commands.registerCommand('perch.newCodex', newTab('codex', 'newCodex')),
     vscode.commands.registerCommand('perch.sessionCount', () => perch.sessionCount()),
     vscode.commands.registerCommand('perch.openFirstTab', (spec) => perch.openFirstTab(spec)),
     vscode.commands.registerCommand('perch.openTabIfNone', () => perch.openTabIfNone()),   // Get started's Done; internal, so not in package.json
@@ -9920,9 +10906,10 @@ function activate(context) {
     // Cancel, while it asks for one: internal, so not in package.json
     vscode.commands.registerCommand('perch.companySignIn', (o) => perch.companyProfileSignIn({ quiet: !!o && o.quiet === true, privateWindow: !!o && o.privateWindow === true, inPlace: !!o && o.inPlace === true })),
     vscode.commands.registerCommand('perch.companySignIn.request', (msg) => perch.companySignInRequest(msg)),
-    vscode.commands.registerCommand('perch.stop', () => { const s = perch.active(); if (s) s.interrupt(); }),
-    vscode.commands.registerCommand('perch.closeTab', () => { const s = perch.active(); if (s) perch.closeSession(s.id); }),
-    vscode.commands.registerCommand('perch.handoff', () => perch.handoff()),
+    vscode.commands.registerCommand('perch.stop', thereOr('stop', () => { const s = perch.active(); if (s) s.at(null, () => s.interrupt()); })),
+    // the tab on another window's chat alone closes: the chat goes on there
+    vscode.commands.registerCommand('perch.closeTab', () => { const shared = perch.others.front(), s = perch.active(); if (shared) shared.panel.dispose(); else if (s) perch.closeSession(s.id); }),
+    vscode.commands.registerCommand('perch.handoff', thereOr('handoff', () => perch.handoff())),
     vscode.commands.registerCommand('perch.insertText', (text) => perch.insertText(text)),
     // for Agentic Works' Connections page (note 110): internal, so not in package.json
     vscode.commands.registerCommand('perch.connectionState', (opts) => perch.connectionState(opts)),
@@ -9943,22 +10930,22 @@ function activate(context) {
     // the Sessions view's Connections button (note 110), hidden from the palette: Agentic Works has its own
     vscode.commands.registerCommand('perch.connections', () => perch.openConnections()),
     ...(vscode.extensions && vscode.extensions.onDidChange ? [vscode.extensions.onDidChange(() => { perch.syncConnectionsContext(); })] : []),   // Agentic Works installed, removed or turned on or off: the button follows
-    vscode.commands.registerCommand('perch.continueInCodex', () => perch.continueIn('codex')),
-    vscode.commands.registerCommand('perch.continueInClaude', () => perch.continueIn('claude')),
-    vscode.commands.registerCommand('perch.sessions', () => perch.showSessions()),
-    vscode.commands.registerCommand('perch.renameTab', () => perch.renameTab()),
+    vscode.commands.registerCommand('perch.continueInCodex', thereOr('continueInCodex', () => perch.continueIn('codex'))),
+    vscode.commands.registerCommand('perch.continueInClaude', thereOr('continueInClaude', () => perch.continueIn('claude'))),
+    vscode.commands.registerCommand('perch.sessions', thereOr('sessions', () => perch.showSessions())),
+    vscode.commands.registerCommand('perch.renameTab', thereOr('rename', () => perch.renameTab())),
     vscode.commands.registerCommand('perch.renameClickedTab', (_uri, at) => perch.renameClicked(at)),
-    vscode.commands.registerCommand('perch.setTopic', () => perch.setTopic()),
-    vscode.commands.registerCommand('perch.moveToEditor', () => { const s = perch.active(); if (s) perch.move(s.id, 'editor'); }),
-    vscode.commands.registerCommand('perch.moveToSidebar', () => { const s = perch.active(); if (s) perch.move(s.id, 'sidebar'); }),
-    vscode.commands.registerCommand('perch.moveAllToEditor', () => perch.moveAll('editor')),
-    vscode.commands.registerCommand('perch.moveAllToSidebar', () => perch.moveAll('sidebar')),
-    vscode.commands.registerCommand('perch.refreshModels', () => perch.loadCatalogs(true)),
-    vscode.commands.registerCommand('perch.meter.refresh', () => perch.meter.poll()),
-    vscode.commands.registerCommand('perch.meter.login', () => perch.meterLogin(perch.active())),
+    vscode.commands.registerCommand('perch.setTopic', thereOr('topic', () => perch.setTopic())),
+    vscode.commands.registerCommand('perch.moveToEditor', moves(() => { const s = perch.active(); if (s) perch.move(s.id, 'editor'); })),
+    vscode.commands.registerCommand('perch.moveToSidebar', moves(() => { const s = perch.active(); if (s) perch.move(s.id, 'sidebar'); })),
+    vscode.commands.registerCommand('perch.moveAllToEditor', moves(() => perch.moveAll('editor'))),
+    vscode.commands.registerCommand('perch.moveAllToSidebar', moves(() => perch.moveAll('sidebar'))),
+    vscode.commands.registerCommand('perch.refreshModels', thereOr('refreshModels', () => perch.loadCatalogs(true))),
+    vscode.commands.registerCommand('perch.meter.refresh', thereOr('meterRefresh', () => perch.meter.poll())),
+    vscode.commands.registerCommand('perch.meter.login', thereOr('meterLogin', () => perch.meterLogin(perch.active()))),
     vscode.commands.registerCommand('perch.voice.setup', async () => { const r = await perch.voice.prepare(true); if (r === 'already') vscode.window.showInformationMessage('Perch: voice input is already set up here.'); else if (r) vscode.window.showInformationMessage('Perch: voice input is ready.'); }),
-    vscode.commands.registerCommand('perch.voice.toggle', () => { const s = perch.active(); if (s) perch.voice.start(s.id); }),
-    vscode.commands.registerCommand('perch.voice.cancel', () => perch.voice.cancel()),
+    vscode.commands.registerCommand('perch.voice.toggle', thereOr('voice', () => { const s = perch.active(); if (s) perch.voice.start(s.id); })),
+    vscode.commands.registerCommand('perch.voice.cancel', thereOr('voiceCancel', () => perch.voice.cancel())),
     vscode.commands.registerCommand('perch.voice.unload', () => perch.voice.unload()),
     // the Repos part's Permissions page reads and sets a workspace's switches here
     vscode.commands.registerCommand('perch.permissions.get', (path) => typeof path === 'string' ? perch.permissions.view(path) : null),
@@ -9978,7 +10965,8 @@ function activate(context) {
       perch.permissionsTab.refresh();
       return perch.permissions.copyView(path);
     }),
-    vscode.commands.registerCommand('perch.permissions.open', (sid) => perch.permissionsTab.open(typeof sid === 'string' ? sid : undefined)),
+    // of the chat with the id `of` here, whatever is in front; else for the tab in front
+    vscode.commands.registerCommand('perch.permissions.open', (of) => { const sid = typeof of === 'string' ? of : undefined; return !sid && there('permissions', of) ? undefined : perch.permissionsTab.open(sid); }),
     vscode.commands.registerCommand('perch.permissions.getCentral', () => perch.permissions.centralView()),
     vscode.commands.registerCommand('perch.permissions.setCentral', async (a) => {
       const { row, value } = a || {};
@@ -10014,14 +11002,15 @@ function activate(context) {
     }),
     vscode.commands.registerCommand('perch.clearSecretExceptions', () => perch.clearSecretExceptions()),
     vscode.commands.registerCommand('perch.removeSecretExceptions', () => perch.removeSecretExceptions()),
-    vscode.commands.registerCommand('perch.secretCheck.offForFolder', () => perch.secretFolder(false)),
-    vscode.commands.registerCommand('perch.secretCheck.onForFolder', () => perch.secretFolder(true)),
-    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('agents.codebaseIndex')) perch.searchChanged(); if (e.affectsConfiguration('agents.secretCheck')) perch.secretChanged(); if (e.affectsConfiguration('agents.topic')) perch.topicChanged(); else if (RULE_SECTIONS.some((k) => e.affectsConfiguration(k))) perch.sendRules(); if (e.affectsConfiguration('agents.trimTranscripts')) perch.sendTrim(); if (e.affectsConfiguration('agenticWorks.agents')) perch.syncTabButtons(); }),
+    vscode.commands.registerCommand('perch.secretCheck.offForFolder', thereOr('secretCheckOff', () => perch.secretFolder(false))),
+    vscode.commands.registerCommand('perch.secretCheck.onForFolder', thereOr('secretCheckOn', () => perch.secretFolder(true))),
+    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('agents.codebaseIndex')) perch.searchChanged(); if (e.affectsConfiguration('agents.secretCheck')) perch.secretChanged(); if (e.affectsConfiguration('agents.topic')) perch.topicChanged(); else if (RULE_SECTIONS.some((k) => e.affectsConfiguration(k))) perch.sendRules(); if (e.affectsConfiguration('agents.trimTranscripts')) perch.sendTrim(); if (e.affectsConfiguration('agenticWorks.agents')) perch.syncTabButtons(); if (e.affectsConfiguration('agents.otherWindows')) perch.syncOthers(); }),
     ...(vscode.workspace.onDidChangeWorkspaceFolders ? [vscode.workspace.onDidChangeWorkspaceFolders(() => { perch.searchChanged(); perch.secretChanged(); })] : []),   // a folder added or removed: the search covers it, or not, from each tab's next process; a tab's secret check may now be its folder's
     { dispose: () => perch.dispose() },
   );
   perch.syncTabButtons();
   perch.start();
+  perch.syncOthers();
   perch.secretFiles();
   perch.moveInstalls();   // not awaited: it never throws, and an install takes minutes
   // the values the other parts' copies hide (note 721): held in this window's memory and served on its socket, to the

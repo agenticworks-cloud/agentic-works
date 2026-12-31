@@ -13,13 +13,18 @@ const { FAST_COST } = require('./models');
 const { MENU, listLeft, besideRow } = require('./menuPlace');
 const { fileLinks } = require('./fileLinks');
 const { ABOUT: PACK_ABOUT } = require('./skillPacks');
+const { closeFirst } = require('./windowGroups');
 
 // which links are the Jira part's (note 411): this file's source is written into the page, which gets `self.jiraLinks`
 const LINKS_SOURCE = fs.readFileSync(path.join(__dirname, 'jiraLinks.js'), 'utf8');
 
 function cssUrl(v) { return String(v).replace(/[^A-Za-z0-9:/._~?#@!$&*+,;=%-]/g, (c) => '\\' + c.charCodeAt(0).toString(16) + ' '); }
 
-function getHtml({ nonce, cspSource, marks = {} }) {
+function esc(v) { return String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+
+// `shared` is for a page that another window shows (note 225): `window`, the one that runs the chat, in words, and
+// `key`, what the two windows call the page by
+function getHtml({ nonce, cspSource, marks = {}, shared = null }) {
   // glyphs are single-colour shapes, drawn as a CSS mask, each in its mark's tint
   const maskCss = (sel, glyph, tint) => `  ${sel} { -webkit-mask: url("${cssUrl(glyph)}") center / contain no-repeat; mask: url("${cssUrl(glyph)}") center / contain no-repeat; background-color: ${tint}; }`;
   // each icon's glyph, by its id (note 230)
@@ -29,6 +34,12 @@ function getHtml({ nonce, cspSource, marks = {} }) {
   const marksForPage = {};
   for (const id of markIds) marksForPage[id] = { glyph: !!marks[id].glyph, image: marks[id].image || '' };
   const marksJson = JSON.stringify(marksForPage).replace(/</g, '\\u003c');
+  const sharedJson = JSON.stringify(shared).replace(/</g, '\\u003c');
+  // what a page that another window shows has over the others: the line that says where the chat runs, and the strip
+  // that its window says things in (showStrip)
+  const at = shared && esc(shared.window);
+  const runs = shared ? `<div id="runs" title="This chat runs in ${at}. Closing this tab leaves it running.">Runs in ${at}</div>\n  ` : '';
+  const strip = shared ? '<div id="strip" role="alert" hidden><span class="say"></span><button type="button" class="primary"></button></div>\n  ' : '';
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${cspSource} data:; style-src ${cspSource} 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
@@ -64,6 +75,8 @@ ${glyphCss}
 
   body.single #tabs { display: none; }
   body.single { --page-bg: var(--vscode-editor-background); background: var(--vscode-editor-background); }
+  /* in a tab of another window than the chat's (note 225): a quiet line over the transcript says where it runs */
+  #runs { flex: none; padding: 3px 12px; font-size: 11px; color: var(--vscode-descriptionForeground); border-bottom: 1px solid; border-bottom-color: var(--vscode-panel-border); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   /* panes */
   #panes { flex: 1; min-height: 0; position: relative; }
@@ -254,8 +267,8 @@ ${glyphCss}
   .perm .diff .del { display: block; background: var(--vscode-diffEditor-removedLineBackground, rgba(255,0,0,.18)); }
   .perm .diff .add { display: block; background: var(--vscode-diffEditor-insertedLineBackground, rgba(0,255,0,.14)); }
   .perm .diff .cut { display: block; color: var(--vscode-descriptionForeground); font-style: italic; }
-  .perm button, .empty button, #secret button { font-size: 11px; padding: 2px 10px; border-radius: 3px; border: 1px solid var(--vscode-button-border, transparent); background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
-  .perm button.primary, #secret button.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+  .perm button, .empty button, #secret button, #strip button { font-size: 11px; padding: 2px 10px; border-radius: 3px; border: 1px solid var(--vscode-button-border, transparent); background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
+  .perm button.primary, #secret button.primary, #strip button.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
   /* a question from the agent: its choices as buttons, a line for an answer of your own, and the answers once given */
   .ask { border: 1px solid var(--accent, var(--vscode-focusBorder)); border-radius: 8px; padding: 8px 10px 10px; white-space: normal; }
   .ask .q { margin: 2px 0 8px; }
@@ -281,6 +294,7 @@ ${glyphCss}
   .ask.done .q { margin: 2px 0; } .ask.done .t { display: inline; font-weight: 500; margin: 0 6px 0 0; }
   .ask.done .a { color: var(--accent, var(--vscode-textLink-foreground)); font-weight: 600; }
   .ask.done .a.none { color: var(--vscode-descriptionForeground); font-weight: 400; }
+  .ask.done .where { font-size: 11px; color: var(--vscode-descriptionForeground); }
   /* compact: little space above New tab and between it and the sessions (Sean, 2026-12-12) */
   .empty { padding: 6px 16px; text-align: center; color: var(--vscode-descriptionForeground); }
   .empty button { font-size: 12px; padding: 4px 12px; display: inline-flex; gap: 6px; align-items: center; }
@@ -307,6 +321,21 @@ ${glyphCss}
   #past .row.rule .w { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #past .row.rule .w:empty { display: none; }
   #past .none { padding: 4px; }
+  /* the user's other windows (note 225): a group each, set in under its window's name, above this folder's sessions,
+     with a line under it. A chat that waits for the user stands out. How a chat stands, and where a session is open,
+     has 60% of the row at most, and is cut at its end. The head is one line at any width, or the rows below would move
+     as its count changes. The folder's name gives way, cut at its end (99999, as above); the count does only where
+     nothing of that is left, and (desktop), which tells two windows on one folder apart, never */
+  #past .win { margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--vscode-panel-border); }
+  #past .win .head { display: flex; padding: 3px 4px; font-size: 12px; color: var(--vscode-descriptionForeground); white-space: nowrap; }
+  #past .win .head b, #past .win .head span { overflow: hidden; text-overflow: ellipsis; }
+  #past .win .head b { flex-shrink: 99999; font-weight: 600; color: var(--vscode-foreground); }
+  #past .win .head b + b { flex: none; }
+  #past .win .head b + b, #past .win .head span { white-space: pre; }   /* with the space it begins with */
+  #past .win .row { padding-left: 14px; }
+  #past .win .note { padding: 0 4px 0 14px; font-size: 12px; color: var(--vscode-descriptionForeground); }
+  #past .win .w, #past .row .w.there { flex: 0 1 auto; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #past .win .w.waits { color: var(--vscode-charts-yellow); }
   #past .trim, #past .keep { display: flex; align-items: center; gap: 6px; margin-top: 6px; padding: 3px 4px; border-radius: 3px; color: var(--vscode-descriptionForeground); }
   #past .trim:hover, #past .keep:hover { color: var(--vscode-foreground); background: var(--vscode-list-hoverBackground); }
   #past .trim .t, #past .keep .t { flex: 1; cursor: pointer; }
@@ -381,7 +410,13 @@ ${glyphCss}
   #input::placeholder { color: var(--vscode-input-placeholderForeground); }
   /* pasted images wait above the message */
   /* the secret check: a strip above the composer while a message that looks like it holds a key waits (note 212) */
-  #secret { margin: 0 8px 4px; padding: 6px 10px; border: 1px solid var(--vscode-inputValidation-warningBorder, var(--vscode-charts-yellow)); border-radius: 8px; background: var(--vscode-inputValidation-warningBackground, transparent); flex: none; font-size: 12px; }
+  #secret, #strip { margin: 0 8px 4px; padding: 6px 10px; border: 1px solid var(--vscode-inputValidation-warningBorder, var(--vscode-charts-yellow)); border-radius: 8px; background: var(--vscode-inputValidation-warningBackground, transparent); flex: none; font-size: 12px; }
+  /* the strip of a page that another window shows (note 225): its words, and a button at their end. While it holds the
+     page, what doesn't work is dimmed, and nothing says that the chat is at work */
+  #strip { display: flex; align-items: center; gap: 10px; }
+  #strip .say { flex: 1; }
+  body.held [inert] { opacity: .5; }
+  body.held .work, body.held .bgs { display: none; }
   #lost { margin: 0 8px 4px; padding: 6px 10px; border: 1px solid var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground)); border-radius: 8px; background: var(--vscode-inputValidation-errorBackground, transparent); flex: none; font-size: 12px; }
   #lost[hidden] { display: none; }
   #secret .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
@@ -496,6 +531,15 @@ ${glyphCss}
   /* an account of a group, under the group's row: its mark set in, its tick under the others' */
   .pop.profiles .it.member { grid-template-columns: 14px 28px minmax(0, 1fr) auto auto; }
   .pop.profiles .it.member .mk { justify-content: flex-end; }
+  /* the user's other windows (note 225) in the "+" list, a group each as in the side bar's (#past .win). How a chat
+     stands, and where a session is open, leaves its name 35% of the row, and is cut at its end: with more for the name,
+     "waits for you" was cut in the narrowest list, that of one account with a short name. These rows have no › */
+  .pop .win { margin-bottom: 3px; padding-bottom: 3px; border-bottom: 1px solid var(--vscode-menu-separatorBackground, var(--vscode-panel-border)); }
+  .pop .win .head { padding: 5px 8px 3px; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
+  .pop .win .head b { font-weight: 600; color: var(--vscode-menu-foreground, var(--vscode-foreground)); }
+  .pop .win .note { padding-top: 0; }
+  .pop.profiles .win .it, .pop.profiles .it.there { grid-template-columns: 14px 14px minmax(35%, 1fr) minmax(0, auto); }
+  .pop .win .it .hint, .pop .it.there .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pop .it .mk { display: inline-flex; align-self: center; }
   .pop .it .mk .k { width: 12px; height: 12px; }
   .pop .it.dis { opacity: .45; cursor: default; pointer-events: none; }
@@ -631,6 +675,10 @@ ${glyphCss}
     #past .row .fork, #past .row .rename { visibility: visible; }
     .pop.profiles .it .ren { visibility: visible; }
     .allbox .it .ren { display: inline-block; }
+    /* nothing tells what is cut, so it wraps: how a chat of another window stands in its own column, and where a
+       session is open under its name */
+    .pop .win .it .hint, .pop .it.there .hint { white-space: normal; overflow-wrap: anywhere; }
+    .pop.profiles .it.there .hint { grid-column: 3 / -1; }
   }
 
   /* last on purpose: an author display rule (.pane is flex) would otherwise override the hidden attribute */
@@ -640,7 +688,7 @@ ${glyphCss}
   /* its buttons first, a hair under the view's title */
   body.bare .empty { padding: 4px 12px 0; height: 100%; box-sizing: border-box; display: flex; flex-direction: column; }
   body.bare #past { flex: 1; min-height: 0; display: flex; flex-direction: column; margin-top: 0; }
-  body.bare #past .rows { flex: 1; min-height: 0; overflow-y: auto; }
+  body.bare #past .rows { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; }   /* kept in place by windowsChanged, as Safari does nothing of the kind */
   /* the switch: the same in every part, which test/switch.test.js checks (note 101, One switch for every tab): a box with
      a square knob, off at the left, on at the right in the button colour, and neither (rows that differ) dashed with the
      knob half way. Last here, so that no button rule of this page (the index panel's head) restyles it */
@@ -660,10 +708,10 @@ ${glyphCss}
 <body>
   <div id="nt-anchor" aria-hidden="true"></div>
   <div id="tabs"><div id="add" title="New tab" role="button" tabindex="0" aria-haspopup="menu" aria-expanded="false">+</div></div>
-  <div id="panes"><div class="empty" id="empty"><div id="past" hidden></div></div></div>
+  ${runs}<div id="panes"><div class="empty" id="empty"><div id="past" hidden></div></div></div>
   <div id="secret" role="alert" hidden><div class="say"></div><div class="found"></div><div class="why" hidden></div><div class="acts"><button type="button" class="primary" data-act="send">Send anyway</button><button type="button" data-act="allow">Not a secret</button><button type="button" data-act="folderOff" title="Turn the secret check off for this tab's folder, in its .vscode/settings.json, and send">Off for this repo</button><button type="button" data-act="edit">Edit</button><button type="button" data-act="why">Why?</button></div></div>
   <div id="lost" role="alert" hidden>This tab lost its connection to Agentic Works, as when VS Code updates an extension while it runs: your message wasn't sent, and it's back in the box. Run Developer: Reload Window to connect again, then send it.</div>
-  <div id="composer" class="off">
+  ${strip}<div id="composer" class="off">
     <div id="shots" hidden></div>
     <div id="chips" hidden></div>
     <textarea id="input" rows="1" disabled placeholder="Open a tab with +"></textarea>
@@ -725,6 +773,9 @@ ${glyphCss}
   // Connections page is there, for the plug on Add's row
   let drag = null, moving = 0, moveFailed = null, connectionsPage = false;
   const MARKS = ${marksJson}, LETTER = { claude: 'C', codex: 'X' };
+  // in a tab of another window than the one that runs the chat (note 225): that one, in words, and this page's key;
+  // null in a tab of its own
+  const SHARED = ${sharedJson};
   const WAY_LABELS = ${JSON.stringify(WAY_LABELS)};
   /** A way in words (profiles.js WAY_LABELS); '' for one this page does not know. */
   const wayLabel = (w) => (typeof w === 'string' && Object.prototype.hasOwnProperty.call(WAY_LABELS, w) ? WAY_LABELS[w] : '');
@@ -870,8 +921,8 @@ ${glyphCss}
   // The sidebar with no tab of its own is an explorer (the host's sendPast): tabs for this folder's past sessions, both agents',
   // and what Claude Code (and Codex, for skills and MCP) load here: skills, MCP servers, agents, commands; and the
   // rules that the tabs' topics and Needs you go by, each with its switch (note 613; told again as they change:
-  // 'rules'; and 'waits', which sessions' tabs wait). A tab shows its list across the view; the search searches the tab
-  // showing; the choice goes to the host, which keeps it for next time.
+  // 'rules'; so are 'waits', which sessions' tabs wait, and 'windows', the user's others). A tab shows its list across
+  // the view; the search searches the tab showing; the choice goes to the host, which keeps it for next time.
   const ETABS = [['sessions', 'Sessions'], ['skills', 'Skills'], ['rules', 'Rules'], ['mcp', 'MCP'], ['agents', 'Agents'], ['commands', 'Commands']];
   let pastFilter = '', etabOn = 'sessions', explorer = { sessions: [], failed: [] };
   const openNodes = new Set();   // the skills opened to show their files, by SKILL.md path
@@ -881,7 +932,7 @@ ${glyphCss}
   let rulesDrawn = '';           // the rules as they were drawn last, as text: the same ones aren't drawn again
   function drawExplorer(m) {
     const was = etabOn;
-    explorer = { sessions: m.sessions || [], failed: m.failed || [], skills: m.skills || [], rules: m.rules || [], mcp: m.mcp || [], agents: m.agents || [], commands: m.commands || [], trim: m.trim, keep: m.keep, waits: m.waits || {} };
+    explorer = { sessions: m.sessions || [], failed: m.failed || [], skills: m.skills || [], rules: m.rules || [], mcp: m.mcp || [], agents: m.agents || [], commands: m.commands || [], trim: m.trim, keep: m.keep, waits: m.waits || {}, windows: m.windows || [] };
     if (m.tab && ETABS.some((t) => t[0] === m.tab)) etabOn = m.tab;
     if (was === 'rules' && etabOn === 'rules') rulesChanged(); else drawPast();
   }
@@ -915,6 +966,7 @@ ${glyphCss}
       const hitIn = new Set();
       if (q) for (const r of rows.children) if (r.dataset.in && r.dataset.t.includes(q)) hitIn.add(r.dataset.in);
       for (const r of rows.children) {
+        if (r.classList.contains('win')) { findInWindow(r, q); continue; }
         if (r.classList.contains('snode')) { r.hidden = !!q && !hitIn.has(r.dataset.node); continue; }
         if (r.classList.contains('file')) { r.hidden = !parent || parent.hidden || !openNodes.has(parent.dataset.f); continue; }
         const under = !node || node.hidden || (!q && !nodeOpen.has(CATALOG));
@@ -941,24 +993,108 @@ ${glyphCss}
     else if (focus || (bare() && document.hasFocus() && idle())) find.focus();
   }
   window.addEventListener('focus', () => { if (bare() && pastFind && idle()) pastFind.focus(); });
-  /** What a session's row says at its end: open, and since when; or, where its tab waits for an account, what for. */
+  /** Where a session is open: in a tab here, or in another window, by that one's name; '' for one that isn't. */
+  const openIn = (p) => (p.elsewhere ? 'open in ' + p.elsewhere : p.open ? 'open' : ''), closeFirst = ${closeFirst.toString()};
+  /** On hover, more on a session, a line each; last its age, where its row names another window and has no room. */
+  const tipOf = (p, ...lines) => [...lines, p.elsewhere && openIn(p) + ' · ' + (p.when === 'now' ? 'now' : p.when + ' ago')].filter(Boolean).join('\\n');
+  /**
+   * What a session's row says at its end: open, and since when; or, where its tab waits for an account, what for; or
+   * the other window that it is open in, with its age on hover alone, as the two would leave its name no room.
+   */
   function whenOf(p) {
     const waits = explorer.waits || {}, wait = Object.prototype.hasOwnProperty.call(waits, p.key) ? String(waits[p.key]) : '';
+    if (p.elsewhere) return openIn(p);
     return wait ? 'open · ' + wait : (p.open ? 'open · ' : '') + (p.when || '');
   }
+  /** That in its row, r, and its name, which the search goes by; and on hover, the file the transcript is in and how
+   *  big it is. */
+  function saySession(r, p) {
+    const w = r.querySelector('.w');
+    r.querySelector('.t').textContent = p.title || '(untitled)'; r.dataset.t = String(p.title || '').toLowerCase();
+    w.textContent = whenOf(p); w.classList.toggle('there', !!p.elsewhere);
+    r.title = tipOf(p, p.title, p.file, p.size);
+  }
   /**
-   * That told anew ('waits', note 232), in the rows as they stand: drawn again, the list would lose a copy's name being
-   * typed (askForkName).
+   * Those told anew ('waits', note 232; 'windows'), in the rows as they stand: drawn again, the list would lose a
+   * copy's name being typed (askForkName).
    */
-  function sayWaits() {
+  function saySessions() {
     const rows = new Map([...$('past').querySelectorAll('.row[data-key]')].map((r) => [r.dataset.key, r]));
-    for (const p of explorer.sessions) if (rows.has(p.key)) rows.get(p.key).querySelector('.w').textContent = whenOf(p);
+    for (const p of explorer.sessions) if (rows.has(p.key)) saySession(rows.get(p.key), p);
+  }
+  /**
+   * A child of box for each x of a list, in its order, from the one at "from" on: the one that is there by its key,
+   * else a new one (make), and say(n, x) has it show x. Those of none go first, so what stays is the same node, and
+   * moves only where the order has changed: a click on its way, the keyboard and the scroll keep their place.
+   */
+  function keepNodes(box, from, list, key, make, say) {
+    const had = new Map([...box.children].filter((n) => n.dataset.k).map((n) => [n.dataset.k, n])), keys = list.map((x) => String(key(x)));
+    for (const [k, n] of had) if (!keys.includes(k)) n.remove();
+    list.forEach((x, i) => {
+      const n = had.get(keys[i]) || make(x), at = box.children[from + i] || null;
+      n.dataset.k = keys[i]; say(n, x);
+      if (n !== at) box.insertBefore(n, at);
+    });
+  }
+  // One of the user's other windows (note 225) in a list of sessions, g: its name and how many chats it has, then a row
+  // for each, or a line on why they aren't there. sayChat: what a row r has of its chat x, on hover and for the search
+  function newWindow(g) { const w = el('div', 'win'), head = el('div', 'head'); head.append(el('b'), el('b'), el('span')); w.append(head); if (g.note) w.append(el('div', 'note', g.note)); sayWindow(w, g); return w; }
+  // its name is in two: the folder's, and how the window is open, which begins at the last " ("
+  function sayWindow(w, g) {
+    const [name, how, more] = w.firstChild.children, at = g.said.lastIndexOf(' ('), end = at < 0 ? g.said.length : at;
+    name.textContent = g.said.slice(0, end); how.textContent = g.said.slice(end); more.textContent = g.head.slice(g.said.length);
+  }
+  function sayChat(r, g, x) { r.title = [x.title, x.word].filter(Boolean).join('\\n'); r.dataset.t = [x.title, g.said, x.word].join(' ').toLowerCase(); }
+  const openOther = (g, x) => vscode.postMessage({ type: 'openOther', pid: g.pid, chat: x.sid });
+  /** Those windows in the sidebar, above this folder's sessions. */
+  function windowRows(rows) {
+    keepNodes(rows, 0, explorer.windows, (g) => g.pid, newWindow, (w, g) => {
+      const newRow = (x) => { const r = el('div', 'row'); r.append(el('span'), el('span', 't'), el('span')); r.addEventListener('click', () => openOther(g, x)); return r; };
+      sayWindow(w, g); w.firstChild.title = g.head;   // one line here, however long
+      keepNodes(w, 1, g.rows, (x) => x.sid, newRow, (r, x) => {
+        if (r.dataset.kind !== x.kind) { r.dataset.kind = x.kind; r.firstChild.replaceWith(badge(x.kind)); }
+        const [, t, is] = r.children; t.textContent = x.title || '(untitled)'; is.textContent = x.word; is.className = x.state === 'waits' ? 'w waits' : 'w';
+        sayChat(r, g, x);
+      });
+    });
+  }
+  /** One in the "+" list, or above every session there: its rows as the others, for the keys too. */
+  function windowItems(g) {
+    const w = newWindow(g);
+    for (const x of g.rows) {
+      const r = item(x.title || '(untitled)', { mark: badge(x.kind), hint: x.word, pick: () => openOther(g, x) });
+      sayChat(r, g, x); r.dataset.id = 'there:' + g.pid + ':' + x.sid;
+      r.querySelector('.hint').classList.toggle('yellow', x.state === 'waits'); w.append(r);
+    }
+    return w;
+  }
+  /** What the search q finds in a window's group, by a chat's name, how it stands and the window's name. The head is
+   *  there while a row is, and with nothing typed. */
+  function findInWindow(w, q) {
+    const rows = [...w.querySelectorAll('.row')];
+    for (const r of rows) r.hidden = !!q && !r.dataset.t.includes(q);
+    w.hidden = !!q && rows.every((r) => r.hidden);
+  }
+  /**
+   * They are told anew ('windows'): the groups, and in which of them a session of this folder is open, with the name of
+   * its tab there, which the row keeps once that has closed. The row on top of what he has scrolled to stays where it
+   * is, whatever comes or goes above it.
+   */
+  function windowsChanged(m) {
+    explorer.windows = m.windows || [];
+    for (const p of explorer.sessions) { const { elsewhere, title = p.title } = m.there[p.key] || {}; Object.assign(p, { elsewhere, title }); }
+    const rows = etabOn === 'sessions' && $('past').querySelector('.rows'); if (!rows) return;   // drawn as the list is
+    const placeOf = (n) => n.getBoundingClientRect(), { top } = placeOf(rows);
+    const seen = rows.scrollTop ? [...rows.querySelectorAll('.row')].map((r) => [r, placeOf(r)]).filter(([, at]) => at.bottom > top) : [];
+    windowRows(rows); saySessions(); pastShow();
+    const stays = seen.find(([r]) => r.isConnected && !r.hidden); if (stays) rows.scrollTop += placeOf(stays[0]).top - stays[1].top;
   }
   function sessionRows(rows) {
     const list = explorer.sessions, failed = explorer.failed;
+    windowRows(rows);
     for (const p of list) {
-      const r = el('div', 'row'); r.dataset.key = p.key; r.dataset.t = String(p.title || '').toLowerCase(); r.title = [p.title, p.file, p.size].filter(Boolean).join('\\n');   // on hover, the file the transcript is in and how big it is
-      r.append(badge(p.kind), el('span', 't', p.title || '(untitled)'), el('span', 'w', whenOf(p)));
+      const r = el('div', 'row'); r.dataset.key = p.key;
+      r.append(badge(p.kind), el('span', 't'), el('span', 'w')); saySession(r, p);
       const rn = el('button', 'rename', '✎'); rn.title = 'Rename this session';
       rn.addEventListener('click', (e) => { e.stopPropagation(); vscode.postMessage({ type: 'renamePast', key: p.key }); });
       r.append(rn);
@@ -1222,7 +1358,7 @@ ${glyphCss}
     const dock = el('div', 'dock'); dock.hidden = true;  // prompts waiting on the user: see dockIt
     root.append(pinned, log, jump, dock, work, subs, bgs, mx, ix, pu); $panes.append(root);
     const sent = [];                                // what the user has sent in this tab, oldest first, for the arrow keys
-    const p = { sid: tab.id, sent, hist: null, root, log, jump, dock, pinned, pinnedTo: null, pinRaf: 0, work, ring, wi, wiBroken: '', what, topic, took, endTopic, topicLine, holdTopic: false, editing: null, subs, subsOpen: false, bgs, bgsOpen: false, tasks, taskRows: new Map(), mx, mxOpen: false, mxData: null, mxSort: { key: 'cost', dir: -1 }, ix, ixOpen: false, ixData: null, ixTimer: null, pu, puOpen: false, doing: '', cards: new Map(), live: null, liveText: '', tools: {}, queued: {}, tail: [], tldr: null, draft: '', shots: [], sentAnyway: new Set(), kind: tab.kind, answer: '', stick: true };
+    const p = { sid: tab.id, sent, hist: null, root, log, jump, dock, pinned, pinnedTo: null, pinRaf: 0, work, ring, wi, wiBroken: '', what, topic, took, endTopic, topicLine, holdTopic: false, editing: null, subs, subsOpen: false, bgs, bgsOpen: false, tasks, taskRows: new Map(), mx, mxOpen: false, mxData: null, mxSort: { key: 'cost', dir: -1 }, ix, ixOpen: false, ixData: null, ixTimer: null, pu, puOpen: false, doing: '', cards: new Map(), settles: new Map(), live: null, liveText: '', tools: {}, queued: {}, edits: new Map(), tail: [], tldr: null, draft: '', shots: [], handed: false, sentAnyway: new Set(), kind: tab.kind, answer: '', stick: true };
     // The transcript keeps to its end until the user scrolls away from it, and returns to keeping to it when they scroll
     // back. It is held there when the pane changes size too: a page is given its transcript before it has its final shape.
     log.addEventListener('scroll', () => { if (log.clientHeight) p.stick = atEnd(log); syncJump(p); repin(p); });
@@ -1493,6 +1629,10 @@ ${glyphCss}
   const INDEX_POLL_MS = 5000;
   let indexingNow = null;
   function askIndex(sid, totals) { vscode.postMessage(totals ? { type: 'indexStatus', sid, totals: true } : { type: 'indexStatus', sid }); }
+  // The usage table and this panel, whichever is open, are read again as a turn ends: what the turn added, what its
+  // searches brought up to date. A replay has the end of every turn so far, and the host reads the session's files for
+  // each asking: there it is once, behind its lines. p.replay is set from the clear before them to the busy behind them
+  function readAgain(sid, p) { if (p.mxOpen) askUsage(sid); if (p.ixOpen) askIndex(sid); }
   function toggleIndex(sid, open) {
     const p = panes.get(sid); if (!p) return;
     p.ixOpen = open === undefined ? !p.ixOpen : open;
@@ -1806,14 +1946,15 @@ ${glyphCss}
       p.pinned.hidden = false;
     });
   }
-  // Messages still waiting their turn (p.tail: the queued ones, and on a replay those a turn took from the queue, till that
-  // turn's line) keep the transcript's end, as Claude Code's own page keeps them: anything new goes in above them, so
-  // they stay in view just over the box however much the turn says
+  // Messages still waiting their turn (p.tail: the queued ones, and on a replay those a turn took from the queue, till
+  // the line of the last turn they waited on) keep the transcript's end, as Claude Code's own page keeps them: anything
+  // new goes in above them, so they stay in view just over the box however much the turn says
   function add(p, cls, text) { const d = el('div', 'msg ' + cls, text); const end = p.tail[0]; if (end && end.parentNode === p.log) p.log.insertBefore(d, end); else p.log.append(d); news(p); pin(p); return d; }
   function atTail(p, cls) { const d = el('div', 'msg ' + cls, ''); p.log.append(d); p.tail.push(d); news(p); pin(p); return d; }
   function dropTail(p, d) { p.tail = p.tail.filter((t) => t !== d); }
-  // a turn's line is drawn: in a replay, the message that waited on that turn (taken up since, drawn last) is through
-  function turnOver(p) { if (p.tail.length && p.tail[0].replayed) p.tail.shift(); }
+  // a turn's line is drawn: in a replay, what waited on that turn and on none after it (taken up since, drawn last) is
+  // through. Its ends is how many lines it waits for, 0 for a message that is queued still
+  function turnOver(p) { p.tail = p.tail.filter((d) => !d.ends || --d.ends > 0); }
   // A prompt waiting on the user goes to the pane's dock, above the message box, so the output that follows (a sub-agent
   // still running, say) cannot carry it off; its place in the transcript says it waits. It never takes the keyboard.
   // Answered, or taken back (Claude Code no longer waits for it), it goes back to that place; till then it stays,
@@ -1861,11 +2002,13 @@ ${glyphCss}
     }
   }
   // An editor tab shows one session: VS Code's own tab is its tab, so the page has no tab bar. The page remembers which
-  // session it shows, which is how VS Code hands the right one back after a reload.
+  // session it shows, which is how VS Code hands the right one back after a reload. One that another window shows
+  // remembers the number of its last message, too: its script may start anew, and no number is ever used twice (keep).
   let single = false;
+  function remember(sid) { try { vscode.setState(Object.assign({ sid }, SHARED ? { n: last } : {})); } catch (_) { /* no state store */ } }
   function applyTabs(next, nextActive, one) {
     if (!!one !== single) { single = !!one; document.body.classList.toggle('single', single); }
-    if (single && nextActive) { try { vscode.setState({ sid: nextActive }); } catch (_) { /* no state store */ } }
+    if (single && nextActive) remember(nextActive);
     const prev = active;
     if (prev && panes.has(prev)) panes.get(prev).draft = $input.value;
     tabs = next; active = nextActive;
@@ -1881,12 +2024,16 @@ ${glyphCss}
     renderShots();
     syncComposer();
     applyMeter();
+    if (SHARED) hold();
+    if (p && early) { const x = early; early = null; takeBox(x); if (x.caret) takeKeyboard(); }
   }
 
   // ---- composer
   // what a choice resolves to: "default · Opus 5.5" reads as "Opus 5.5", and a bare "default" as nothing
   function resolved(list, value) { const o = (list || []).map((x) => (typeof x === 'string' ? { value: x, label: x } : x)).find((x) => x.value === (value || '')); return o ? o.label.replace(/^default( · )?/, '') : String(value || ''); }
   const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+  // when the mode that was picked, and that the running process can't be put in, starts (the host's modeNext: Bypass)
+  const startsNext = (t) => 'starts with your next message' + (t.busy ? ' after the current work' : '') + ((t.background || []).length ? ', and ends the work running in the background' : '');
   // Fast mode (note 212), a Claude tab's alone, and its toggle beside the model pill. On (fastOn) is what the tab chose,
   // and also what its process says is on, or paused, in a tab that did not choose it: shown as it stands, so that a
   // click turns it off. The host forgets what the process said as it asks for a change, so the toggle follows a click
@@ -1937,7 +2084,7 @@ ${glyphCss}
     const mode = MODES[t.mode] || [t.mode, ''];
     $tMode.innerHTML = claude ? SVG.bolt : SVG.shield; $tMode.append(el('span', null, mode[0]));
     $tMode.className = 'tb' + (t.mode === 'danger-full-access' || t.mode === 'bypassPermissions' ? ' risk' : '');
-    $tMode.title = (claude ? 'Permission mode: ' : 'Sandbox: ') + mode[1] + (claude ? '' : '. Approvals: ' + (t.approvals || 'default'));
+    $tMode.title = (claude ? 'Permission mode: ' : 'Sandbox: ') + [mode[1], t.modeNext ? (MODES[t.modeNext] || [t.modeNext])[0] + ' ' + startsNext(t) : ''].filter(Boolean).join('. ') + (claude ? '' : '. Approvals: ' + (t.approvals || 'default'));
 
     const c = t.context;
     $tCtx.className = 'tb' + (c && c.percent >= 95 ? ' error' : c && c.percent >= 80 ? ' warn' : '');
@@ -1993,8 +2140,12 @@ ${glyphCss}
 
   function grow() { $input.style.height = 'auto'; $input.style.height = Math.min(180, Math.max(22, $input.scrollHeight)) + 'px'; }
   // The keyboard to the message box, for what was just put in it; not out of the tab's topic box while the user types in
-  // it (editTopic), which would save it half typed: it goes to the message box when that box closes
-  function focusInput() { const p = panes.get(active); if (!(p && p.editing && document.activeElement === p.editing.box)) $input.focus(); }
+  // it (editTopic), which would save it half typed: it goes to the message box when that box closes. What came by
+  // itself (back) takes it only in a page that has it: he may be typing in another
+  function focusInput(back) {
+    if (back && !document.hasFocus()) return;
+    const p = panes.get(active); if (!(p && p.editing && document.activeElement === p.editing.box)) $input.focus();
+  }
   // The keyboard to the message box of a tab that is shown, with nothing put in it; not out of another text box he is
   // typing in, such as a question's answer (all but the message box are inputs). One out of sight doesn't count: another
   // tab's question, or the sessions list's search beneath a tab, which Chrome lets go of only a moment later.
@@ -2007,12 +2158,12 @@ ${glyphCss}
     kept.focus();
   }
   window.addEventListener('focus', () => { if (Date.now() < keptTill && idle()) kept.focus(); });
-  function insert(text) {
+  function insert(text, back) {
     const a = $input.selectionStart === undefined ? $input.value.length : $input.selectionStart, b = $input.selectionEnd === undefined ? a : $input.selectionEnd;
-    const pre = $input.value.slice(0, a), gap = pre && !/\\s$/.test(pre) ? ' ' : '';
+    const pre = $input.value.slice(0, back ? b : a), gap = pre && !/\\s$/.test(pre) ? ' ' : '';
     $input.value = pre + gap + text + $input.value.slice(b);
     const at = (pre + gap + text).length; try { $input.setSelectionRange(at, at); } catch (_) { /* not focusable yet */ }
-    grow(); focusInput();
+    grow(); focusInput(back);
   }
 
   // Another extension's prompt: at the end of the box, a space after a draft that doesn't end in one, replacing nothing.
@@ -2032,18 +2183,18 @@ ${glyphCss}
     if (b === t || b.endsWith('\\n' + t)) return box;
     return b + '\\n' + text;
   }
-  function line(text) {
+  function line(text, back) {
     $input.value = onALine($input.value, text);
     const at = $input.value.length; try { $input.setSelectionRange(at, at); } catch (_) { /* not focusable yet */ }
-    grow(); focusInput();
+    grow(); focusInput(back);
   }
 
   // Enter always sends: while the agent is working, the message is queued behind the current turn. The button stops.
   // The secret check (note 212) comes first: a message that looks like it holds a password or key waits in the box.
   function send() {
-    const t = cur(); if (!t) return;
+    const t = cur(); if (!t || holds()) return;
     const p = panes.get(active), shots = p ? p.shots : [];
-    const text = $input.value; if (!text.trim() && !shots.length && !(t.chips || []).length) return;
+    const text = $input.value; if (!text.trim() && !shots.length && !filesIn(t).length) return;
     closeMenu();
     const mine = secretFor(active);
     if (mine.enabled && p && text && !p.sentAnyway.has(text)) {
@@ -2054,13 +2205,19 @@ ${glyphCss}
     dispatch(active, text);
   }
   function dispatch(sid, text) {
-    const p = panes.get(sid), shots = p ? p.shots : [];
+    // messages that came back to a page that another window shows, or a box handed over (takeBox), can have more
+    // pictures than a message takes: the first of them go, and the others stay for the next
+    const p = panes.get(sid), shots = p ? p.shots.slice(0, SHARED || p.handed ? MAX_SHOTS : undefined) : [];
     hideSecret();
-    // the chips shown with it, by id: the host takes those, and clears them (note 223)
-    const t = tabs.find((x) => x.id === sid), chips = t && t.chips ? t.chips.map((c) => c.id) : [];
-    awaitTaken(sid, text, shots);
-    vscode.postMessage(Object.assign({ type: 'send', sid, text }, shots.length ? { images: shots.map((s) => Object.assign({ mime: s.mime, data: s.data }, s.thumb ? { thumb: s.thumb } : {})) } : {}, chips.length ? { chips } : {}));
-    $input.value = ''; p.draft = ''; p.shots = []; grow(); renderShots();
+    // the chips shown with it, by id: the host takes those, and clears them (note 223). A page that another window
+    // shows names each by its path: it can have some that are in no list of the chat's window's (files), and that list
+    // may be another one by the time the message is there
+    const all = filesIn(tabs.find((x) => x.id === sid)), chips = all.length ? (SHARED ? { paths: all.map((f) => f.path) } : { chips: all.map((f) => f.id) }) : {};
+    if (!SHARED) awaitTaken(sid, text, shots);
+    vscode.postMessage(Object.assign({ type: 'send', sid, text }, SHARED ? { n: keep(text, shots, all), wantsFront: true } : {}, shots.length ? { images: shots.map((s) => Object.assign({ mime: s.mime, data: s.data }, s.thumb ? { thumb: s.thumb } : {})) } : {}, chips));
+    const left = p.shots.length - shots.length;
+    $input.value = ''; p.draft = ''; p.shots = p.shots.slice(shots.length); p.handed = left > 0; grow(); renderShots(); renderChips();
+    if (left) add(p, 'status', 'A message takes ' + MAX_SHOTS + ' images; ' + left + ' left in the box');
     p.stick = true; pin(p);   // what was sent shows at the end, however far up the transcript was
   }
 
@@ -2113,10 +2270,233 @@ ${glyphCss}
     if (list && list.length) { clearTimeout(list.shift().timer); if (!list.length) waiting.delete(sid); }
   }
   /** Tabs that closed: their messages put back go with them, and the note goes once none is left (one still waiting
-   *  ends in notTaken, which finds no tab and puts it nowhere). */
+   *  ends in notTaken, which finds no tab and puts it nowhere). In a page that another window shows the note goes by
+   *  that window's word (got). */
   function forgetClosed() {
     for (const sid of [...putBack.keys()]) if (!panes.has(sid)) putBack.delete(sid);
-    if (!putBack.size) $lost.hidden = true;
+    if (!SHARED && !putBack.size) $lost.hidden = true;
+  }
+
+  // ---- the messages of a page in a tab of another window than the chat's (note 225). Each has a number, and the page
+  // keeps it until its turn has begun, whatever is drawn anew meanwhile: the chat's window may go before that, or give
+  // it back, and its words, its pictures and its files are in the box again. sends has them as they were written, each
+  // { n, text, shots, files, got, timer, taken, qid, back }: got is whether the window that shows the page has said
+  // that it has it, and timer its clock till then; taken, whether the chat's window has; qid, that of its line in the
+  // chat's queue, null before it has had one. back is '' while it is out. In the box, it says who may have it all the
+  // same: 'lost', the window that shows the page, which said nothing of it; 'gone', the chat's window, which has gone;
+  // 'sure', nobody.
+  const PART = '\\n\\n';      // between two messages in the box
+  let sends = [], last = ((SHARED && vscode.getState()) || {}).n || 0;   // last: the highest number that the page has sent, or was told of
+  let rejoined = null;        // { waits, lines }, from tookOnly till all is told again: lines, those that had one there
+  // the files in its box that are in no list of the chat's window's: { name, path, dir }. Those of a message that is
+  // back there are that message's own, as its pictures are, so the same file can be among them twice
+  let files = [];
+  const inBox = () => sends.filter((r) => r.back), inParts = (texts) => texts.filter((x) => x.trim()).join(PART);
+  const among = (list) => (f) => list.some((x) => x.path === f.path);
+  /** The files in the box of tab t, each once: the page's own, and those in the list of the chat's window, but for the
+   *  files of a message on its way, which stay in that list till the message is put together there. */
+  function filesIn(t) {
+    const out = sends.filter((r) => !r.back && !r.qid).flatMap((r) => r.files), listed = ((t && t.chips) || []).filter((c) => !among(out)(c));
+    return [...files.filter((f, i) => !among(listed)(f) && !among(files.slice(0, i))(f)), ...listed];
+  }
+  /** The connection is gone, and with it that list: the files in the box are the page's own. */
+  function ownFiles(t) {
+    files = filesIn(t).flatMap((f) => { const has = files.filter((x) => x.path === f.path); return has.length ? has : [{ name: f.name, path: f.path, dir: f.dir }]; });
+    t.chips = []; renderChips();
+  }
+  /** A message goes, with these files: its number. What was back in the box goes in it, as it stands there. */
+  function keep(text, shots, list) {
+    sends = sends.filter((r) => !r.back); files = []; last++; remember(active);
+    sends.push({ n: last, text, shots, files: list.map(({ name, path, dir }) => ({ name, path, dir })), got: false, timer: setTimeout(unheard, TAKEN_WAIT), taken: false, qid: null, back: '' });
+    return last;
+  }
+  function heard(r) { clearTimeout(r.timer); r.timer = 0; }
+  function takes(r) { heard(r); r.taken = true; }   // the chat's window has it
+  function letGo(r) { heard(r); sends = sends.filter((x) => x !== r); }
+  /** The arrow keys' walk through his earlier messages ends: the box has his draft again, for what comes into it. */
+  function endWalk(p) { if (p.hist) { $input.value = p.hist.draft; p.hist = null; grow(); } }
+  /**
+   * The messages that stand in the box, in their order there: { r, from, to }. Each is there as it was written, a part
+   * of its own, wherever he has that by now. One that he has changed or taken out is let go of: it is his, with what is
+   * beside it, and no word on such a message is to take that away. The longest is looked for first, and none in the
+   * words of another: one can read like a part of another.
+   */
+  function standing() {
+    const there = []; let rest = PART + $input.value + PART;
+    for (const r of inBox().filter((x) => x.text.trim()).sort((a, b) => b.text.length - a.text.length)) {
+      const from = rest.indexOf(PART + r.text + PART), to = from + r.text.length; if (from < 0) { letGo(r); continue; }
+      there.push({ r, from, to }); rest = rest.slice(0, from + PART.length) + '\\0'.repeat(r.text.length) + rest.slice(to + PART.length);
+    }
+    return there.sort((a, b) => a.from - b.from);
+  }
+  /** Puts words in the box, in place of what is between two places there. The caret, what he has chosen, and the @ of a
+   *  list that is open stay where they are in the rest. */
+  function swap(from, to, text) {
+    const had = $input.value, now = (x) => (x < to ? Math.min(x, from) : x - to + from + text.length), a = now($input.selectionStart), b = now($input.selectionEnd);
+    $input.value = had.slice(0, from) + text + had.slice(to); $input.setSelectionRange(a, b); grow();
+    if (at) at.start = now(at.start);
+  }
+  /** Words go into the box as a part of their own: behind the messages that stand there, but before the first of them
+   *  that is a later one. Where none stands, before all that he has written. */
+  function place(text, isLater = () => false) {
+    if (!text.trim()) return;
+    const there = standing(), next = there.find((m) => isLater(m.r)), end = there[there.length - 1], from = next ? next.from : 0;
+    if (!$input.value.trim()) $input.value = '';
+    if (end && !next) swap(end.to, end.to, PART + text); else swap(from, from, $input.value ? text + PART : text);
+  }
+  /** What comes for the box (put) goes to the end of it, behind the last message there, as if his words alone were in
+   *  it. What is for the caret goes where that is, but not into a message, nor in place of one that he has chosen. */
+  function behind(put, atCaret) {
+    const there = standing(), end = there.length ? there[there.length - 1].to : 0, has = $input.value, a = $input.selectionStart, b = $input.selectionEnd;
+    if (!end || (atCaret && !there.some((m) => a < m.to + PART.length && b > m.from - PART.length))) { put(); return; }
+    $input.value = has.slice(end + PART.length); put();   // the caret is at the end, as in any box whose words were just set
+    $input.value = inParts([has.slice(0, end), $input.value]); grow();
+  }
+  /** Messages go into the box (into, as back says), and out of it (out), with their pictures and files. */
+  function move(into, out, back) {
+    if (!into.length && !out.length) return;
+    const p = panes.get(active); endWalk(p);
+    // the last first, so that the others stay where they were found; and each with the blank lines behind it, or, where
+    // nothing comes after it, with those before it
+    for (const { r, from, to } of standing().reverse()) if (out.includes(r)) {
+      if ($input.value.slice(to).trim()) swap(from, to + PART.length, ''); else swap(Math.max(0, from - PART.length), $input.value.length, '');
+    }
+    for (const r of out.filter((x) => sends.includes(x))) { r.back = ''; p.shots = p.shots.filter((s) => !r.shots.includes(s)); files = files.filter((f) => !r.files.includes(f)); }
+    for (const r of into) {
+      place(r.text, (x) => sends.indexOf(x) > sends.indexOf(r)); dropQueued(p, r.qid); heard(r); Object.assign(r, { back, taken: false });
+      p.shots.push(...r.shots); files.push(...r.files);
+    }
+    if (into.length) {   // theirs come first, too
+      const first = (list, theirs) => [...theirs.filter((x) => list.includes(x)), ...list.filter((x) => !theirs.includes(x))];
+      p.shots = first(p.shots, inBox().flatMap((r) => r.shots)); files = first(files, inBox().flatMap((r) => r.files));
+    }
+    renderShots(); renderChips();
+  }
+  /** The window that shows the page has said nothing of a message for that long: as in a tab of the chat's own. */
+  function unheard() { move(sends.filter((r) => r.timer), [], 'lost'); $lost.hidden = false; }
+  /** It has message n: it was slow, if the message is in the box by now. */
+  function got(n) {
+    const r = sends.find((x) => x.n === n); $lost.hidden = true;
+    if (r) { heard(r); r.got = true; if (r.back === 'lost') move([], [r]); }
+  }
+  /** The chat's window has taken the messages up to n. Of those in the box it is n alone: one before it was lost on the
+   *  way. */
+  function tookTo(n) {
+    if (n > last) last = n;
+    for (const r of sends) if (r.back ? r.n === n : r.n <= n) takes(r);
+    move([], inBox().filter((r) => r.taken));
+  }
+  /**
+   * The two windows are connected again, and the chat's had taken the messages up to n before that: those after it
+   * never came, and are in the box again. But for one that the window showing the page hadn't got by then: that is
+   * still on its way there, and goes over the new connection. So it leaves the box, if it is there, once that window
+   * says that it has it. Then the page is told everything again, and knows by that what became of the others (toldAll),
+   * but for those that wait to be put together, which have no line yet: waits has their numbers.
+   */
+  function tookOnly(n, waits = []) {
+    rejoined = { waits, lines: new Set() };
+    if (n > last) last = n;
+    const t = cur(); if (t) ownFiles(t);
+    for (const r of sends) if (r.n <= n && r.back !== 'sure') takes(r);
+    move(sends.filter((r) => !r.back && !r.taken && r.got), inBox().filter((r) => r.taken), 'sure');
+    for (const r of inBox()) r.back = r.got ? 'sure' : 'lost';
+  }
+  /** Everything was told again. A message with no line there is that window's no more: its turn has begun, or it was
+   *  taken back while the page was away, maybe into another box. */
+  function toldAll() {
+    if (!rejoined) return;
+    for (const r of sends) if (r.taken && !rejoined.lines.has(r) && !rejoined.waits.includes(r.n)) letGo(r);
+    rejoined = null; renderChips();
+  }
+  /** The chat's window has gone, and what it had of this page's with it: but for its queue, where the chat waits for an
+   *  account. */
+  function officeGone() {
+    const t = cur(); if (!t) return;
+    ownFiles(t);
+    for (const r of inBox()) if (r.back === 'lost') r.back = 'gone';
+    move(sends.filter((r) => !r.back && !(t.waiting && r.qid)), [], 'gone');
+    voice.delete(t.id); syncComposer();
+  }
+  /**
+   * A message's line says who wrote it (by: a page's key, # and the message's number). One of this page's is kept by
+   * its line's qid while it is queued; any other's turn has begun. One queued that the page doesn't know was written
+   * before its script started again, or goes again by itself, or answers a question (#0): its words are kept.
+   */
+  function lineOf(m) {
+    const at = String(m.by).lastIndexOf('#'), n = Number(String(m.by).slice(at + 1)), waits = !!(m.queued && m.qid);
+    if (String(m.by).slice(0, at) !== SHARED.key) return;
+    if (n > last) last = n;   // a chat's window that has started again tells no number of before
+    let r = sends.find((x) => x.n === n || x.qid === m.qid); if (r && r.back) move([], [r]);
+    if (!sends.includes(r)) sends.push(r = { n: n || Infinity, text: m.text, shots: [], files: [], back: '' });   // also where he has changed it in the box: that is his
+    takes(r); if (waits) r.qid = m.qid; else letGo(r);
+    if (rejoined) rejoined.lines.add(r);
+    renderChips();   // a file that it left there is in the box again
+  }
+  /** What waited in the queue does so no more: its turn has begun, or it was taken back. */
+  function outOfQueue(qid) { const r = sends.find((x) => x.qid === qid); if (r) letGo(r); }
+  /** Messages are given back, by their numbers: their words come with this. Their pictures only the page has; and their
+   *  files are its own till the list of the chat's window has them, as the connection may go before that comes. */
+  function givenBack(numbers) {
+    const p = panes.get(active), known = () => numbers.map((n) => sends.find((r) => r.n === n)).filter(Boolean);
+    move([], known());   // one that is there already: once is enough
+    for (const r of known()) { p.shots.push(...r.shots); files.push(...r.files); letGo(r); }
+    renderShots(); renderChips();
+  }
+
+  // ---- the box handed over, from one page of a chat to another, by the windows that show them (note 225): this one's
+  // words, pictures and files, and whether it has the keyboard; and another's words and pictures, which go before what
+  // is here. What comes before the page has its tab waits for that
+  let early = null;          // { text, shots, caret }: caret, whether the box is to take the keyboard
+  const soon = () => (early = early || { text: '', shots: [], caret: false });
+  function boxNow() {
+    const p = panes.get(active); if (!p) return { ...soon(), files: [] };
+    return { text: p.hist ? p.hist.draft : $input.value, shots: p.shots, files: filesIn(cur()).map((f) => f.path), caret: document.hasFocus() && document.activeElement === $input };
+  }
+  function takeBox({ text, shots }) {
+    const p = panes.get(active);
+    if (!p) { early = { ...soon(), text: inParts([text, soon().text]), shots: [...shots, ...soon().shots] }; return; }
+    endWalk(p); place(text);
+    p.shots = [...shots, ...p.shots]; p.handed = true; renderShots();
+  }
+
+  // ---- the strip of a page that another window shows (note 225): what that window has to say, and a button of its.
+  // It can hold the page: nothing is sent then, and no button works, but typing does, and so do scrolling, and taking a
+  // picture or a file out of the box
+  let strip = null;           // { text, button: { id, label } or null, held }
+  const holds = () => !!strip && strip.held === true;
+  function showStrip(s) {
+    const $strip = $('strip'), $button = $strip.querySelector('button');
+    strip = s; $strip.hidden = !s;
+    $strip.querySelector('.say').textContent = s ? s.text : '';
+    $button.hidden = !(s && s.button); $button.textContent = s && s.button ? s.button.label : '';
+    if (holds()) { closeMenu(); hideSecret(); hidePhaseCard(); for (const p of panes.values()) closeTopic(p, false); }
+    hold();
+  }
+  function hold() {
+    document.body.classList.toggle('held', holds());
+    for (const n of [$('tools'), $meter, ...[...panes.values()].map((p) => p.dock)]) n.toggleAttribute('inert', holds());
+  }
+  if (SHARED) {
+    $('strip').querySelector('button').addEventListener('click', () => vscode.postMessage({ type: 'frame', did: strip.button.id }));
+    document.addEventListener('click', (e) => {
+      const b = holds() && e.target.closest('button, .topic');
+      if (b && !b.closest('#strip, .jump, #shots, #chips')) e.stopPropagation();
+    }, true);
+  }
+
+  /** The frame's words: those of the window that shows the page, with it alone. It passes none of them on. */
+  function framed(m) {
+    if ('giveBox' in m) {
+      // the page may be about to go: a message that its window hasn't got yet is in its box for that
+      move(sends.filter((r) => r.timer), [], 'lost');
+      vscode.postMessage({ type: 'frame', box: { id: m.giveBox, ...boxNow() } });
+    }
+    if (m.takeBox) takeBox(m.takeBox);
+    if (m.caret) { if (cur()) takeKeyboard(); else soon().caret = true; }
+    if (m.got) got(m.got);
+    if ('taken' in m) tookOnly(m.taken, m.waits);
+    if (m.gone) officeGone();
+    if ('strip' in m) showStrip(m.strip);
   }
 
   // ---- the secret check's strip: how many values it found, and a row for each (its line, its rule, the value as typed,
@@ -2288,16 +2668,23 @@ ${glyphCss}
     addShots(t.id, files);
   });
   // ---- files and folders added to the next message (note 223). The host makes each chip, from its picker, the @ list it
-  // answered, a drop's URIs it checked, or another part; the page shows the tab's chips and names them by id, never by path.
+  // answered, a drop's URIs it checked, or another part; the page shows the tab's chips and names them by id, never by
+  // path. But a page that another window shows has some of its own beside them (filesIn), and its messages name each by
+  // its path (dispatch)
   const $chips = $('chips');
   function renderChips() {
-    const t = cur(), list = (t && t.chips) || [];
+    const t = cur(), list = filesIn(t);
     $chips.textContent = ''; $chips.hidden = !list.length;
     for (const c of list) {
       const d = el('span', 'chip' + (c.dir ? ' dir' : '')); d.title = c.path;
       d.innerHTML = c.dir ? SVG.folder : SVG.file;
       const x = el('button', 'x', '\\u00d7'); x.type = 'button'; x.title = 'Remove';
-      x.addEventListener('click', (e) => { e.stopPropagation(); vscode.postMessage({ type: 'chipRemove', sid: t.id, id: c.id }); $input.focus(); });
+      x.addEventListener('click', (e) => {
+        e.stopPropagation(); if (c.id) vscode.postMessage({ type: 'chipRemove', sid: t.id, id: c.id });
+        // in a page that another window shows it goes at once: the chat's window may be gone before its word comes
+        if (SHARED) { files = files.filter((f) => f.path !== c.path); t.chips = t.chips.filter((f) => f !== c); renderChips(); }
+        $input.focus();
+      });
       d.append(el('span', 'nm', c.name), x); $chips.append(d);
     }
   }
@@ -2535,8 +2922,9 @@ ${glyphCss}
   }
   function moveMenuItem(n, by) {
     // the rows that take the focus: those that can be picked, and a profile's a turn disables, which can still be renamed;
-    // and the "+" list's name box, above its rows; with every session in its place (showAll), its search box and theirs
-    const box = n.closest('.pop'), every = n.closest('.allbox'), rows = every ? [...every.querySelectorAll('.find, .it')].filter((r) => !r.hidden) : box ? [...box.querySelectorAll(':scope > .it, :scope > .newname')].filter((r) => r.tabIndex >= 0) : [];
+    // and the "+" list's name box, above its rows, and those of another window (windowItems); with every session in its
+    // place (showAll), its search box and theirs
+    const box = n.closest('.pop'), every = n.closest('.allbox'), rows = every ? [...every.querySelectorAll('.find, .it')].filter((r) => !r.hidden) : box ? [...box.querySelectorAll(':scope > .it, :scope > .win > .it, :scope > .newname')].filter((r) => r.tabIndex >= 0) : [];
     const at = rows.indexOf(n); if (at < 0 || !rows.length) return;
     rows[(at + by + rows.length) % rows.length].focus();
   }
@@ -2612,11 +3000,22 @@ ${glyphCss}
     openMenu('mode', $tMode, (m) => {
       const lock = false;
       m.append(el('div', 'h', t.kind === 'claude' ? 'Permission mode' : 'Sandbox'));
-      for (const v of (t.modes || [])) { const d = MODES[v] || [v, '']; m.append(item(d[0], { radio: true, checked: v === t.mode, disabled: lock, desc: d[1], pick: () => vscode.postMessage({ type: 'setMode', sid: t.id, value: v }) })); }
+      for (const v of (t.modes || [])) { const d = MODES[v] || [v, '']; m.append(item(d[0], { radio: true, checked: v === (t.modeNext || t.mode), disabled: lock, desc: d[1] + (v === t.modeNext ? '. ' + cap(startsNext(t)) : ''), pick: () => vscode.postMessage({ type: 'setMode', sid: t.id, value: v }) })); }
       if (t.kind === 'claude') { m.append(el('div', 'msep')); m.append(item('Permissions…', { desc: 'What this tab may do without asking, and why', pick: () => vscode.postMessage({ type: 'openPermissions', sid: t.id }) })); }   // a way in, not a mode (note 710)
       if (t.kind === 'codex') m.append(el('div', 'note', 'Approvals: ' + (t.approvals || 'default') + '. Set with agents.codex.approvalPolicy.'));
     });
   });
+  /**
+   * A command that he picks in the list goes into the box in place of what he has typed of it (typed, with its /),
+   * wherever that is by now: a message that came back stands before it. With nothing typed, as the list opened by its
+   * button, it goes ahead of his own words, and is in place of them where they are the start of a command alone.
+   */
+  function putCommand(name, typed) {
+    const text = '/' + name + ' ', from = typed ? (' ' + $input.value + ' ').replace(/\\s/g, ' ').lastIndexOf(' ' + typed + ' ') : -1, to = from + typed.length;
+    if (from < 0) { behind(() => { $input.value = text + $input.value.replace(/^\\/\\S*$/, ''); }); grow(); }
+    else { swap(from, $input.value[to] === ' ' ? to + 1 : to, text); $input.setSelectionRange(from + text.length, from + text.length); }
+    $input.focus();
+  }
   function openSlash(filter, typed) {
     const t = cur(); if (!t) return;
     const was = menu && menuOwner === 'slash' ? menu.querySelector('.filter') : null;
@@ -2630,7 +3029,7 @@ ${glyphCss}
         // a short filter matches names only: one or two letters appear in almost every description
         const hits = commands[t.kind].filter((c) => !q || c.name.toLowerCase().includes(q) || (q.length >= 3 && c.description.toLowerCase().includes(q)))
           .sort((a, b) => (b.name.toLowerCase().startsWith(q) - a.name.toLowerCase().startsWith(q)));
-        for (const c of hits.slice(0, 60)) list.append(item('/' + c.name, { hint: c.hint, desc: c.description, pick: () => { $input.value = '/' + c.name + ' '; grow(); $input.focus(); } }));
+        for (const c of hits.slice(0, 60)) list.append(item('/' + c.name, { hint: c.hint, desc: c.description, pick: () => putCommand(c.name, typed ? '/' + f.value : '') }));
         if (!hits.length) list.append(el('div', 'note', 'No command matches.'));
       };
       f.addEventListener('input', draw);
@@ -2718,6 +3117,7 @@ ${glyphCss}
     if (m.kind === 'clear') p.doing = '';
     if (m.kind === 'voice') { if (m.phase === 'idle') voice.delete(sid); else voice.set(sid, m); if (sid === active) syncComposer(); return; }
     p.holdTopic = m.kind === 'user' || m.kind === 'dequeued';   // the topic stays off the end under a message just shown, or just taken up from the queue (placeTopic)
+    if (SHARED && ['clear', 'fill', 'insert', 'append', 'line'].includes(m.kind)) endWalk(p);
     switch (m.kind) {
       case 'user': {
         // a new turn's message: its answer is still to come. Not a queued one, nor one taken up from the queue since (a
@@ -2725,22 +3125,23 @@ ${glyphCss}
         endLive(p); p.tldr = null;   // a TL;DR drawn before a message of his stays (note 630)
         if (!m.queued && !m.dequeued) p.answer = ''; if (m.text) p.sent.push(m.text);
         // one waiting its turn keeps the transcript's end (see add): a queued one the host can tell us about when it
-        // starts (by its qid), or, in a replay, one taken up since, till the line of the turn it waited on. A queued one
-        // with no id could not be let through, so it stays where it was sent
-        const waits = (m.queued && m.qid) || m.dequeued;
+        // starts (by its qid), or, in a replay, one taken up since, till the line of the last turn that ended while it
+        // waited. The host says how many did; unsaid, one for each that waits here. None did where the turn that ran
+        // took it up, so it stays where it was sent, as does a queued one with no id, which could not be let through
+        const ends = !m.dequeued ? 0 : m.ends === undefined ? p.tail.length + 1 : m.ends, waits = (m.queued && m.qid) || ends;
         const d = waits ? atTail(p, 'user' + (m.queued ? ' queued' : '')) : add(p, 'user' + (m.queued ? ' queued' : ''), '');
-        if (m.dequeued) d.replayed = true;
+        d.ends = ends;
         const thumbs = Array.isArray(m.thumbs) ? m.thumbs.filter((t) => typeof t === 'string' && /^data:image\\/(png|jpeg|webp);base64,/.test(t)) : [];
         const unseen = (m.images || 0) - thumbs.length;    // images with no thumbnail are counted instead
         const tags = [m.queued ? 'queued' : '', unseen > 0 ? unseen + (unseen > 1 ? ' images' : ' image') : '', m.tag || ''].filter(Boolean);
         // a queued message can be taken back until its turn starts: × drops it (its words stay in the arrow-up history of
         // the box), ✎ takes it back into the box, after whatever is there, to be changed and sent again. Either asks the
-        // host once; both wait for its answer
+        // host once; both wait for its answer. What ✎ asked for is the pane's, as a replay in between draws this anew
         if (m.queued && m.qid) {
           const x = el('button', 'unq', '\u00d7'); x.type = 'button'; x.title = 'Remove from the queue. Its words stay in the message box\\'s history: press the up arrow there to get them back.';
           const ed = m.text ? el('button', 'unq edit', '\u270e') : null;
           if (ed) { ed.type = 'button'; ed.title = 'Edit: take it out of the queue and put its words back in the message box, after anything already there.'; }
-          const ask = (back) => (e) => { e.stopPropagation(); x.disabled = true; if (ed) ed.disabled = true; d.editBack = back; vscode.postMessage({ type: 'unqueue', sid, qid: m.qid }); };
+          const ask = (back) => (e) => { e.stopPropagation(); x.disabled = true; if (ed) ed.disabled = true; p.edits.set(m.qid, back); vscode.postMessage({ type: 'unqueue', sid, qid: m.qid }); };
           x.addEventListener('click', ask(''));
           if (ed) ed.addEventListener('click', ask(m.text));
           d.append(x); if (ed) d.append(ed); p.queued[m.qid] = d;
@@ -2752,7 +3153,9 @@ ${glyphCss}
           d.append(t);
         }
         if (thumbs.length) { const row = el('div', 'pics'); for (const t of thumbs) { const i = document.createElement('img'); i.src = t; i.alt = 'pasted image'; i.title = 'Click to see it larger'; i.addEventListener('click', () => { i.classList.toggle('big'); i.title = i.classList.contains('big') ? 'Click to shrink it' : 'Click to see it larger'; }); row.append(i); } d.append(row); }
-        d.promptText = m.text || ''; d.append(linkified(m.text)); fileMarks.mark(sid, d); ticketed(d); break; }
+        d.promptText = m.text || ''; d.append(linkified(m.text)); fileMarks.mark(sid, d); ticketed(d);
+        if (SHARED) lineOf(m);
+        break; }
       // a TL;DR made ahead, which Ask drew (note 630): his message "TL;DR", with what was read as its tag (as
       // attached files are named), and the lines as its answer, as plain text. One drawn and not sent yet (p.tldr)
       // gives way to it. It is no message of his: nothing for the box's history, no turn's work, no answer to copy
@@ -2789,13 +3192,17 @@ ${glyphCss}
           btns.append(b);
         }
         p.cards.set(m.id, () => close(m.tool + ': taken back'));   // see 'taken_back'
+        p.settles.set(m.id, (done) => close(done.text));           // see 'settled'
         // in the dock, the card shows wherever the transcript is: the transcript stays where the reader is (see dockIt)
         d.append(head, ...(why ? [why] : []), ...pv.body, btns); dockIt(p, d); break; }
       case 'question': { endLive(p); const d = add(p, 'ask', ''); asking(d, m, sid, p); d.async = !!m.async; dockIt(p, d); break; }
-      case 'answered': { endLive(p); answered(add(p, 'ask done', ''), m.questions, m.answers === null ? null : m.answers || {}); break; }   // null: asked in an earlier session, answered or not by what followed
+      case 'answered': { endLive(p); answered(add(p, 'ask done', ''), m.questions, m.answers === null ? null : m.answers || {}, m.where); break; }   // null: asked in an earlier session, answered or not by what followed
       // a card nothing waits for any more (Claude Code took it back, its turn stopped while the card was open; or the
       // tab restarted, letting go of the process that asked it): settled where it stands, nothing sent
       case 'taken_back': { const settle = p.cards.get(m.id); if (settle) settle(); break; }
+      // the answer that counted, given here or in another window (note 225): the card closes and says so. One answered
+      // here is closed already, and is set right where another answer came first
+      case 'settled': { const settle = p.settles.get(m.id); p.settles.delete(m.id); if (settle) settle(m); break; }
       case 'subagent': {
         const say = { started: 'started', tasked: 'given a follow-up task', reported: 'reported', finished: 'finished its task', interrupted: 'interrupted' }[m.state];
         if (say && m.name) {
@@ -2810,7 +3217,7 @@ ${glyphCss}
         // off the gateway, which models answered, when one is not the model the tab means: Claude Code moved the session after a refusal, say
         const by = Array.isArray(m.answered) && m.answered.length ? ' · answered by ' + m.answered.map((a) => a.label || a.model).join(', ') : '';
         // the turn's cost: the gateway's own figure when there is one (summed over the turn's requests), else Claude Code's estimate at list prices
-        const gw = typeof m.gatewayCost === 'number', est = !gw && typeof m.gatewayEstimate === 'number', sub = cur() && cur().backend === 'subscription';
+        const gw = typeof m.gatewayCost === 'number', est = !gw && typeof m.gatewayEstimate === 'number', sub = tabs.some((x) => x.id === sid && x.backend === 'subscription');
         const cost = gw ? ' · $' + gwUsd(m.gatewayCost) + ' this turn' : est ? ' · ≈$' + gwUsd(m.gatewayEstimate) + ' this turn' : m.costTurn !== undefined ? ' · ≈$' + usd(m.costTurn) + ' this turn' + (sub ? ' at API rates' : '') : '';
         const d = add(p, 'result', (m.ok ? 'done' : 'failed' + (m.error ? ': ' + m.error : '')) + (m.duration_ms ? ' · ' + (m.duration_ms / 1000).toFixed(1) + 's' : '') + (u.input !== undefined ? ' · in ' + u.input + ' · cached ' + (u.cache_read || 0) + ' · out ' + u.output : '') + cost + via + by);   // a first turn with nothing to subtract from says nothing: the session's total is in the tooltip
         if (gw) d.title = 'The gateway\\'s own figure for this turn, summed over its requests as the gateway reported each; the session so far $' + gwUsd(m.gatewayCostSoFar || m.gatewayCost) + ' by the same reckoning.' + (m.costTurn !== undefined ? ' Claude Code\\'s estimate at Anthropic\\'s list prices, ≈$' + usd(m.costTurn) + ', does not apply to a gateway\\'s names.' : '');
@@ -2832,13 +3239,15 @@ ${glyphCss}
         }
         if (acts) d.append(acts);
         if (box) d.append(box);
-        if (p.mxOpen) askUsage(sid);                     // the session's usage table, open: what the turn added
-        if (p.ixOpen) askIndex(sid);                     // the index panel, open: what the turn's searches brought up to date
+        if (p.replay) p.replay.ended = true; else readAgain(sid, p);
         turnOver(p);
         break; }
+      case 'busy': { const { replay } = p; p.replay = null; if (replay && replay.ended) readAgain(sid, p); if (replay) toldAll(); break; }
       // a turn read back from the record: its line is the icons alone, and none when it has nothing to offer
       case 'turnEnd': { endLive(p); const acts = lineActs(sid, p, m); if (acts) add(p, 'result past', '').append(acts); turnOver(p); break; }
-      case 'note': { endLive(p); const d = addLinked(p, 'status' + (m.level === 'warn' ? ' warn' : ''), m.text);   // warn: Claude Code moved the session to another model, say
+      case 'note': { if (!m.aside) endLive(p);
+        const d = addLinked(p, 'status' + (m.level === 'warn' ? ' warn' : ''), m.text);   // warn: Claude Code moved the session to another model, say
+        if (p.live) p.live.before(d);                     // aside, what the chat says of itself: an answer being written stays in view, below it
         if (m.vendor) { const t = el('span', 'sw'); t.append(...d.childNodes); d.classList.add('switch'); d.append(badge(m.vendor), t); }   // the tab went on with another vendor here (note 222)
         if (m.nid) d.dataset.nid = m.nid;                 // a note the host can mark done later (a login made)
         if (m.done) d.append(el('div', 'done', m.done));   // replayed after it was
@@ -2862,13 +3271,19 @@ ${glyphCss}
         }
         break; }
       case 'atList': drawAt(sid, m); break;                 // the @ list's answer (note 223)
-      case 'dequeued': settleQueued(p, m.qid); break;      // its turn has started: an ordinary bubble now
+      case 'dequeued': settleQueued(p, m.qid); outOfQueue(m.qid); break;      // its turn has started: an ordinary bubble now
       case 'unqueued': {
-        const d = p.queued[m.qid];
-        if (m.ok) {   // taken back, or dropped with a stopped turn (the note says so); ✎ asked for its words back in the box
-          if (d && d.editBack) { if (sid === active) append(d.editBack); else p.draft = (p.draft && !/\\s$/.test(p.draft) ? p.draft + ' ' : p.draft) + d.editBack; }
-          if (d) { d.remove(); dropTail(p, d); }
-          delete p.queued[m.qid]; break; }
+        const asked = p.edits.has(m.qid), back = p.edits.get(m.qid); p.edits.delete(m.qid);
+        if (m.why !== 'unsupported') outOfQueue(m.qid);
+        // taken back, or dropped with a stopped turn (the note says so); ✎ asked for its words back in the box. Not
+        // where it is told quietly (note 225): they went to the page that asked first, or to the one that wrote them
+        if (m.ok) {
+          dropQueued(p, m.qid);
+          if (back && !m.quiet) onEvent(sid, { kind: 'append', text: back });
+          break; }
+        // the answer to a second press, on the bubble as a replay drew it anew or in another window: the first took the
+        // message back, or has said that it couldn't. That a turn has it would be false, or said twice
+        if (!asked && !p.queued[m.qid]) break;
         settleQueued(p, m.qid, m.why === 'unsupported');
         add(p, 'status', m.why === 'unsupported' ? 'This version of Claude Code cannot take a queued message back; it will run.' : 'Not removed: its turn had already started.');
         break; }
@@ -2890,11 +3305,19 @@ ${glyphCss}
         break;
       case 'session': p.work.title = 'session ' + m.id; break;
       case 'error': endLive(p); addLinked(p, 'error', m.text); break;
-      case 'clear': p.dock.textContent = ''; p.dock.hidden = true; p.cards.clear(); p.log.textContent = ''; p.answer = ''; p.live = null; p.liveText = ''; p.tools = {}; p.queued = {}; p.tail = []; p.tldr = null; p.stick = true; p.sent.length = 0; p.hist = null; break;
-      case 'fill': if (sid === active) { $input.value = m.text; grow(); focusInput(); } else p.draft = m.text; break;
-      case 'insert': if (sid === active) insert(m.text); else p.draft = (p.draft && !/\\s$/.test(p.draft) ? p.draft + ' ' : p.draft) + m.text; break;
-      case 'append': if (sid === active) append(m.text); else p.draft = (p.draft && !/\\s$/.test(p.draft) ? p.draft + ' ' : p.draft) + m.text; break;
-      case 'line': if (sid === active) line(m.text); else p.draft = onALine(p.draft, m.text); break;
+      case 'clear': p.dock.textContent = ''; p.dock.hidden = true; p.cards.clear(); p.settles.clear(); p.log.textContent = ''; p.answer = ''; p.live = null; p.liveText = ''; p.tools = {}; p.queued = {}; p.tail = []; p.tldr = null; p.stick = true; p.sent.length = 0; p.hist = null; p.replay = { ended: false }; break;
+      case 'fill':
+        if (!SHARED && !p.handed) { if (sid === active) { $input.value = m.text; grow(); focusInput(m.back); } else p.draft = m.text; break; }
+        // where another page's box was handed over (takeBox), and in a page that another window shows, which may have
+        // messages of its own back, it takes the place of nothing: it goes on a line of its own
+        // falls through
+      case 'line': if (sid === active) behind(() => line(m.text, m.back)); else p.draft = onALine(p.draft, m.text); break;
+      case 'insert':
+        // a message given back takes the place of nothing that is chosen in the box
+        if (SHARED && m.back) { givenBack(m.back); if (!m.text) break; }
+        if (sid === active) behind(() => insert(m.text, m.back), true); else p.draft = (p.draft && !/\\s$/.test(p.draft) ? p.draft + ' ' : p.draft) + m.text;
+        break;
+      case 'append': if (sid === active) behind(() => append(m.text)); else p.draft = (p.draft && !/\\s$/.test(p.draft) ? p.draft + ' ' : p.draft) + m.text; break;
       case 'caret': if (sid === active) takeKeyboard(); break;   // a tab shown (focusTab): the keyboard, its draft as it is
     }
     syncWork(sid);
@@ -2942,12 +3365,14 @@ ${glyphCss}
     return true;
   }
 
+  /** A queued message's bubble goes: the message was taken back, or is in the box of a page that wrote it (move). */
+  function dropQueued(p, qid) { const d = p.queued[qid]; if (d) { d.remove(); dropTail(p, d); delete p.queued[qid]; } }
+
   /** A queued message's bubble once it can no longer be taken back: no × or ✎; and, unless it is still waiting (then it
    *  keeps its place at the end and its mark till the host says its turn has started), no longer marked queued. */
   function settleQueued(p, qid, stillQueued) {
     const d = p.queued[qid]; if (!d) return;
     for (const b of d.querySelectorAll('.unq')) b.remove();
-    delete d.editBack;
     if (stillQueued) return;
     delete p.queued[qid]; dropTail(p, d);
     d.classList.remove('queued');
@@ -2956,7 +3381,8 @@ ${glyphCss}
   }
 
   // ---- a question from the agent. Each question is answered by a choice or a line of your own; all are sent together.
-  function answered(d, questions, answers) {
+  // where: the window they were answered in, '' or none where that goes without saying
+  function answered(d, questions, answers, where) {
     for (const q of questions || []) {
       if (!q) continue;
       const row = el('div', 'q'); if (q.header) row.append(el('span', 'chip', q.header), ' ');
@@ -2965,6 +3391,7 @@ ${glyphCss}
       row.append(el('span', 'a' + (a ? '' : ' none'), a || (answers ? 'not answered' : '')));
       d.append(row);
     }
+    if (where) d.append(el('div', 'where', (Object.keys(answers).length ? 'Answered in ' : 'Skipped in ') + where));
   }
   function asking(d, m, sid, p) {
     const qs = (m.questions || []).filter((q) => q && typeof q.question === 'string');
@@ -2976,13 +3403,19 @@ ${glyphCss}
     const refresh = () => { for (const f of marks) f(); send.disabled = !ready(); };
     const answers = () => { const out = {}; qs.forEach((q, i) => { out[q.question] = [...(q.options || []).filter((o) => o && picks[i].has(o.label)).map((o) => o.label), others[i].trim()].filter(Boolean).join(', '); }); return out; };
     const close = () => { p.cards.delete(m.id); undock(p, d); syncWork(sid); };
-    const finish = (decision) => {
-      vscode.postMessage(decision === 'answer' ? { type: 'permission', sid, id: m.id, decision, answers: answers() } : { type: 'permission', sid, id: m.id, decision });
+    // the questions with the answers given; none: it was skipped
+    const settle = (questions, given, where) => {
       d.textContent = '';
-      if (decision === 'answer') { d.className = 'msg ask done'; answered(d, qs, answers()); } else { d.className = 'msg status'; d.textContent = m.async ? 'question dismissed' : 'question skipped'; }
+      if (Object.keys(given).length) { d.className = 'msg ask done'; answered(d, questions, given, where); } else { d.className = 'msg status'; d.textContent = (m.async ? 'question dismissed' : 'question skipped') + (where ? ', in ' + where : ''); }
       close();
     };
+    const finish = (decision) => {
+      const given = decision === 'answer' ? { answers: answers() } : {};
+      vscode.postMessage({ type: 'permission', sid, id: m.id, decision, ...given });
+      settle(qs, given.answers || {}, '');
+    };
     p.cards.set(m.id, () => { d.className = 'msg status'; d.textContent = 'question taken back'; close(); });   // see 'taken_back'
+    p.settles.set(m.id, (done) => settle(done.questions, done.answers, done.where));                            // see 'settled'
     qs.forEach((q, i) => {
       const sec = el('div', 'q'); if (q.header) sec.append(el('span', 'chip', q.header));
       sec.append(el('span', 't', q.question));
@@ -3762,13 +4195,20 @@ ${glyphCss}
       recentRows(m, every);
     });
   }
+  /** The row of a session of this folder, p, in the "+" list or in that of every session: a click opens it. */
+  function pastItem(p, title) {
+    const row = item(title, { mark: badge(p.kind), hint: p.elsewhere ? openIn(p) : [openIn(p), p.when].filter(Boolean).join(' · '), pick: () => vscode.postMessage({ type: 'openRecent', key: p.key }) });
+    row.classList.toggle('there', !!p.elsewhere);
+    return row;
+  }
   /** The sessions to go back to in the "+" list m, before its row every: what recent has now, in place of what was drawn. */
   function recentRows(m, every) {
     for (const n of m.querySelectorAll(':scope > .past')) n.remove();
     const put = (n) => { n.classList.add('past'); m.insertBefore(n, every); }, note = (text) => put(el('div', 'note', text));
     if (!recent.rows) { note('Reading…'); return; }
+    for (const g of recent.windows) put(windowItems(g));
     for (const p of recent.rows) {
-      const title = p.title || '(untitled)', row = item(title, { mark: badge(p.kind), hint: p.when || '', title, pick: () => vscode.postMessage({ type: 'openRecent', key: p.key }) });
+      const title = p.title || '(untitled)', row = pastItem(p, title); row.title = tipOf(p, title);
       row.dataset.id = 'past:' + p.key; put(row);
     }
     if (recent.failed.length) note('The sessions of ' + recent.failed.map((k) => (k === 'claude' ? 'Claude Code' : 'Codex')).join(' and ') + ' could not be read.');
@@ -3777,7 +4217,7 @@ ${glyphCss}
   /** The host has read them: into the list, if it is still open. Nothing else in it is drawn again, so a name being typed stays. */
   function gotRecent(m) {
     if (!recent) return;
-    recent = { rows: m.rows || [], failed: m.failed || [] };
+    recent = { rows: m.rows || [], failed: m.failed || [], windows: m.windows || [] };
     if (menuOwner !== 'newtab') return;
     // as wide as it opened, where it was placed: a long name is cut, and doesn't push it past the window's edge
     // (rounded up: a fraction less would cut the profile's name that made it so wide)
@@ -3822,34 +4262,35 @@ ${glyphCss}
   }
   function gotAll(m) {
     if (!allBox()) return;
-    all.rows = m.rows || []; all.failed = m.failed || [];
+    all.rows = m.rows || []; all.failed = m.failed || []; all.windows = m.windows || [];
     drawAll();
   }
   function drawAll() {
     const list = allBox().querySelector('.list'), note = (text) => { const n = el('div', 'note', text); list.append(n); return n; };
     list.textContent = ''; all.end = null;
     if (!all.rows) { note('Reading…'); return; }
+    for (const g of all.windows) list.append(windowItems(g));
     for (const p of all.rows) list.append(allRow(p));
     note('No session matches.').classList.add('nomatch');
     if (all.failed.length) note('The sessions of ' + all.failed.map((k) => (k === 'claude' ? 'Claude Code' : 'Codex')).join(' and ') + ' could not be read.');
     else if (!all.rows.length) note('No past sessions in this folder.');
     findAll();
   }
-  /** Those with every word typed in their name, their agent's or "open". */
+  /** Those with every word typed in their name, their agent's or "open"; and the windows that have one (sayChat). */
   function findAll() {
     const box = allBox(), words = box.querySelector('.find').value.toLowerCase().split(' ').filter(Boolean), none = box.querySelector('.nomatch');
     if (!all.rows) return;
     let shown = 0;
     for (const r of box.querySelectorAll('.it')) { r.hidden = !words.every((w) => r.dataset.t.includes(w)); if (!r.hidden) shown++; }
-    none.hidden = shown > 0 || !all.rows.length;
+    for (const w of box.querySelectorAll('.win')) w.hidden = words.length > 0 && !w.querySelector('.it:not([hidden])');
+    none.hidden = shown > 0 || !box.querySelector('.it');
   }
   const keyed = (key) => [...allBox().querySelectorAll('.it')].find((r) => r.dataset.id === 'all:' + key);
   function allRow(p) {
     const name = () => p.title || '(untitled)';
-    const row = item(name(), { mark: badge(p.kind), hint: [p.open ? 'open' : '', p.when].filter(Boolean).join(' · '), pick: () => vscode.postMessage({ type: 'openRecent', key: p.key }) });
-    const l = row.querySelector('.l'), nm = el('span', 'nm'), pen = el('button', 'ren', '✎'), bin = el('button', 'ren');
+    const row = pastItem(p, name()), l = row.querySelector('.l'), nm = el('span', 'nm'), pen = el('button', 'ren', '✎'), bin = el('button', 'ren');
     row.dataset.id = 'all:' + p.key; row.setAttribute('aria-keyshortcuts', 'F2 Delete');
-    row.named = () => { l.textContent = name(); row.title = name() + '\\n' + p.how; row.dataset.t = [name(), p.how, p.open ? 'open' : ''].join(' ').toLowerCase(); };
+    row.named = () => { l.textContent = name(); row.title = tipOf(p, name(), p.how); row.dataset.t = [name(), p.how, openIn(p)].join(' ').toLowerCase(); };
     row.named();
     bin.innerHTML = SVG.bin; pen.title = 'Rename this session (F2)'; bin.title = 'Delete this session (Delete)';
     for (const b of [pen, bin]) { b.type = 'button'; b.tabIndex = -1; b.setAttribute('aria-hidden', 'true'); }
@@ -3874,6 +4315,7 @@ ${glyphCss}
       f.focus(); f.select();
     };
     row.ask = () => {
+      if (p.elsewhere) { rowLine(row, closeFirst(p.elsewhere), true); return; }   // that window's to end first: he isn't asked
       const vendor = p.kind === 'claude' ? 'Claude Code' : 'Codex';
       begin('asking'); rowLine(row, 'Delete for good?' + (p.tab ? ' Its tab closes too.' : ''));
       const d = row.querySelector(':scope > .d'), yes = el('button', 'yes', 'Delete'), no = el('button', '', 'Cancel');
@@ -3937,10 +4379,10 @@ ${glyphCss}
     if (JSON.stringify([profiles, groups]) !== newTabDrawn) {
       const anchor = menuAnchor, inside = focused('#menu, #submenu, #submenu2');
       const rowKey = (n) => (n ? n.dataset.id || n.dataset.group || (n.classList.contains('add') ? '+add' : n.querySelector('.l').textContent) : '');
-      const was = rowKey(document.activeElement && document.activeElement.closest('#menu > .it') || (focused('#submenu, #submenu2') ? submenuParent : null));
+      const was = rowKey(document.activeElement && document.activeElement.closest('#menu .it') || (focused('#submenu, #submenu2') ? submenuParent : null));
       const box = menu.querySelector('.newname'), typing = document.activeElement === box, caret = [box.selectionStart, box.selectionEnd];
       closeMenu();
-      const m = newTabMenu(anchor, box.value), rows = m ? [...m.querySelectorAll(':scope > .it')] : [];
+      const m = newTabMenu(anchor, box.value), rows = m ? [...m.querySelectorAll('.it')] : [];
       const back = (was && rows.find((n) => rowKey(n) === was)) || (m && m.querySelector('.it'));
       if (typing && m) { const b = m.querySelector('.newname'); b.focus(); b.setSelectionRange(...caret); }
       else if (inside && back) back.focus();
@@ -4003,11 +4445,13 @@ ${glyphCss}
     if (m.type === 'forkDone') { const p = panes.get(m.sid); if (p) for (const b of p.log.querySelectorAll('.acts .fork')) if (b.forkAt === m.at) b.disabled = false; }
     if (m.type === 'past') drawExplorer(m);
     else if (m.type === 'rules') { explorer.rules = m.rules || []; rulesChanged(); }
-    else if (m.type === 'waits') { explorer.waits = m.waits || {}; sayWaits(); }
+    else if (m.type === 'waits') { explorer.waits = m.waits || {}; saySessions(); }
+    else if (m.type === 'windows') windowsChanged(m);
     else if (m.type === 'trim') trimChanged(m.trim);
     else if (m.type === 'keep') keepChanged(m.keep);
     else if (m.type === 'event') onEvent(m.sid, m.ev);
-    else if (m.type === 'sent') taken(m.sid);
+    else if (m.type === 'sent') { if (SHARED) tookTo(m.n); else taken(m.sid); }
+    else if (m.type === 'frame') framed(m);
     else if (m.type === 'profileRenamed' || m.type === 'groupRenamed') { if (m.error) renameFailed(m); }   // how a rename in the list went (renamable); saved, its tabs message has the name
     else if (m.type === 'groupMade') groupMade(m);
     else if (m.type === 'profileMoved') profileMoved(m);   // how a move in the list went (moveRow); saved, its tabs message has the order
@@ -4050,7 +4494,7 @@ ${glyphCss}
     }
   });
   $send.innerHTML = SVG.up;
-  vscode.postMessage({ type: 'ready' });
+  vscode.postMessage(Object.assign({ type: 'ready' }, SHARED ? { key: SHARED.key } : {}));   // another page may have its place by the time that is heard
 })();
 </script></body></html>`;
 }

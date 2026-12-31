@@ -64,7 +64,10 @@ class CarryOn {
     this.run = null;         // the HandOver that sees to the one
     this.wait = null;        // and the Waiting to the other
     this.filed = null;       // `{ since }` of the wait that the tab's file or its state may have (keep)
-    this.givenUp = 0;        // how many of them the user gave up: what was sent before that doesn't go after it (late)
+    this.untaken = false;    // whether the tab's own box has what came back and no page has taken yet (boxed)
+    // the last of them that was given up, `{ clicked }`, the page where the user did that (Session.at), if he did: what
+    // was sent before that doesn't go after it (late)
+    this.givenUp = null;
     // this tab's own marks (accountMarks.js), by the account's id. They hold whatever becomes of the window's, which a
     // reading can end: so no account is tried twice in five minutes by one tab
     this.own = new Map();
@@ -107,7 +110,9 @@ class CarryOn {
     this.calledOff = false;          // from here on it is their word again
     if (tab.busy || this.wait) return null;   // the running turn's, or kept for the wait's end
     const next = profileGroups.choose(tab, { stays: (own, how) => this.stays(own, how) });
-    if (next && next.how === 'wait') { this.waits(next); return null; }   // kept too: its line comes behind its bubble
+    // kept too: its line comes behind its bubble. A wait goes on by itself, so it is begun as a turn is: where another
+    // window has the conversation, the message is held for that (Session.sendNow)
+    if (next && next.how === 'wait') { if (!tab.takeIt()) this.waits(next); return null; }
     if (!next || !next.to || next.to === tab.profile) return null;   // its own account: it stays
     const [from, to] = [tab.profile, next.to].map((id) => next.accounts.find((a) => a.id === id)), { is, mark } = from.state;
     // none can run (`hold`): the message is held on the first, whose own note says why
@@ -163,7 +168,7 @@ class CarryOn {
    * it was refused to. And the turn's messages may be in each conversation the process goes into.
    */
   shows(ev) {
-    if (ev.kind === 'loginFailed' && this.going) this.tab.turnText = '';
+    if (ev.kind === 'loginFailed' && this.going) this.tab.turnText = [];
     if (ev.kind === 'session') {
       if (this.going) this.conversations.push(ev.id);
       if (this.leads(ev)) {   // the tab goes along: what the other one cost isn't this one's
@@ -245,14 +250,18 @@ class CarryOn {
   /**
    * `wait` is over: what it kept goes to the account `next` gives. Any account's refusal is now gone on after, or
    * waited after, as in a turn that went on by itself. The process that stayed does where it runs on that account,
-   * unless a message sent by hand would replace it (Session.outdated), or whether it would can't be told. An error
-   * before the wait hands over leaves it as it was, to look again.
+   * unless a message sent by hand would replace it (Session.outdated), or whether it would can't be told. But a Bypass
+   * that waits replaces none with work in its background, which would end, unless a message was typed in the wait: it
+   * starts with the user's next. An error before the wait hands over leaves it as it was, to look again.
    */
   resumes(wait, next) {
     const { tab } = this, { agent } = tab, [from, to] = [tab.profile, next.to].map((id) => next.accounts.find((a) => a.id === id));
     const run = new HandOver(this, null, null, [], { wait, to, line: endedLine({ from, to, how: next.how }) });
     let here = !!agent && !agent.ended && to === from && tab.ranOn === to.id;
-    try { here = here && !tab.outdated(); } catch (e) {
+    try {
+      const old = here ? tab.outdated() : null;
+      if (old) here = !!old.bypass && backgroundRuns(tab) && tab.queue.every((m) => m.ids);
+    } catch (e) {
       here = false;
       tab.view.trace(`tab ${tab.id.slice(0, 8)}: whether its process can go on can't be told, so another does: ${(e && e.message) || e}`);
     }
@@ -329,6 +338,26 @@ class CarryOn {
     return true;
   }
 
+  // ---- where another window goes on with the chat (Session.yields)
+  /**
+   * Whether that window, opened at `began` on what this one had saved, has all that the tab waits with, if it does, and
+   * waits with it too (`waits`). What it can't have, a message that was sent since or a turn that the process is in, is
+   * this one's to see through.
+   */
+  rests(began, waits) { const { wait } = this; return !wait || (waits && !wait.turn && wait.last < began); }
+  /**
+   * The wait is over here, with its messages: they are that window's, `said` by name, as the tab's file is from now on,
+   * by the id that the chat has in both. So that is neither written nor removed here.
+   */
+  yields(said) {
+    const { tab, wait } = this;
+    this.filed = null;
+    if (!wait) return;
+    wait.closes(`It goes on in ${said}.`);
+    for (const { qid } of tab.queue.splice(0)) tab.gone(qid, true);
+    this.reset();
+  }
+
   // ---- over a reload of the window
   /** What the tab keeps of its wait (Session.toState), also while that hands over to a process; null for none. */
   saved() {
@@ -340,35 +369,52 @@ class CarryOn {
    * The tab's file and its state have the wait as it is now, the file first. A window can go at any moment, and the
    * next may find the state as it was before: so the file outlives the wait and says that it is over (restore), or
    * the wait would come back and send by itself. The file goes a while after the state without the wait is stored
-   * (unfileAfter), once each message is where it belongs: with a process at the wait's end, or in the box, which with
-   * `boxed` a page must have taken, as nothing else keeps it. Where it can't be written an older one goes too: that
-   * has what was taken back since, and what was sent.
+   * (unfileAfter), once each message is where it belongs: with a process at the wait's end, or in the box, whose words
+   * and files it has till a page takes them (boxed), as nothing else keeps those. Where it can't be written an older
+   * one goes too: that has what was taken back since, and what was sent.
    */
-  keep({ boxed = false } = {}) {
+  keep() {
     const { tab, run, wait, unsent, settling } = this, { view } = tab, ended = run && run.ended ? run.ended.wait : null, live = wait || ended;
     if (tab.disposed || !this.filed) return;   // the window goes: it all stays as it is
     // a new one each time: what an earlier one waits for is over
     const filed = this.filed = { since: live ? live.since : this.filed.since };
     const first = wait ? wait.first : ended ? run.first : null, given = wait ? wait.asked : tab.turnMessages;
     const lots = live ? [{ messages: [...given, ...tab.queue], conversations: this.conversations }] : [settling, unsent].filter(Boolean);
-    // one that was taken back stays only where the conversation may have it all the same
-    const stays = (m) => !m.recall || (m.recall === 'asked' && m.ids.length);
-    let messages = lots.flatMap((lot) => lot.messages.filter(stays).map((m) => toItem(m, m === first, tab.tldr)));
-    let conversations = lots.flatMap((lot) => lot.conversations).filter(Boolean);
-    const older = !live && !messages.length && boxed && tab.prefill ? Store.load(view.waitsDir, tab.id) : null;
-    if (older) ({ messages, conversations } = older);
+    // one that was taken back stays only where the conversation may have it all the same, and none that is in a box
+    const stays = (m) => !m.boxed && (!m.recall || (m.recall === 'asked' && m.ids.length));
+    const messages = lots.flatMap((lot) => lot.messages.filter(stays).map((m) => toItem(m, m === first, tab.tldr)));
+    const conversations = lots.flatMap((lot) => lot.conversations).filter(Boolean);
+    const box = this.untaken ? { text: tab.prefill, files: tab.chips.map((c) => c.path) } : null;
     const telling = live ? '' : (settling && settling.telling) || (unsent && this.telling) || '';
     try {
       Store.save(view.waitsDir, tab.id, {
         ...filed, ...(live ? {} : { over: true }), ...(telling ? { telling } : {}),
-        conversations, ...(messages.length && tab.tldr ? { tldr: tab.tldr } : {}), messages,
+        conversations, ...((messages.length || box) && tab.tldr ? { tldr: tab.tldr } : {}), messages, ...(box ? { box } : {}),
       });
     } catch (e) {
       view.trace(`tab ${tab.id.slice(0, 8)}: what is queued can't be kept over a reload: ${(e && e.message) || e}`);
       this.drop();
     }
     const stored = view.persist();
-    if (!live && !messages.length && !telling) this.unfileAfter(stored);
+    if (!live && !messages.length && !telling && !box) this.unfileAfter(stored);
+  }
+  /**
+   * Messages are back in the box each was written in (Session.putBack). What is in the tab's own while that has no page
+   * there, words and files, is in the tab's file till the page has taken it, for days maybe (note 225). A tab that has
+   * no file gets one for that.
+   */
+  boxed() {
+    const { tab } = this, page = tab.view.surface(tab);
+    if ((page && page.ready) || !(tab.prefill || tab.chips.length)) return;
+    this.untaken = true;
+    this.filed = this.filed || { since: tab.view.now() };
+    this.keep();
+  }
+  /** The tab's own page has what waited in its box. */
+  taken() {
+    if (!this.untaken) return;
+    this.untaken = false;
+    this.keep();
   }
   /** The tab is closed: its file says that the wait is over, until unfileAfter. */
   discard() {
@@ -394,8 +440,9 @@ class CarryOn {
   /**
    * The tab is back in a window that opens, with `saved`, if it waited, once `past`, its transcript, is read. Where its
    * file has no such wait, or says that it is over, the window went as one began or ended: the file's messages go in
-   * the box, but for those that the conversation has. A wait with no file goes on without its messages. Of what a turn
-   * that went on by itself keeps, the marks of the tab's own alone are gone.
+   * the box, but for those that the conversation has. What was in the box already, for a page to take, is there again
+   * first, and nothing is asked about it. A wait with no file goes on without its messages. Of what a turn that went on
+   * by itself keeps, the marks of the tab's own alone are gone.
    */
   restore(saved, past) {
     const { tab } = this, { view, agentSessionId } = tab, kept = Store.load(view.waitsDir, tab.id), waited = !!saved && typeof saved === 'object' && tab.kind === 'claude';
@@ -404,6 +451,11 @@ class CarryOn {
     if (kept && kept.tldr) tab.tldr = kept.tldr;   // before fromItem: it is the one that went
     const messages = items.map((m) => fromItem(m, tab));
     this.filed = { since: (kept || saved).since };
+    if (kept && kept.box) {
+      view.trace(`tab ${tab.id.slice(0, 8)}: what no page had taken is in its box again`);
+      tab.prefill = kept.box.text; tab.addChips(kept.box.files);
+      this.untaken = !!(tab.prefill || tab.chips.length);   // a file may be gone by now
+    }
     if (!waited || (kept && (kept.over || kept.since !== saved.since))) {
       view.trace(`tab ${tab.id.slice(0, 8)}: ${messages.length} messages of a wait that is over go in the box`);
       this.settle({ messages: messages.map((m) => (m.ids ? m : { ...m, ids: [], carried: {} })), conversations: [...kept.conversations, agentSessionId].filter(Boolean), telling: kept.telling });
@@ -431,16 +483,20 @@ class CarryOn {
   // ---- what became of the turn's messages, where only the files can say it
   /**
    * That is so of these from now on, whatever the process says of them. With `gone`, a promise, that process is told to
-   * end, or has ended: it may write to the conversation until `gone` settles.
+   * end, or has ended: it may write to the conversation until `gone` settles. So is it of what went once with them: no
+   * turn's end lets go of that, and it goes with the next message, unless the files have it by then (delivered).
    */
   leave(messages, gone) {
     this.left = { messages: [...messages], conversations: this.conversations, gone };
+    for (const { carried } of messages) this.tab.undelivered(carried);
   }
-  /** What the tab keeps of the message whose bubble is `qid`: of the running turn's, or of one that is over. */
-  message(qid) {
+  /** What the tab keeps of its messages, beside those in its queue: of the running turn's, and of one that is over. */
+  messages() {
     const of = (x) => (x ? x.messages : []);
-    return [...this.tab.turnMessages, ...(this.wait ? this.wait.asked : []), ...of(this.unsent), ...of(this.left), ...of(this.settling)].find((m) => m.qid === qid);
+    return [...this.tab.turnMessages, ...(this.wait ? this.wait.asked : []), ...of(this.unsent), ...of(this.left), ...of(this.settling)];
   }
+  /** So of the one whose bubble is `qid`. */
+  message(qid) { return this.messages().find((m) => m.qid === qid); }
   /** Whether what became of message `m`, of the running turn's or one that is over, is the files' to say. */
   unsettled(m) { return this.keeps() || [this.unsent, this.left, this.settling].some((x) => !!x && x.messages.includes(m)); }
   // The files say it: what no turn had is put back in the box. One lot after the other, so that it is there in order
@@ -452,7 +508,7 @@ class CarryOn {
       try { await settleLeft(tab, left); } catch (e) { tab.view.trace(`tab ${tab.id.slice(0, 8)}: what a turn left could not be put back in the box: ${(e && e.message) || e}`); }
       if (this.settling !== lot) return;
       this.settling = null;
-      this.keep({ boxed: true });
+      this.keep();
     };
     this.settling = lot; lot.over = settled();
   }
@@ -461,7 +517,7 @@ class CarryOn {
    * (Session.send): it goes back in the box behind those that were kept.
    */
   late(composed) {
-    this.settle({ messages: [{ composed: { body: composed.text, files: [], ...composed }, qid: '', ids: [], carried: {}, up: false }], conversations: [] });
+    this.settle({ messages: [{ ...this.givenUp, composed: { body: composed.text, files: [], ...composed }, qid: '', ids: [], carried: {}, up: false }], conversations: [] });
     this.keep();
   }
   /**

@@ -6,13 +6,13 @@
 /**
  * Where a repo's tab opens: the active group's column when it is not for chats; else the lowest column that is not;
  * else 'beside'. A group is for chats when it has a tab and every tab is a chat (VS Code reports a Perch tab's view
- * type as mainThreadWebview-perch.session).
+ * type as mainThreadWebview-perch.session, and that of a tab on another window's chat as …-perch.shared).
  * @param groups [{ viewColumn, isActive, viewTypes: string[] }]
  */
 function pickColumn(groups) {
   const list = (Array.isArray(groups) ? groups : []).filter((g) => g && Number.isInteger(g.viewColumn) && g.viewColumn > 0);
   const forChats = (g) => Array.isArray(g.viewTypes) && g.viewTypes.length > 0
-    && g.viewTypes.every((t) => typeof t === 'string' && t.endsWith('perch.session'));
+    && g.viewTypes.every((t) => typeof t === 'string' && /perch\.(session|shared)$/.test(t));
   const active = list.find((g) => g.isActive);
   if (active && !forChats(active)) return active.viewColumn;
   const free = list.filter((g) => !forChats(g)).sort((a, b) => a.viewColumn - b.viewColumn);

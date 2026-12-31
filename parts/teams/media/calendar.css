@@ -74,6 +74,10 @@ button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-off
 .card .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .card .bell { display: inline-flex; align-items: center; padding: 0 6px; background: transparent; color: var(--vscode-descriptionForeground); }
 .card .bell:hover { color: var(--vscode-foreground); }
+/* what a series' bell asks, under the buttons (bell.js) */
+.bell-asks, .bell-asks .answers { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; }
+.bell-asks { margin-top: 6px; }
+.bell-asks button { padding: 1px 7px; border: 1px solid var(--vscode-button-secondaryBorder, var(--vscode-button-border, transparent)); }
 .card .join { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
 .card .join:hover { background: var(--vscode-button-hoverBackground); }
 .now-line { position: absolute; left: 0; right: 0; height: 0; border-top: 2px solid var(--vscode-editorError-foreground, var(--vscode-errorForeground)); pointer-events: none; z-index: 1; }

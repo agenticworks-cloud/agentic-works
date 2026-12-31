@@ -284,7 +284,7 @@ test('a PR merged on GitHub leaves the list and perch is told; a closed one is n
   ui.extraCommands = ['perch.notePrMerged'];
   ui.extensionsChanged.fire();   // perch arrives: the cached command set is read again
   const noted = [];
-  ui.extraHandlers['perch.notePrMerged'] = (url) => { noted.push(url); return { result: 'background' }; };
+  ui.extraHandlers['perch.notePrMerged'] = (url) => { noted.push(url); return { result: 'kept' }; };
   const merged = lists['tok-octo-dev'][0];
   const closed = lists['tok-octo-work'][0];
   w.client.prByUrl = async (token, url) => { w.byUrl.push([token, url]); return { ...(url === merged.url ? merged : closed), state: url === merged.url ? 'MERGED' : 'CLOSED' }; };
@@ -296,7 +296,7 @@ test('a PR merged on GitHub leaves the list and perch is told; a closed one is n
     assert.deepStrictEqual(w.byUrl.map((c) => c[1]).sort(), [closed.url, merged.url].sort());
     assert.deepStrictEqual(w.byUrl.find((c) => c[1] === merged.url)[0], 'tok-octo-dev', 'looked up with its own account');
     assert.deepStrictEqual(noted, [merged.url]);
-    assert.ok(ui.out.some((l) => l.includes(`${merged.url} was merged outside kestrel; perch: background`)), ui.out.join('\n'));
+    assert.ok(ui.out.some((l) => l.includes(`${merged.url} was merged outside kestrel; perch: kept`)), ui.out.join('\n'));
   } finally {
     lists['tok-octo-dev'] = keep.dev; lists['tok-octo-work'] = keep.work;
     ui.extraCommands = []; delete ui.extraHandlers['perch.notePrMerged'];

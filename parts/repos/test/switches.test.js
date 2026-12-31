@@ -143,7 +143,7 @@ const tildeOf = (x) => (x === '/home/lee' ? '~' : x.startsWith('/home/lee/') ? '
     const runs = [];
     const sw = createSwitches({ run: async (id, arg) => { runs.push([id, arg]); }, listed: () => [], label: (x) => x });
     await sw.openCentral();
-    assert.deepStrictEqual(runs, [['perch.permissions.open', undefined]]);
+    assert.deepStrictEqual(runs, [['perch.permissions.open', { own: true }]], "this window's own");
     const off = createSwitches({ run: async () => { throw new Error('command not found'); }, listed: () => [], label: (x) => x });
     assert.strictEqual(await off.openCentral(), undefined, 'the Agents part not running: nothing to open');
   }

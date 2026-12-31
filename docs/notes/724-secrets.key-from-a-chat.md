@@ -179,7 +179,8 @@ The command runs, and its first `aw-secret` ([note 721, Using a hidden value](72
 
 ## 6. The ask
 
-A modal dialog in that window (`secretServer.js`, `askText`):
+A modal dialog in that window, and in each one that a chat's tab joins to it
+([note 225](225-tab.other-windows.md#hidden-value); `secretServer.js`, `askText`):
 
 ```
 Let an agent's command use 2 values kept from the agent?
@@ -195,8 +196,9 @@ The command:
   its time is when the answer was hidden.
 - One ask covers the command: it names every value whose handle the command's text holds, and those are given for
   the rest of that command. The second `aw-secret` gets its value without a second ask.
-- It comes after Claude Code's own prompt, and does not replace it. Only the user answers it: **Allow**, or **Deny**
-  (closing it is Deny).
+- It comes after Claude Code's own prompt, and does not replace it. Only the user answers it, once, in any of those
+  windows: **Allow**, which asks again within the first second, or **Deny**, which is the first button (closing it is
+  Deny, and so is Cancel).
 
 <a id="answer"></a>
 

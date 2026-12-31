@@ -162,7 +162,7 @@ const txt = (h) => h.replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;
     await ws.webview._send({ type: 'back', row: 'push' }); await flush();
     assert.strictEqual(cruns.length, k, 'a workspace has nothing to go back to');
     await ws.webview._send({ type: 'central' }); await flush();
-    assert.deepStrictEqual(cruns.at(-1), ['perch.permissions.open', undefined]);
+    assert.deepStrictEqual(cruns.at(-1), ['perch.permissions.open', { own: true }]);
     // a workspace that left the list while its tab is open: nothing is asked
     cl = [];
     const j = cruns.length;

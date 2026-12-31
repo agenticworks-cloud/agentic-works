@@ -1743,6 +1743,14 @@ const refusals = (async () => {
       assert.deepStrictEqual(events.filter((e) => e.kind === 'dequeued'), [{ kind: 'dequeued', qid: bubble }]);
       await end();
     }
+    // which page of another window wrote a message (`by`) is on its line, queued or not
+    {
+      const { agent, events, end } = start();
+      agent.send('one', [], { text: 'one', by: 'k1#1' }); agent.send('two', [], { text: 'two', by: 'k1#2' }); agent.send('three', [], { text: 'three' });
+      assert.deepStrictEqual(events.filter((e) => e.kind === 'user').map(({ qid, ...e }) => e),
+        [{ kind: 'user', text: 'one', queued: false, by: 'k1#1' }, { kind: 'user', text: 'two', queued: true, by: 'k1#2' }, { kind: 'user', text: 'three', queued: true }]);
+      await end();
+    }
     // a message that has its bubble, sent while no turn runs: a queued one all the same, until a turn takes it up.
     // Words of the tab's own have no bubble, so none is said to be queued, in a turn either. Both wait for an answer,
     // as a message that is seen does

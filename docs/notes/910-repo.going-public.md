@@ -299,6 +299,8 @@ written where an agent would look before running one, in each option's descripti
   could hold files that aren't public *(my call)*.
 - It compares files, not commits: the public repo's commits are `Publish`'s own, so the release and its tags are still
   made in the private repo, at HEAD *(my call)*.
+- After those checks, and before anything goes out, VirusTotal scans the .vsix, and the release's notes link to the
+  result ([note 921](921-release.scans-by-others.md#the-scan-of-each-release)).
 - `Publish` copies tags named `v*` and `agentic-works-audio-v*` to the public repo, each on the first public commit
   that holds the tagged commit: the one made from the merge that brought it into main, or, for a tag made before the
   first publish, the first public commit. A tag whose merge isn't public yet waits for a later run, and the summary
@@ -320,8 +322,8 @@ written where an agent would look before running one, in each option's descripti
   single version. Nothing installs Agentic Works from there: the installer installs its own .vsix.
 - `make release-site` checks the installer at the public URL; when it isn't there yet, it says to wait for `Publish`
   rather than to run `make release-publish` again. Once it matches, it no longer touches the site repo: it makes the
-  branch `site-install-<version>` of awp's local main with `site/install` replaced, and Sean pushes it and opens the PR
-  ([note 930](930-site.through-review.md)).
+  branch `site-install-<version>` of awp's local main with `site/install` replaced, and the front page's link to that
+  release's scan with it, and Sean pushes it and opens the PR ([note 930](930-site.through-review.md)).
 
 <a id="app"></a>
 
@@ -508,7 +510,7 @@ goes the same way, without a key to change: a PR that changes the string, then `
 - `.github/publish/`: its script and README, with tests in `.github/publish/test/`: the steps of
   [Publishing](#publish) and of [Releases and tags](#releases), and the site target (`test/site.test.js`, note 930).
 - `site/`: the Pages site's files, which Publish copies to the site repo; `make release-site` makes the branch that
-  puts a release's installer in `site/install` (note 930).
+  puts a release's installer in `site/install` (note 930) and its scan's link on the front page (note 921).
 - `.github/security-review/` and `.github/workflows/security-review.yml`: Check main (`check.js`), run by hand, in a
   job of its own with its limits, queue and status; the workflows' tests (`test/workflows.test.js`) read
   `publish.yml` too.
@@ -521,6 +523,8 @@ goes the same way, without a key to change: a PR that changes the string, then `
   has, starting `Publish` at its end; `release-site`'s message when the installer isn't public yet, and its branch
   `site-install-<version>` (note 930); `test` runs
   Publish's tests. `installer/test/test_release.py` checks those two rules.
+- `scripts/virustotal.js` and `test/virustotal.test.js`: what VirusTotal says of a release's .vsix, asked by both rules
+  ([note 921](921-release.scans-by-others.md#the-scan-of-each-release)).
 - `scripts/audio-release.js` and `test/audioRelease.test.js`: `REPO` the new name, and Audio's .vsix checked as
   Agentic Works' is.
 - `README.md`: a line that Agentic Works takes issues, not pull requests, since its changes come from its maintainer.

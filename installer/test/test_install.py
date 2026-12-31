@@ -135,8 +135,10 @@ STUB_EXTRA = {
     # rpm -q finds every package, except ones matching $RPM_MISSING.
     "rpm": '[ -n "${RPM_MISSING:-}" ] && case "$*" in "-q "*"$RPM_MISSING"*) exit 1 ;; esac\n',
     "code": CODE,
-    # sudo -n -v (the keepalive during Homebrew's install) notes the pid of the loop running it.
-    "sudo": '[ "$*" = "-n -v" ] && printf \'keepalive-ppid %s\\n\' "$PPID" >> "$STUB_LOG"\n' + INSTALLS,
+    # sudo -n -v (the keepalive during Homebrew's install) notes the pid of the loop running it. sudo tee reads what is
+    # piped into it, as the real one does: one that ends sooner can break the installer's pipe on a busy computer.
+    "sudo": ('[ "$*" = "-n -v" ] && printf \'keepalive-ppid %s\\n\' "$PPID" >> "$STUB_LOG"\n'
+             '[ "$1" != tee ] || cat > /dev/null\n' + INSTALLS),
     "brew": INSTALLS,
     # pgrep finds VS Code running while the number in $VSCODE_OPEN_COUNT (a file) is above 0, counting it down each time.
     "pgrep": ('f=${VSCODE_OPEN_COUNT:-/nonexistent}; [ -f "$f" ] || exit 1; n=$(cat "$f"); [ "$n" -gt 0 ] || exit 1; '
@@ -1668,7 +1670,7 @@ class TestOwnVSCode(_Served):
 
     def test_a_kept_folders_name_is_refused(self) -> None:
         # the flavor's folder is ~/.local/share/agentic-works/<slug>, beside the folders Agentic Works keeps there (note 131)
-        for name in ("Jira", "codeindex", "Voice", "secret check", "Secret-Windows", "copies open"):
+        for name in ("Jira", "codeindex", "Voice", "secret check", "Secret-Windows", "copies open", "Windows"):
             with self.subTest(name=name):
                 rc, out = self.run_pipe(self.own_env(), "--no-open", "--name", name)
                 self.assertEqual(rc, 2, out)

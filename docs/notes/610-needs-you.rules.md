@@ -611,7 +611,7 @@ runs, so nothing is judged *(my call)*.
 - **Past the cap,** the ready check says so; nothing is claimed or read; rows stay in Needs you, unjudged; and the
   part's output says so once a day. After midnight, the rows still wanting a run get one, newest first, as after a
   first start.
-- **Topics and merged PRs' notes aren't counted** *(my call)*: they aren't Needs you's.
+- **Topics aren't counted** *(my call)*: they aren't Needs you's.
 
 #### The counts
 

@@ -119,8 +119,8 @@ Not part of it:
 - Changing Claude Code's or Codex's own settings files from Agentic Works. Only the installer does, once, leaving
   Trivialpowers on ([Installing](#install)).
 - Installing packs without the user asking, beyond what the installer does.
-- Packs for what is not a chat: the topic, PR note and catalog runs are handed no pack settings, so they load the
-  user's own plugins as before. *(My call.)*
+- Packs for what is not a chat: the topic and catalog runs are handed no pack settings, so they load the user's own
+  plugins as before. *(My call.)*
 - Mapping pstack's playbooks onto Design, Plan, Build and Finish.
 
 A failure even if it works: a chat whose agent believes it has a pack it does not have, or the reverse ([note
@@ -468,8 +468,9 @@ Taken from [note 520](520-repo-tab.panel.md#switch), with "workflow" now "skill 
   chat with nothing said yet, or after `/clear`, is told nothing. A slash command still runs. *(Built: a
   `<skill_pack>` block after everything a message sends, its text, files and IDE context, for Claude and Codex alike; a
   Codex message queued behind a turn is told as its own turn starts. What the agent was last told moves on only when
-  the turn carrying it answers: a failed turn tells again. One of Claude Code's own commands, which would take the block
-  as its argument, goes without it, and the next message carries it.)*
+  the turn carrying it answers: a failed turn tells again, and so does the message after one that was taken back. One of
+  Claude Code's own commands, which would take the block as its argument, goes without it, and the next message carries
+  it.)*
 - **Background work** does not hold a switch up; a restart that ends it says so in the chat's line: "The work this chat
   left running in the background was ended by the switch."
 - **A message sent while the restart runs** waits for it, then goes to the new process. *(My call.)* A pick made while
@@ -631,7 +632,7 @@ Not part of it:
 
 - Any change to pstack's own files, or to the pstack row: picked, pstack works as it does today.
 - Changing a pick an engineer made, or Trivialpowers as the first default where no company names another.
-- tstack for runs that are not a chat (topic, PR note, catalog), which get no pack ([Goals](#goals)).
+- tstack for runs that are not a chat (topic, catalog), which get no pack ([Goals](#goals)).
 
 A failure even if it works:
 
@@ -1266,7 +1267,7 @@ Marked *(my call)* where they are made above:
     a Codex chat is told the entry skill as Codex names it.
 14. Every install leaves only Trivialpowers on where it was installed, and the installer does so again on each re-run.
 15. An install never falls back to the user's own configuration.
-16. Headless runs (topic, PR note, catalog) get no pack.
+16. Headless runs (topic, catalog) get no pack.
 17. The words of the background-work line, and the removal of the "Not in a trivialpowers workflow" line.
 
 [pstack's model sheet](#models), added afterwards:

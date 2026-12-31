@@ -35,7 +35,7 @@ function rangeOf(view, start) {
  * `openMeeting` opens a meeting's chat, and answers false when it has none to open: the page then keeps the meeting's card.
  * @param {{ vscode, context, read: (from: Date, to: Date) => Promise<object[]|null>, openMeeting: (id: string) => Promise<boolean|undefined>,
  *   joinMeeting: (id: string) => Promise<void>, openOutlook: (id: string) => Promise<void>, invitation: (id: string) => Promise<{ invited, words (invitation.js's), rules (the Jira part's) }>,
- *   openJiraLink: (m: { type, key?, url? }) => Promise<any> (conversation.js's), newMeeting?: object (newMeeting.js's, the form's host side), timeOff?: object (timeOff.js's), bell?: (id: string) => Promise<void>, views?: (meetings: object[]) => object[], now?: () => number, signedIn: () => boolean,
+ *   openJiraLink: (m: { type, key?, url? }) => Promise<any> (conversation.js's), newMeeting?: object (newMeeting.js's, the form's host side), timeOff?: object (timeOff.js's), bell?: (id: string, does: string) => Promise<void>, views?: (meetings: object[]) => object[], now?: () => number, signedIn: () => boolean,
  *   timers?: { set: Function, clear: Function }, log?: (e) => void, handOverMs?: number }} o   handOverMs: savedTabs.js's
  */
 function createCalendarTab({ vscode, context, read, openMeeting, joinMeeting, openOutlook, invitation, openJiraLink, newMeeting = null, timeOff = null, bell, views = (list) => list.map((m) => meetingView(m)), now = Date.now, signedIn, timers = { set: setTimeout, clear: clearTimeout }, log = () => {}, handOverMs }) {
@@ -121,7 +121,7 @@ function createCalendarTab({ vscode, context, read, openMeeting, joinMeeting, op
     }
     if (m.type === 'openTicket' || m.type === 'openPage') return openJiraLink(m);
     if (m.type === 'joinMeeting' && m.id != null) return joinMeeting(String(m.id));
-    if (m.type === 'bell' && m.id != null && bell) return bell(String(m.id));
+    if (m.type === 'bell' && m.id != null && bell) return bell(String(m.id), m.does);
     if (timeOff) { const done = timeOff.receive(m); if (done !== false) return done; }
     if (newMeeting) return newMeeting.receive(m, (answer) => tell(t, answer));
     // 'ready': the page's show follows it, with the range it keeps

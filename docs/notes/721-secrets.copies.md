@@ -281,18 +281,25 @@ copy's header names it by its full path.
 2. It asks each running window, over a socket only the user can open (one per window, in a 0700 folder, as
    `tokenServer.js`; none on Windows), whether it holds `<h>`. Only the windows answer; nothing is shown.
 3. It asks the first window that holds `<h>` for the value, for that command. That window asks the user.
-4. **The ask** is a modal dialog in that window *(my call; a card in one of its tabs can come later)*. It names the
-   value (its rule; the sender and time of the message, or the ticket, page or PR; the chat's name) and shows the
-   agent's whole command. The answers are **Allow** and **Deny**. One ask covers a command: it names every value whose
-   handle the command's text holds, those are given for the rest of that command without asking again, and a handle
-   it did not name asks again; an access key and its secret ask once *(my call)*. It comes after Claude Code's own
-   permission prompt for the command, a tab's card or a terminal's prompt, where no rule allows the command; it does
-   not replace it.
+4. **The ask** is a modal dialog in that window *(my call; a card in one of its tabs can come later)*. Since 2026-12-29
+   it shows in the same words in each window that a chat's tab joins to that one as well, as the user may be at any of
+   them; the first answer counts ([note 225](225-tab.other-windows.md#hidden-value)). It names the value (its rule; the
+   sender and time of the message, or the ticket, page or PR; the chat's name) and shows the agent's whole command. The
+   answers are **Deny** and **Allow**; closing it is Deny, and so is the Cancel that VS Code adds. One ask covers a
+   command: it names every value whose handle the command's text holds, those are given for the rest of that command
+   without asking again, and a handle it did not name asks again; an access key and its secret ask once *(my call)*. It
+   comes after Claude Code's own permission prompt for the command, a tab's card or a terminal's prompt, where no rule
+   allows the command; it does not replace it.
+
+   A key typed for a chat as the dialog opens is never an Allow *(my call)*. Deny is the first button, which has the
+   keyboard then, so a Space or an Enter is a no. A Tab or an arrow leads from there to Allow, though, and ⌘D presses
+   that on a Mac: so an Allow within a second of the dialog's opening, when nobody has read the words yet, asks again,
+   in the same words and as often as it takes. A no counts at once: Deny, Cancel, Escape, or closing the dialog.
 5. **Allow:** the window answers the value. `aw-secret` prints it on stdout, with no newline, and exits 0.
 6. **Anything else:** `aw-secret` prints one line on stderr, stops the agent's command (signals it) when there is one,
    and exits 1, with nothing on stdout *(my call: so no form of command goes on with an empty value, whatever the
    model wrote)*. The lines *(wording the builder's)*:
-   - `aw-secret: the user said no`;
+   - `aw-secret: the user said no`, also where no window could show the ask, which the Perch output has a line for;
    - `aw-secret: the agent's command does not name <h>; fetch it in the command itself`;
    - `aw-secret: not run by an agent's command`;
    - `aw-secret: no window holds <h>; open the chat (or email, ticket, page, PR) in VS Code, or read it again
@@ -300,7 +307,9 @@ copy's header names it by its full path.
    - `aw-secret: no answer within 90 s` *(my call: under the 120 s Claude Code gives a command by default)*;
    - `aw-secret: no VS Code window is running`.
 7. **A late answer gives nothing.** VS Code cannot close a modal from code, so a modal can outlive its request; an
-   Allow after `aw-secret` has gone gives no value and allows nothing *(my call)*.
+   Allow after `aw-secret` has gone gives no value and allows nothing *(my call)*. Nor does one after another window's
+   answer: in the window that holds the value a message says so then, "Already allowed in works (browser).", or "Already
+   denied" there *(my call)*.
 
 What never happens:
 
@@ -308,7 +317,8 @@ What never happens:
   The window has it in memory already, with the tab's messages.
 - The value is never given without an Allow for the command asking. This holds against an agent's own commands, not
   against a program written to claim an agent's shell, which can get the value on that command's Allow
-  ([Known limits](#limits), *A program can claim an agent's shell*).
+  ([Known limits](#limits), *A program can claim an agent's shell*), nor against one written to speak to the windows as
+  another window does, which can say that Allow itself ([note 225](225-tab.other-windows.md#who)).
 - No value is given to a command no agent ran, or to one whose own text does not name its handle. This too holds
   against an agent's own commands and what they run through `aw-secret`, not against such a program, which the window
   takes for the command whose shell it names.
@@ -539,7 +549,7 @@ its rulings are kept here; one that building changed says so.
   ([Settled while building](#building)).
 - **The ask:** "Let an agent's command use a value kept from the agent?" ("2 values", and so on), one line per value
   (its rule, from whom, when, in which item, leaving out what an item lacks), then "The command:" and the command;
-  the buttons Allow and Deny.
+  the buttons Allow and Deny (since 2026-12-29 Deny is the first).
 - **Windows:** no sockets, shim, `aw-secret` or looking for values, as for the Repos part's credential helper; the
   copies and records are hidden all the same.
 - **The notice** puts the shim's path in single quotes (a `'` in it written `'\''`), so a path with a space works.
@@ -719,7 +729,10 @@ Found while building:
   million characters to look in, and a handle can be worked out with the key. A weak value, a word and a few digits,
   can be found that way; a random key cannot. The guard is against an agent's mistakes, not against an agent turned
   against the user, who can already reach the raw item through the MCP server.
-- **An ask queued behind another modal** uses up its 90 s while it waits; its late answer allows nothing.
+- **An ask queued behind another modal** uses up its 90 s while it waits; its late answer allows nothing. Each window
+  has its own queue, and the dialog of an ask that was answered in another window is such a modal.
+- **Its first second counts from the ask, not from when it is seen,** so one that waited behind another modal has had it
+  by then: an Allow there counts at once, whatever pressed it.
 - **macOS is untested in a live run:** the process walk (`ps`) and the names it reads are covered by tests only.
 - **A cut the part did not make.** An email record's preview is the one Microsoft Graph sends (`bodyPreview`, cut by
   Graph), so a key at its edge comes cut and may not be found. A key cut at an old record's own edge (a Teams
@@ -744,6 +757,8 @@ Found in the review of the whole branch:
   - A program of the user's can read another agent command's process id and start from `/proc`. With them, it can
     join that command's ask and get the value when the user allows it; after an Allow, it can get the value with no
     ask while that command runs.
+  - Since 2026-12-29 such a program can say that Allow itself, by speaking to the windows as another window does
+    ([note 225](225-tab.other-windows.md#who)). With `agents.otherWindows.enabled` off it can't.
   - Unlike guessing, this works for strong values too. It needs a program written to do it, as guessing does.
   - The look still withholds the value if it comes back unchanged.
   - So two lines of [What never happens](#handle) hold against an agent's own commands, not against such a program.

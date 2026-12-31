@@ -94,8 +94,9 @@ function createSwitches({ run, listed, copies = () => [], label, tilde = (p) => 
     set: (path, row, value) => ask(path, isListed(path) ? 'perch.permissions.set' : 'perch.permissions.setCopy', { path, row, value }),
     // a copy's own value dropped: the row borrows again. A workspace has nothing to go back to.
     back: async (path, row) => (isListed(path) ? null : ask(path, 'perch.permissions.setCopy', { path, row, value: null })),
+    // this window's own, as the page with the link is, also beside a tab that shows a chat of another window
     async openCentral() {
-      try { await run('perch.permissions.open'); } catch (_) { /* the Agents part is not running: nothing to open */ }
+      try { await run('perch.permissions.open', { own: true }); } catch (_) { /* the Agents part is not running: nothing to open */ }
     },
   };
 }

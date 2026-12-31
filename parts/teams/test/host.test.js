@@ -6380,52 +6380,39 @@ async function bellWorld() {
   return { view, fake };
 }
 
-test('bell on a series asks This one or The whole series and silences what is picked', async () => {
+/** A bell's click in the page, with what the page asked first already answered; what the bell is then. */
+const bellSays = async (view, id, does) => { view.webview._receive({ type: 'bell', id, does }); await settle(); return bellOfRow(view, id); };
+
+test('the bell silences this one or the whole series, and turns either back on, as the page says; nothing is asked at the top of the window', async () => {
   const { view } = await bellWorld();
   try {
     assert.deepStrictEqual([bellOfRow(view, 'sync'), bellOfRow(view, 'lunch')], ['on', 'on']);
-    ui.answerPick = () => undefined;
-    await clickMeeting(view, 'sync', 'bell');
-    assert.deepStrictEqual([ui.picks, bellOfRow(view, 'sync')], [[['This one', 'The whole series']], 'on'], 'cancelling does nothing');
-    ui.answerPick = () => 'This one';
-    await clickMeeting(view, 'sync', 'bell');
-    assert.strictEqual(bellOfRow(view, 'sync'), 'off');
-    await clickMeeting(view, 'sync', 'bell');   // off: back on, no question
-    assert.deepStrictEqual([bellOfRow(view, 'sync'), ui.picks.length], ['on', 2]);
-    ui.answerPick = () => 'The whole series';
-    await clickMeeting(view, 'sync', 'bell');
-    assert.strictEqual(bellOfRow(view, 'sync'), 'seriesOff');
-    // no series: silenced at once, no question
-    const n = ui.picks.length;
-    await clickMeeting(view, 'lunch', 'bell');
-    assert.deepStrictEqual([bellOfRow(view, 'lunch'), ui.picks.length], ['off', n]);
+    assert.strictEqual(await bellSays(view, 'sync', 'silence'), 'off');
+    assert.strictEqual(await bellSays(view, 'sync', 'unsilence'), 'on');
+    assert.strictEqual(await bellSays(view, 'sync', 'silenceSeries'), 'seriesOff');
+    assert.strictEqual(await bellSays(view, 'sync', 'silenceSeries'), 'seriesOff', 'silenced from another window just before: it stays so');
+    assert.strictEqual(await bellSays(view, 'sync', 'state'), 'seriesOff', "a word it doesn't know");
+    assert.strictEqual(await bellSays(view, 'sync', 'unsilenceSeries'), 'on');
+    assert.strictEqual(await bellSays(view, 'lunch', 'silence'), 'off');
+    assert.strictEqual(await bellSays(view, 'lunch', 'unsilence'), 'on');
+    assert.deepStrictEqual(ui.picks, []);
   } finally { dropCompanion(); }
 });
 
-test('bell on a silenced series offers only Turn the series back on', async () => {
+test("the bell does nothing for a series of none, a word it doesn't know, or a meeting that is gone", async () => {
   const { view } = await bellWorld();
   try {
-    ui.answerPick = () => 'The whole series';
-    await clickMeeting(view, 'sync', 'bell');
-    assert.strictEqual(bellOfRow(view, 'sync'), 'seriesOff');
-    ui.picks.length = 0; ui.answerPick = () => undefined;
-    await clickMeeting(view, 'sync', 'bell');
-    assert.deepStrictEqual([ui.picks, bellOfRow(view, 'sync')], [[['Turn the series back on']], 'seriesOff']);
-    ui.answerPick = () => 'Turn the series back on';
-    await clickMeeting(view, 'sync', 'bell');
-    assert.strictEqual(bellOfRow(view, 'sync'), 'on');
+    for (const does of ['silenceSeries', 'unsilenceSeries', 'state', undefined]) assert.strictEqual(await bellSays(view, 'lunch', does), 'on', String(does));
+    view.webview._receive({ type: 'bell', id: 'gone', does: 'silence' }); await settle();
+    assert.strictEqual(fs.existsSync(path.join(h0().api.reminders.dir(), 'silenced.json')), false, 'nothing is kept');
   } finally { dropCompanion(); }
 });
 
-test('bell off turns it back on, and a meeting that has ended or reminders off draw no bell', async () => {
+test('with reminders off no bell is drawn, and a click that comes late does nothing', async () => {
   const { view } = await bellWorld();
   try {
-    await clickMeeting(view, 'lunch', 'bell');
-    assert.strictEqual(bellOfRow(view, 'lunch'), 'off');
-    await clickMeeting(view, 'lunch', 'bell');
-    assert.deepStrictEqual([bellOfRow(view, 'lunch'), ui.picks.length], ['on', 0]);
     ui.setConfig('teams.calendar.remind', false); await settle();
-    assert.strictEqual(bellOfRow(view, 'lunch'), null);
+    assert.strictEqual(await bellSays(view, 'lunch', 'silence'), null);
     ui.setConfig('teams.calendar.remind', true); await settle();
     assert.strictEqual(bellOfRow(view, 'lunch'), 'on');
   } finally { dropCompanion(); delete ui.config['teams.calendar.remind']; }
@@ -6459,9 +6446,23 @@ test("the Calendar tab's bell message reaches the handler, and both pages are re
   try {
     const panel = await bellTab(view);
     const reads = calReads(h0()).length;
-    panel.webview._receive({ type: 'bell', id: 'lunch' }); await settle();
+    panel.webview._receive({ type: 'bell', id: 'lunch', does: 'silence' }); await settle();
     assert.deepStrictEqual([bellOfRow(view, 'lunch'), tabBell(panel, 'lunch')], ['off', 'off']);
+    panel.webview._receive({ type: 'bell', id: 'sync', does: 'silenceSeries' }); await settle();
+    assert.deepStrictEqual([bellOfRow(view, 'sync'), tabBell(panel, 'sync'), ui.picks], ['seriesOff', 'seriesOff', []]);
     assert.strictEqual(calReads(h0()).length, reads, 'redraw reads nothing');
+  } finally { dropCompanion(); }
+});
+
+test("a bell that can't be kept stays as it was, and the log says why, whichever page it was clicked in", async () => {
+  const { view } = await bellWorld();
+  try {
+    const panel = await bellTab(view);
+    fs.mkdirSync(path.join(h0().api.reminders.dir(), 'silenced.json'));   // where the list of the silenced is written
+    for (const page of [view, panel]) {
+      ui.out.length = 0; page.webview._receive({ type: 'bell', id: 'lunch', does: 'silence' }); await settle();
+      assert.deepStrictEqual([ui.out.length, /silenced\.json/.test(ui.out[0]), bellOfRow(view, 'lunch')], [1, true, 'on']);
+    }
   } finally { dropCompanion(); }
 });
 

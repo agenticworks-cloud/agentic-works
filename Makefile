@@ -81,8 +81,14 @@ release-publish-check:
 	  git log --format=%T FETCH_HEAD | grep -qxF "$$(git rev-parse 'HEAD^{tree}')" || \
 	  { echo "HEAD's files aren't public yet; wait for Publish to copy them, or see what stopped it (Actions, Publish, in agenticworks-cloud/awp)"; exit 1; }
 
+## A release's page on VirusTotal: this address, then its .vsix's SHA-256, as stamped in dist/'s installer (note 921)
+SCAN_PAGE = https://www.virustotal.com/gui/file/
+VSIX_SHA = sed -n 's/^AGENTIC_WORKS_SHA256="\([0-9a-f]*\)"$$/\1/p' dist/agentic-works-install.sh
+
 ## Publish Agentic Works Audio when dist/ has a new version of it, then dist/ as a GitHub release, tagged at HEAD.
 ## dist/'s .vsix may hold only HEAD's files and npm packages, and its installer must be the one HEAD's files make.
+## Before any of it goes out, VirusTotal scans that .vsix, as a release can't be changed once it is out: when something
+## flags it, or there is no answer, nothing goes out, unless SCAN=skip says to go on without asking (note 921).
 ## The release and the tags are made in the private repo (awp); the Publish workflow, started last,
 ## copies them to the public one (note 910). The owner's action: nothing in the build or the tests runs it
 release-publish: release-publish-check
@@ -95,16 +101,21 @@ release-publish: release-publish-check
 	@tmp=$$(mktemp -d) && sh installer/build-release.sh $(VERSION) dist/$(VSIX) "$$tmp" && \
 	  cmp -s "$$tmp/agentic-works-install.sh" dist/agentic-works-install.sh; same=$$?; rm -rf "$$tmp"; \
 	  [ "$$same" = 0 ] || { echo "dist/ is stale (its installer isn't the one HEAD's files make); run make release"; exit 1; }
+	@if [ "$(SCAN)" = skip ]; then echo "VirusTotal isn't asked: drop dist/$(VSIX) on virustotal.com yourself, if it has no page there yet"; \
+	  else node scripts/virustotal.js --send dist/$(VSIX) || \
+	  { echo "Nothing went out. The lines above say why; make release-publish SCAN=skip goes on without asking (note 921)"; exit 1; }; fi
 	node scripts/audio-release.js publish
-	@printf 'Agentic Works %s\n\nInstall: curl -fsSL https://agenticworks.cloud/install | bash\n' \
-	  "$(VERSION)" > dist/release-notes.md
+	@printf 'Agentic Works %s\n\nInstall: curl -fsSL https://agenticworks.cloud/install | bash\n\nMalware scan of the .vsix, by VirusTotal: %s\n' \
+	  "$(VERSION)" "$(SCAN_PAGE)$$($(VSIX_SHA))" > dist/release-notes.md
 	gh release create v$(VERSION) dist/agentic-works-install.sh dist/$(VSIX) --repo agenticworks-cloud/awp --title "Agentic Works $(VERSION)" \
 	  --target "$$(git rev-parse HEAD)" --notes-file dist/release-notes.md
 	gh workflow run publish.yml --repo agenticworks-cloud/awp --ref main
 
-## Make a branch site-install-$(VERSION) on main in REPO (an awp clone) whose one change is site/install, dist/'s
+## Make a branch site-install-$(VERSION) on main in REPO (an awp clone) whose changes are site/install, dist/'s
 ## installer, once it is byte for byte the published v$(VERSION) one (AGENTIC_WORKS_PUBLISHED_INSTALLER: a local copy,
-## for the tests). Git plumbing and a temp index: no checkout, index or working file of REPO is touched (note 930).
+## for the tests), and the front page's link to that release's scan on VirusTotal. The scan has to be there and clean,
+## unless SCAN=skip says to go on without asking (note 921).
+## Git plumbing and a temp index: no checkout, index or working file of REPO is touched (note 930).
 ## Pushing the branch and opening the PR are the owner's steps, after release-publish. Before the switch-over, while
 ## main has no site/, it refuses: a branch whose one file is site/install would start the site without its pages
 REPO ?= .
@@ -124,9 +135,17 @@ release-site:
 	  export GIT_INDEX_FILE="$$d/index"; \
 	  g show main:site/install 2> /dev/null | cmp -s - dist/agentic-works-install.sh && { echo "site/install is already $(VERSION)'s."; exit 0; }; \
 	  ! g rev-parse -q --verify "refs/heads/$$br" > /dev/null || { echo "$$br exists already."; exit 1; }; \
+	  sha=$$($(VSIX_SHA)); if [ "$(SCAN)" = skip ]; then echo "VirusTotal isn't asked: look yourself at $(SCAN_PAGE)$$sha"; \
+	  else node scripts/virustotal.js "$$sha" || \
+	  { echo "No branch was made. The lines above say why; make release-site SCAN=skip goes on without asking (note 921)"; exit 1; }; fi; \
+	  g show main:site/index.html > "$$d/main.html" || { echo "couldn't read main's site/index.html in $(REPO)"; exit 1; }; \
+	  sed "s|\($(SCAN_PAGE)\)[0-9a-f]\{64\}|\1$$sha|g" "$$d/main.html" > "$$d/index.html" || { echo "couldn't write the page"; exit 1; }; \
+	  grep -qF "$(SCAN_PAGE)$$sha" "$$d/index.html" || echo "The front page links to no scan, so only site/install changes."; \
 	  blob=$$(g hash-object -w "$$inst") || { echo "couldn't store the installer in $(REPO)"; exit 1; }; \
+	  page=$$(g hash-object -w "$$d/index.html") || { echo "couldn't store the page in $(REPO)"; exit 1; }; \
 	  g read-tree main || { echo "couldn't read main in $(REPO)"; exit 1; }; \
 	  g update-index --add --cacheinfo 100755,$$blob,site/install || { echo "couldn't stage site/install"; exit 1; }; \
+	  g update-index --cacheinfo 100644,$$page,site/index.html || { echo "couldn't stage site/index.html"; exit 1; }; \
 	  tree=$$(g write-tree) || { echo "couldn't write the tree"; exit 1; }; \
 	  commit=$$(g commit-tree -p main -m "install: Agentic Works $(VERSION)" $$tree) || { echo "couldn't commit"; exit 1; }; \
 	  g branch $$br $$commit || { echo "couldn't make $$br"; exit 1; }; \

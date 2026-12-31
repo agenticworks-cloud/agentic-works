@@ -685,9 +685,10 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
     // the listed workspaces that exist, for the Agents part; and the gear's tab: { path }, checked by the panels
     'gannet.workspaces': () => listed(),
     'gannet.openPermissions': (spec) => permissions.open(spec),
-    // every copy Repos remembers, { path, repo }; and the title bar's shield: the central tab, the Agents part's
+    // every copy Repos remembers, { path, repo }; and the title bar's shield: the central tab, the Agents part's, for
+    // this window, also where a tab in front shows a chat of another window
     'gannet.copies': () => copies().map(({ path, repo }) => ({ path, repo })),
-    'gannet.openCentralPermissions': () => vscode.commands.executeCommand('perch.permissions.open'),
+    'gannet.openCentralPermissions': () => vscode.commands.executeCommand('perch.permissions.open', { own: true }),
   };
 
   context.subscriptions.push(

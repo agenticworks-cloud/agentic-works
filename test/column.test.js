@@ -17,3 +17,13 @@ test('the Repos part takes the rule from it', () => {
   const { pickColumn } = require('../parts/repos/src/column');
   assert.strictEqual(require('../parts/repos/src/repoPanel').pickColumn, pickColumn);
 });
+
+// A chat that runs in another window has a tab of a type of its own here (note 225): a chat's tab like any other
+test("a chat of another window's is a chat", () => {
+  const { pickColumn } = require('../parts/repos/src/column'), [own, shared] = ['perch.session', 'perch.shared'].map((type) => `mainThreadWebview-${type}`);
+  const opens = (...groups) => pickColumn(groups.map(([isActive, ...viewTypes], i) => ({ viewColumn: i + 1, isActive, viewTypes })));
+  assert.strictEqual(opens([true, shared], [false, '']), 2, 'never in a group of them');
+  assert.strictEqual(opens([true, own, shared], [false, '']), 2, 'nor in one of both');
+  assert.strictEqual(opens([true, shared], [false, own]), 'beside');
+  for (const other of ['perch.sharedPermissions', 'perch.permissions', 'gannet.repo']) assert.strictEqual(opens([true, `mainThreadWebview-${other}`], [false, '']), 1, other);
+});

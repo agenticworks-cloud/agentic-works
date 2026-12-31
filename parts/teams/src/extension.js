@@ -889,7 +889,7 @@ function activate(context, deps = {}) {
         return null;
       }
     },
-    openMeeting: (id) => openMeetingChat(id), joinMeeting: (id) => joinClicked(id), openOutlook: (id) => openOutlook(id), invitation: async (id) => ({ ...(await readInvitation(g, id)), rules: conversations.linkRules }), openJiraLink: (m) => conversations.openJiraLink(m), newMeeting, timeOff, bell: (id) => bellClicked(id), views: (list) => meetingViews(list) });
+    openMeeting: (id) => openMeetingChat(id), joinMeeting: (id) => joinClicked(id), openOutlook: (id) => openOutlook(id), invitation: async (id) => ({ ...(await readInvitation(g, id)), rules: conversations.linkRules }), openJiraLink: (m) => conversations.openJiraLink(m), newMeeting, timeOff, bell: (id, does) => bellClicked(id, does), views: (list) => meetingViews(list) });
   /** 'allowed' | 'notAsked' | 'asking' | 'refused' | 'noAccess'. A 403 with Agentic Works' own app means the grant was
    *  taken back: Allow calendar again; with a company app or the token file, that way's no-access line. */
   function calendarAccess() {
@@ -1081,20 +1081,18 @@ function activate(context, deps = {}) {
     const st = reminders && remindOn() ? reminders.store.state() : null, at = now();
     return list.map((m) => meetingView(m, st && !m.allDay && m.end > at ? bellOf(m, st) : null, noChat.has(m.id)));
   }
-  /** The bell clicked in Today or the card: on silences (this one, or the series when asked), off or seriesOff turns back on. */
-  async function bellClicked(id) {
+  /** A bell clicked in Today or the card. `does` is what he picked there, with a series' question already answered in the
+   *  page (bell.js): silence or unsilence this meeting, or silenceSeries or unsilenceSeries. Async, so that a list that
+   *  can't be written goes to the log from either page. */
+  async function bellClicked(id, does) {
     if (!reminders || !remindOn()) return;
-    const m = meetingOf(id);
+    const m = meetingOf(id), { store } = reminders;
     if (!m) return;
-    const store = reminders.store, bell = bellOf(m, store.state());
-    if (bell === 'seriesOff') {
-      if ((await vscode.window.showQuickPick(['Turn the series back on'])) !== 'Turn the series back on') return;
-      store.unsilenceSeries(m.seriesId);
-    } else if (bell === 'off') store.unsilence(id);
-    else if (m.seriesId) {
-      const pick = await vscode.window.showQuickPick(['This one', 'The whole series']);
-      if (pick === 'The whole series') store.silenceSeries(m.seriesId); else if (pick === 'This one') store.silence(id); else return;
-    } else store.silence(id);
+    if (does === 'silence') store.silence(id);
+    else if (does === 'unsilence') store.unsilence(id);
+    else if (does === 'silenceSeries' && m.seriesId) store.silenceSeries(m.seriesId);
+    else if (does === 'unsilenceSeries' && m.seriesId) store.unsilenceSeries(m.seriesId);
+    else return;
     redrawBells();
     remindTick();
   }
@@ -1108,8 +1106,8 @@ function activate(context, deps = {}) {
     const r = timeOffNews.find(id);
     if (r) { openCalendar(r.from); timeOffNews.see(id); }
   }
-  sidebar.onCalendar(({ type, id }) => {
-    const run = { allowCalendar: sidebarAllowCalendar, openMeeting: () => openMeeting(id), joinMeeting: () => joinClicked(id), bell: () => bellClicked(id), openCalendar: () => openCalendar(), openTimeOff: () => openTimeOff(id), seeTimeOff: () => timeOffNews.see(id) }[type];
+  sidebar.onCalendar(({ type, id, does }) => {
+    const run = { allowCalendar: sidebarAllowCalendar, openMeeting: () => openMeeting(id), joinMeeting: () => joinClicked(id), bell: () => bellClicked(id, does), openCalendar: () => openCalendar(), openTimeOff: () => openTimeOff(id), seeTimeOff: () => timeOffNews.see(id) }[type];
     Promise.resolve().then(run).catch(log);
   });
   // the sidebar coming into sight reads Today; the poller is stopped while signed out or after a 403, and the read

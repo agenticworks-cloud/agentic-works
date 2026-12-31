@@ -141,6 +141,7 @@ const moves = (m) => m.ui.traces.filter((l) => /the chat goes on in session/.tes
     copy.emit({ kind: 'result', ok: true, cost: 4 });
     copy.cleared('after-copy'); await flush();
     assert.deepStrictEqual([recordOf(m, 'jira:PROJ-2'), s.agentSessionId, s.costSoFar], ['after-copy', 'after-copy', 0], 'the turn still running');
+    assert.deepStrictEqual(['copyOf' in s.toState().periods[0], m.perch.owner('claude', old)], [false, null], 'nor is what the copy was made of a session of the tab any more');
     copy.cleared('and-again'); await flush();
     assert.strictEqual(recordOf(m, 'jira:PROJ-2'), 'and-again');
     copy.finish(); await flush();

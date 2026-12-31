@@ -563,8 +563,6 @@ Each turn is a new `codex exec` process, through the Codex SDK (src/codexAgent.j
   (src/prices.js:19, 86-103).
 - **The gateway's model list:** fetched every 10 min, and tried again 1 min after a failure, silently
   (extension.js:1758-1772).
-- **The headless run that notes a merged PR in its session** (`claude -p`): a 120 s limit, never tried again; failures
-  go only to the Agents output channel (extension.js:2202-2242).
 - `agenticWorks.connectClaudeNotNow` only ticks the walkthrough's step (root `src/extension.js`:590).
 
 <a id="root"></a>
@@ -851,7 +849,7 @@ Paths start at `parts/teams/`.
 
 ### Elsewhere
 
-40. Silent: the price table (with no timeout either), the gateway's model list and the headless merged-PR note
+40. Silent: the price table (with no timeout either) and the gateway's model list
     ([Voice, the code index and the rest](#agents-other)).
 
 <a id="notes"></a>

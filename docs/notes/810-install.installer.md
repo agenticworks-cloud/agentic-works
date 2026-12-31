@@ -56,9 +56,10 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
 - Updating Agentic Works = downloading and running the newest installer; Agentic Works does not update itself while it comes from
   GitHub.
 - `make release` builds the `.vsix` and writes its version, its SHA-256 and the helper into a copy of the script,
-  in `dist/`. `make release-publish` creates the GitHub release with both (`gh release create`), since 1.1.38 in the
-  private repo, and starts Publish, which copies it to the public one ([note 910](910-repo.going-public.md#releases)).
-  Publishing a release is Sean's action.
+  in `dist/`. `make release-publish` has VirusTotal scan the `.vsix`
+  ([note 921](921-release.scans-by-others.md#the-scan-of-each-release)), then creates the GitHub release with both
+  (`gh release create`), since 1.1.38 in the private repo, and starts Publish, which copies it to the public one
+  ([note 910](910-repo.going-public.md#releases)). Publishing a release is Sean's action.
 - Agentic Works Audio goes by its own version, `<V>` in `parts/agents/audio/package.json` (note 260). With no tag
   `agentic-works-audio-v<V>` yet, `make release` builds `dist/agentic-works-audio-<V>.vsix` and checks that it holds
   the recorder's libraries and the engine, and `make release-publish` publishes it first, before the GitHub release.
@@ -1108,8 +1109,8 @@ window opened from inside it. The socket is VS Code's own test for the hand-over
   `release-publish-check` refuses unless the tree is clean, HEAD is in origin's main (main takes
   changes only through PRs, so the branch pushed for one isn't enough) and a commit on the public repo's main has
   HEAD's files (note 910), and the publish refuses a stale `dist/` (version, checksum or `.vsix` not matching, a file
-  in the `.vsix` that HEAD hasn't, or an installer HEAD's files don't make) — Sean's action, never run by the build or
-  the tests.
+  in the `.vsix` that HEAD hasn't, or an installer HEAD's files don't make), and a `.vsix` that VirusTotal flags or has
+  no answer on, unless `SCAN=skip` (note 921) — Sean's action, never run by the build or the tests.
 - Agentic Works Audio (note 260): while its version `<V>` has no tag `agentic-works-audio-v<V>`, `make release` also
   builds `dist/agentic-works-audio-<V>.vsix` and checks that it holds the recorder's libraries and the engine, and
   `make release-publish` publishes it before the GitHub release; with the tag there and its files changed since, the

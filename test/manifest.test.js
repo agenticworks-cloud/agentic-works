@@ -243,7 +243,7 @@ test('real tree builds', () => {
     assert.strictEqual(sw.default, true, p.id);
     assert.strictEqual(sw.description, `${p.title}: switch this part on or off.`, p.id);
   }
-  for (const type of ['perch.session', 'chirp.conversation', 'jay.ticket', 'jay.page', 'pigeon.thread']) {
+  for (const type of ['perch.session', 'perch.shared', 'chirp.conversation', 'jay.ticket', 'jay.page', 'pigeon.thread']) {
     assert.ok(m.activationEvents.includes(`onWebviewPanel:${type}`), type);
   }
   // Every view and menu entry carries its part's switch; every icon path exists.
@@ -367,7 +367,7 @@ test('Markdown files open rendered by default, and their diffs stay text', () =>
   const d = buildManifest(root).contributes.configurationDefaults;
   assert.deepStrictEqual(d['workbench.editorAssociations'], { '*.md': 'vscode.markdown.preview.editor' });
   assert.deepStrictEqual(d['workbench.diffEditorAssociations'], { '*.md': 'default' });
-  assert.deepStrictEqual(d['workbench.editor.autoLockGroups'], { 'mainThreadWebview-perch.session': true }, "Perch's own default is still there");
+  assert.deepStrictEqual(d['workbench.editor.autoLockGroups'], { 'mainThreadWebview-perch.session': true, 'mainThreadWebview-perch.shared': true }, "Perch's own defaults are still there");
 });
 
 // VS Code's switch is an icon and a key (Ctrl+Shift+V) that few know, so the tab row of a Markdown file says it in a
@@ -570,6 +570,28 @@ test("an agent tab's title bar has the + and no Sessions… icon, which is in it
   const at = (command) => pkg.contributes.menus['editor/title'].filter((m) => m.command === command).map((m) => m.group);
   assert.deepStrictEqual([at('perch.new'), at('perch.sessions')], [['navigation@1'], ['1_new@4']]);
   assert.ok(!(pkg.contributes.menus.commandPalette || []).some((m) => m.command === 'perch.sessions' && m.when === 'false'));
+});
+
+// A chat that runs in another window has a tab of a type of its own here (note 225): its +, its … menu and its Rename…
+// are those of this window's own chats, but there is no side bar to move it to
+test("a chat's tab offers the same whichever window runs the chat, but for the move to the side bar", () => {
+  const { menus } = buildManifest(root).contributes, perchs = (menu) => menus[menu].filter((e) => /^perch\./.test(e.command));
+  // the part's commands that a menu offers while these context keys have these values: its conditions are asked, not
+  // compared. One on a key with no value here, such as a setting, counts as met
+  const offered = (menu, keys) => perchs(menu).filter(({ when }) => /^[^(]+ && \((.+)\)$/.exec(when)[1].split(' && ').every((condition) => {
+    const [, key, how, value] = /^(\S+) (==|=~) .(.+).$/.exec(condition) || [];
+    return !(key in keys) || (how === '==' ? keys[key] === value : new RegExp(value).test(keys[key]));
+  })).map((e) => e.command).sort();
+  const inFront = (activeWebviewPanelId) => offered('editor/title', { activeWebviewPanelId });
+  const clicked = (type) => offered('editor/title/context', { resourceScheme: 'webview-panel', resourcePath: `webview-panel/webview-${type}-1f0e` });
+  const both = ['perch.continueInClaude', 'perch.continueInCodex', 'perch.handoff', 'perch.meter.refresh', 'perch.new', 'perch.newClaude', 'perch.newClaudeGateway',
+    'perch.newCodex', 'perch.refreshModels', 'perch.renameTab', 'perch.sessions', 'perch.setTopic'];
+  assert.deepStrictEqual(inFront('perch.session'), [...both, 'perch.moveToSidebar'].sort());
+  assert.deepStrictEqual(inFront('perch.shared'), both);
+  for (const type of ['perch.session', 'perch.shared']) assert.deepStrictEqual(clicked(type), ['perch.renameClickedTab'], type);
+  for (const type of ['perch.permissions', 'perch.sharedPermissions', 'perch.sessions', 'perch-shared', 'a.perch.shared', 'gannet.repo']) {
+    assert.deepStrictEqual([inFront(type), clicked(type)], [[], []], type);
+  }
 });
 
 // The Sessions view's Connections button (note 110): the Agents part's own command, which opens Agentic Works' page at

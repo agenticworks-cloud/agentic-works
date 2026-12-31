@@ -51,7 +51,7 @@ async function heldIn(tab, messages, conversations) {
 
 // of messages that no turn has, those the user didn't take back (×). One they did goes nowhere, and its bubble goes now
 function wanted(tab, messages) {
-  for (const m of messages) if (m.recall && m.recall !== 'gone') { m.recall = 'gone'; tab.gone(m.qid); }
+  for (const m of messages) if (m.recall && m.recall !== 'gone') { m.recall = 'gone'; tab.gone(m.qid, false, m.asker); }
   return messages.filter((m) => !m.recall);
 }
 
@@ -62,22 +62,22 @@ function wanted(tab, messages) {
 function notHeld(tab, messages, held) {
   for (const m of messages) {
     if (m.recall === 'gone' || !held(m)) continue;
-    if (m.recall === 'asked') { m.recall = 'late'; tab.late(m.qid); } else tab.started(m.qid);
+    if (m.recall === 'asked') { m.recall = 'late'; tab.late(m.qid, 'taken', m.asker); } else tab.started(m.qid);
     tab.delivered(m.carried, m.went);
   }
   return wanted(tab, messages.filter((m) => !held(m)));
 }
 
 /**
- * Messages (`{ qid, composed }`) that go nowhere now are put back in the box, in order, and their bubbles go; the one a
- * turn was begun with has no `qid` on its bubble, which stays. The box takes words and files: a picture is missed, and
- * that is said. Returns how many are there: none that the user took back.
+ * Messages (`{ qid, composed, clicked }`) that go nowhere now are put back in the box, in order, and their bubbles go;
+ * the one a turn was begun with has no `qid` on its bubble, which stays. The box takes words and files: a picture is
+ * missed, and that is said. Returns how many are there: none that the user took back.
  */
 function backInBox(tab, messages) {
   const back = wanted(tab, messages);
-  for (const { qid } of back) tab.gone(qid, true);
-  tab.putBack(back.map((m) => m.composed));
-  const pictures = back.reduce((n, m) => n + m.composed.images.length, 0);
+  const pictures = back.reduce((n, { clicked, composed: { by, images } }) => n + (tab.pageKeeps(by, clicked) ? 0 : images.length), 0);
+  for (const m of back) m.boxed = true;   // so that one write takes them from the messages of the tab's file (CarryOn.keep)
+  tab.putBack(back.map(({ qid, composed, clicked }) => ({ ...composed, qid, clicked })));
   if (pictures) tab.post({ kind: 'note', text: pictures === 1 ? "A picture couldn't go back in the box: add it again." : `${pictures} pictures couldn't go back in the box: add them again.` });
   return back.length;
 }
@@ -169,7 +169,13 @@ class HandOver {
       if (tab.agent || (ended && to === ended.to)) { if (!copy && !ended) await this.wait(this.hasResult, RESULT_MS); await this.letGo(); }
       // the user took back all there was to go on with
       if (!this.carries && !tab.turnMessages.length && !tab.queue.length) { this.giveUp(); return; }
-      if (!tab.claudeStartHeld()) { if (to === copy) tab.goOnInCopy(); this.start(); return; }
+      if (!tab.claudeStartHeld()) {
+        if (!tab.mayRun()) { this.giveUp(); return; }   // the conversation is another window's by now (note 225)
+        if (tab.lastRead.isOld()) await this.wait(tab.lastRead.again());   // or was meanwhile
+        if (to === copy) tab.goOnInCopy();
+        this.start();
+        return;
+      }
       // its login went meanwhile, say: the one after it. Why isn't quoted, as those words name the account
       this.trace(`${to.id} can't start`);
       this.onward.mark(to.id, { why: 'account', code: 'authentication_failed' });
@@ -181,9 +187,11 @@ class HandOver {
   }
   /**
    * The end of a wait, in the process that stayed: it is on the account that has room, in this conversation, and gets
-   * all of it now.
+   * all of it now, unless that is another window's by now. Was it that meanwhile, a new one that knows all of it does.
    */
   goHere() {
+    if (!this.tab.mayRun()) { this.giveUp(); return; }
+    if (this.tab.lastRead.isOld()) { this.go(); return; }
     try { this.onward.say(this.ended.line); this.start(); } catch (e) {
       this.trace(`going on after the wait failed: ${words(e)}`);
       this.giveUp();
@@ -347,6 +355,7 @@ class HandOver {
     else if (agent) {
       back = [...this.asked.filter((m) => this.back.has(m)), ...typed];
       onward.leave(this.asked.filter((m) => !this.back.has(m)));
+      for (const m of back) tab.forget(m.qid);   // before the result lets go of what went once with one of them
       for (const ev of said) this.tell(ev);
     } else {
       const here = this.here(), last = here.findIndex((ev) => ev.kind === 'result');
@@ -358,7 +367,7 @@ class HandOver {
       tab.relogin = false;   // no process holds that login
     }
     this.trace(`the turn isn't gone on with: ${backInBox(tab, back)} messages are back in the box`);
-    onward.keep({ boxed: true });
+    onward.keep();
   }
 
   /**
@@ -368,10 +377,11 @@ class HandOver {
    * are a list of their own from here on, as the tab's is emptied (CarryOn.leave).
    */
   giveUp() {
-    const { tab, onward } = this, messages = [...tab.turnMessages, ...this.typed()];
+    const { tab, onward } = this, { clicked } = tab, messages = [...tab.turnMessages, ...this.typed()];
     this.given = true; this.close();
     this.endProcess(); this.over();
-    onward.givenUp += 1;
+    for (const m of messages) m.clicked = clicked;
+    onward.givenUp = { clicked };
     onward.leave(messages, this.gone);
     this.trace('the move is given up');
     // the numbers of the turn's parts, the last one's where they came, and none of the words of its error

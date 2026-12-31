@@ -24,6 +24,7 @@ holds the changes since 2026-11-28 that have no note of their own.
 - [223](223-tab.adding-files.md) — adding files to a chat
 - [224](224-tab.open-chat.md) — Open chat, then **Ask**, now an icon: one Claude chat for each Teams chat, email thread,
   ticket, page, PR and commit
+- [225](225-tab.other-windows.md) — a chat of another window, shown and driven in this one
 
 ## How a tab connects
 

@@ -90,7 +90,7 @@ test("a holiday is as red as a weekend, its day and its name; one that may not b
 test("the location's card: its holidays still to come, all that are published, under their years", () => {
   const p = page(); p.off({ holidays: [...HOLIDAYS, NEXT] }); p.over(p.q('.place'));
   assert.deepStrictEqual(card(p), ['Holidays, United States', '2026', 'Thu, Dec 24', 'Winter Holiday', 'Fri, Dec 25', 'Christmas Day', '2027', 'Fri, Jan 1', "New Year's Day", 'Mon, May 31', 'Memorial Day'], 'July 3 is over');
-  assert.deepStrictEqual([p.all('.card button').length, p.q('.card').getAttribute('aria-label')], [0, 'Holidays, United States']);
+  assert.deepStrictEqual([p.all('.card button, .card .actions').length, p.q('.card').getAttribute('aria-label')], [0, 'Holidays, United States'], 'no buttons, nor an empty line for them');
   const italy = { ...HOLIDAYS[0].locations[1], days: [h('2026-12-17', 'Founders Day'), h('2026-12-16', 'Market Day'), ...HOLIDAYS[0].locations[1].days] };
   p.off({ place: 'Italy', holidays: [{ ...HOLIDAYS[0], locations: [italy] }] });
   assert.deepStrictEqual(card(p), ['Holidays, Italy (Lazio)', '2026', 'Thu, Dec 17', 'Founders Day', 'Fri, Dec 18', 'Patron Saints (Rome only)', 'Sat, Dec 19', 'Saturday Fair'], "today's too, and what each is for");
@@ -177,7 +177,7 @@ test("the location's card stays below it and scrolls in a short tab, so the loca
   assert.match(CSS, /\.card:has\(\.days\) \{[^}]*overflow-y: auto/);
   // read half way as the tab redraws itself, which it does each minute; a browser forgets it with the lines taken out
   const c = p.q('.card'), take = c.replaceChildren; c.replaceChildren = function (...x) { this.scrollTop = 0; return take.apply(this, x); };
-  p.over(p.q('.place')); c.scrollTop = 90; p.meetings(); assert.strictEqual(c.scrollTop, 90, 'where he was in it'); p.set('.place', 'Italy'); assert.strictEqual(c.scrollTop, 0, 'another list, from its top');
+  p.over(p.q('.place')); c.scrollTop = 90; p.meetings(); assert.deepStrictEqual([c.scrollTop, c.style.minHeight], [90, ''], 'where he was in it, and no taller than the tab'); p.set('.place', 'Italy'); assert.strictEqual(c.scrollTop, 0, 'another list, from its top');
 });
 
 test("nothing of the location's card shows beside its open menu", () => {

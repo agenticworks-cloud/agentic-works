@@ -19,7 +19,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-parts-files-'));
 const PIC = { mime: 'image/png', data: 'iVBORw0KGgo=', thumb: 'data:image/jpeg;base64,/9j/4AAQ' }, { thumb: THUMB, ...SENT } = PIC;
 /** What went once with a message that carried nothing. */
 const NOTHING = { handoff: false, records: 0, tldr: false, pack: '' };
-const PR = { ref: 'acme/app#7', url: 'https://example.com/acme/app/pull/7' }, RECORD = `For the record: PR ${PR.ref} (${PR.url}) was merged at 10:00.`;
+const RECORD = 'For the record: PR acme/app#7 (https://github.com/acme/app/pull/7) was merged at 10:00.';
 const TLDR = { lines: ['Ana asks you to check the rotated keys.'], count: 3, unit: 'message', to: '2026-12-24T09:00:00.000Z', at: '2026-12-24T09:01:00.000Z' };
 /** Wait for what takes some ticks, up to two seconds; the assertion after it says if it never came */
 const until = async (there) => { for (let i = 0; i < 400 && !there(); i++) await new Promise((r) => setTimeout(r, 5)); };
@@ -72,6 +72,18 @@ async function open({ kind = 'claude', ...options } = {}) {
     m.ui.editor = undefined; t.ide = false; copies.push(t.compose('bare', [], [], null));
     for (const c of copies) assert.deepStrictEqual(JSON.parse(JSON.stringify(c)), c);
     assert.deepStrictEqual(copies.map((c) => c.own), [false, false, false, true, false], 'whether it is one of Claude Code\'s own commands');
+    m.perch.dispose();
+  }
+  // one that another window's page wrote says so, with what was in front there: also read back from a file, on its
+  // line, and in what is kept of it for a refusal. With nothing in front there, it says that
+  for (const there of [{ block: '\n\n<ide_context>\nActive file: web.js\n</ide_context>', tag: 'web.js', what: 'file web.js', file: '/work/app/web.js' }, null]) {
+    const { m, t, events, front } = await open({ config: { ideContext: true } }); front(file('one.js'));
+    const composed = t.compose('and this?', [], [], null, { by: 'k1#2', box: { chips: [] }, front: there }), by = 'k1#2', tag = there ? 'web.js' : undefined;
+    assert.deepStrictEqual([composed.by, composed.there, JSON.parse(JSON.stringify(composed))], [by, there, composed]);
+    t.ensureAgent(); t.dispatch(JSON.parse(JSON.stringify(composed)));
+    assert.deepStrictEqual([t.agent.sent.map(String), t.agent.shownAs], [['and this?' + (there ? there.block : '')], [{ text: 'and this?', tag, by }]]);
+    const [line] = events('user'); assert.deepStrictEqual(line, { kind: 'user', text: 'and this?', queued: false, ...(there ? { tag } : {}), by });
+    assert.deepStrictEqual(t.turnSent, { text: 'and this?', offered: [], chips: [], by, there, shown: line });
     m.perch.dispose();
   }
 
@@ -142,10 +154,10 @@ async function open({ kind = 'claude', ...options } = {}) {
     assert.deepStrictEqual([one.carried, two.carried, t.agent.sent.map(String)], [NOTHING, { ...NOTHING, handoff: true }, ['EARLIER\n\ntwo', 'one']]);
     t.agent.finish(); t.agent.finish();
     // a slash command takes none of what waits, or it would not be run: the message after it does
-    t.noteMerged(PR, '10:00'); m.perch.showTldr(t, TLDR);
+    t.records.push(RECORD); m.perch.showTldr(t, TLDR);
     say('/compact'); assert.deepStrictEqual([last(), sent()], [NOTHING, '/compact']); t.agent.finish();
     say('three'); assert.deepStrictEqual([last(), sent()], [{ ...NOTHING, records: 1, tldr: true }, `${RECORD}\n\n${blockOf(TLDR)}\n\nthree`]); t.agent.finish();
-    t.noteMerged(PR, '10:00'); t.noteMerged(PR, '10:00'); say('four'); assert.deepStrictEqual(last(), { ...NOTHING, records: 2 }); t.agent.finish();
+    t.records.push(RECORD); t.records.push(RECORD); say('four'); assert.deepStrictEqual(last(), { ...NOTHING, records: 2 }); t.agent.finish();
     v.fire({ type: 'setPack', sid, pack: 'pstack' });
     say('/compact'); assert.deepStrictEqual(last(), NOTHING); t.agent.finish();
     say('five'); assert.deepStrictEqual([last(), /^five\n\n<skill_pack>\n[^]*pstack/.test(sent())], [{ ...NOTHING, pack: 'pstack' }, true]);
@@ -221,7 +233,7 @@ async function open({ kind = 'claude', ...options } = {}) {
   {
     const { m, t, add, say, events } = await open({ kind: 'codex' }), gone = file('gone.txt');
     say('hi'); t.agent.finish(); t.switchVendor('claude', { handoff: { text: 'EARLIER', fits: true, messages: 1 } });
-    t.noteMerged(PR, '10:00'); m.perch.showTldr(t, TLDR);
+    t.records.push(RECORD); m.perch.showTldr(t, TLDR);
     const chips = add(gone); fs.rmSync(gone);
     say('', { chips }); assert.deepStrictEqual([events('note').pop().text, t.agent.sent, t.turnMessages, t.chips, events('user').length], ['1 file not found, so nothing was sent', [], [], [], 1]);
     say('next'); assert.deepStrictEqual([t.agent.sent.map(String), t.turnMessages[0].carried], [[`EARLIER\n\n${RECORD}\n\n${blockOf(TLDR)}\n\nnext`], { ...NOTHING, handoff: true, records: 1, tldr: true }]);

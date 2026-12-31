@@ -1,7 +1,8 @@
 'use strict';
 // The site's pages (site/, which agenticworks.cloud serves): every picture and every link to a file of the site's own
 // leads to one that is there, and each picture says in words what it shows. The pages are written by hand and nothing
-// builds them, so a name mistyped or a picture left out fails here and not in front of a reader.
+// builds them, so a name mistyped or a picture left out fails here and not in front of a reader. So does a link to the
+// malware scan of another release than the one the site installs (note 921).
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -27,6 +28,13 @@ test("every picture and link to a file of the site's own leads to one that is th
   const given = pages.flatMap((page) => tagsOf(page, 'a|img|link').map((t) => ({ page, address: t.name === 'img' ? t.src : t.href })));
   assert.ok(pages.includes('blog/index.html') && given.length > pages.length, 'the pages were read');
   assert.deepStrictEqual(given.filter(({ page, address }) => { const f = served(page, address); return f && !isFile(f); }), []);
+});
+
+test("the page's link to VirusTotal is for the release that the site's installer installs", () => {
+  const [, sha] = fs.readFileSync(path.join(site, 'install'), 'utf8').match(/^AGENTIC_WORKS_SHA256="([0-9a-f]{64})"$/m);
+  const links = tagsOf('index.html', 'a').map((t) => new URL(t.href, `https://${HOST}/`))
+    .filter((url) => url.host.endsWith('virustotal.com')).map((url) => url.href);
+  assert.deepStrictEqual(links, [`https://www.virustotal.com/gui/file/${sha}`]);
 });
 
 test('each picture says in words what it shows', () => {

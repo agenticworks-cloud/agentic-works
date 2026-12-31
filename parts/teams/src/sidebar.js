@@ -64,7 +64,7 @@ class Sidebar {
       }
       // More chats… at the foot of Chats
       else if (m && m.type === 'moreChats') for (const fn of this.morers) fn();
-      else if (m && CALENDAR.has(m.type)) for (const fn of this.calendarHandlers) fn({ type: m.type, id: m.id == null ? null : String(m.id) });
+      else if (m && CALENDAR.has(m.type)) for (const fn of this.calendarHandlers) fn({ type: m.type, id: m.id == null ? null : String(m.id), ...(m.type === 'bell' ? { does: m.does } : {}) });
       else if (m && m.type === 'findPeople') vscode.commands.executeCommand('chirp.findPeople', String(m.query || ''));
       else if (m && m.type === 'startChat') vscode.commands.executeCommand('chirp.startChat', String(m.userId || ''), String(m.name || ''));
       else if (m && Object.prototype.hasOwnProperty.call(ACTIONS, m.type)) vscode.commands.executeCommand(ACTIONS[m.type]);
@@ -123,7 +123,8 @@ class Sidebar {
   onUseCompanyApp(fn) { this.companyAppHandlers.push(fn); }
   /** More chats…: fn(), for one more page of the chat list. */
   onMore(fn) { this.morers.push(fn); }
-  /** A click in Today: fn({ type: 'allowCalendar' | 'openMeeting' | 'joinMeeting' | 'openCalendar' | 'bell' | 'openTimeOff' | 'seeTimeOff', id }). */
+  /** A click in Today: fn({ type: 'allowCalendar' | 'openMeeting' | 'joinMeeting' | 'openCalendar' | 'bell' | 'openTimeOff' | 'seeTimeOff', id }),
+   *  a bell's with `does` too: what he picked there (bell.js). */
   onCalendar(fn) { this.calendarHandlers.push(fn); }
   /** The view came into sight: its page said ready, or it was shown again. */
   onShown(fn) { this.showers.push(fn); }

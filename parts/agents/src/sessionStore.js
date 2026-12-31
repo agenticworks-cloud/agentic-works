@@ -857,6 +857,17 @@ async function loadTranscript(kind, id, { dir, home = path.join(os.homedir(), '.
 }
 
 /**
+ * The file that a conversation is in, as it is now: { file, size, time }, or null with none. All that is written there
+ * changes it, and so does a cut, or a move. `was`: what this gave the last time: a Codex thread's file stays where it
+ * is, so it is looked at there, and not looked for among all of them again.
+ */
+function recordNow(kind, id, { dir, was, home = path.join(os.homedir(), '.codex'), claudeDir } = {}) {
+  const now = (file) => { try { const { size, mtimeMs: time } = fs.statSync(file); return { file, size, time }; } catch (_) { return null; } };
+  if (!SESSION_ID.test(String(id || ''))) return null;
+  return kind === 'claude' ? now(claudeFiles(claudeDir)(id, dir)) : (was && now(was.file)) || now(codexRollout(id, home));
+}
+
+/**
  * The newest `limit` entries of a transcript's events, and how many came before them (`earlier`). A turn's end (`turnEnd`,
  * note 221) is no entry: it is not counted, and it stays only after an entry kept, so the turn the cut starts in still ends.
  */
@@ -1030,4 +1041,4 @@ async function deleteSession(kind, id, { dir, sdk, codex, run, claudeDir = claud
 /** A session's title in its agent's record. Codex gives a session no title of its own, so only Claude's is looked up. */
 async function titleOf(kind, id, o) { return kind === 'claude' ? titleOfClaude(id, o) : null; }
 
-module.exports = { claudeProjectsDir, claudeProjectDir, claudeFiles, claudeKnows, claudeHolds, forkSession, codeModeCommands, codeModeResults, collabEvent, codexQuestions, agentName, codexRollout, codexTranscript, UsageTally, rolloutUsage, subagentEnds, addSubagentUsage, sessionUsage, claudeSessionUsage, claudeThreadUsage, deleteSession, titleOf, titleOfClaude, splitIde, listSessions, renameSession, loadTranscript, lastEntries, claudeEvents, claudeNotices, claudePhase, codexEvents, listClaude, listCodex, renameCodex, codexNames, parseRolloutHead, cleanTitle, ago, MAX_TITLE };
+module.exports = { claudeProjectsDir, claudeProjectDir, claudeFiles, claudeKnows, claudeHolds, forkSession, codeModeCommands, codeModeResults, collabEvent, codexQuestions, agentName, codexRollout, codexTranscript, UsageTally, rolloutUsage, subagentEnds, addSubagentUsage, sessionUsage, claudeSessionUsage, claudeThreadUsage, deleteSession, titleOf, titleOfClaude, splitIde, listSessions, renameSession, loadTranscript, recordNow, lastEntries, claudeEvents, claudeNotices, claudePhase, codexEvents, listClaude, listCodex, renameCodex, codexNames, parseRolloutHead, cleanTitle, ago, MAX_TITLE };

@@ -146,6 +146,7 @@
   const idOf = (e) => (e === off.place ? 'the location' : e.dataset.off !== undefined ? `off ${e.dataset.off}` : e.dataset.meeting);
   const dayOn = (e) => { const c = e.closest('[data-day]'); return c ? c.dataset.day : ''; };
   let cardId = null, cardDay = '', hideTimer = 0;
+  let above = false, size = ['', ''];   // as the card was last placed: over its item, not below it; its width and height
   // A click on a meeting without a chat opens its card to stay: until Escape, a click beside it, or the mouse resting on
   // another item. That one has the invitation too, read by the host: { invited, words, rules } or { error }, by the
   // meeting's id. `rules` say which of its links the Jira part opens (note 411).
@@ -156,14 +157,19 @@
   // mouse has been on it or on the location. A meeting takes its place only when the mouse goes to it and rests: the menu
   // can leave the mouse on one, and the way to the card can cross some.
   let picked = null, rest = 0;
+  // the card's bell, and what it asks (bell.js): drawn again, a card about to hide still does
+  const bells = window.reminderBells({ d, el, post: (m) => vscode.postMessage(m), draw: () => { const going = !!hideTimer; keepCard(); if (going) hideSoon(); } });
   const meetingById = (id) => state.meetings.find((m) => m.id === id);
   const offByKey = (key) => off.on(key.slice(key.lastIndexOf('@') + 1)).find((x) => x.key === key);
   function showCard(target, stays = held && cardId === idOf(target)) {
     const list = target === off.place ? off.list() : null, x = target.dataset.off !== undefined ? offByKey(target.dataset.off) : null, m = list || x ? null : meetingById(target.dataset.meeting);
     if (!m && !x && !list) return hideCard();
     const title = (list || x || m).title, same = cardId === idOf(target) && card.getAttribute('aria-label') === title;
-    if (cardId !== idOf(target)) picked = null;
+    if (cardId !== idOf(target)) { picked = null; bells.forget(); }
     cardId = idOf(target); cardDay = dayOn(target); held = stays;
+    // drawn again under the mouse, as its bell asks or is answered: it keeps its size and its side, or the mouse would be
+    // off it, and it would go
+    const still = m && same && !held, least = still ? size : ['', ''];
     const lines = (list ? [list.title] : x ? x.lines : details(m).split('\n')).map((text, i) => el('div', 'card-line' + (i === 0 ? ' head' : ''), text));
     const actions = el('div', 'actions');
     if (x) {
@@ -171,7 +177,7 @@
       if (x.page) actions.append(el('button', 'page-off', `Open ${x.page}`));
       if (x.drop) { const b = el('button', 'drop-off', 'Dismiss'); b.title = 'Take it off the calendar'; b.dataset.request = x.id; actions.append(b); }
     } else if (m) {
-      const bell = window.reminderBell(d, el, m, Date.now());
+      const bell = bells.bell(m, Date.now());
       if (bell) actions.append(bell);
       if (m.joinable && m.end > Date.now()) actions.append(el('button', 'join', 'Join'));
       if (m.chat) actions.append(el('button', 'open', 'Open chat'));
@@ -179,10 +185,10 @@
     }
     const scrolled = () => [card, card.querySelector('.invitation')], read = scrolled().map((e) => (same && e ? e.scrollTop : 0));   // a redraw leaves him where he is in it
     card.setAttribute('aria-label', title); card.classList.toggle('held', held);
-    card.replaceChildren(...lines, ...(list ? [list.days] : []), ...(held ? invitationOf(m.id) : []), ...(actions.childNodes.length ? [actions] : []));
-    target.after(card); card.hidden = false;
+    card.replaceChildren(...lines, ...(list ? [list.days] : []), ...(held ? invitationOf(m.id) : []), ...(actions.childNodes.length ? [actions] : []), ...(m ? bells.asks(m, Date.now()) : []));
+    target.after(card); card.hidden = false; [card.style.minWidth, card.style.minHeight] = least;
     clearTimeout(hideTimer); hideTimer = 0;   // after the drawing: a link clicked in the card before had the focus, and its going starts to hide this one
-    place(); scrolled().forEach((e, i) => { if (e) e.scrollTop = read[i]; });
+    place(still); scrolled().forEach((e, i) => { if (e) e.scrollTop = read[i]; });
   }
   /** Who is invited and the invitation's words; VS Code opens its links outside, as it does a chat's, but the Jira
    *  part's own. */
@@ -200,15 +206,16 @@
   }
   /** The card at its item: below it, or above when there's no room; inside the window. The location's gets no taller than
    *  the room below, and scrolls: above, it would cover the location. A click's goes by the room alone, and gets no taller
-   *  than it, so that it doesn't change sides as the invitation comes. */
-  function place() {
+   *  than it, so that it doesn't change sides as the invitation comes; nor does a hover's drawn again where it is (`still`). */
+  function place(still) {
     const target = card.previousElementSibling, r = target.getBoundingClientRect(), high = window.innerHeight;
     const under = high - r.bottom - 6, over = r.top - 6, up = under < ROOM && over > under;
     const most = target === off.place ? under : held ? Math.min(high - 8, Math.max(LEAST, up ? over : under)) : 0;
     Object.assign(card.style, { left: '4px', maxHeight: most ? `${most}px` : '' });   // measured at the left edge: where it was before can squeeze it
-    const w = card.offsetWidth, h = card.offsetHeight;
+    const w = card.offsetWidth, h = card.offsetHeight; size = [`${w}px`, `${h}px`];
     const left = Math.max(4, Math.min(r.left, window.innerWidth - w - 4));
-    const top = (held ? up : r.bottom + 2 + h > high) ? r.top - h - 2 : r.bottom + 2;
+    if (!still) above = held ? up : r.bottom + 2 + h > high;
+    const top = above ? r.top - h - 2 : r.bottom + 2;
     Object.assign(card.style, { left: `${left}px`, top: `${Math.max(4, Math.min(top, high - h - 4))}px` });
   }
   /** A click's card: the invitation is asked for each time, and what was read before shows until it comes. */
@@ -219,7 +226,7 @@
     showCard(target, true);
   }
   function hideCard() {
-    clearTimeout(hideTimer); clearTimeout(rest); hideTimer = 0; picked = null;
+    clearTimeout(hideTimer); clearTimeout(rest); hideTimer = 0; picked = null; bells.forget();
     cardId = null; held = false; card.hidden = true; d.body.append(card);   // parked, hidden, at the page's end
   }
   const hideSoon = () => { if (cardId && !held && !hideTimer) hideTimer = setTimeout(hideCard, HIDE_MS); };
@@ -232,7 +239,7 @@
   function keepCard() {
     if (!cardId) return;
     const target = itemOf(cardId, cardDay);
-    if (target) showCard(target); else hideCard();
+    bells.keep(() => { if (target) showCard(target); else hideCard(); });
   }
   /** The meeting clicked in Today, once it's drawn: in sight, with its card. */
   function showWanted() {
@@ -336,7 +343,8 @@
     if (state.create === 'here') create.setAttribute('aria-expanded', String(here && !one)); else create.removeAttribute('aria-expanded');
   }
 
-  function render() {
+  function render() { bells.keep(drawPage); }
+  function drawPage() {
     const inView = state.signedIn;
     signedOut.hidden = inView; bar.hidden = !inView; main.hidden = !inView;
     create.hidden = !state.create; create.title = state.create === 'outlook' ? "In Outlook on the web: this sign-in can't create meetings" : '';
@@ -354,7 +362,7 @@
   d.addEventListener('click', (e) => {
     const t = e.target, selecting = pressed && !card.contains(t);   // its words, with the mouse let go beside it
     pressed = false; wanted = null;
-    if (!t || !t.closest || selecting) return;
+    if (!t || !t.closest || selecting || t.closest('[data-bell]')) return;   // the bell and what it asks are bell.js's own
     if (held && !card.contains(t)) {   // a click beside a card that stays closes it, and on the calendar does nothing else
       const on = t.closest(ITEM);
       if (!on || idOf(on) !== cardId) hideCard();
@@ -378,7 +386,6 @@
       if (b.classList.contains('cancel-off')) { hideCard(); return vscode.postMessage({ type: 'timeOffCancel', id: b.dataset.request }); }
       if (b.classList.contains('drop-off')) { hideCard(); return vscode.postMessage({ type: 'timeOffDrop', id: b.dataset.request }); }
       if (b.classList.contains('page-off')) { hideCard(); return off.open(); }
-      if (b.classList.contains('bell')) return vscode.postMessage({ type: 'bell', id });   // the card stays; the redraw brings the new bell
       hideCard();
       return vscode.postMessage({ type: { join: 'joinMeeting', outlook: 'openOutlook' }[b.className] || 'openMeeting', id });
     }

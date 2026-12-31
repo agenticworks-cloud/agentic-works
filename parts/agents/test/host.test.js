@@ -1585,6 +1585,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     p1.fire({ type: 'permission', sid: c, id: 'p5', decision: 'allow' }); assert.deepStrictEqual(await ans5, { decision: 'allow' });
     s1.post({ kind: 'taken_back', id: 'p5' });
     assert.deepStrictEqual([s1.history.filter((h) => h.kind === 'note').pop().text, said().length], ['Write: allow', 2]);
+    // the page is told of each answer, in the words it is kept in; with one window alone on the chat, none is named
+    assert.deepStrictEqual(p1.events(c).filter((e) => e.kind === 'settled'), [['p1', 'deny'], ['p2', 'allow'], ['p5', 'allow']].map(([id, d]) => ({ kind: 'settled', id, text: 'Write: ' + d, where: '' })));
 
     // closing the editor tab closes the session
     const ax2 = created.find((a) => a.o.emit && a.sent.includes('hi codex'));
@@ -1641,7 +1643,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     // ---- tabs saved before editor tabs existed follow the setting
     const legacy = { 'perch.sessions.v1': { active: 'L1', counters: { claude: 1, codex: 1 }, sessions: [{ id: 'L1', kind: 'claude', title: 'hello', titled: true, mode: 'default', effort: '', model: '', resume: 'aa0af10b' }, { id: 'L2', kind: 'codex', title: 'hello', titled: true, mode: 'workspace-write', effort: '', model: '', ide: false, resume: '01a0ee91' }] } };
     const g = install(legacy, { config: { newTabs: 'editor' }, extensions });
-    assert.deepStrictEqual(g.ui.panels.map((p) => [p.title, p.active]), [['hello', false], ['hello', false]], 'with newTabs editor they become editor tabs at once');
+    assert.deepStrictEqual(g.ui.panels.map((p) => [p.title, p.active, p.askedIn]), [['hello', false, 3], ['hello', false, 3]], 'with newTabs editor they become editor tabs at once, in one column, the next after that of the file');
     g.ui.panels[1].fire({ type: 'ready' }); await flush();
     g.ui.panels[1].fire({ type: 'send', sid: 'L2', text: 'continue' }); await flush();
     assert.strictEqual(created[created.length - 1].o.resume, '01a0ee91', 'still the same conversation');
@@ -1772,169 +1774,184 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
   }
   {
-    // perch.notePrMerged: kestrel merged a PR; the Claude Code session that made it is told, from records in a throwaway
-    // Claude folder. Open in a tab: a note, and a sentence that goes with the next message. Not open: one headless run.
-    const fs = require('fs'), os = require('os'), path = require('path'), { EventEmitter } = require('events');
-    const claudeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-pr-')), work = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-pr-work-'));
-    const PR = (n) => `https://github.com/seanahn/kestrel/pull/${n}`;
-    const made = (id, n, cwd = work) => { const d = path.join(claudeDir, 'projects', '-w'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, id + '.jsonl'), [
-      { type: 'assistant', timestamp: '2026-11-19T10:00:00Z', cwd, message: { content: [{ type: 'tool_use', id: 'tu-' + n, name: 'Bash', input: { command: 'gh pr create --fill' } }] } },
-      { type: 'user', timestamp: '2026-11-19T10:00:05Z', cwd, message: { content: [{ type: 'tool_result', tool_use_id: 'tu-' + n, content: PR(n) + '\n' }] } }].map((e) => JSON.stringify(e)).join('\n') + '\n'); };
-    made('sess-tab', 11); made('sess-old-period', 14); made('sess-bg', 21); made('sess-bg2', 22); made('sess-fail', 23); made('sess-slow', 24); made('sess-gone', 25, path.join(work, 'deleted'));
-    // a chat that began in another folder than the one it made its PR in, a clone in the temp folder say
-    const began = (id, cwd) => { const f = path.join(claudeDir, 'projects', '-w', id + '.jsonl'); fs.writeFileSync(f, JSON.stringify({ type: 'user', timestamp: '2026-11-19T09:00:00Z', cwd, message: { content: 'hi' } }) + '\n' + fs.readFileSync(f, 'utf8')); };
-    // the second PR made in the open tab's session, appended to its record
-    fs.appendFileSync(path.join(claudeDir, 'projects', '-w', 'sess-tab.jsonl'), JSON.stringify({ type: 'user', timestamp: '2026-11-19T11:00:05Z', cwd: work, message: { content: [{ type: 'tool_result', tool_use_id: 'tu-11', content: PR(12) }] } }) + '\n');
-    // The clock stopped at a minute's last millisecond, 09:59:59.999 local time (2026-12-14). The host reads the time
-    // of a merge as it is told of it, and this test read the clock again after, so a minute turning between failed it.
-    // Only `new Date()` stops; Date.now() runs on, for the waits and the search's 30 days. Set back at the block's end.
-    const RealDate = Date;
-    global.Date = class extends RealDate { constructor(...a) { if (a.length) super(...a); else super('2026-11-19T09:59:59.999'); } };
-    const hhmm = () => '09:59';   // that clock's time, as the host writes it
+    // perch.notePrMerged: a PR was merged. The Claude Code session that made it, by the records in a throwaway Claude
+    // folder, is told with the next message there, whenever that goes and from whichever tab. No process runs for it.
+    const fs = require('fs'), os = require('os'), path = require('path'), same = assert.deepStrictEqual;
+    const claudeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-pr-')), [merges, noted] = ['merges-to-tell', 'noted-merges'].map((x) => path.join(claudeDir, 'agentic-works', x));
+    const ls = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir) : []), PR = (n) => `https://github.com/acme/app/pull/${n}`;
+    const SAID = (n, time) => `For the record: PR acme/app#${n} (${PR(n)}) was merged at ${time}.`, LINE = (n, time) => `acme/app#${n} was merged (${time})`;
+    // the session of a chat that is open in a tab, the two of one that has moved on to Codex, and two that are closed;
+    // each with the PRs that it made
+    for (const [id, ...numbers] of [['sess-tab', 11, 12, 13, 14, 15, 16], ['sess-first', 21], ['sess-old-period', 22], ['sess-closed', 31, 32], ['sess-nameless', 41, 42, 43]]) {
+      const dir = path.join(claudeDir, 'projects', '-w'); fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, id + '.jsonl'), numbers.flatMap((n) => [
+        { type: 'assistant', timestamp: '2026-11-19T10:00:00Z', cwd: claudeDir, message: { content: [{ type: 'tool_use', id: 'tu-' + n, name: 'Bash', input: { command: 'gh pr create --fill' } }] } },
+        { type: 'user', timestamp: '2026-11-19T10:00:05Z', cwd: claudeDir, message: { content: [{ type: 'tool_result', tool_use_id: 'tu-' + n, content: PR(n) + '\n' }] } }]).map((e) => JSON.stringify(e)).join('\n') + '\n');
+    }
     const saved = { active: 'tab-other', counters: { claude: 2, codex: 1 }, sessions: [
       { id: 'tab-pr', kind: 'claude', title: 'PR work', titled: true, resume: 'sess-tab', location: 'sidebar' },
       { id: 'tab-other', kind: 'claude', title: 'Other', titled: true, location: 'sidebar' },
-      // a tab that has moved on to Codex: its Claude stretch was session sess-old-period
-      { id: 'tab-switched', kind: 'codex', title: 'Moved on', titled: true, resume: 'thread-1', location: 'sidebar', periods: [{ kind: 'claude', resume: 'sess-old-period', said: true }, { kind: 'codex', resume: 'thread-1', said: true }] },
+      // a tab that has moved on to Codex: its Claude stretches were sessions sess-first and sess-old-period
+      { id: 'tab-switched', kind: 'codex', title: 'Moved on', titled: true, resume: 'thread-1', location: 'sidebar',
+        periods: [['claude', 'sess-first'], ['codex', 'thread-0'], ['claude', 'sess-old-period'], ['codex', 'thread-1']].map(([kind, resume]) => ({ kind, resume, said: true })) },
     ] };
-    const m = install({ 'perch.sessions.v1': saved }, { meter: { claudeDir }, config: { 'claude.executable': '/opt/claude' }, past: { sessions: [{ kind: 'claude', id: 'sess-bg', title: 'Ship the panel' }] } }); await flush();
-    const spawns = [];   // the notes' runs; a tab's topic question (a reply's: nameTopic) is answered at once and not kept
-    m.perch.spawnClaude = (exe, args, o) => { const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kills = []; c.kill = (sig) => { c.kills.push(sig); setImmediate(() => c.emit('close', null, sig)); }; if (args.includes('--no-session-persistence')) setImmediate(() => c.emit('close', 0, null)); else spawns.push({ exe, args, o, c }); return c; };
-    const v = fakeView(); let shows = 0; v.view.show = () => { shows++; }; m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
-    assert.strictEqual(v.lastTabs().active, 'tab-other');
-    const n0 = created.length, notes = () => v.events('tab-pr').filter((e) => e.kind === 'note').map((e) => e.text);
+    let clock = new Date(2026, 10, 19, 9, 59).getTime();   // the windows' own
+    const runs = [];   // the processes started beside the chats' own agents: none but those that name a chat's topic
+    knobs.results = true;   // a turn ends with its result, as the real ones do
+    const open = async (state, options) => {
+      const m = install(state, { meter: { claudeDir }, config: { 'claude.executable': '/opt/claude' }, ...options }), v = fakeView(); await flush();
+      m.perch.now = () => clock; m.perch.spawnClaude = (exe, args) => { runs.push(args); throw new Error('no process in a test'); };
+      let brought = 0; v.view.show = () => { brought++; }; m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+      return { m, v, brought: () => brought, told: (url) => m.commands['perch.notePrMerged'](url), tab: (id) => m.perch.sessionTab('claude', id, { title: 'PR work', location: 'sidebar' }).s.id,
+        /** A message sent from the page: what the chat's agent is given. */
+        say: async (sid, text) => { v.fire({ type: 'send', sid, text }); await flush(); return String(m.perch.get(sid).agent.sent.at(-1)); },
+        /** What the page was told, in its order: his messages, and that a PR was merged. */
+        shows: (sid) => v.events(sid).filter((e) => e.kind === 'user' || (e.kind === 'note' && / was merged \(/.test(e.text))).map((e) => e.text) };
+    };
+    const { m, v, brought, told, tab, say, shows } = await open({ 'perch.sessions.v1': saved }, { past: { sessions: [{ kind: 'claude', id: 'sess-closed', title: 'Ship the panel' }] } }), n0 = created.length;
 
-    // not a PR's URL, or a PR no session mentions: nothing
-    for (const bad of [undefined, 'https://github.com/seanahn/kestrel/pull/11/files', 'https://example.com/pull/11']) assert.deepStrictEqual(await m.commands['perch.notePrMerged'](bad), { result: 'none' });
-    assert.deepStrictEqual(await m.commands['perch.notePrMerged'](PR(99)), { result: 'none' });
+    // no PR's URL, or a PR that no session made: nothing
+    for (const bad of [undefined, `${PR(11)}/files`, 'https://example.com/pull/11', PR(99)]) same(await told(bad), { result: 'none' });
 
-    // open in a tab, idle: the note is posted and kept; the tab is not activated or shown; no agent starts, nothing is sent
-    assert.deepStrictEqual(await m.commands['perch.notePrMerged'](PR(11)), { result: 'tab', sessionId: 'sess-tab' });
-    assert.strictEqual(notes().pop(), `seanahn/kestrel#11 was merged (${hhmm()})`);
-    assert.strictEqual(m.perch.get('tab-pr').history.filter((h) => h.kind === 'note').pop().text, `seanahn/kestrel#11 was merged (${hhmm()})`, 'in the history, so a rebuilt page shows it');
-    assert.deepStrictEqual([v.lastTabs().active, shows, created.length, spawns.length], ['tab-other', 0, n0, 0], 'not activated, not shown, nothing started or run');
-    // a second one joins the first, and both survive a window reload
-    assert.deepStrictEqual(await m.commands['perch.notePrMerged'](PR(12)), { result: 'tab', sessionId: 'sess-tab' });
-    const want = [`For the record: PR seanahn/kestrel#11 (${PR(11)}) was merged at ${hhmm()}.`, `For the record: PR seanahn/kestrel#12 (${PR(12)}) was merged at ${hhmm()}.`];
-    assert.deepStrictEqual(m.memento._dump()['perch.sessions.v1'].sessions.find((s) => s.id === 'tab-pr').records, want);
-    {
-      const r = install(m.memento._dump(), { meter: { claudeDir } }); await flush();
-      assert.deepStrictEqual(r.perch.get('tab-pr').records, want, 'kept across a reload'); r.perch.dispose();
+    // open in a tab: its line at once, and nothing else. The tab isn't shown, nor put in front; nothing starts, and
+    // nothing is sent
+    const TAB = { result: 'tab', sessionId: 'sess-tab' }; same(await told(PR(11)), TAB); clock += 60000; same(await told(PR(12)), TAB);
+    same(shows('tab-pr'), [LINE(11, '09:59'), LINE(12, '10:00')]); same([v.lastTabs().active, brought(), created.length, m.ui.statusMessages], ['tab-other', 0, n0, []]);
+    // the next message there takes both along, in their order; it is shown as typed, and no line comes twice
+    knobs.hold = true;   // its turn runs until `finish` below
+    same(await say('tab-pr', 'what next?'), `${SAID(11, '09:59')} ${SAID(12, '10:00')}\n\nwhat next?`); same([shows('tab-pr').slice(2), ls(merges)], [['what next?'], []]);
+    // told of again, as another window hears of it too, or this one once more: that was noted, once for each
+    same(await told(PR(11)), { ...TAB, result: 'duplicate' }); same([shows('tab-pr').length, ls(noted).length, ls(merges)], [3, 2, []]);
+    // while a turn runs it waits for that one's end, and so do those that this one has taken along
+    const { agent } = m.perch.get('tab-pr'); same(await told(PR(13)), TAB); same([agent.sent.length, agent.interrupted, shows('tab-pr').at(-1)], [1, 0, LINE(13, '10:00')]);
+    same([await say('tab-pr', 'and this'), ls(merges)], ['and this', ['sess-tab']]); delete knobs.hold; agent.finish(); await flush();
+    same([await say('tab-pr', 'now?'), await say('tab-pr', 'plain')], [`${SAID(13, '10:00')}\n\nnow?`, 'plain']);
+    // a slash command goes as typed, or it would not be run: the message after it takes the merge along
+    await told(PR(14)); same([await say('tab-pr', '/compact'), ls(merges)], ['/compact', ['sess-tab']]); same([await say('tab-pr', 'go on'), ls(merges)], [`${SAID(14, '10:00')}\n\ngo on`, []]);
+    // the tab closed before he writes: another on that chat tells it
+    await told(PR(15)); v.fire({ type: 'close', sid: 'tab-pr' }); const sid = tab('sess-tab'); same(await say(sid, 'one'), `${SAID(15, '10:00')}\n\none`); same(shows(sid), [LINE(15, '10:00'), 'one']);
+    // a turn that never got going, as its process didn't start: the next one tells it, also after a reload
+    await told(PR(16)); m.perch.get(sid).restart(); Object.assign(knobs, { failStart: 'claude exited with code 1', hold: true });
+    same([await say(sid, 'start'), ls(merges)], [`${SAID(16, '10:00')}\n\nstart`, []]); delete knobs.hold;
+    const again = await open(m.memento._dump()); for (const w of [again, { say }]) same([await w.say(sid, 'two'), await w.say(sid, 'three')], [`${SAID(16, '10:00')}\n\ntwo`, 'three']);
+    // a chat that has moved on to Codex since is told there, of what each of its sessions with Claude made
+    same(await told(PR(21)), { ...TAB, sessionId: 'sess-first' }); clock += 60000; same(await told(PR(22)), { ...TAB, sessionId: 'sess-old-period' }); clock -= 60000;
+    same(await say('tab-switched', 'next'), `${SAID(21, '10:00')} ${SAID(22, '10:01')}\n\nnext`); same([shows('tab-switched'), ls(merges)], [[LINE(21, '10:00'), LINE(22, '10:01'), 'next'], []]);
+
+    // open in no tab: it is kept, which the status bar says, and nothing runs. Whenever he writes there, on another day
+    // here, that message takes it along, below its line
+    const KEPT = { result: 'kept', sessionId: 'sess-closed' }, n1 = created.length; same(await told(PR(31)), KEPT);
+    same([m.ui.statusMessages.splice(0), created.length, ls(merges)], [[['Noted the merge of acme/app#31 for "Ship the panel"', 4000]], n1, ['sess-closed']]);
+    clock = new Date(2026, 10, 20, 8, 5).getTime(); const closed = tab('sess-closed'); same([shows(closed), ls(merges)], [[], ['sess-closed']], 'to look at it takes nothing');
+    same([await say(closed, 'where were we?'), await say(closed, 'and now?')], [`${SAID(31, '2026-11-19 10:00')}\n\nwhere were we?`, 'and now?']); same([shows(closed), ls(merges)], [[LINE(31, '2026-11-19 10:00'), 'where were we?', 'and now?'], []]);
+
+    // a merge that an older version's window has noted isn't noted again, and its file is left as it was (note 131)
+    const older = path.join(claudeDir, require('../src/itemChats').OLD_RECORD_NAMES.notedMerges), name = require('crypto').createHash('sha256').update(PR(32)).digest('hex').slice(0, 24);
+    fs.mkdirSync(older); fs.writeFileSync(path.join(older, name), PR(32) + '\n'); const had = ls(noted); same(await told(PR(32)), { ...KEPT, result: 'duplicate' });
+    same([ls(older), fs.readFileSync(path.join(older, name), 'utf8'), ls(noted), ls(merges)], [[name], PR(32) + '\n', had, []]);
+
+    // where it can't be kept, as a file has the folder's name here, that is said in the log alone, and any window may
+    // note it yet. A tab that is open has the sentence all the same, saved with it
+    const FAILED = { result: 'failed', sessionId: 'sess-nameless' }; fs.rmdirSync(merges); fs.writeFileSync(merges, ''); same(await told(PR(41)), FAILED);
+    assert.match(m.ui.traces.at(-1), /notePrMerged acme\/app#41: it can't be kept for session sess-nam: EEXIST/); same([ls(noted), m.ui.statusMessages, m.ui.errors, m.ui.warnings], [had, [], [], []]);
+    const named = tab('sess-nameless'), records = () => m.memento._dump()['perch.sessions.v1'].sessions.find((s) => s.id === named).records; same(await told(PR(42)), FAILED); same([shows(named), ls(noted), records()], [[LINE(42, '08:05')], had, [SAID(42, '08:05')]]);
+    same(await say(named, 'one'), `${SAID(42, '08:05')}\n\none`);
+    // the message went, though what is kept for its chat can't be read there: that is in the log too
+    same(m.ui.traces.filter((l) => l.includes(` the merges kept for tab ${named.slice(0, 8)}: ENOTDIR: `)).length, 1);
+    // and it tells it once where it can be kept by the time that another window hears of it
+    same(await told(PR(43)), FAILED); fs.unlinkSync(merges); same(await told(PR(43)), { ...FAILED, result: 'tab' }); same([await say(named, 'two'), shows(named).slice(2)], [`${SAID(43, '08:05')}\n\ntwo`, [LINE(43, '08:05'), 'two']]);
+    // a chat with no name is called by its id, cut to 8
+    v.fire({ type: 'close', sid: named }); same(await told(PR(41)), { ...FAILED, result: 'kept' }); same(m.ui.statusMessages, [['Noted the merge of acme/app#41 for "sess-nam"', 4000]]);
+    same(runs.filter((args) => !args.includes('--no-session-persistence')), []); m.perch.dispose(); again.m.perch.dispose();
+
+    // What went along with a message that waited and was taken back goes with the next one that goes out, as the agent
+    // never got it. What the running turn's own message took along is let go as that turn ends. Claude Code is given a
+    // message as he sends it, with what there is then; one for Codex waits in the tab, and takes it along as its turn
+    // starts
+    const { blockOf } = require('../src/itemLines'), TLDR = { lines: ['Ana asks you to check the rotated keys.'], count: 3, unit: 'message', to: '2026-11-20T08:00:00.000Z', at: '2026-11-20T08:01:00.000Z' };
+    let n = 50; knobs.hold = true;
+    for (const kind of ['claude', 'codex']) {
+      // a chat whose session with Claude made each of these pull requests; the one on Codex has moved on since
+      const id = `tab-${kind}`, made = `sess-${kind}`, periods = [['claude', made], ['codex', 'thread-9']].slice(0, kind === 'claude' ? 1 : 2).map(([k, resume]) => ({ kind: k, resume, said: true }));
+      const w = await open({ 'perch.sessions.v1': { active: id, counters: { claude: 1, codex: 1 }, sessions: [{ id, kind, title: 'Queue', titled: true, resume: periods.at(-1).resume, location: 'sidebar', periods }] } }), t = w.m.perch.get(id);
+      w.m.perch.prSearch = async () => ({ id: made });
+      // the chat's next pull request is merged, its turn ends, he presses Stop or × (`× two`), or sends a message
+      const does = async (step) => {
+        if (step === 'merged') same(await w.told(PR(++n)), { result: 'tab', sessionId: made });
+        else if (step === 'end') t.agent.finish();
+        else if (step === 'stop') w.v.fire({ type: 'stop', sid: id });
+        else if (step.startsWith('× ')) w.v.fire({ type: 'unqueue', sid: id, qid: w.v.events(id).filter((e) => e.kind === 'user' && e.text === step.slice(2)).at(-1).qid });
+        else w.v.fire({ type: 'send', sid: id, text: step });
+        await flush();
+      };
+      // each step, then the messages that the agent had, without those taken back: `+` is one that told of the merge
+      for (const [steps, forClaude, forCodex = forClaude] of [
+        ['one, merged, two, end, end, three, end', 'one, +two, three'],
+        ['one, two, merged, end, end, three, end', 'one, two, +three', 'one, +two, three'],
+        // sent while the turn still runs, and after it
+        ['one, merged, two, × two, three, end, end, four, end', 'one, +three, four'],
+        ['one, merged, two, × two, end, three, end, four, end', 'one, +three, four'],
+        // beside another that waits and was given nothing; and that one taken back
+        ['one, merged, two, three, × two, end, end, four, end', 'one, three, +four', 'one, +three, four'],
+        ['one, merged, two, three, × three, end, end, four, end', 'one, +two, four'],
+        // the running turn's own message told of it: once
+        ['merged, one, two, × two, three, end, end, four, end', '+one, three, four'],
+        ['merged, one, two, × two, end, three, end', '+one, three'],
+        // taken back too late, and out of the queue a slash command, which goes as typed
+        ['one, merged, two, end, × two, three, end, end', 'one, +two, three'],
+        ['one, merged, /compact, end, end, three, end', 'one, /compact, +three'],
+        // Stop drops what waits for Codex; Claude Code goes on with it
+        ['one, merged, two, stop, three, end, end, four, end', 'one, +two, three, four', 'one, +three, four'],
+      ]) {
+        const had = t.agent ? t.agent.sent.length : 0, from = w.v.events(id).length; for (const step of steps.split(', ')) await does(step);
+        const said = w.v.events(id).slice(from), back = said.filter((e) => e.kind === 'unqueued' && e.ok).map(({ qid }) => said.find((e) => e.kind === 'user' && e.qid === qid).text), SAYS = `${SAID(n, '08:05')}\n\n`;
+        const got = t.agent.sent.slice(had).map(String).map((x) => [x.startsWith(SAYS) ? '+' : '', x.replace(SAYS, '')]).filter(([, text]) => !back.includes(text)).map((x) => x.join(''));
+        same([got.join(', '), t.records, t.recordsSent, ls(merges).includes(made)], [kind === 'claude' ? forClaude : forCodex, [], 0, false], `${kind}: ${steps}`);
+      }
+      // so with all else that goes along once: a conversation handed over, the TL;DR, and word of another skill pack.
+      // `all`: the chat has one of each to tell, which `+` told of
+      const ALL = `EARLIER\n\n${SAID(9, '08:00')}\n\n${blockOf(TLDR)}\n\n`, PACK = '\n\n<skill_pack>\n';
+      for (const [steps, want] of [
+        ['one, all, two, × two, three, end, end, four, end', 'one, +three, four'], ['one, all, two, × two, end, three, end, four, end', 'one, +three, four'],
+        ['all, one, two, × two, three, end, end, four, end', '+one, three, four'],
+      ]) {
+        const had = t.agent.sent.length;
+        for (const step of steps.split(', ')) if (step !== 'all') await does(step); else { Object.assign(t, { handoff: { text: 'EARLIER', fits: true, messages: 1 }, tldr: TLDR, packTold: 'superpowers' }); t.records.push(SAID(9, '08:00')); }
+        const got = t.agent.sent.slice(had).map(String).map((x) => { const words = x.replace(ALL, '').split(PACK)[0]; return x.startsWith(ALL + words + PACK) ? '+' + words : x; }).filter((x) => !/^\+?two$/.test(x));
+        same([got.join(', '), t.handoff, t.records, t.tldr, t.packTold], [want, null, [], null, t.runPack], `${kind}: ${steps}`);
+      }
+      w.m.perch.dispose();
     }
-
-    // the user's next message in that tab carries them, ahead of it; the transcript shows the message as typed
-    v.fire({ type: 'send', sid: 'tab-pr', text: 'hold on, what next?' });
-    const a = created[created.length - 1];
-    assert.strictEqual(a.sent[0], want.join(' ') + '\n\nhold on, what next?');
-    assert.strictEqual(v.events('tab-pr').filter((e) => e.kind === 'user').pop().text, 'hold on, what next?');
-    // the same merge told again (another window saw it too): claimed already, so it stands aside
-    assert.deepStrictEqual(await m.commands['perch.notePrMerged'](PR(11)), { result: 'duplicate', sessionId: 'sess-tab' });
-    assert.ok(fs.readdirSync(path.join(claudeDir, 'agentic-works', 'noted-merges')).length >= 2, 'one claim per merge, in agentic-works/ next to the projects folder');
-    // a merge an older window noted is not noted again; its file is left as it was (note 131)
-    {
-      const ItemChats = require('../src/itemChats');
-      const olderMerges = path.join(claudeDir, ItemChats.OLD_RECORD_NAMES.notedMerges);
-      const olderFile = path.join(olderMerges, require('crypto').createHash('sha256').update(PR(14)).digest('hex').slice(0, 24));
-      fs.mkdirSync(olderMerges, { recursive: true }); fs.writeFileSync(olderFile, PR(14) + '\n');
-      assert.deepStrictEqual(await m.commands['perch.notePrMerged'](PR(14)), { result: 'duplicate', sessionId: 'sess-old-period' });
-      assert.deepStrictEqual([fs.readdirSync(olderMerges), fs.readFileSync(olderFile, 'utf8')], [[path.basename(olderFile)], PR(14) + '\n'], 'the older window\'s file stays as it was');
-      assert.strictEqual(fs.readdirSync(path.join(claudeDir, 'agentic-works', 'noted-merges')).some((f) => f === path.basename(olderFile)), false, 'and none is made for it in the new folder');
-      fs.rmSync(olderMerges, { recursive: true, force: true });
-    }
-    fs.rmSync(path.join(claudeDir, 'agentic-works', 'noted-merges'), { recursive: true, force: true });   // forget the claims, to note #11 again below
-    // busy: a merge noted now waits for the message after, and is not sent mid-turn; a message queued meanwhile does not carry the ones on their way
-    assert.deepStrictEqual(await m.commands['perch.notePrMerged'](PR(11)), { result: 'tab', sessionId: 'sess-tab' });
-    assert.deepStrictEqual([a.sent.length, a.interrupted, v.lastTabs().active, shows], [1, 0, 'tab-other', 0], 'nothing sent, nothing interrupted, the tab left alone');
-    a.emit({ kind: 'result', ok: true }); a.finish();   // the turn ends: what it carried is let go, the newer one stays
-    assert.deepStrictEqual(m.perch.get('tab-pr').records, [want[0]]);
-    v.fire({ type: 'send', sid: 'tab-pr', text: 'and now?' });
-    assert.strictEqual(a.sent[1], want[0] + '\n\nand now?');
-    a.emit({ kind: 'result', ok: true });
-    assert.deepStrictEqual(m.memento._dump()['perch.sessions.v1'].sessions.find((s) => s.id === 'tab-pr').records, [], 'cleared once sent');
-    v.fire({ type: 'send', sid: 'tab-pr', text: 'plain' }); assert.strictEqual(a.sent[2], 'plain', 'and not sent again');
-
-    // a tab that has since moved to Codex still holds that Claude session among its periods: it is the one noted
-    assert.deepStrictEqual(await m.commands['perch.notePrMerged'](PR(14)), { result: 'tab', sessionId: 'sess-old-period' });
-    assert.strictEqual(v.events('tab-switched').filter((e) => e.kind === 'note').pop().text, `seanahn/kestrel#14 was merged (${hhmm()})`);
-
-    // not open: Claude Code runs once, headless, in the session's folder, on the Claude profile last used (note 230), as a
-    // new tab starts on it: here the upgrade's, claude (personal), a sign-in on ~/.claude
-    assert.deepStrictEqual(m.profiles().profiles.filter((p) => p.id === m.profiles().last.claude).map((p) => [p.name, p.way, p.folder]), [['claude (personal)', 'signIn', '~/.claude']]);
-    const delays = [], realSetTimeout = global.setTimeout;
-    global.setTimeout = (f, ms, ...r) => { delays.push(ms); return realSetTimeout(f, ms, ...r); };
-    const p1 = m.commands['perch.notePrMerged'](PR(21));
-    const p1again = m.commands['perch.notePrMerged'](PR(21));   // the same URL again while it runs: the same run
-    const p2 = m.commands['perch.notePrMerged'](PR(22));        // another: waits its turn
-    await m.perch.prChain;   // every search has answered, so the second #21 has found the first's run before it ends
-    for (let i = 0; i < 400 && !spawns.length; i++) await wait(5);
-    global.setTimeout = realSetTimeout;
-    assert.strictEqual(spawns.length, 1, 'one run at a time');
-    const s1 = spawns[0];
-    assert.strictEqual(s1.exe, '/opt/claude', 'the program the Claude tabs run');
-    assert.deepStrictEqual(s1.args, ['-p', '--resume', 'sess-bg', '--model', 'haiku', '--max-turns', '1', '--tools', '', '--strict-mcp-config', '--settings', JSON.stringify(Object.assign({ disableAllHooks: true }, require('../src/gateway').signInSettings())), `For the record: PR seanahn/kestrel#21 (${PR(21)}) was merged at ${hhmm()} (via kestrel). Don't do anything about it now; reply only 'Noted.'`]);
-    assert.strictEqual(s1.o.cwd, work);
-    assert.deepStrictEqual([s1.o.env.PATH, s1.o.env.ANTHROPIC_API_KEY, 'CLAUDE_CONFIG_DIR' in s1.o.env], [process.env.PATH, '', false], "the profile's environment, as a tab on it has");
-    assert(delays.includes(120000), 'stopped after 120 s');
-    s1.c.stdout.emit('data', 'Noted.\n'); s1.c.emit('close', 0, null);
-    assert.deepStrictEqual(await p1, { result: 'background', sessionId: 'sess-bg' });
-    assert.strictEqual(await p1again, await p1);
-    assert.deepStrictEqual(m.ui.statusMessages.pop(), ['Noted the merge of seanahn/kestrel#21 in "Ship the panel"', 4000]);
-    for (let i = 0; i < 400 && spawns.length < 2; i++) await wait(5);
-    assert.strictEqual(spawns.length, 2, 'then the next');
-    spawns[1].c.emit('close', 0, null);
-    assert.deepStrictEqual(await p2, { result: 'background', sessionId: 'sess-bg2' });
-    assert.deepStrictEqual(m.ui.statusMessages.pop(), ['Noted the merge of seanahn/kestrel#22 in "sess-bg2"', 4000], 'untitled: its id, cut to 8');
-
-    // failures are written to the output channel, with stderr's last lines; nothing is shown, nothing retried
-    const shown = () => m.ui.errors.length + m.ui.warnings.length + m.ui.infos.length + m.ui.statusMessages.length, shown0 = shown();
-    const pf = m.commands['perch.notePrMerged'](PR(23));
-    for (let i = 0; i < 400 && spawns.length < 3; i++) await wait(5);
-    spawns[2].c.stderr.emit('data', 'line 1\nError: No conversation found with session ID: sess-fail\n'); spawns[2].c.emit('close', 1, null);
-    assert.deepStrictEqual(await pf, { result: 'failed', sessionId: 'sess-fail' });
-    const tr = m.ui.traces.filter((l) => /notePrMerged seanahn\/kestrel#23/.test(l)).pop();
-    assert(/could not note it in session sess-fai: claude exited with code 1\nline 1\nError: No conversation found/.test(tr), tr);
-    // too long: stopped, and said so
-    process.env.PERCH_NOTE_TIMEOUT_MS = '30';
-    const ps = m.commands['perch.notePrMerged'](PR(24));
-    for (let i = 0; i < 400 && spawns.length < 4; i++) await wait(5);
-    assert.deepStrictEqual(await within(ps), { result: 'failed', sessionId: 'sess-slow' });
-    delete process.env.PERCH_NOTE_TIMEOUT_MS;
-    assert.deepStrictEqual(spawns[3].c.kills, ['SIGKILL']);
-    assert(m.ui.traces.some((l) => /kestrel#24: could not note it in session sess-slo: no answer in 30 ms; stopped/.test(l)));
-    // its folder gone: not run at all
-    assert.deepStrictEqual(await m.commands['perch.notePrMerged'](PR(25)), { result: 'failed', sessionId: 'sess-gone' });
-    assert.strictEqual(spawns.length, 4);
-    assert(m.ui.traces.some((l) => /kestrel#25: .*the session's folder .*deleted is gone/.test(l)));
-    assert.strictEqual(shown(), shown0, 'no message shown for any failure');
-    // the folder its PR was made in is not its own: the run goes in its own, that other one still here or gone
-    for (const [n, cwd] of [[26, claudeDir], [27, path.join(work, 'deleted')]]) {
-      const id = 'sess-away-' + n, had = spawns.length; made(id, n, cwd); began(id, work);
-      const p = m.commands['perch.notePrMerged'](PR(n)); let over = false; p.then(() => { over = true; });
-      for (let i = 0; i < 400 && spawns.length === had && !over; i++) await wait(5);
-      assert.deepStrictEqual(spawns.slice(had).map((s) => [s.args[2], s.o.cwd]), [[id, work]]);
-      spawns[had].c.emit('close', 0, null);
-      assert.deepStrictEqual(await p, { result: 'background', sessionId: id });
-    }
-    // a spawn that throws is a failure too, and a second ask afterwards is a new run, not a retry
-    m.perch.spawnClaude = () => { throw new Error('EACCES'); };
-    assert.deepStrictEqual(await m.commands['perch.notePrMerged'](PR(23)), { result: 'failed', sessionId: 'sess-fail' });
-    assert(m.ui.traces.some((l) => /claude could not start: EACCES/.test(l)));
-    m.perch.dispose();
-
-    // a machine that pins a gateway for every Claude Code, with no Claude profile: the run, on the machine's own settings,
-    // is taken off the gateway, hooks still off
-    fs.rmSync(path.join(claudeDir, 'agentic-works', 'noted-merges'), { recursive: true, force: true });   // a fresh machine: no claims yet
-    const settingsPath = path.join(claudeDir, 'settings.json');
-    fs.writeFileSync(settingsPath, JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'https://gw.example' }, apiKeyHelper: '/bin/gw-key' }));
-    const g = install(undefined, { profiles: null, meter: { claudeDir, settingsPath }, config: { 'claude.executable': '/opt/claude' } }); await flush();
-    const got = []; g.perch.spawnClaude = (exe, args, o) => { const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {}; got.push(args); setImmediate(() => c.emit('close', 0, null)); return c; };
-    assert.deepStrictEqual(await g.commands['perch.notePrMerged'](PR(21)), { result: 'background', sessionId: 'sess-bg' });
-    const i = got[0].indexOf('--settings');
-    assert(i > 0 && got[0][got[0].length - 1].startsWith('For the record:'), 'the prompt stays last');
-    assert.deepStrictEqual(JSON.parse(got[0][i + 1]), Object.assign({ disableAllHooks: true }, require('../src/gateway').signInSettings()), 'one --settings: no hooks, and off the gateway, on the login');
-    assert.strictEqual(got[0].filter((x) => x === '--settings').length, 1);
-    g.perch.dispose();
-    global.Date = RealDate;
+    delete knobs.hold; delete knobs.results;
+  }
+  {
+    // A chat that an older version has left on Haiku: it told a closed chat of a merge by a run of its own there, and
+    // Claude Code goes on with the model of the last answer. With none chosen in the tab, its process is started on
+    // that of the chat's own last answer before the run's (src/mergeNotes.js modelBehind, note 212).
+    const fs = require('fs'), os = require('os'), path = require('path'), same = assert.deepStrictEqual;
+    const dir = knobs.records = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-behind-')), OWN = 'claude-opus-5-4[1m]';
+    const turn = (asked, reply, requestedModel) => [{ type: 'user', message: { content: asked } }, { type: 'assistant', requestedModel, message: { id: asked, content: [{ type: 'text', text: reply }] } }];
+    const own = turn('hello', 'Done.', OWN), noted = turn("For the record: PR acme/app#12 (https://github.com/acme/app/pull/12) was merged at 10:37 (via kestrel). Don't do anything about it now; reply only 'Noted.'", 'Noted.', 'claude-haiku-5-5');
+    const gateway = (id, ...more) => { const gatewayFile = path.join(dir, `${id}.env`); fs.writeFileSync(gatewayFile, ['ANTHROPIC_BASE_URL=https://gw.example', 'ANTHROPIC_AUTH_TOKEN=tok', ...more].map((x) => `export ${x}\n`).join('')); return { id, way: 'gateway', gatewayFile }; };
+    const m = install(undefined, { profiles: [{ id: 'sign-in', way: 'signIn', folder: '~/.claude' }, gateway('gateway'), gateway('of-its-own', 'ANTHROPIC_DEFAULT_OPUS_MODEL=acme-opus'), { id: 'bedrock', way: 'bedrock' }].map((p) => ({ ...p, name: p.id, vendor: 'claude' })) });
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush(); let chats = 0;
+    /** The model that a tab's process is started on, by its chat's record; with one `chosen` in the tab, or none. */
+    const startsOn = async (records, { profile = 'sign-in', chosen } = {}) => {
+      const id = `sess-${++chats}`; fs.writeFileSync(path.join(dir, `${id}.jsonl`), records.map((r) => JSON.stringify(r) + '\n').join('')); m.store.transcripts[id] = { events: [] };
+      const { s } = m.perch.sessionTab('claude', id, { location: 'sidebar', profile }); if (chosen) v.fire({ type: 'setModel', sid: s.id, value: chosen });
+      v.fire({ type: 'send', sid: s.id, text: 'go on' }); await flush(); same(s.agent.o.resume, id); return s.agent.o.model;
+    };
+    same([await startsOn([...own, ...noted]), await startsOn([...own, ...noted], { chosen: 'opus' })], [OWN, 'opus']);
+    // with no such note, or with a turn since, Claude Code goes on with the last answer's by itself
+    same([await startsOn(own), await startsOn([...own, ...noted, ...turn('and now?', 'This.', 'claude-haiku-5-5')])], [undefined, undefined]);
+    // none is named that the backend may not know: not where the models have names of their own, nor by such a name in
+    // a chat that has moved from there
+    same([await startsOn([...own, ...noted], { profile: 'gateway' }), await startsOn([...own, ...noted], { profile: 'of-its-own' }), await startsOn([...own, ...noted], { profile: 'bedrock' }),
+      await startsOn([...turn('hello', 'Done.', 'us.anthropic.claude-opus-5-4-v1:0'), ...noted])], [OWN, undefined, undefined, undefined]);
+    // a new chat has no record to look at
+    knobs.hold = true; const looks = m.store.looks.length, s = m.perch.addSession('claude', { location: 'sidebar', profile: 'sign-in' }); v.fire({ type: 'send', sid: s.id, text: 'hi' }); await flush();
+    same([s.agent.o.model, s.agent.o.resume, m.store.looks.length], [undefined, undefined, looks]);
+    delete knobs.hold; delete knobs.records; m.perch.dispose();
   }
   {
     // A headless run with no Claude profile in the list, where ~/.claude/settings.json pins a gateway (note 213): it is off
@@ -2914,6 +2931,15 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const plain = run({ disableAllHooks: true, env: { ANTHROPIC_API_KEY: '' } });
     assert.deepStrictEqual([spawns[0].args, left()], [['-p', '--settings', '{"disableAllHooks":true,"env":{"ANTHROPIC_API_KEY":""}}', 'a prompt'], []]);
     spawns[0].c.emit('close', 0, null); await plain;
+
+    // Remove ends those on its profile, every one and none of another's, and waits for each: 5 s at most, where its end
+    // isn't heard
+    const { later } = m.perch, limits = []; m.perch.later = (...x) => { limits.push(x); }; let ended = null;
+    const on = (profile) => { const r = { kills: [], over: m.perch.runHeadless('/opt/claude', ['-p'], os.tmpdir(), 60000, {}, profile), c: spawns.at(-1).c }; r.c.kill = (signal) => { r.kills.push(signal); }; return r; };
+    const [one, two, other] = ['p-1', 'p-1', 'p-2'].map(on); m.perch.endHeadless('p-1').then((n) => { ended = n; });
+    one.c.emit('close', null, 'SIGKILL'); await flush(); assert.deepStrictEqual([[one, two, other].map((r) => r.kills), limits.map(([ms]) => ms), ended], [[['SIGKILL'], ['SIGKILL'], []], [5000, 5000], null]);
+    limits[1][1](); await flush(); assert.deepStrictEqual([ended, (await two.over).why, await m.perch.endHeadless('p-3')], [2, 'claude was stopped', 0]);
+    m.perch.later = later; other.c.emit('close', 0, null); await other.over;
 
     // as the window closes, the file of one still running goes; and as one opens, those of windows that were killed
     const late = run(KEYED); assert.strictEqual(left().length, 1);
@@ -4039,6 +4065,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([s.agentSessionId, s.workdir(), saidGone(v.events(s.id))], ['sess-away-' + n, work, []]);
       assert.strictEqual((await m.commands['perch.findPrSession'](PR(n))).cwd, cwd);
     }
+    // each one's name was looked for in the folder that it was to open in
+    assert.deepStrictEqual(['sess-gone', 'sess-away-45'].map((id) => m.store.titled.find((x) => x[0] === id)[1]), [process.cwd(), work]);
     m.perch.dispose();
 
     // an editor tab open on the session: its panel is revealed with the focus, the keyboard in its box
@@ -4568,8 +4596,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         const treeOf = (dir) => fs.existsSync(dir) ? fs.readdirSync(dir).sort().map((f) => [f, fs.readFileSync(path.join(dir, f), 'utf8')]) : null;
         const olderBefore = () => [treeOf(olderClaims), treeOf(olderTabs)];
         // the records are in agentic-works/ next to the projects folder
-        assert.deepStrictEqual([c.perch.claimsDir(), c.perch.openTabsDir(), c.perch.notedDir()].map((p) => path.relative(claudeDir, p)),
-          [path.join('agentic-works', 'item-claims'), path.join('agentic-works', 'open-tabs'), path.join('agentic-works', 'noted-merges')]);
+        assert.deepStrictEqual([c.perch.claimsDir(), c.perch.openTabsDir(), c.perch.notedDir(), c.perch.mergesDir()].map((p) => path.relative(claudeDir, p)),
+          ['item-claims', 'open-tabs', 'noted-merges', 'merges-to-tell'].map((name) => path.join('agentic-works', name)));
         c.perch.publishOpen(true);
         assert.ok(fs.existsSync(path.join(openTabs, process.pid + '.json')), 'this window\'s list of open sessions');
         // a session an older window has open is found there, and its file stays; a dead older window's does not count, and stays
@@ -6034,6 +6062,12 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const m = install(state); open(m);
       const seen = () => [tabs(m), m.ui.panels.map((p) => [p.active, p.reveals]), m.ui.executed.length], before = seen();
       assert.deepStrictEqual([before[0].length, await ask(m), seen()], [n, 'there', before], why);
+      m.perch.dispose();
+    }
+    // so does one on another window's chat (note 225), also before VS Code has shown it again
+    {
+      const m = install(); m.waitingTab('Release notes', { type: 'perch.shared' });
+      assert.deepStrictEqual([await ask(m), tabs(m)], ['there', []], "a tab on another window's chat");
       m.perch.dispose();
     }
     // which one: Claude where a new tab starts while that can run, else Codex if that can, else Claude all the same; of
@@ -7565,6 +7599,36 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
   }
 
+  // ---- how a turn ended stays with the chat (note 211): a page that gets ready again is told of each turn's end in
+  // its place, as the page was when it ended, with the message and the session that ⑂ forks at; and of a message that
+  // waited, how many turns ended meanwhile
+  {
+    const m = install(); await flush();
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    const again = async (sid) => { const n = v.got.length; v.fire({ type: 'ready' }); await flush(); return v.got.slice(n).filter((g) => g.type === 'event' && g.sid === sid).map((g) => g.ev); };
+    const read = (e) => (e.kind === 'result' ? 'an end' : e.dequeued ? `${e.text}, which waited out ${e.ends}` : e.text), ends = (evs) => evs.filter((e) => e.kind === 'result');
+    // the end of a turn that began by itself, with all that an agent says of one
+    const OWN = { kind: 'result', ok: false, error: 'overloaded', duration_ms: 2900, turns: 1, usage: { input: 10, cache_read: 7, cache_write: 0, output: 3 }, cost: 1.5, costTurn: 0.5, at: 'u-9', session: 's-9' };
+    knobs.results = true;
+    try {
+      for (const kind of ['claude', 'codex']) {
+        v.fire({ type: 'new', kind }); const sid = v.lastTabs().active;
+        for (const text of ['one', 'hold two']) { v.fire({ type: 'send', sid, text }); await flush(); }
+        const a = created[created.length - 1];
+        for (const text of ['three', 'four']) v.fire({ type: 'send', sid, text });
+        a.finish(); for (let i = 0; i < 6; i++) await flush();
+        a.emit({ ...OWN });
+        const was = ends(v.events(sid)), now = await again(sid);
+        assert.deepStrictEqual(now.filter((e) => ['user', 'text', 'result'].includes(e.kind)).map(read), [
+          'one', 'answer to one', 'an end', 'hold two', 'three, which waited out 1', 'four, which waited out 2', 'answer to hold two', 'an end', 'answer to three', 'an end', 'answer to four', 'an end', 'an end',
+        ], kind);
+        assert.deepStrictEqual([ends(now), ends(now)[4]], [was, OWN], kind);
+        const { agentSessionId } = m.perch.get(sid); if (kind === 'claude') assert.ok(ends(now).slice(0, 4).every((e) => e.at && e.session === agentSessionId));
+      }
+    } finally { knobs.results = undefined; }
+    m.perch.dispose();
+  }
+
   // ---- a task in the background stopped on its own (Sean, 2026-12-18: "do we have no way to stop background work?"): the
   // list the working line opens asks Claude Code to stop that one task (src/claudeAgent.js, stopTask), marked as stopping
   // till Claude Code lists it no more. One it does not stop is said, in its words, and can be asked again; one that ended
@@ -7715,6 +7779,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.box.codexStamp = 'stamp-old';
     v.fire({ type: 'send', sid: y, text: 'hold this' }); await flush();
     const ag = created[created.length - 1];
+    m.perch.get(y).records.push('For the record: one.');   // to go with the next that goes out
     v.fire({ type: 'send', sid: y, text: 'queued behind' });
     m.ui.warnings.length = 0;
     for (const t of ['Reconnecting... 1/5 (workspace routing discovery unauthorized (401))', 'Reconnecting... 2/5 (workspace routing discovery unauthorized (401))',
@@ -7735,9 +7800,9 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const logins = m.box.codexLogins.length;
     v.fire({ type: 'noteAction', sid: y, action: 'codexLogin' }); await flush(); await flush(); await flush(); await flush();
     assert.deepStrictEqual([m.box.codexLogins.length, m.box.codexWaitSince, m.globalState._dump()['perch.codex.refusedLogin']], [logins + 1, 'stamp-old', undefined]);
-    // a new login is there: messages go again
+    // a new login is there: messages go again, the first with what the queued one never told
     v.fire({ type: 'send', sid: y, text: 'after login' }); await flush();
-    assert.strictEqual(String(ag.sent[ag.sent.length - 1]), 'after login');
+    assert.strictEqual(String(ag.sent[ag.sent.length - 1]), 'For the record: one.\n\nafter login');
     // a refused login is also ended by a refresh elsewhere on this machine: auth.json rewritten
     ag.emit({ kind: 'error', text: 'Reconnecting... 1/5 (workspace routing discovery unauthorized (401))' }); await flush();
     m.box.codexStamp = 'stamp-refreshed-by-the-codex-extension';
@@ -7823,7 +7888,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     // command the tab's address, which the extension can't tell a tab by, with its group's id and its place in the group
     {
       const pkg = require('../package.json').contributes;
-      assert.deepStrictEqual(pkg.menus['editor/title/context'], [{ command: 'perch.renameClickedTab', when: "resourceScheme == 'webview-panel' && resourcePath =~ /webview-perch\\.session-/", group: '1_agents@1' }]);
+      assert.deepStrictEqual(pkg.menus['editor/title/context'], [{ command: 'perch.renameClickedTab', when: "resourceScheme == 'webview-panel' && resourcePath =~ /webview-perch\\.(session|shared)-/", group: '1_agents@1' }]);
       assert.strictEqual(pkg.commands.find((c) => c.command === 'perch.renameClickedTab').title, 'Rename…');
       assert.strictEqual(pkg.menus.commandPalette.find((c) => c.command === 'perch.renameClickedTab').when, 'false', 'nothing is clicked from the palette');
       const m = install(undefined, { config: { newTabs: 'editor' } }); await flush();
@@ -8271,6 +8336,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     v.fire({ type: 'activate', sid: 'a' }); v.fire({ type: 'activate', sid: 'c' }); await flush();
     assert.strictEqual(m.perch.permissionsTabOf().name, 'Older', 'the Claude tab used last, though a Codex tab is in front');
     assert.strictEqual(m.perch.permissionsTabOf('b').name, 'Newer', 'the tab the menu named');
+    // that one or none, for another window's page (note 225): it was opened for one chat, and shows no other's mode
+    assert.deepStrictEqual(['b', 'c', 'gone', null].map((sid) => m.perch.permissionsTabOf(sid, true)?.name), ['Newer', undefined, undefined, undefined]);
     m.perch.closeSession('c');
     assert.strictEqual(m.perch.permissionsTabOf().name, 'Older', 'the focused tab closed: still the Claude tab used last, not the sidebar\'s next');
     m.perch.closeSession('a');
@@ -8749,6 +8816,9 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     v.fire({ type: 'permission', sid: c, id: 'q3', decision: 'deny' });
     assert.deepStrictEqual(await q3, { decision: 'deny' });
     assert.deepStrictEqual(s.history.filter((h) => h.kind === 'answered').map((h) => h.answers), [{ 'Which store?': 'S3' }, {}, {}]);
+    // the page is told of each as it is answered, with the questions and what is kept of the answers
+    const settled = (id, answers) => ({ kind: 'settled', id, text: '', where: '', questions: Q, answers });
+    assert.deepStrictEqual([v, v2].map((x) => x.events(c).filter((e) => e.kind === 'settled')), [[settled('q1', { 'Which store?': 'S3' })], [settled('q2', {}), settled('q3', {})]]);
     m.perch.dispose();
   }
 
@@ -9934,6 +10004,12 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const { a, out, refused, fresh } = make({});
       await a.send('hello');
       assert.deepStrictEqual([out.map((e) => e.kind), refused.runs, fresh.runs, a.threadId], [['user', 'busy', 'note', 'session', 'result', 'busy'], 1, 1, 't2']);
+    }
+    {
+      // which page of another window wrote a message (`by`) is on its line
+      const { a, out } = make({ handOffOnCross: true });
+      await a.send('hello', { text: 'hello', by: 'k1#2' }); await a.send('hello', { text: 'hello' });
+      assert.deepStrictEqual(out.filter((e) => e.kind === 'user'), [{ kind: 'user', text: 'hello', by: 'k1#2' }, { kind: 'user', text: 'hello' }]);
     }
   }
 
@@ -12236,21 +12312,6 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     xa.finish(); await flush(); await flush();
     assert(String(xa.sent.pop()).endsWith('\n' + A + '\n</attached_files>'), 'and it runs with them');
 
-    // in a remote window (Remote-SSH): Explorer's vscode-remote URIs of this window's remote (its folders' authority)
-    // are their path on that machine, where the host runs; another remote's are ignored, and so are all of them in a
-    // window that is not remote
-    const remoteUri = (auth, p) => 'vscode-remote://' + encodeURIComponent(auth) + encodeURI(p);
-    v.fire({ type: 'drop', sid: c, uris: [remoteUri('ssh-remote+box1', A)] });
-    assert.deepStrictEqual(v.tab(c).chips, [], 'not a remote window');
-    const folders = m.vscode.workspace.workspaceFolders;
-    m.vscode.env.remoteName = 'ssh-remote'; m.vscode.workspace.workspaceFolders = [{ uri: { scheme: 'vscode-remote', authority: 'ssh-remote+box1', path: d, fsPath: d } }];
-    v.fire({ type: 'drop', sid: c, uris: [remoteUri('ssh-remote+box2', A)] });
-    assert.deepStrictEqual(v.tab(c).chips, [], 'another remote\'s');
-    v.fire({ type: 'drop', sid: c, uris: [remoteUri('ssh-remote+box1', SP), remoteUri('ssh-remote+box1', path.join(d, 'missing.txt'))] });
-    assert.deepStrictEqual(chips(c), [['b c.pdf', SP, false]], 'this window\'s remote: the path there, when it is there');
-    v.fire({ type: 'chipRemove', sid: c, id: v.tab(c).chips[0].id });
-    m.vscode.env.remoteName = undefined; m.vscode.workspace.workspaceFolders = folders;
-
     // a path with a control character, or not absolute, makes no chip
     v.fire({ type: 'drop', sid: c, uris: ['file:///a%0Ab', 'relative/x'] });
     assert.deepStrictEqual(v.tab(c).chips, []);
@@ -12292,6 +12353,20 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const r = await n.commands['perch.addToChat']({ paths: [SP], dir: d }), p = n.ui.panels.filter((q) => !q.disposed).pop();
       p.fire({ type: 'ready' }); await flush();
       assert.deepStrictEqual([r.result, p.events(r.sid).filter((e) => e.kind === 'fill' || e.kind === 'caret')], ['created', [{ kind: 'caret' }]]);
+      n.perch.dispose();
+    }
+    // a drop from the Explorer of a window on a remote (VS Code on the web, Remote-SSH) names that remote: a file of
+    // the window's own is its path on that machine, where the host runs, when it is there. One of another remote is
+    // left, and one of any in a local window. It is so in the side bar and in an editor tab
+    const remoteUri = (auth, p) => 'vscode-remote://' + encodeURIComponent(auth) + encodeURI(p);
+    const REMOTES = ['127.0.0.1:8000', '127.0.0.1:8001', 'ssh-remote+build-box', 'ssh-remote+build', 'ssh-remote'];
+    for (const remote of [undefined, '127.0.0.1:8000', 'ssh-remote+build-box']) {
+      const n = install(undefined, { remote, workspaceFolders: [d] }), side = fakeView({ remote }), own = remote ? [[remote, [SP]]] : []; await flush();
+      const takes = (page, { id, chips: box }) => REMOTES.map((r) => { page.fire({ type: 'drop', sid: id, uris: [remoteUri(r, SP), remoteUri(r, path.join(d, 'missing.txt'))] }); return [r, box.splice(0).map((k) => k.path)]; }).filter(([, got]) => got.length);
+      const [s, t] = ['sidebar', 'editor'].map((location) => n.perch.addSession('claude', { location })), inTab = takes(n.ui.panels[0], t);   // the side bar isn't shown yet
+      n.registered['perch.main'].resolveWebviewView(side.view); assert.deepStrictEqual([inTab, takes(side, s)], [own, own], `in a window on ${remote || 'no remote'}`);
+      const { webview } = side.view, { asWebviewUri } = webview; webview.asWebviewUri = (u) => ({ authority: `x-${asWebviewUri(u).authority}` });
+      assert.deepStrictEqual(takes(side, s), [], 'a page address in another form names no remote');
       n.perch.dispose();
     }
     const pkg = require('../package.json');
@@ -14991,9 +15066,12 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         await saveKey(m, 'sk-new');
         const a2 = await say(m, v, 'a', 'hold it all');
         assert.deepStrictEqual([a.disposed, given(a2), a2.sent.length], [true, [COMPANYS, 'sk-new', 'sk-new'], 1]);
+        m.perch.get('a').records.push('For the record: one.');
         await say(m, v, 'a', 'and this');
         await saveKey(m, 'sk-newer');
         assert.deepStrictEqual(await refuse(m, v), [[NEWER(MANY)], ['hold it all\n\nand this'], false]);
+        // what the queued one had along goes with the next, to the process on that key
+        assert.deepStrictEqual([a2.sent, (await say(m, v, 'a', 'again')).sent].map((x) => x.map(String)), [['hold it all', 'For the record: one.\n\nand this'], ['For the record: one.\n\nagain']]);
         // files sent with no words are a message too
         await say(m, v, 'a', 'hold this');
         const more = attach(m, v, 'a', 'more.txt');
@@ -18184,35 +18262,6 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([next !== first, next.o.resume, next.o.fork, 'CLAUDE_CONFIG_DIR' in next.o.env], [true, 'sess-mine', undefined, false], 'the session itself, on the profile picked');
     });
 
-    await it('a merged PR\'s note into a refused session is skipped', async (open) => {
-      // the session that made the PR, in a throwaway Claude folder; no tab has it open
-      const claudeDir = fs.mkdtempSync(path.join(cdir, 'claude-')), work = fs.mkdtempSync(path.join(cdir, 'work-'));
-      const PR = 'https://github.com/acme/web/pull/7', SID = '0d4c6a8e-5b2f-4e1a-9c3d-7f6e5a4b3c2d';
-      fs.mkdirSync(path.join(claudeDir, 'projects', '-w'), { recursive: true });
-      fs.writeFileSync(path.join(claudeDir, 'projects', '-w', SID + '.jsonl'), [
-        { type: 'assistant', timestamp: '2026-12-03T10:00:00Z', cwd: work, message: { content: [{ type: 'tool_use', id: 'tu-7', name: 'Bash', input: { command: 'gh pr create --fill' } }] } },
-        { type: 'user', timestamp: '2026-12-03T10:00:05Z', cwd: work, message: { content: [{ type: 'tool_result', tool_use_id: 'tu-7', content: PR + '\n' }] } }].map((e) => JSON.stringify(e)).join('\n') + '\n');
-      // Claude Enterprise used last; its org refuses the session, as `claude -p` says it, and ends
-      const m = open(undefined, { profiles: { version: 1, profiles: [HOME_P, ENT], last: { claude: 'p-3', codex: null } }, meter: { claudeDir }, config: { 'claude.executable': '/opt/claude' } }); await flush();
-      logIn(folderIn(m, ENT));
-      const spawns = [];
-      m.perch.spawnClaude = (exe, args, o) => {
-        const { EventEmitter } = require('events'), c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {};
-        spawns.push({ args, o }); setImmediate(() => { c.stdout.emit('data', REFUSAL + '\n'); c.emit('close', 1, null); }); return c;
-      };
-      const n = created.length;
-      assert.deepStrictEqual(await m.commands['perch.notePrMerged'](PR), { result: 'failed', sessionId: SID });
-      assert.strictEqual(spawns.length, 1, 'run once, and not again as a copy');
-      const [{ args, o }] = spawns;
-      assert.deepStrictEqual([args.slice(0, 3), args.includes('--fork-session'), created.length], [['-p', '--resume', SID], false, n], 'no copy, no tab');
-      // on the Claude profile last used: its folder, its settings, no hooks
-      assert.deepStrictEqual([o.env.CLAUDE_CONFIG_DIR, o.env.ANTHROPIC_API_KEY], [folderIn(m, ENT), '']);
-      assert.deepStrictEqual(JSON.parse(args[args.indexOf('--settings') + 1]), Object.assign({ disableAllHooks: true }, require('../src/gateway').signInSettings()));
-      const said = m.ui.traces.filter((t) => t.includes('notePrMerged acme/web#7'));
-      assert(said.some((t) => t.includes(SID) && /skipped/.test(t) && /another account/.test(t)), 'said in the output, with the session: ' + said.join(' | '));
-      assert.deepStrictEqual([m.ui.errors, m.ui.warnings, m.ui.statusMessages], [[], [], []], 'nothing shown');
-    });
-
     // a tab that goes on in a copy (Task 8 review): still found by the session it copies, here and in other windows; an
     // item's record moved to the copy once the copy has answered
     const ItemChats = require('../src/itemChats');
@@ -18239,28 +18288,28 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     };
     const ACME7 = { key: 'jira:ACME-7', name: 'ACME-7', about: 'About ACME-7.' };
 
-    await it('an item whose tab goes on in a copy is shown in that tab: Open chat makes none, a merged PR is noted there', async (open) => {
+    await it('an item whose tab goes on in a copy is shown in that tab: Open chat makes none, a merged PR is told there', async (open) => {
       const { m, v, copy, claudeDir } = await copiedItem(open);
       // a PR the original session made
       const PR = 'https://github.com/acme/web/pull/8';
       transcript(claudeDir, 'sess-mine', [
         { type: 'assistant', timestamp: '2026-12-03T10:00:00Z', cwd: process.cwd(), message: { content: [{ type: 'tool_use', id: 'tu-8', name: 'Bash', input: { command: 'gh pr create --fill' } }] } },
         { type: 'user', timestamp: '2026-12-03T10:00:05Z', cwd: process.cwd(), message: { content: [{ type: 'tool_result', tool_use_id: 'tu-8', content: PR + '\n' }] } }]);
-      const spawns = []; m.perch.spawnClaude = (...a) => { spawns.push(a); throw new Error('no claude in a test'); };
       v.fire({ type: 'new', kind: 'claude' }); await flush();   // another tab in front
       const n = m.perch.sessions.length, made = created.length;
       // during the copy's first turn, while the item's record names the original: its tab, shown; no other made
       assert.deepStrictEqual(await m.commands['perch.openItemChat'](ACME7), { result: 'opened' });
       assert.deepStrictEqual([v.lastTabs().active, m.perch.sessions.length, created.length], ['e', n, made], 'that tab, in front; no other');
       assert.deepStrictEqual(await m.commands['perch.notePrMerged'](PR), { result: 'tab', sessionId: 'sess-mine' });
-      assert.deepStrictEqual([/^acme\/web#8 was merged/.test(notes(v, 'e').pop().text), spawns.length], [true, 0], 'noted in the tab; nothing run headless');
-      // once the copy has answered: its tab, shown, nothing sent; the merged PR's sentence for the record waits for the
-      // next message, which the user writes
+      assert.match(notes(v, 'e').pop().text, /^acme\/web#8 was merged/, 'said in the tab');
+      // once the copy has answered: its tab, shown, nothing sent; the merge waits for the next message, which the user
+      // writes
       copy.finish(); await flush();
       const said = copy.sent.length;
       assert.deepStrictEqual(await m.commands['perch.openItemChat'](ACME7), { result: 'opened', inFront: 'e' });
       assert.deepStrictEqual([v.lastTabs().active, m.perch.sessions.length, created.length, copy.sent.length], ['e', n, made, said]);
-      assert.deepStrictEqual(m.perch.get('e').records.map((r) => /^For the record: PR acme\/web#8 \(https:\/\/github\.com\/acme\/web\/pull\/8\) was merged at \d\d:\d\d\.$/.test(r)), [true]);
+      v.fire({ type: 'send', sid: 'e', text: 'go on' }); await flush();
+      assert.match(copy.sent.at(-1), /^For the record: PR acme\/web#8 \(https:\/\/github\.com\/acme\/web\/pull\/8\) was merged at \d\d:\d\d\.\n\ngo on$/);
     });
 
     await it('an item whose chat went on in a copy reopens on the copy once its tab is closed', async (open) => {
@@ -18654,6 +18703,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       v.fire({ type: 'send', sid: 'q', text: 'hold this thought' }); await flush();
       const a = created[created.length - 1];
       v.fire({ type: 'setProfile', sid: 'q', id: 'p-k' }); await flush();   // within OpenAI, while busy: once the turn ends
+      m.perch.get('q').records.push('For the record: one.');
       v.fire({ type: 'send', sid: 'q', text: 'first queued' }); await flush();
       v.fire({ type: 'send', sid: 'q', text: 'second queued' }); await flush();
       assert.strictEqual(v.tab('q').queued, 2);
@@ -18663,10 +18713,10 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.strictEqual(said.filter((t) => t === ON_KEY).length, 1, 'the move said once');
       assert.deepStrictEqual([a.sent.length, v.tab('q').queued, v.tab('q').busy, v.events('q').filter((e) => e.kind === 'insert').pop().text], [1, 0, false, 'first queued\n\nsecond queued'], 'neither sent: both back in the box');
       assert.strictEqual(v.events('q').filter((e) => e.kind === 'unqueued' && e.ok).length, 2, 'their bubbles go');
-      // the key saved: the next message goes, on it
+      // the key saved: the next message goes, on it, with what those back in the box never told
       saveKey(m, 'sk-o');
       v.fire({ type: 'send', sid: 'q', text: 'first queued' }); await flush();
-      assert.deepStrictEqual([a.disposed, a.sent.length, a.o.apiKey], [false, 2, 'sk-o']);
+      assert.deepStrictEqual([a.disposed, a.sent.slice(1).map(String), a.o.apiKey], [false, ['For the record: one.\n\nfirst queued'], 'sk-o']);
     }));
 
     await it('a message queued behind a turn runs on the profile picked during it', async (open) => {
@@ -21116,13 +21166,15 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.strictEqual(check.hide(['key ' + K], { fields: [null], where: { item: "jira's get_issue" } }), null, 'no hide once closed');
       assert.deepStrictEqual(await request(sock, { op: 'holds', handle: h }), { holds: false }, 'nothing held once closed');
     }
-    // the ask: a modal naming the values and showing the command; only Allow says yes
-    const shownWith = [], warn0 = m.vscode.window.showWarningMessage;
-    m.vscode.window.showWarningMessage = (...a) => { shownWith.push(a); return warn0(...a); };
+    // the ask: a modal naming the values and showing the command; only Allow says yes, once it can have been read
+    // (secretAsk.test.js), so each answer here comes a second later
+    const shownWith = [], warn0 = m.vscode.window.showWarningMessage, now0 = m.perch.now; let read = 0;
+    m.perch.now = () => now0() + read;
+    m.vscode.window.showWarningMessage = (...a) => { shownWith.push(a); read += 1000; return warn0(...a); };
     const q = { values: [{ rule: 'Secret assignment', where: { item: 'Chat', from: 'Ann' } }], command: 'echo hi' };
     m.ui.answers.push({ title: 'Allow' });
     assert.strictEqual(await m.perch.askSecretUse(q), true);
-    assert.deepStrictEqual(shownWith[0], ["Let an agent's command use a value kept from the agent?", { modal: true, detail: 'Secret assignment, from Ann, in Chat\n\nThe command:\necho hi' }, { title: 'Allow' }, { title: 'Deny', isCloseAffordance: true }]);
+    assert.deepStrictEqual(shownWith[0], ["Let an agent's command use a value kept from the agent?", { modal: true, detail: 'Secret assignment, from Ann, in Chat\n\nThe command:\necho hi' }, { title: 'Deny' }, { title: 'Allow' }]);
     m.ui.answers.push({ title: 'Deny' });
     assert.strictEqual(await m.perch.askSecretUse(q), false);
     m.ui.answers.push(undefined);   // the modal closed

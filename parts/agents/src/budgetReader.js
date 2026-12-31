@@ -54,7 +54,7 @@ class BudgetReader {
     this.active = false;          // a gateway tab is open
     this.inView = false;          // one is in view, and its window has focus
     this.want = noWants();
-    this.going = null;            // the run going: { mode, abort, thenSignIn } (thenSignIn: the person's sign-in waits for this read)
+    this.going = null;            // the run going: { mode, abort, thenSignIn } (thenSignIn: what runs the person's sign-in, which waits for this read)
     this.lastStart = null;        // when the last run started
     this.failures = 0;            // failed reads in a row, the latest s.failure (both change only in finished())
     this.keyRun = false;          // Get a key is running
@@ -81,7 +81,7 @@ class BudgetReader {
       this.stopTimer('wake'); this.stopTimer('tick');
       // a sign-in waiting for a read to stop doesn't start; one already running finishes
       if (this.going && this.going.thenSignIn) {
-        this.going.thenSignIn = false;
+        this.going.thenSignIn = null;
         if (this.apply({ signIn: this.signInFrom, progress: '' })) this.changed();
       }
       return;
@@ -106,8 +106,11 @@ class BudgetReader {
     this.schedule();
   }
 
-  /** The person clicked sign in: a read going is stopped, and the sign-in runs once it has ended. */
-  signIn() {
+  /**
+   * The person clicked sign in: a read going is stopped, and the sign-in runs once it has ended. `run` runs it where
+   * this window's own command doesn't: a click in another window signs in there (note 225).
+   */
+  signIn(run = this.run) {
     if (this.disposed || !this.active || this.signingIn) return;
     if (this.keyRun) {
       if (this.apply({ signInEnd: { kind: 'failed', reason: KEY_RUNNING } })) this.changed();
@@ -115,8 +118,8 @@ class BudgetReader {
     }
     this.signInFrom = this.s.signIn;
     const changed = this.apply({ signIn: 'running', progress: '' });
-    if (this.going) { this.going.thenSignIn = true; this.going.abort.abort(); }
-    else this.start('signIn');
+    if (this.going) { this.going.thenSignIn = run; this.going.abort.abort(); }
+    else this.start('signIn', run);
     if (changed) this.changed();
   }
 
@@ -179,8 +182,8 @@ class BudgetReader {
     this.wake = this.after(at - now, () => { this.wake = null; this.schedule(); });
   }
 
-  /** Run the command; the run serves every want made before it. */
-  start(mode) {
+  /** Run the command, or `run` in its place; the run serves every want made before it. */
+  start(mode, run = this.run) {
     this.stopTimer('wake');
     const abort = new AbortController(), cur = { mode, abort };
     this.going = cur;
@@ -191,7 +194,7 @@ class BudgetReader {
       this.s.progress = line;
       this.changed();
     };
-    new Promise((resolve) => resolve(this.run(mode, { signal: abort.signal, onProgress })))
+    new Promise((resolve) => resolve(run(mode, { signal: abort.signal, onProgress })))
       .catch((e) => {
         const reason = reasonOf(e);
         this.log(`gateway budget: the ${mode} run threw: ${reason}`);
@@ -208,7 +211,7 @@ class BudgetReader {
   finished(cur, result) {
     if (this.disposed) return;
     this.going = null;
-    const asked = cur.thenSignIn === true;   // the person clicked sign in while this read went
+    const asked = cur.thenSignIn;   // the person clicked sign in while this read went
     let changed = false;
     try {
       let r = result;
@@ -239,7 +242,7 @@ class BudgetReader {
       if (asked && 'signIn' in patch) { this.signInFrom = patch.signIn; delete patch.signIn; }
       changed = this.apply(patch);
     } finally {
-      if (asked) this.start('signIn');
+      if (asked) this.start('signIn', asked);
       else this.schedule();
       if (changed) this.changed();
     }

@@ -3,6 +3,7 @@
 // sessions each window has open. The extension decides what to do with them; this only keeps them.
 const fs = require('fs'); const path = require('path');
 const crypto = require('crypto');
+const { isText } = require('./fits');
 
 // one key per item, so two windows writing different items never write over each other's
 const RECORD_PREFIX = 'perch.itemChats.v1:';
@@ -48,6 +49,15 @@ function records(memento) {
 /** Whether a process exists. EPERM means it does, but is not ours. */
 function alive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return !(e && e.code === 'ESRCH'); }
+}
+
+/**
+ * When a process began, as text, by which it is told from a later one of the same number: field 22 of its line in
+ * Linux's /proc. '' where that can't be read, as on a Mac. The program's name, field 2, stands in parentheses and may
+ * hold blanks and parentheses itself, so the fields are counted from the last one.
+ */
+function startOf(pid) {
+  try { const line = fs.readFileSync(`/proc/${pid}/stat`, 'utf8'); return line.slice(line.lastIndexOf(')')).split(' ')[20]; } catch (_) { return ''; }
 }
 
 /**
@@ -119,10 +129,16 @@ function release(file) {
   try { fs.unlinkSync(file); } catch (_) { /* gone already */ }
 }
 
-/** Write which sessions this window has open, and when, for the other windows to read. */
-function publishOpen(dir, { pid, window, sessions, now }) {
-  const at = now === undefined ? Date.now() : now;
-  try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, pid + '.json'), JSON.stringify({ pid, window, sessions, at })); }
+/**
+ * Write what the other windows are to know of this one, and when: { pid, window, how, sessions, codex, tabs, claims,
+ * sharing }. That is its name and how it is open (howOpen in windowLink.js); the sessions it has open, Claude's and
+ * Codex's; its chats' tabs, by their ids; that it claims a conversation before an agent runs on it (chatClaims.js);
+ * and whether it shares its chats (note 225). A window from before that note writes `window` and `sessions` alone, and
+ * reads the others by them. It takes the old one's place whole: a window that reads just then finds one or the other.
+ */
+function publishOpen(dir, { now, ...record }) {
+  const at = now === undefined ? Date.now() : now, file = path.join(dir, record.pid + '.json'), next = path.join(dir, record.pid + '.next');
+  try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(next, JSON.stringify({ ...record, at })); fs.renameSync(next, file); }
   catch (_) { /* the list is a courtesy: without it a chat may open twice */ }
 }
 
@@ -147,14 +163,16 @@ function heldIn(dir, key, { now } = {}) {
 }
 
 /**
- * The name of another window that has the session open, or null. Files of windows that are gone, or not rewritten for
- * three minutes (their pid may be another process's by now), are deleted; with `keep` (a folder that is not this
- * version's) they are skipped and left.
+ * The other windows, with what each has open: { pid, window, how, sessions, codex, tabs, claims, sharing }, as it wrote
+ * them (publishOpen). One of an older version wrote no `how`, and says neither that it shares its chats nor that it
+ * `claims` its conversations: with `older`, only those that don't say that. Files of windows that are gone, or not
+ * rewritten for three minutes (their pid may be another process's by now), are deleted; with `keep` (a folder that is
+ * not this version's) they are skipped and left.
  */
-function openElsewhere(dir, sessionId, { pid, now, keep }) {
-  const at = now === undefined ? Date.now() : now;
+function openWindows(dir, { pid, now, keep, older }) {
+  const at = now === undefined ? Date.now() : now, texts = (list) => (Array.isArray(list) ? list.filter(isText) : []), windows = [];
   let names = [];
-  try { names = fs.readdirSync(dir); } catch (_) { return null; }
+  try { names = fs.readdirSync(dir); } catch (_) { return windows; }
   for (const name of names) {
     if (!/^\d+\.json$/.test(name)) continue;
     const other = parseInt(name, 10);
@@ -163,11 +181,20 @@ function openElsewhere(dir, sessionId, { pid, now, keep }) {
     const drop = () => { if (keep) return; try { fs.unlinkSync(file); } catch (_) { /* gone already */ } };
     if (!module.exports.alive(other)) { drop(); continue; }
     let w;
-    try { w = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { continue; /* half-written: the next publish fixes it */ }
+    try { w = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { continue; /* half-written, by an older version: the next publish fixes it */ }
     if (!w || typeof w.at !== 'number' || at - w.at > OPEN_STALE_MS) { drop(); continue; }
-    if (Array.isArray(w.sessions) && w.sessions.includes(sessionId)) return w.window;
+    const claims = w.claims === true;
+    if (older && claims) continue;
+    windows.push({ pid: other, window: isText(w.window) ? w.window : '', how: isText(w.how) ? w.how : '', sessions: texts(w.sessions), codex: texts(w.codex), tabs: texts(w.tabs), claims, sharing: w.sharing === true });
   }
-  return null;
+  return windows;
 }
 
-module.exports = { RECORD_PREFIX, CLAIM_STALE_MS, CLAIM_WRITING_MS, SETTLED_CLAIM_MS, OPEN_STALE_MS, OLD_RECORD_NAMES, records, claim, heldIn, settleClaim, keepClaim, release, publishOpen, unpublish, openElsewhere, alive };
+/** The first of them that has a session open, Claude's or Codex's, or a tab, by its `id`, without those of its
+ *  sessions; or null. */
+function openElsewhere(dir, id, options) {
+  const { sessions, codex, ...window } = openWindows(dir, options).find((w) => [...w.sessions, ...w.codex, ...w.tabs].includes(id)) || {};
+  return window.pid ? window : null;
+}
+
+module.exports = { RECORD_PREFIX, CLAIM_STALE_MS, CLAIM_WRITING_MS, SETTLED_CLAIM_MS, OPEN_STALE_MS, OLD_RECORD_NAMES, records, claim, heldIn, settleClaim, keepClaim, release, publishOpen, unpublish, openWindows, openElsewhere, alive, startOf };

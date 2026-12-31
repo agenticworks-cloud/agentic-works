@@ -179,8 +179,8 @@ Anti-goals (a failure even if it works):
   `~/.claude/projects`.
 - **Log in to Claude** runs `claude auth login` in a terminal and waits up to 15 minutes for the login to appear, one
   sign-in at a time (src/meterHost.js:20, 251, 296). A message sent on the subscription with no login waits for it.
-- **The merged-PR note.** When a pull request a session made is merged, the session is told: with its next message
-  when its tab is open, else by a headless run (`perch.notePrMerged`, src/extension.js:1289, 2412).
+- **The merged-PR note.** When a pull request a session made is merged, the session is told with its next message
+  (`perch.notePrMerged`, [note 212](212-agents.features.md#commands-for-other-extensions)).
 - **Fresh or not:** an install counts as having run before when globalState has keys of this part
   (src/extension.js:1602, the test note 710's switch uses). Note 811 runs Agentic Works in a VS Code of its
   own beside the user's, so a machine can have two installs, each with its own globalState and secret storage.
@@ -542,11 +542,7 @@ them apart by their icons, with more icons to come.
   call)*. While the profiles file can't be read, every profile reads as gone: the note says the file can't be read,
   with its path, and nothing opens.
 - **Resuming elsewhere.** A session reopened from the sessions list onto a profile whose org refuses it continues as a
-  copy too. A headless run into a session is never forked: if refused, it is skipped and logged *(my call: a note put
-  in a copy would be lost)*.
-  - A tab's topic is asked on the tab's profile.
-  - A merged PR's note goes into its tab, when one is open, with the tab's next message. With none open, a headless
-    run takes it, on the Claude profile last used, else on the machine's own settings.
+  copy too. A tab's topic is asked on the tab's profile.
 
 ### New tabs
 
@@ -1689,8 +1685,6 @@ design says above, the design says it now.
 - A message sent again after a refusal shows twice in the tab: once refused, once sent.
 - If Claude refuses another account's session or Codex refuses another provider's thread, file chips travel with the
   retry. When those messages go back to the composer, their file chips return to the draft.
-- A headless run for a session with no open tab runs on the Claude profile last used, else on the machine's own
-  settings. Refused, it is logged with the session's id and skipped.
 - Continue on a profile of the other vendor lands on that profile while it is listed, for a new conversation and for a
   return to an earlier segment alike. One removed meanwhile lands where the tab left that vendor, else on its last
   used, and the tab says so: `The profile picked is gone (removed in another window, say), so this tab <where>. Pick
@@ -1875,9 +1869,9 @@ In each case the message goes back in the box, and the user sends it again.
 - Its question says what goes, as the folder is then: its own, a link (only the link goes), or not its own (only that
   entry goes). If what goes has changed by the time it is answered, in another window say, it asks again.
 - One Remove of a profile at a time: another meanwhile does nothing.
-- While a folder goes, no process starts on it: a message on it waits, as above, and Sign In, merge notes and model
-  lists on it wait too. This window's runs on it end first: its tabs' processes, its sign-in terminal and its
-  headless runs. Other windows' processes are not ended.
+- While a folder goes, no process starts on it: a message on it waits, as above, and Sign In and model lists on it wait
+  too. This window's runs on it end first: its tabs' processes, its sign-in terminal and its headless runs. Other
+  windows' processes are not ended.
 - The folder is settled before the sign-out: what runs made there moves into `~/.claude`. If that fails, or leaves an
   entry that is neither the profile's own nor a link, the profile stays, and Remove names what is left. With no
   `~/.claude`, a folder holding anything a run made can't be settled, and Remove says so.

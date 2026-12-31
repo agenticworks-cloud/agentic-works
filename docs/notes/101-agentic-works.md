@@ -2093,8 +2093,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   Each topic question was a session of its own: `claude -p` keeps every run unless told not to, so every message of six
   words or more left one more in the tab's folder, and Sessions listed them all (here, a run of rows named *Repos file
   search…*). A Claude tab now asks with `--no-session-persistence`; a Codex tab's question was kept as none already
-  (`codex exec --ephemeral`). The note a session gets when its PR is merged (`notePrMerged`, with `--resume`) still goes
-  into that session, as it should.
+  (`codex exec --ephemeral`).
   Merged locally into main in 83e4da3 (2026-12-05) and included in 1.1.35.
   - *Those already kept:* the 388 on the machine where this was seen, files whose only message was a topic question,
     were deleted *(Sean, 2026-12-05: "can you just delete the sessions")*; Claude Code had kept nothing else of those
@@ -2191,8 +2190,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   - *Never another vendor:* a Claude tab doesn't ask a GPT model, nor a Codex tab Haiku, since the message would go to
     a second company, on another login and bill *(my suggestion, before Sean's "yes")*.
   - *Cost:* the tab's own model is bigger than Haiku, so each topic on such a profile costs more.
-  - *Known limits:* if Claude Code's words change, such a profile is back to no topic and a line at each message. The
-    note a session gets when its PR is merged (`notePrMerged`) still asks Haiku alone.
+  - *Known limits:* if Claude Code's words change, such a profile is back to no topic and a line at each message.
   - *Checked:* the topic and host tests (Claude Code's 404 on stdout, Bedrock's on stderr, a LiteLLM gateway's 400 on
     a gateway whose model names carry the effort), each part of the change undone in turn, and `make test`. Not yet
     seen in VS Code.
@@ -2805,7 +2803,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   2026-12-06 (works7, merged locally into main in db09725 and included in 1.1.38) each Teams message has its own
   **Ask**: the conversation's chat, with a line naming the message in its box, or on the clipboard when the chat is
   open in another window *(Sean)*. Since 2026-12-28 (chat-icon) the footer's button is an icon, the one a new chat would
-  open with *(Sean)*.
+  open with *(Sean)*. Since 2026-12-29 (other-windows) a chat that is open in another window is shown here, the line in
+  its box ([note 225](225-tab.other-windows.md)).
 - **Where agents' instructions come from — Surveyed, 2026-12-02; recommendation 1 Built (1.1.33)**
   *(Sean, 2026-12-02: "check what we have put and where they should come from")*. [Note
   250](250-skills.agent-instructions.md) lists what Claude and Codex read on Sean's desktop, who put each one there, and
@@ -3020,7 +3019,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     switch and VS Code's own walkthrough open none.
   - *A chat is there already:* any tab of the Agents part in this window, Claude or Codex, in an editor or the side
     bar, one that VS Code brings back after a reload too *(my call)*. Then nothing is opened or shown, and the keyboard
-    stays where it is. One in another window doesn't count *(my call)*.
+    stays where it is. One in another window doesn't count, but a tab here on it does ([note
+    225](225-tab.other-windows.md)) *(my call)*.
   - *Which one opens:* an empty one, always in an editor, as the first run's *(my call)*, beside the page: Get started
     after Done, the Connections page after the link. The message box has the keyboard *(my call)*; with no profile yet,
     the list of profiles that opens in its place has it. It is a Claude tab on the profile a new one starts on; a Codex
@@ -3376,6 +3376,26 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   names of your chats in a file beside the copies, so a chat is found by its name at once, where each look took six
   seconds. On the same questions the same day, the median went from 38 seconds to 22 for what a thing is, and from 40 to
   28 for where it stands, its first words at 23.
+- **Chats of your other windows — Built on other-windows** *(Sean, 2026-12-27: "often the sessions have multiple hour
+  work to do and they get stuck at a question. […] Wanted to unblock", then "yes" to the design;
+  [note 225](225-tab.other-windows.md); works5, merged locally into main in `807b8260`)*. A chat runs in the
+  window that its tab is in. Each other window on the machine, such as VS Code on the web on your tablet, lists it now,
+  says whether it waits for you, and opens it in a shared tab: one chat, live in both windows, with one agent. You type,
+  answer its prompts, stop it or change its model from either, and what you click opens where you clicked. When the
+  chat's window goes, the shared tab says so, keeps what you typed, and goes on once that window is back. A window
+  claims a conversation before it starts an agent on it, so two never run on one unasked. Before, a click on a session
+  that another window had open gave it a second tab, whose first message started a second agent.
+  `agents.otherWindows.enabled` switches it all off. After a browser that went without a word, a chat comes back in the
+  mode that was picked last for its conversation
+  *(Sean, 2026-12-29: "yes"; works5, merged locally into main in `6cfe034c`)*.
+- **Bypass takes in a chat that was started in another mode — Built on bypass-takes** *(Sean, 2026-12-30: "do as you
+  recommend"; [note 211](211-agents.architecture.md#bypass-in-a-chat-that-runs);
+  works5, from local main at `18f1b73cb`, merged locally into main in `090ffe5c`)*. Claude Code lets only a process that
+  was started for Bypass into it. So Bypass picked in a chat that began in Ask was refused, while the footer said Bypass
+  and the chat went on asking. Now the next message is in Bypass, on the same conversation. While Claude works, the
+  footer shows the mode it works in, and one line in the chat says when Bypass starts and how to have it at once. A mode
+  that Claude Code refuses for good, such as Auto on an account without it, puts the footer back where it was, with the
+  reason in the chat.
 - **The company's address in git, and a page for every connection — Built (1.1.23).** *(Sean, 2026-12-01: "one
   release publish", for one release with both)*
   - **The company's address in git** (its entry, above). With the company file's `email.gitOrgs`, each Save in the
@@ -3841,14 +3861,16 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   - *VS Code has no in-place rename for editor tabs* (1.148 has one for terminals only), so Rename… opens the input box
     Agents: Rename Active Tab… does.
   - *Which tab was clicked:* it need not be the one in front. VS Code gives the command the tab's address, which holds
-    `webview-perch.session-` (the menu's condition) and an id no extension is told, with its group's id, which none
-    can look up, and its place in the group. So the tab is found by that place, its name, and whether it is in front
+    `webview-perch.session-` (the menu's condition; `webview-perch.shared-` for a tab on another window's chat,
+    [note 225](225-tab.other-windows.md)) and an id no extension is told, with its group's id, which none can look up,
+    and its place in the group. So the tab is found by that place, its name, and whether it is in front
     (`clickedTabs`). Where two groups each have a session at that place, or two sessions behind others in one group
     have one name, the sessions are listed to pick from *(my call)*; none found is said, and nothing is renamed.
   - *Checked* under Xvfb with VS Code 1.148 and a throwaway home, with a small extension having the same condition:
     background tabs and the one in front each gave their own place, and another extension's tab had no such item.
   - *A tab VS Code has kept without its page* (not shown since a reload) is given its page, in front, as it is renamed:
-    VS Code would go on showing the old name on it otherwise *(my call)*.
+    VS Code would go on showing the old name on it otherwise *(my call)*. One on another window's chat isn't found then:
+    the command says to open it first.
 - **The sessions list leaves out records with no conversation** *(Sean, 2026-12-22: "works7 transcript is gone, how?"
   and "even with search, it does not show up"; to skipping title-only files, "yes"; built on works9, merged locally into
   main in `e2cee6d3` and included in 1.1.54)*:

@@ -31,6 +31,7 @@
   "activationEvents": [
     "onStartupFinished",
     "onWebviewPanel:perch.session",
+    "onWebviewPanel:perch.shared",
     "onWebviewPanel:perch.permissions",
     "onWebviewPanel:pigeon.thread",
     "onWebviewPanel:jay.ticket",
@@ -1496,59 +1497,59 @@
       "editor/title/context": [
         {
           "command": "perch.renameClickedTab",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (resourceScheme == 'webview-panel' && resourcePath =~ /webview-perch\\.session-/)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (resourceScheme == 'webview-panel' && resourcePath =~ /webview-perch\\.(session|shared)-/)",
           "group": "1_agents@1"
         }
       ],
       "editor/title": [
         {
           "command": "perch.new",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId == 'perch.session')",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId =~ /^perch\\.(session|shared)$/)",
           "group": "navigation@1"
         },
         {
           "command": "perch.handoff",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId == 'perch.session')",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId =~ /^perch\\.(session|shared)$/)",
           "group": "2_move@2"
         },
         {
           "command": "perch.continueInCodex",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId == 'perch.session')",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId =~ /^perch\\.(session|shared)$/)",
           "group": "2_move@6"
         },
         {
           "command": "perch.continueInClaude",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId == 'perch.session')",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId =~ /^perch\\.(session|shared)$/)",
           "group": "2_move@7"
         },
         {
           "command": "perch.sessions",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId == 'perch.session')",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId =~ /^perch\\.(session|shared)$/)",
           "group": "1_new@4"
         },
         {
           "command": "perch.renameTab",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId == 'perch.session')",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId =~ /^perch\\.(session|shared)$/)",
           "group": "1_new@3"
         },
         {
           "command": "perch.setTopic",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId == 'perch.session' && config.agents.topic.enabled)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId =~ /^perch\\.(session|shared)$/ && config.agents.topic.enabled)",
           "group": "1_new@3"
         },
         {
           "command": "perch.newClaude",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId == 'perch.session' && agenticWorks.claudeTabButton)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId =~ /^perch\\.(session|shared)$/ && agenticWorks.claudeTabButton)",
           "group": "1_new@1"
         },
         {
           "command": "perch.newClaudeGateway",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId == 'perch.session' && perch.gateway && agenticWorks.claudeTabButton)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId =~ /^perch\\.(session|shared)$/ && perch.gateway && agenticWorks.claudeTabButton)",
           "group": "1_new@11"
         },
         {
           "command": "perch.newCodex",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId == 'perch.session' && agenticWorks.codexTabButton)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId =~ /^perch\\.(session|shared)$/ && agenticWorks.codexTabButton)",
           "group": "1_new@2"
         },
         {
@@ -1558,12 +1559,12 @@
         },
         {
           "command": "perch.refreshModels",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId == 'perch.session')",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId =~ /^perch\\.(session|shared)$/)",
           "group": "3_models@1"
         },
         {
           "command": "perch.meter.refresh",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId == 'perch.session')",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId =~ /^perch\\.(session|shared)$/)",
           "group": "4_meter@2"
         },
         {
@@ -1692,7 +1693,8 @@
     },
     "configurationDefaults": {
       "workbench.editor.autoLockGroups": {
-        "mainThreadWebview-perch.session": true
+        "mainThreadWebview-perch.session": true,
+        "mainThreadWebview-perch.shared": true
       },
       "workbench.editorAssociations": {
         "*.md": "vscode.markdown.preview.editor"
@@ -1974,6 +1976,11 @@
               "Sessions are tabs inside the AI sidebar view."
             ],
             "description": "Where Perch opens new tabs. Tabs saved before this setting existed follow it too."
+          },
+          "agents.otherWindows.enabled": {
+            "type": "boolean",
+            "default": true,
+            "description": "Show the chats of your other VS Code windows on this machine, and let those windows show and drive this one's (docs/notes/225). Off: neither."
           },
           "agents.claude.permissionMode": {
             "type": "string",

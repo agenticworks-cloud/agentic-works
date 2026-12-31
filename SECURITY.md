@@ -2,7 +2,7 @@
 
 Agentic Works runs in VS Code with your accounts: Microsoft 365, Jira and Confluence, GitHub, and the Claude and
 ChatGPT agents. This page says how to report a vulnerability, how its changes are checked, how to check that a release
-is this repo's source, and everything it connects to.
+is this repo's source, everything it connects to, and what can connect to it.
 
 ## Reporting a vulnerability
 
@@ -31,8 +31,9 @@ Only the latest release is supported: a fix comes in a new release, which the in
   [910](docs/notes/910-repo.going-public.md) say how they work and why.
 - The tests run on the maintainer's machine, not in CI.
 - A release is built on the maintainer's machine. The build refuses a .vsix that holds a file which is neither this
-  repo's nor an npm package's, and a release is published only once this repo's main has the same files. A release's
-  files can't be changed once it is out, and GitHub attests each one.
+  repo's nor an npm package's, and a release is published only once this repo's main has the same files. Before it goes
+  out, VirusTotal scans its .vsix (*Checking a release*, below); when something there flags it, or there is no answer,
+  the maintainer decides. A release's files can't be changed once it is out, and GitHub attests each one.
 
 ## Checking a release
 
@@ -67,6 +68,13 @@ with your own tools.
 What it shows: what you install is what you can read here at the release's tag, with the npm packages its lockfile
 pins. What it doesn't: that this source is safe, which is for reading it and for the list below; and the extensions
 installed from the Marketplace beside it (Claude Code, ChatGPT and Agentic Works Audio).
+
+**Scanned for malware, by others:** the notes of each release after 1.1.62, and <https://agenticworks.cloud>, link to
+its .vsix's page on VirusTotal, where dozens of antivirus scanners, and AI models that read the code, say what they
+found. A page there is found by the file's SHA-256, so its address ends in the one stamped in the installer
+(`AGENTIC_WORKS_SHA256`). A clean page shows that nothing was found, not that nothing is there; an address that leads
+to no page, that the release went out unscanned. How it is made part of a release is in
+[note 921](docs/notes/921-release.scans-by-others.md#the-scan-of-each-release).
 
 ## What leaves the machine
 
@@ -190,3 +198,38 @@ for a new meeting (`outlook.office.com`), its time in the link; and your company
 The bundled Claude Agent SDK names more of Anthropic's hosts among its constants; Agentic Works uses it only to start
 `claude`. `test/securityHosts.test.js` keeps this list and the code in step: it fails when a shipped file names a host
 that isn't here, or when a host in the first and last tables is no longer in the code.
+
+## What can connect to it
+
+Agentic Works opens nothing to the network. It listens on your machine alone:
+
+- on sockets that only you can open; on Windows the Repos part's is a named pipe;
+- on 127.0.0.1, which every user of the machine can reach: a gateway tab's relay, which adds no key to what it passes
+  on, and, while a Codex program is checked, two stand-ins: one for OpenAI's service, and one for a proxy, which closes
+  every connection.
+
+While a sign-in runs, the program that does it, such as `codex login` or `claude auth login`, opens a port of its own on
+the machine, for the browser to come back to.
+
+Your VS Code windows show and drive each other's chats through a socket that only you can open
+([note 225](docs/notes/225-tab.other-windows.md#who)). Each window has one in `~/.local/share/agentic-works/windows`,
+while `agents.otherWindows.enabled` is on, as it is by default. Who can connect to it:
+
+- **No other user of the machine.** The folder and the socket are closed to them. A window that finds the folder open to
+  others takes no part.
+- **Any program that runs as you,** and so one that an agent runs: a window can't tell your programs apart. Such a
+  program could read a chat, send a message in it, or press Allow on a prompt or on the ask below. It can already change
+  `~/.claude/settings.json` and your shell's files, so it gains no power that it lacked, but this way is shorter.
+- **Not a command in an agent's sandbox.** That was tried on Linux: Claude Code's sandbox refuses it, and so does
+  Codex's, read-only and workspace-write. With `network_access` on for Codex's sandbox, or with no sandbox, a command
+  can connect. macOS is untried.
+
+A chat that shows in more than one window says in which of them a prompt was answered, by the name that window gave
+itself. With the setting off, a window has no such socket and connects to no other's.
+
+**A value hidden from the agents** ([note 721](docs/notes/721-secrets.copies.md)) goes to an agent's command only after
+an Allow. The window that holds the value asks for it, and so does each window that shows a chat of its, or has one that
+it shows; the first answer counts. The other windows are sent the words of the ask: for each value the rule that found
+it, who sent it, when and in which item, and the whole command. The value itself isn't sent to them. No log has any of
+it. Where another window answered first, the dialog of the one that holds the value stays until you close it, and then a
+message says which window that was, and what it answered.

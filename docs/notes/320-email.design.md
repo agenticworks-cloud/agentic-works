@@ -677,10 +677,10 @@ As in the Teams tab ([note 224](224-tab.open-chat.md)) *(Sean)*.
 - **The tooltips** *(my calls, by note 224's pattern)*: "Open this email thread's Claude chat" on the footer, and
   "Ask about this email in this thread's Claude chat" on a message.
 - **Everything else is note 224's**, through `perch.openItemChat` with `fill`. That covers a chat open in another
-  window (the line goes on the clipboard, and the message says so), a chat being made, the footer's note, and the
-  Ask showing only while the Agents part's command is there: looked for as a tab opens, then every 5 seconds up to 12
-  times. Here the Ask shows only once the thread has been read, since it names what was read *(my call, in the
-  build)*.
+  window (shown here; where that window can't share it, the line goes on the clipboard, and the message says so), a
+  chat being made, the footer's note, and the Ask showing only while the Agents part's command is there: looked for as
+  a tab opens, then every 5 seconds up to 12 times. Here the Ask shows only once the thread has been read, since it
+  names what was read *(my call, in the build)*.
 
 ### What agents read
 
@@ -1010,8 +1010,9 @@ HTML is read too, after their text: *As it's written*):
    |                     |   pressed                     |                                   |
 ```
 
-Asking Claude, from the footer and from a message. The note under the message, when the chat is open in another
-window: "Its chat is open in the acme window. The line about this email is on the clipboard."
+Asking Claude, from the footer and from a message. The note under the message, when the chat is open in another window
+that can't share it ([note 225](225-tab.other-windows.md)): "Its chat is open in the acme window. The line about this
+email is on the clipboard."
 
 ```
  Sean                 Email part (pigeon)             Agents part (perch)              Claude chat tab
@@ -1031,7 +1032,7 @@ window: "Its chat is open in the acme window. The line about this email is on th
    |                           |   email at 14:01: "} -------->|-- the line in its box ------->|
    |                           |<-- filled --------------------|                               |
    |-- types the question after the line, and sends it --------------------------------------->|
-   |                           |                               | [open in another window]      |
+   |                           |                               | [in a window that can't share]|
    |                           |<-- elsewhere, its window -----|                               |
    |                           |-- the line on the clipboard   |                               |
    |<-- a note under it -------|                               |                               |

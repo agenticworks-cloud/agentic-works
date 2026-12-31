@@ -265,13 +265,12 @@ differ.
    Switching to the preset is one line in `src/claudeAgent.js` if parity
    with the terminal matters more than the tokens.
 
-6. **Little else perch does touches a model:** only the topics, the
-   TL;DRs and a merged pull request's note
-   ([below](#what-a-perch-tab-spends-that-a-terminal-would-not)). Opening
-   a tab starts no agent. Model lists come from a Claude Code process
-   started without a message, from Codex's `models_cache.json`, and from
-   a gateway's own list. The sessions list, renaming, and the transcript
-   reader work on the agents' files.
+6. **Little else perch does touches a model:** only the topics and the
+   TL;DRs ([below](#what-a-perch-tab-spends-that-a-terminal-would-not)).
+   Opening a tab starts no agent. Model lists come from a Claude Code
+   process started without a message, from Codex's `models_cache.json`,
+   and from a gateway's own list. The sessions list, renaming, and the
+   transcript reader work on the agents' files.
    Context usage is asked of the running Claude process locally. Claude's
    usage gauge reads Anthropic's usage endpoint, which reports limits and
    costs no tokens; Codex's is read from the last `token_count` event in
@@ -300,7 +299,7 @@ differ.
 | Codebase search's tools | With it on | Two tools' descriptions in the tab's prompt; what a search answers, only when the agent makes one ([note 240](240-search.codebase-indexing.md)) |
 | A skill pack's lines | On the message after a chat's pack is switched; on Codex with tstack, on every message | A line or two; tstack's rules, about 1,300 characters (since 1.1.38: [note 251](251-skills.packs.md)) |
 | A conversation handed over | Once, when a tab goes on with the other vendor, or a Codex thread on another provider | The discussion as text, up to about 40,000 tokens ([note 222](222-tab.switching-vendors.md)) |
-| A sentence for the record | On the first message of a chat opened for an item ([note 224](224-tab.open-chat.md#the-sentence-naming-the-item)), and on the next message after a pull request the chat made is merged | A sentence. A session open in no tab takes the merge in as one turn on Haiku ([note 212](212-agents.features.md#commands-for-other-extensions)) |
+| A sentence for the record | On the first message of a chat opened for an item ([note 224](224-tab.open-chat.md#the-sentence-naming-the-item)), and on the next message after a pull request the chat made is merged ([note 212](212-agents.features.md#commands-for-other-extensions)) | A sentence |
 | The tab's topic | On a message of six words or more, or a shorter reply to an answer, unless `agents.topic.enabled` is off | A run of its own on a small model: up to 1,500 characters each of the message and the answer before it, a few words back (since 1.1.32: [note 101](101-agentic-works.md#follow-ups-after-this-project)) |
 | A TL;DR of a chat or an email in Needs you | Before it is asked for, unless `agents.needsYouTldr.enabled` is off | A run of its own on a small model: up to 8,000 characters of messages, at most 100 runs a day on a machine. The one Ask shows goes with the next message (since 1.1.47: [note 630](630-needs-you.ready-ahead.md)) |
 

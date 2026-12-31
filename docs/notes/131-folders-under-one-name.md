@@ -95,7 +95,8 @@ Two homes, by what they hold *(the split is my call; Sean approved the plan)*:
 | `~/.local/share/perch/secret-check/` | `~/.local/share/agentic-works/secret-check/` | the secret check's program and settings (note 720) | Agents |
 | `~/.local/share/perch/secret-windows/` | `~/.local/share/agentic-works/secret-windows/` | the handles' key, and a socket per window (note 721) | Agents |
 | `~/.local/share/perch/copies-open/` | `~/.local/share/agentic-works/copies-open/` | which copies each window has open | Teams, Jira, Email, Repos |
-| `perch-item-claims/`, `perch-noted-merges/`, `perch-open-tabs/` in a Claude config folder | `agentic-works/item-claims/`, `noted-merges/`, `open-tabs/` in it | per Claude config folder: `~/.claude`, each profile's | Agents |
+| none; it was never elsewhere | `~/.local/share/agentic-works/windows/` | a socket per window, for the windows to show each other's chats ([note 225](225-tab.other-windows.md)) | Agents |
+| `perch-item-claims/`, `perch-noted-merges/`, `perch-open-tabs/` in a Claude config folder | `agentic-works/item-claims/`, `noted-merges/`, `open-tabs/` in it, and two that were never elsewhere: `chat-claims/`, which window runs an agent on a conversation ([note 225](225-tab.other-windows.md#one-agent)), and `merges-to-tell/`, the merged pull requests that a chat is told of with its next message ([note 212](212-agents.features.md#commands-for-other-extensions)) | per Claude config folder: `~/.claude`, each profile's | Agents |
 | `perch-images-…`, `chirp-files-…`, `gannet-search-….ignore` in the temp folder; the storage fallback `perch…`; Audio's diagnostic recordings `perch-<time>-<device>.wav` | `agentic-works-images-…`, `agentic-works-files-…`, `agentic-works-search-….ignore`, `agentic-works…`, `agentic-works-<time>-<device>.wav` | short-lived, or kept only when asked for | Agents, Teams, Repos, Audio |
 | `<file>.chirp-<pid>.tmp` beside Teams' token file, `<file>.perch-<pid>.tmp` beside the agents part's prices file | `<file>.agentic-works-<pid>.tmp` | a file being written whole | Teams, Agents |
 | `<clone>.gannet-partial-<pid>` | `<clone>.agentic-works-partial-<pid>` | a clone being made, beside its folder | Repos |
@@ -552,7 +553,7 @@ now waits only while a window runs an older version: one not reloaded since its 
 - **The names the table didn't list at first**: the temporary files beside Teams' token file and the prices file, the
   git helper's sockets in the temp folder, and the Email and Repos parts' `.hidden-1`. They are in the table now.
 - **The installer** refuses a flavor of Agentic Works' own VS Code whose folder would be named `jira`, `codeindex`,
-  `voice`, `secret-check`, `secret-windows` or `copies-open`.
+  `voice`, `secret-check`, `secret-windows`, `copies-open` or `windows`.
 - **A guard test**, `test/noOldFolders.test.js`, finds an old folder's name built in the code anywhere but in the files
   that read an older version's places: `src/places.js`; the agents part's secret check install, sockets, records and
   readers; Jira's `auth.js`; and the Repos part's `localRepos.js` and `standalone.js`.

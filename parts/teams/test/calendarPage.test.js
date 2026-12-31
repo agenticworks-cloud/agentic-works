@@ -670,9 +670,11 @@ test('the card has the bell before Join and posts bell', () => {
   assert.deepStrictEqual([bell.classList.contains('codicon-bell'), bell.getAttribute('aria-label')], [true, 'Remind me']);
   p.posted.length = 0;
   click(p, bell);
-  assert.deepStrictEqual(p.posted, [{ type: 'bell', id: 'okr' }]);
+  assert.deepStrictEqual([p.posted, shown(p), asks(p)], [[{ type: 'bell', id: 'okr', does: 'silence' }], true, null]);
   hover(p, block('off').querySelector('.title'));
   assert.deepStrictEqual([card(p).querySelector('button.bell').classList.contains('codicon-bell-slash'), card(p).querySelector('button.bell').getAttribute('aria-label')], [true, 'No reminders']);
+  click(p, card(p).querySelector('button.bell'));
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'bell', id: 'off', does: 'unsilence' });
   hover(p, block('past').querySelector('.title'));
   assert.deepStrictEqual([card(p).querySelector('button.bell'), card(p).querySelector('.actions').textContent], [null, 'Open in Outlook'], 'nor any word in its place');
 });
@@ -683,4 +685,121 @@ test('the card of an ended meeting has no bell even when told on', () => {
   hover(p, q(p, '.week-view .block[data-meeting="past"] .title'));
   assert.strictEqual(card(p).hidden, false);
   assert.strictEqual(card(p).querySelector('button.bell'), null);
+});
+
+// The bell of a meeting in a series asks in the card (note 313, "Asked in place"), as in the sidebar's Today: bell.js's
+const SYNC = meeting({ id: 'sync', title: 'Acme sync', start: T(16, 10), end: T(16, 10, 30), online: true, joinable: true, seriesId: 'ser1', bell: 'on' });
+const asks = (p) => card(p).querySelector('.bell-asks');
+const answer = (p, text) => [...asks(p).querySelectorAll('button')].find((b) => b.textContent === text);
+/** A click as the mouse makes it: pressed first, on the same thing; `nth` of a double click's. */
+const press = (p, target, nth = 1) => { for (const type of ['mousedown', 'click']) target.dispatchEvent(new p.w.MouseEvent(type, { bubbles: true, cancelable: true, detail: nth })); };
+/** A key where the keyboard is. */
+const key = (p, k) => p.d.activeElement.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: k, bubbles: true }));
+/** The page on December 16 at 8, the bell clicked in Acme sync's card: one the mouse opened, or `stays`, a click's. */
+function asking({ stays = false, o } = {}) {
+  const p = page({ now: T(16, 8) });
+  p.again = () => p.send(meetings([{ ...SYNC, ...o }, ROOM]));
+  p.again();
+  if (stays) { hold(p, 'sync'); invitation(p, { id: 'sync' }); } else hover(p, blockOf(p, 'sync'));
+  p.posted.length = 0; press(p, card(p).querySelector('button.bell'));
+  return p;
+}
+
+test("the bell of a meeting in a series asks in its card, under the buttons, and an answer leaves the card", () => {
+  for (const stays of [false, true]) for (const click1 of [press, click]) {   // a key's click has no press before it
+    const p = asking({ stays });
+    assert.deepStrictEqual([asks(p).textContent, asks(p) === card(p).lastElementChild, asks(p).previousElementSibling.className], ['SilenceThis oneThe whole series', true, 'actions']);
+    p.flush(); assert.deepStrictEqual([p.d.activeElement === answer(p, 'This one'), p.posted, shown(p)], [true, [], true]);
+    click1(p, answer(p, 'The whole series'));
+    p.flush(); assert.deepStrictEqual([p.posted, asks(p), shown(p)], [[{ type: 'bell', id: 'sync', does: 'silenceSeries' }], null, true]);
+  }
+  const p = asking({ o: { bell: 'seriesOff' } });
+  assert.strictEqual(asks(p).textContent, 'Turn the series back on');
+  click(p, answer(p, 'Turn the series back on')); assert.deepStrictEqual(p.posted, [{ type: 'bell', id: 'sync', does: 'unsilenceSeries' }]);
+  assert.match(CSS, /\.bell-asks[^{]*\{[^}]*flex-wrap: wrap/, 'in a narrow card too');
+  assert.match(CSS, /\.bell-asks button \{[^}]*border: 1px solid var\(--vscode-button-secondaryBorder/, "seen as buttons, also where a theme's have no background");
+});
+
+test("a double click counts once: on the bell of a card over its meeting, whose answers come under the mouse, and on an answer, which leaves the card that stays", () => {
+  const p = asking({ stays: true }), silenced = { type: 'bell', id: 'sync', does: 'silence' };
+  press(p, answer(p, 'The whole series'), 2); assert.deepStrictEqual([!!asks(p), p.posted], [true, []]);
+  press(p, answer(p, 'This one'));
+  press(p, blockOf(p, 'room'), 2); assert.deepStrictEqual([shown(p), p.posted], [true, [silenced]]);
+  press(p, card(p).querySelector('.card-line'), 3); click(p, q(p, 'button.month')); assert.strictEqual(q(p, '.month-view').hidden, false, "the bar's buttons by a key, at once");
+  click(p, q(p, 'button.week')); p.posted.length = 0;
+  press(p, blockOf(p, 'room')); assert.deepStrictEqual(p.posted, [{ type: 'openMeeting', id: 'room' }], 'the next click counts');
+});
+
+test("an answer by the mouse leaves a hover's card to go with the mouse; one by the keyboard leaves the keyboard on the bell, and the card with it", () => {
+  const p = asking(); key(p, 'Tab'); press(p, answer(p, 'This one')); p.again(); away(p); assert.strictEqual(shown(p), false, 'also with a key pressed before');
+  const r = asking(); key(r, 'Enter'); click(r, r.d.activeElement); r.again(); away(r);
+  assert.deepStrictEqual([r.posted, shown(r), r.d.activeElement === card(r).querySelector('button.bell')], [[{ type: 'bell', id: 'sync', does: 'silence' }], true, true]);
+  key(r, 'Escape'); assert.deepStrictEqual([shown(r), r.d.activeElement === blockOf(r, 'sync')], [false, true]);
+});
+
+test("the card's other buttons work with the question open", () => {
+  for (const stays of [false, true]) {
+    const p = asking({ stays }); press(p, card(p).querySelector('.outlook'));
+    assert.deepStrictEqual([p.posted, shown(p)], [[{ type: 'openOutlook', id: 'sync' }], false]);
+  }
+});
+
+test('Escape takes the question first, then the card; a click on the card beside it takes the question alone', () => {
+  const p = asking({ stays: true });
+  key(p, 'Escape'); assert.deepStrictEqual([asks(p), shown(p), p.d.activeElement === card(p).querySelector('button.bell')], [null, true, true]);
+  escape(p); assert.strictEqual(shown(p), false);
+  hold(p, 'sync'); press(p, card(p).querySelector('button.bell')); press(p, asks(p).firstChild); assert.ok(asks(p), 'its own words');
+  press(p, card(p).querySelector('.card-line')); assert.deepStrictEqual([asks(p), shown(p)], [null, true]);
+  assert.deepStrictEqual(p.posted.filter((m) => m.type === 'bell'), []);
+});
+
+test('a card opened again, or another one, asks nothing', () => {
+  const p = asking(); assert.ok(asks(p));
+  p.d.activeElement.blur(); away(p); assert.strictEqual(shown(p), false);
+  hover(p, blockOf(p, 'sync')); assert.deepStrictEqual([shown(p), asks(p)], [true, null], 'opened again');
+  press(p, card(p).querySelector('button.bell')); assert.ok(asks(p));
+  hover(p, blockOf(p, 'room')); assert.strictEqual(asks(p), null, "another's");
+  hover(p, blockOf(p, 'sync')); assert.strictEqual(asks(p), null, 'and back');
+});
+
+test("a card gone with its question has no Escape left: the next is VS Code's, which hears the page's keys at its window", () => {
+  const p = asking(), heard = []; p.w.addEventListener('keydown', (e) => heard.push(e.key));
+  key(p, 'Escape'); assert.deepStrictEqual([asks(p), heard], [null, []]);
+  press(p, card(p).querySelector('button.bell')); p.d.activeElement.blur(); away(p); assert.strictEqual(shown(p), false);
+  escape(p); assert.deepStrictEqual(heard, ['Escape']);
+});
+
+test("the page drawn again leaves the question and the keyboard's place in it; so does the invitation as it comes", () => {
+  const p = asking({ stays: true }), on = () => p.d.activeElement === answer(p, 'The whole series');
+  answer(p, 'The whole series').focus();
+  p.again(); assert.strictEqual(on(), true, 'news'); p.tick(); assert.strictEqual(on(), true, 'the minute');
+  invitation(p, { id: 'sync', words: ['Numbers'] }); assert.deepStrictEqual([on(), said(p)[1]], [true, 'Numbers']);
+});
+
+test('the keyboard leaves the tab: the question goes, and a card the mouse opened with it, as before; one that stays, stays', () => {
+  const leave = (p) => { p.d.activeElement.dispatchEvent(new p.w.FocusEvent('focusout', { bubbles: true })); p.w.dispatchEvent(new p.w.Event('blur')); };
+  const p = asking(); leave(p); assert.strictEqual(asks(p), null); p.flush(); assert.strictEqual(shown(p), false);
+  const r = asking({ stays: true }); leave(r); r.flush(); assert.deepStrictEqual([asks(r), shown(r)], [null, true]);
+});
+
+test('the question comes and goes in a card that keeps its side of the meeting and its size, so the mouse stays on it', () => {
+  const p = page({ now: T(16, 8) }), c = card(p); let top = 0;
+  // as a browser has it: out of the page, as the week is drawn again, the card has no size
+  const size = (bare, asking, least) => (c.isConnected ? Math.max(asks(p) ? asking : bare, parseFloat(c.style[least]) || 0) : 0);
+  Object.defineProperties(p.w, { innerWidth: { value: 1024 }, innerHeight: { value: 768 } });
+  Object.defineProperties(c, { offsetWidth: { get: () => size(280, 300, 'minWidth') }, offsetHeight: { get: () => size(120, 146, 'minHeight') } });
+  p.w.Element.prototype.getBoundingClientRect = () => ({ left: 100, top, bottom: top + 24, right: 140, width: 40, height: 24 });
+  const news = (bell) => p.send(meetings([{ ...SYNC, bell }, ROOM])), at = () => [c.style.top, c.offsetWidth, c.offsetHeight];
+  // below its meeting with just the room for the card alone, then above it
+  for (const [y, bare, asking] of [[622, '644px', '618px'], [623, '501px', '475px']]) {
+    top = y; news('on');
+    hover(p, blockOf(p, 'sync')); assert.deepStrictEqual(at(), [bare, 280, 120]);
+    press(p, c.querySelector('button.bell')); assert.deepStrictEqual(at(), [asking, 300, 146], 'asked');
+    news('on'); assert.deepStrictEqual([!!asks(p), ...at()], [true, asking, 300, 146], 'drawn again');
+    press(p, answer(p, 'This one')); assert.deepStrictEqual([asks(p), ...at()], [null, asking, 300, 146], 'answered');
+    news('off'); assert.deepStrictEqual(at(), [asking, 300, 146], 'its bell crossed');
+    hover(p, blockOf(p, 'room')); assert.deepStrictEqual(at().slice(1), [280, 120], "another meeting's is as big as it is");
+  }
+  news('on'); hold(p, 'sync'); press(p, c.querySelector('button.bell')); press(p, answer(p, 'This one'));
+  assert.deepStrictEqual([c.style.minWidth, c.style.minHeight], ['', ''], 'one that stays needs none: the mouse leaving closes nothing');
 });

@@ -174,5 +174,58 @@ const text = (h) => h.replace(/<[^>]*>/g, ' ').replace(/&#39;/g, "'").replace(/\
     // a chat and then a repo's tab in the group in front (agents.lockGroup off): not the chats', as every tab counts
     assert.strictEqual(await opensIn([[1, false, CHAT], [2, true, CHAT, REPO]]), 2, 'a chat and a repo\'s tab in front: there, no split');
   }
+
+  // ---- a page of it in another window (note 225): drawn as the tab is and beside it, each with what is its own: the
+  // chat that it was opened for, what it showed last, and its turn to be drawn
+  {
+    const page = (cspSource) => {
+      const got = [], webview = { options: null, html: '', cspSource, asWebviewUri: (u) => cspSource + '/r' + u.path, onDidReceiveMessage(f) { p.fire = f; }, postMessage: async ({ html }) => { got.push(html); return true; } };
+      const p = { webview, got, reveal() {}, dispose() { p.closed(); }, onDidDispose(f) { p.closed = f; } };
+      return p;
+    };
+    const made = [], ran = [], chats = { s1: 'Release notes', s2: 'Keys' }, on = { web: true }, settle = () => new Promise((r) => { setTimeout(r, 5); });
+    const v = { ...vscode, window: { ...vscode.window, createWebviewPanel: () => { made.push(page('csp:')); return made.at(-1); } }, commands: { getCommands: async () => ['gannet.openPermissions'] } };
+    const Q = T.createPermissionsTab({ vscode: v, media: { path: '/m' }, run: async (...x) => { ran.push(x); },
+      permissions: { tabView: (x) => ({ ...x, rows: [] }), centralView: () => ({ title: 'Claude', rows: [{ id: 'web', label: 'Fetch from the web', value: on.web }] }), setCentral: async (row, value) => { on[row] = value; } },
+      // the tab asked for; or the one used last, unless it is asked for `only` that
+      tabOf: (sid, only) => (chats[sid] || !only ? { name: chats[sid] || 'the one used last', workdir: '/w', mode: 'default' } : null) });
+    /** What each page was sent since: whose tab it is, and the switch. */
+    const shown = (...pages) => pages.map(({ got }) => got.splice(0).map((h) => [/This tab: (.*?), working/.exec(h)?.[1] || /No Claude tab open/.exec(h)[0], /data-row="web"[^>]*aria-checked="(\w+)"/.exec(h)[1]]));
+    // with no tab here: its HTML goes by what the other window's webview says of addresses, and it is drawn once it is
+    // ready
+    const a = page('https://web'), A = Q.guest(a, 's1');
+    assert(a.webview.html.includes('src="https://web/r/m/permissionsTab.js"') && a.webview.html.includes('href="https://web/r/m/permissionsTab.css"') && a.webview.html.includes('style-src https://web;'), a.webview.html);
+    assert.deepStrictEqual([a.webview.options, made.length, shown(a)], [{ enableScripts: true, localResourceRoots: [{ path: '/m' }] }, 0, [[]]]);
+    await A.message({ type: 'ready' }); await Q.follow(); assert.deepStrictEqual(shown(a), [[['Release notes', 'true']]]);
+    // the tab here, for another chat; then a second window's page of the first one: sent, though that shows the same
+    await Q.open('s2'); const [own] = made; await own.fire({ type: 'ready' }); assert.deepStrictEqual(shown(own, a), [[['Keys', 'true']], []]);
+    const b = page('https://ssh'), B = Q.guest(b, 's1'); await B.message({ type: 'ready' }); await Q.refresh(); assert.deepStrictEqual(shown(own, a, b), [[], [], [['Release notes', 'true']]]);
+    // VS Code starts a page's script anew, as it does for a tab that goes to a window of its own: it is sent the same
+    // again, and no other page is
+    await own.fire({ type: 'ready' }); assert.deepStrictEqual(shown(own, a, b), [[['Keys', 'true']], [], []]); await A.message({ type: 'ready' }); assert.deepStrictEqual(shown(own, a, b), [[], [['Release notes', 'true']], []]);
+    // two draws at once, of which the second has its answers first: what a page is sent last is how things are now
+    const { getCommands } = v.commands, held = [], answered = async () => { while (held.length) { held.pop()(); await settle(); } }; v.commands.getCommands = () => new Promise((done) => { held.push(() => done([])); });
+    for (const x of [false, true]) { on.web = x; Q.refresh(); await settle(); } await answered(); assert.deepStrictEqual(shown(own, a, b).map((x) => x.at(-1)), [['Keys', 'true'], ['Release notes', 'true'], ['Release notes', 'true']]);
+    // a page that goes while it is drawn is sent nothing more
+    { const x = page('https://web'), X = Q.guest(x, 's1'); X.message({ type: 'ready' }); await settle(); X.dispose(); await answered(); assert.deepStrictEqual(shown(x), [[]]); } v.commands.getCommands = getCommands;
+    // a switch, clicked in any of them, shows in all
+    await A.message({ type: 'set', row: 'web', value: false }); assert.deepStrictEqual([on.web, shown(own, a, b)], [false, [[['Keys', 'false']], [['Release notes', 'false']], [['Release notes', 'false']]]]);
+    await own.fire({ type: 'set', row: 'web', value: true }); assert.deepStrictEqual([on.web, shown(own, a, b)], [true, [[['Keys', 'true']], [['Release notes', 'true']], [['Release notes', 'true']]]]);
+    // he turns to another chat here: this window's own tab goes along, and no other window's page
+    await Q.follow(); assert.deepStrictEqual(shown(own, a, b), [[['the one used last', 'true']], [], []]);
+    // a place is a page of this window's: a click on one opens it from the tab here alone
+    const place = { type: 'place', kind: 'copy', path: '/w/a' }; await A.message(place); assert.deepStrictEqual(ran, []); await own.fire(place); assert.deepStrictEqual(ran, [['gannet.openPermissions', { path: '/w/a' }]]);
+    // one that takes no more holds up none of the others; nor is one drawn that has gone
+    b.webview.postMessage = () => new Promise(() => {}); on.web = false; Q.refresh(); await settle(); assert.deepStrictEqual(shown(own, a), [[['the one used last', 'false']], [['Release notes', 'false']]]);
+    B.dispose(); let late = 0; b.webview.postMessage = async () => { late++; }; const c = page('https://web'), C = Q.guest(c, 's2'); await C.message({ type: 'ready' }); C.dispose(); shown(c); on.web = true; await Q.refresh();
+    assert.deepStrictEqual([shown(own, a, c), late], [[[['the one used last', 'true']], [['Release notes', 'true']], []], 0]);
+    // its chat is closed, or it was opened for none: it never shows another's
+    delete chats.s1; await Q.refresh(); assert.deepStrictEqual(shown(own, a), [[], [['No Claude tab open', 'true']]]);
+    const d = page('https://web'); await Q.guest(d, null).message({ type: 'ready' }); assert.deepStrictEqual(shown(d), [[['No Claude tab open', 'true']]]);
+    // the tab here closed: theirs go on, till the part stops
+    own.dispose(); await A.message({ type: 'set', row: 'web', value: false }); assert.deepStrictEqual(shown(own, a), [[], [['No Claude tab open', 'false']]]);
+    v.commands.getCommands = () => new Promise((done) => { held.push(() => done([])); }); A.message({ type: 'ready' }); await settle(); Q.dispose(); await answered(); assert.deepStrictEqual(shown(a), [[]]);
+    await A.message({ type: 'ready' }); await A.message({ type: 'set', row: 'web', value: true }); assert.deepStrictEqual([shown(a), on.web], [[[]], false]);
+  }
   console.log('PERMISSIONS TAB OK'); process.exitCode = 0;
 })().catch((e) => { console.error(e); process.exit(1); });

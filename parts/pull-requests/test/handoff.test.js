@@ -50,9 +50,9 @@ test('perch installed later is picked up on extensions change', async () => {
 test('noteMerged tells perch which PR merged, and nothing else happens', async () => {
   const { vscode, ui } = install();
   ui.extraCommands = ['perch.insertText', 'perch.notePrMerged'];
-  ui.extraHandlers['perch.notePrMerged'] = () => ({ result: 'background', sessionId: 'abc' });
+  ui.extraHandlers['perch.notePrMerged'] = () => ({ result: 'kept', sessionId: 'abc' });
   const url = 'https://github.com/acme/widgets/pull/7';
-  assert.deepStrictEqual(await createHandoff(vscode).noteMerged(url), { result: 'background', sessionId: 'abc' });
+  assert.deepStrictEqual(await createHandoff(vscode).noteMerged(url), { result: 'kept', sessionId: 'abc' });
   assert.deepStrictEqual(ui.executed, [['perch.notePrMerged', url]]);
   assert.deepStrictEqual(ui.copied, []);
   assert.deepStrictEqual(ui.status, []);

@@ -158,7 +158,7 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       assert.deepStrictEqual([t.when, t.group], ['view == gannet.main && config.agenticWorks.agents.enabled', 'navigation@3']);
       const n = rec.executed.length;
       await vscode.commands.executeCommand('gannet.openCentralPermissions');
-      assert.strictEqual(rec.executed[n + 1].id, 'perch.permissions.open', 'runs the Agents part\'s command');
+      assert.deepStrictEqual([rec.executed[n + 1].id, rec.executed[n + 1].args], ['perch.permissions.open', [{ own: true }]], 'runs the Agents part\'s command, for this window\'s own');
     }
 
     // a workspace's Delete is in its tab, which its line's gear opens (Sean, 2026-12-13: "can we move the trash icon

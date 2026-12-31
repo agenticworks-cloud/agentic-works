@@ -451,10 +451,11 @@ were his first answer's and are rejected: "it's hardly noticeable".
 - **Silencing ahead of time** *(Sean: "and we can dismiss hours before a meeting?")*: a **bell** on each meeting,
   on its Today row (beside Join) and in the Calendar tab's card. Clicked, it becomes a crossed bell, "No reminders";
   clicked again, reminders are back. On a recurring meeting it asks **This one** or **The whole series** *(Sean: "can
-  we support both?")*: the series silences every occurrence, past this one and future ones, until the bell of any of
-  them turns the series back on. A silenced occurrence of a silenced series stays silenced when the series is turned
-  back on *(my call)*. While the series is silenced, an occurrence's bell offers only **Turn the series back on**:
-  no single occurrence can be turned back on inside a silenced series *(my call, after the builder check)*.
+  we support both?")*, at the bell itself since 2026-12-30 ([below](#asked-in-place-2026-12-30)): the series silences
+  every occurrence, past this one and future ones, until the bell of any of them turns the series back on. A silenced
+  occurrence of a silenced series stays silenced when the series is turned back on *(my call)*. While the series is
+  silenced, an occurrence's bell offers only **Turn the series back on**: no single occurrence can be turned back on
+  inside a silenced series *(my call, after the builder check)*.
 - **Which meetings remind:** the ones Today shows, so not cancelled or declined ones; not all-day events; not ones
   he silenced *(my call)*. Tentative and unanswered ones remind like accepted ones *(my call)*.
 - **A late start** *(my call)*: VS Code opened, the machine woken, or calendar access granted inside the 5 minutes
@@ -547,12 +548,14 @@ were his first answer's and are rejected: "it's hardly noticeable".
 ```
  Today row / tab card     Teams host (this window)         Teams' shared state            Other windows' Teams
    |                            |                                |                              |
-   |-- bell ------------------->|                                |                              |
-   |                            | [recurring: This one / The whole series; a silenced series: Turn the series back on]
+   | [bell; recurring: This one / The whole series, asked there; closed unanswered: nothing is sent]
+   |-- silence it, or the series ->|                             |                              |
    |                            |-- silence {id} or {seriesMasterId} ->|                        |
    |                            |                                |-- changed (folder watch) --->|
    |<-- crossed bell -----------|                                |   crossed bells; no reminder |
-   |-- bell again ------------->|-- turn back on {id} or {seriesMasterId} ->|-- changed ------->|
+   | [bell again; a silenced series: Turn the series back on, asked there]                      |
+   |-- turn it, or the series, back on ->|                       |                              |
+   |                            |-- turn back on {id} or {seriesMasterId} ->|-- changed ------->|
    |                            | [joined, dismissed, snoozed: kept here too, so every window agrees]
 ```
 
@@ -603,11 +606,58 @@ Settled by the build:
 
 In the Teams part (`parts/teams`, its [README](../../parts/teams/README.md#reminders)): `src/reminders.js` (what is
 due), `src/reminderStore.js` (silenced, joined, dismissed, snoozed, claims), `src/reminderHost.js` (the minute check,
-badge, dialog, hand-off to the companion) and `media/bell.js` (the bell in the Today row and the card); the calendar
-reads in `src/` beside the chats', the Today section in the sidebar's webview, and the Calendar tab as a webview
-panel of its own. In Agentic Works Audio (`parts/agents/audio`, its
+badge, dialog, hand-off to the companion) and `media/bell.js` (the bell in the Today row and the card, and what it
+asks); the calendar reads in `src/` beside the chats', the Today section in the sidebar's webview, and the Calendar tab
+as a webview panel of its own. In Agentic Works Audio (`parts/agents/audio`, its
 [README](../../parts/agents/audio/README.md)): `src/remind.js` (the reminder commands and the dialog) and
 `src/notifier.js` (the desktop notification and its buttons).
+
+### Asked in place (2026-12-30)
+
+On works2. The bell of a meeting in a series asked in VS Code's own list, at the top of the window, far from the bell.
+Sean: "atm, meeting in series, i asks to suppress for the series or only for once. can we move the choice from vscode
+command input entry to the sidebar in-place". So the bell opens a line under its meeting:
+
+```
+ 10:00  Weekly sync · Room 4B    🔔  Join
+          Silence  [This one] [The whole series]
+```
+
+With the series silenced the line has one button, **Turn the series back on**. A meeting in no series, or one silenced
+by itself, has nothing to ask, and its bell works at once, as before.
+
+The rest is mine:
+
+- **The Calendar tab's card asks in the same way,** in a line at its foot: it has the same bell, and asked in the same
+  list.
+- **Until an answer is clicked nothing is done.** The bell again, Escape, a click elsewhere, or the keyboard leaving the
+  sidebar or the tab takes the line away. So does the series silenced in another window meanwhile, rather than change
+  the answers under the mouse. One bell asks at a time. Escape in the filter's box clears the filter too, as it always
+  does.
+- **"Silence" stands before the two answers.** The bell over them is still on, and says "Remind me": without the word,
+  **This one** could be read as the one to be reminded of. The crossed bell's own words, "No reminders", would put the
+  answers on a line of their own in a sidebar as narrow as Sean's, some 270 px. With "Silence" it is one line, from some
+  260 px on, by the font.
+- **While it asks, the bell has no tooltip:** "Remind me" came up over the answers.
+- **A double click on a bell or an answer counts once.** A click on either changes what is under the mouse: the line
+  goes, and the next meeting's bell or its Join comes; or a card over its meeting grows, and an answer comes. The second
+  click does nothing.
+- **The keyboard** goes to the first answer as the line opens, and back to the bell with Escape or an answer by the
+  keyboard. The list drawn again, as the calendar is read, leaves it on its answer or its bell. After an answer by the
+  mouse it isn't put on the bell: a hover's card with the keyboard in it doesn't go with the mouse.
+- **The page says what to do,** silence or turn back on, this one or the series, and the host does just that. Before, it
+  said only whose bell was clicked, and the host turned round what it found: a click on a bell not yet crossed here, its
+  meeting silenced in another window a moment before, turned it on again.
+- **A hover's card keeps its size, and its side of the meeting, until it closes.** Its line gone after an answer, a
+  smaller card would leave the mouse beside it, and close before the crossed bell is seen.
+- **An answer has an edge.** VS Code's secondary button has no fill in some themes, and the three would read as one
+  sentence.
+
+**Known limit.** A hover's card, its question with it, still goes when the mouse goes to another meeting.
+
+Tried in a VS Code of its own with made-up meetings, a real mouse and keyboard, a sidebar from 320 px down to 170, and
+light, dark and high contrast themes. Built on branch `bell-in-place`, from local main at `3c69ec25c`. Merged
+locally into main in `e695bdc7`.
 
 ## Diagrams
 

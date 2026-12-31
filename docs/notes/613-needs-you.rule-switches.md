@@ -182,8 +182,9 @@ page of its own, `agentic-works:/needs-you-code/<its line>.md` *(my call, at the
   those of the last heading while Teams is. The channels' shows while Teams is on, and its hover says that channels must
   be on as well: only the Teams part knows whether they are. Repos' two show while Repos and the PRs part both are, as
   one draws the list that the other makes.
-- **The tab's own topic rule** is that of the tab in front. A click switches the rule the line showed, also when another
-  tab has come to the front since.
+- **The tab's own topic rule** is that of the tab in front, of this window's own chats. With a chat of another window in
+  front ([note 225](225-tab.other-windows.md#see)) it is that of the own chat used last, whose name is on hover. A click
+  switches the rule the line showed, also when another tab has come to the front since.
 - **With no rule of his own** there is note 612's line that says how to write one, with no switch. One that can't be
   read, or isn't used whole, says so as it does there; the one that can't be read has no switch.
 - **The rows there were for Agentic Works' own rules are gone,** the topic's and note 612's: *Names each tab's work*, *A

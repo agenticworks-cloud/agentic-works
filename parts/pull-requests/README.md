@@ -104,7 +104,9 @@ Hovering a row shows where the PR was made: the machine, the Claude Code
 session, its folder and its transcript. The icon at the foot of the PR's page
 (or a click on the row, with the Repos part off) opens that chat in
 [perch](https://github.com/seanahn/perch): it switches to the tab if the
-chat is open, or resumes it in a new tab in its own folder. Nothing is sent.
+chat is open, shows the chat here if another window has it open
+([note 225](../../docs/notes/225-tab.other-windows.md)), or resumes it in a
+new tab in its own folder. Nothing is sent.
 When no chat here made the PR, or another person opened it, a new chat is
 made for it ([note 224](../../docs/notes/224-tab.open-chat.md)).
 
@@ -199,9 +201,10 @@ the tab you were last in, with a note in front saying where the chat is.
 - **`perch.insertText`:** if the [perch](https://github.com/seanahn/perch)
   extension provides this command, a clicked reason puts its prompt at the
   end of the active perch tab's box, unsent, and focuses that tab.
-- **Clipboard fallback:** without that command, or when there is no perch
-  tab, kestrel copies the prompt and shows "Prompt copied. Paste it into
-  your agent." in the status bar for a few seconds.
+- **Clipboard fallback:** without that command, when there is no perch
+  tab, or when that tab is on a chat of another window that nothing reaches
+  just then, kestrel copies the prompt and shows "Prompt copied. Paste it
+  into your agent." in the status bar for a few seconds.
 - **`kestrel.watch`:** other tools can run this command with a PR URL
   (`https://github.com/owner/repo/pull/N`) right after opening a PR.
   GitHub's search can take a minute to list a new PR; kestrel fetches the

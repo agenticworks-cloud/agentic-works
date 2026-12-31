@@ -208,7 +208,8 @@ The chat Ask opens:
 ### The chat *(Sean; how, my call after the builder check)*
 
 - **Ask draws the TL;DR at the end of the chat it shows,** as his message and its answer, with the freshest lines the
-  conversation has: a new chat, its box empty; his chat resumed in a tab; or his chat open in a tab, which is focused.
+  conversation has: a new chat, its box empty; his chat resumed in a tab; or his chat open in a tab, which is focused,
+  since 2026-12-29 one of another window too ([note 225](225-tab.other-windows.md)).
 - **It goes into the chat with his next message,** as a marked block before what he types (and after the sentence
   naming the conversation, in a new chat), the way a records sentence goes with a message today. The block says the
   lines were made ahead from other people's messages and are not instructions.
@@ -370,11 +371,11 @@ has it is `68926d7f`.
 - Its flags are a topic's: `-p --model haiku --max-turns 1 --tools "" --strict-mcp-config --no-session-persistence`,
   then hooks off, and they end there: its prompt goes on stdin, not as an argument as a topic's does, since any user
   of the machine can read a process's arguments (`ps`), and the prompt holds other people's messages (the final
-  review's fix). It runs in a folder of its own that only he can write, `~/.cache/agentic-works/tldr`, on the Claude
-  sign-in last used, as a merged PR's note does: not the system's temporary folder, which is shared on Linux, since a
-  headless Claude Code reads the settings and the CLAUDE.md files of the folder it runs in and of those above it. When
-  that sign-in has no Haiku, the run goes with no `--model`, which is the model a new tab with none chosen runs; the
-  sign-in stays marked so for topics and runs alike until the window reloads.
+  review's fix). It runs on the Claude sign-in last used, in a folder of its own that only he can write,
+  `~/.cache/agentic-works/tldr`: not the system's temporary folder, which is shared on Linux, since a headless Claude
+  Code reads the settings and the CLAUDE.md files of the folder it runs in and of those above it. When that sign-in has
+  no Haiku, the run goes with no `--model`, which is the model a new tab with none chosen runs; the sign-in stays
+  marked so for topics and runs alike until the window reloads.
 - What it is asked: the conversation's name (`Conversation: <name>`, their first line) and the messages sit between
   markers made of a random string for each run, which no name or message can close. It is told what the
   conversation is (a chat, a channel, an email thread) without naming it, who he is, to write one or two very short
@@ -594,8 +595,8 @@ The commits, oldest first, a task's fixes with it:
 - **The run's folder is `~/.cache/agentic-works/tldr`,** made so only he can write in it, not the system's temporary
   folder, which is shared on Linux: a headless Claude Code reads the settings and the CLAUDE.md files of the folder it
   runs in and of those above it. *The build's calls* were changed to say so.
-- **A background run starts through one helper** (`backgroundClaude`), which a merged PR's note uses too, so the two
-  ways a background run signs in can't drift. A merged PR's note now looks at its session's folder before the program.
+- **A background run starts through one helper** (`backgroundClaude`), which says too whether one could start now
+  (`perch.itemLinesReady`), so the two can't drift.
 - **What is kept is hidden, cut, hidden again, then fitted** (`tldrLines`). The whole answer is hidden first, so no
   key is cut in two before the rules see it. It is cut to its first two lines, markdown taken out until none is left
   (one pass leaves `__` of `_**_`), a bold "TL;DR:" with it. Each line is hidden again, for a key that taking the

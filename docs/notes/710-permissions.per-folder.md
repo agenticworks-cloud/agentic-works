@@ -630,7 +630,8 @@ too, as the copies' shields follow it today *(builder's call)*. It opens where a
 would open and never in a group of chats (note 520's rule, `pickColumn` in `column.js`, the same bytes in the Repos and
 Agents parts), so it splits the window only when every group holds chats; open already, it is shown where it is
 *(Sean, 2026-12-06: "when i click permissions, it splits the middle window and opens up. can we not split the
-window?"; until then it opened beside the group in front)*.
+window?"; until then it opened beside the group in front)*. A tab on another window's chat counts as a chat's there
+([note 225](225-tab.other-windows.md)).
 
 ```
  Permissions
@@ -674,6 +675,7 @@ window?"; until then it opened beside the group in front)*.
 - **Its mode** is named, and where the mode decides instead it says so on the section, in the words of the mode menu:
   Bypass never asks; Plan changes nothing, so no switch answers; Edits edits without asking. Claude Code's own deny
   and ask rules still win, as [How a tab follows them](#apply) says; the section says that in a line *(my call)*.
+  While the tab works, a Bypass that waits for its next message isn't named yet, but the mode that runs (2026-12-30).
 - **Which tab**: the one whose menu opened it; else the last Claude tab used or brought to front, remembered past a
   Codex tab and past the focused tab closing; else the newest Claude tab. It says "No Claude tab open." when there
   is none. It redraws when the Repos workspace list arrives or changes *(my calls)*.
@@ -686,6 +688,12 @@ window?"; until then it opened beside the group in front)*.
   change in Jira, Confluence, Teams, … by default", 2026-12-05). What a workspace has for these five today, an
   "off" included, is not carried to the central switch and no longer read: kept, not deleted, so going back to an
   earlier version finds it *(Sean)*.
+- **Another window's switches** have a tab of their own besides, `Permissions, works (desktop)`, one for each window
+  whose chats show in this one ([note 225](225-tab.other-windows.md)). **Permissions…** opens it from the mode menu of
+  such a chat, and so does the Agents sidebar's button with such a chat in front. It is that window's central tab: that
+  window draws it, and a switch clicked in it is that window's. This tab stays the chat that it was opened from; for a
+  Codex chat, and once the chat has closed, it says "No Claude tab open." A place opens nothing: a message says in which
+  window a folder's switches are changed. The tab closes as the connection to that window ends *(my calls)*.
 
 **The way in from a Claude tab** *(Sean)*: one last row in the tab's permission mode menu, under a line, in the
 menu's own style:
@@ -727,7 +735,10 @@ Between the parts *(my calls, after the builder check)*:
 - **A store that can't be read**: the central and per-folder switches are kept in one store, as now; unreadable, every
   row of every tab asks, as now ([How a tab follows them](#apply)).
 - **The commands** *(builder's calls)*: `perch.permissions.getCopy`, `setCopy`, `getCentral`, `setCentral` and `open`
-  (Agents); `gannet.copies` and `gannet.openCentralPermissions` (Repos).
+  (Agents); `gannet.copies` and `gannet.openCentralPermissions` (Repos). `open` with a chat's id opens this window's own
+  tab, for that chat. With `{ own: true }`, as the Repos part calls it, it is this window's own too, also with a tab on
+  another window's chat in front. With neither, and such a tab in front, it opens that window's
+  ([note 225](225-tab.other-windows.md)).
 - **The store's keys** *(builder's call)*: `perch.permissions` (workspaces and folder rows), `perch.permissions.copies`
   (by real path) and `perch.permissions.central`. `perch.permissions.defaults` is no longer read.
 - **The yes line** names what decided: `Bash cd /git/widgets && git push — allowed (this copy)`,
@@ -762,6 +773,8 @@ Between the parts *(my calls, after the builder check)*:
   |-- click "/git/agentic-works (this copy)" ------------------------->| copy's tab opens
   |-- 🛡 in the Repos title bar -------------------------------------->|-- open central tab (This tab = last used)
   |-- Permissions in the Agents sidebar -->| (This tab = last used)    |
+  | [another window's chat in front]                                    |
+  |-- its menu › Permissions…, or the sidebar's -->| that window's switches, in a tab of their own
 ```
 
 ### How it is checked
@@ -1111,7 +1124,9 @@ at once, and no card is shown; otherwise the card shows as today *(builder's cal
   what Plan refuses, and a deny rule in Claude Code's own settings still wins, because Claude Code does not ask about
   what it refuses. The callback is given the tab's mode as it is at the question, since the mode can change while
   the tab runs, and in Plan it answers nothing by a switch: the card shows. Plan counts as Claude Code reports it
-  too, since Claude Code can enter it by itself while the tab says Ask *(builder's calls)*.
+  too, since Claude Code can enter it by itself while the tab says Ask *(builder's calls)*. While a Bypass that was
+  picked waits for the tab's next message ([note 211](211-agents.architecture.md#bypass-in-a-chat-that-runs)), the
+  mode that runs is the one that counts.
 - **An ask Claude Code routes to a person** keeps its card, whatever the switches say: one an ask rule of the user's
   forced, a hook's ask, a safety check, the classifier's hand-off, one that needs the user *(builder's call)*. But
   for Claude Code's two questions that name the file a tool writes, when its lists explain that file: the switches

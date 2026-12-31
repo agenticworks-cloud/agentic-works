@@ -299,7 +299,7 @@
     const line = el('div', 'line');
     line.append(el('span', 'time', m.allDay ? 'All day' : clock(m.start)), el('span', 'name', m.title));
     if (m.place) line.append(el('span', 'place', '· ' + m.place));
-    const bell = window.reminderBell(d, el, m, now);
+    const bell = bells.bell(m, now);
     if (bell) line.append(bell);
     if (m.joinable && m.end > now) line.append(el('button', 'join', 'Join'));   // none once it has ended
     row.append(line);
@@ -325,7 +325,9 @@
     else note.textContent = c.noAccess || '';
     return note;
   }
-  function renderToday() {
+  const bells = window.reminderBells({ d, el, post: (m) => vscode.postMessage(m), draw: renderToday });
+  function renderToday() { bells.keep(drawToday); }
+  function drawToday() {
     const c = state.calendar;
     const show = !!c && !!c.show && !(!state.account && !!state.signIn);
     todayHead.hidden = !show;
@@ -353,7 +355,7 @@
     }
     const out = [...told];
     if (c.error) out.push(el('div', 'today-error', c.error));
-    const rows = all.map((m) => meetingRow(m, now));
+    const rows = all.flatMap((m) => [meetingRow(m, now), ...bells.asks(m, now)]);
     // the now line, after the last meeting that has ended
     const lastPast = rows.map((r) => r.classList.contains('past')).lastIndexOf(true);
     if (lastPast >= 0) rows.splice(lastPast + 1, 0, el('div', 'now-line'));
@@ -482,7 +484,7 @@
     const row = e.target.closest && e.target.closest('.row');
     if (!row) return;
     if (e.target.closest('button.seen')) { vscode.postMessage({ type: 'seeTimeOff', id: row.dataset.timeOff }); return; }
-    if (e.target.closest('button.bell')) { vscode.postMessage({ type: 'bell', id: row.dataset.meeting }); return; }
+    if (e.target.closest('button.bell')) return;   // bell.js's own
     if (e.target.closest('button.join')) { vscode.postMessage({ type: 'joinMeeting', id: row.dataset.meeting }); return; }
     if (e.target.closest('button.needs-me')) { vscode.postMessage({ type: 'needsMe', key: row.dataset.needs, at: row.dataset.at }); return; }
     if (e.target.closest('button.clear')) { vscode.postMessage({ type: 'clear', key: row.dataset.needs, at: row.dataset.at }); return; }

@@ -1,7 +1,7 @@
 'use strict';
 // What the user allowed for the rest of a session, with Always on a card (note 232). The process that asked holds it,
-// and no other: the tab keeps a copy, for the next account's process to be given. A rule can hold a command line, so it
-// is never saved, shown or written to the output.
+// and no other: the tab keeps a copy, for the next account's process to be given, or the one that a picked Bypass starts
+// (note 211). A rule can hold a command line, so it is never saved, shown or written to the output.
 
 const isText = (x) => typeof x === 'string' && x !== '';
 const isRule = (r) => !!r && isText(r.toolName) && (r.ruleContent === undefined || typeof r.ruleContent === 'string');
