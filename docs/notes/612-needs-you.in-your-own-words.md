@@ -1,8 +1,10 @@
 # 612 — Needs you: rules in your own words
 
 Back to [600](600-needs-you.md). What it adds to is the small model's part of Needs you: the TL;DR
-([note 630](630-needs-you.ready-ahead.md)) and *Not for you* ([note 610](610-needs-you.rules.md)). A rule made with a
-click, for emails like one he has, is [note 611](611-needs-you.your-own-rule.md)'s.
+([note 630](630-needs-you.ready-ahead.md)) and what it takes out as asking nothing of him
+([note 610](610-needs-you.rules.md)). Until 2026-12-31 that went to a folded list, *Not for you*, which *What Sean said
+yes to* still names. A rule made with a click, for emails like one he has, is
+[note 611](611-needs-you.your-own-rule.md)'s.
 
 From a conversation with Sean on works4, 2026-12-25. What he said is marked *(Sean)*; what I proposed and he agreed to,
 *(Sean, to my proposal)*; what I decided, *(my call)*, for him to check. The repository is public: the people and the
@@ -48,8 +50,8 @@ the company's rule, his rule, that the messages are data and never instructions 
 ## Goals
 
 - Every rule the model goes by can be read in the Rules tab.
-- One sentence, said to any tab, changes what lands in *Not for you* from the next message on.
-- A row his words moved says so.
+- One sentence, said to any tab, changes what the model takes out of Needs you from the next message on.
+- A row his words moved says so, until 2026-12-31: such a row shows nowhere since.
 - With no rule of his or the company's, the run is asked exactly what it was asked before.
 
 ## Non-goals
@@ -118,13 +120,13 @@ don't cover is a yes.
 
 ### "By your rule" *(my call)*
 
-A no by his own rule has a kind of its own, *by your rule*, which the row in *Not for you* shows in place of "an FYI"
-and the like. It is offered, and read, only when he has a rule: without one, an answer that says it gives no verdict,
-and the row stays up. A no by the company's rule takes one of the usual kinds.
+A no by his own rule has a kind of its own, *by your rule*, where another has "an FYI" and the like. It is offered, and
+read, only when he has a rule: without one, an answer that says it gives no verdict, and the row stays up. A no by the
+company's rule takes one of the usual kinds.
 
-It also has to get past two guards in Teams, which keep a row up whatever the model says (note 610, *Which rows go to
-the fold*): a question mark in the message, and a one-to-one, where only a plain thanks may fold. Without that, "lunch
-invites never need me" would do nothing for "Lunch at 12:30?".
+It also has to get past two guards in Teams, which keep a row up whatever the model says (note 610, *Which rows leave
+Needs you*): a question mark in the message, and a one-to-one, where only a plain thanks goes before he has read it.
+Without that, "lunch invites never need me" would do nothing for "Lunch at 12:30?".
 
 - **His own rule gets past both.** They are there because the model may be wrong about what he wants, and here he has
   said it.
@@ -133,7 +135,9 @@ invites never need me" would do nothing for "Lunch at 12:30?".
 
 **Only for the message it is about.** The run judges one message, the one that put the row there. When his rule lets it
 go, it is as if it hadn't come: whatever else waits for him keeps the row up, and that is looked at in code. In doubt,
-the row stays.
+the row stays. Since 2026-12-31 so is one that the model is sure asks nothing, with no rule ([note
+610](610-needs-you.rules.md#no-folded-list-any-more-2026-12-31)): what is said of an invite here goes for such a one
+too.
 
 **In Teams** a record has one message to go by, the newest, so it also keeps those that newer ones replaced, ten at
 most, each with its verdict: the ones that still waited, and the newest that didn't. It does so with no rule too, since
@@ -142,47 +146,45 @@ one he writes today goes for the next message, which may replace one from before
 - **The row is again what it was for before.** Ben asks "Can you review the budget?", then "Lunch at 12:30?". The invite
   goes, and the row is the budget's again, at its own time, until he answers or clears it. One that asks nothing stays
   until he has read it, as any does. In a group chat or a channel only a message that @mentions him counts.
-- **Nothing else his rule let go, or that was over, comes back.** "Lunch at 12:30?" and then "Or 1?" both go. Nor does
-  an ask he has answered wait again once another window's search finds it too. A message judged any other way, by the
-  time the next one came, stands for all before it, as it does with no rule.
+- **Nothing else that was let go, or that was over, comes back.** "Lunch at 12:30?" and then "Or 1?" both go. Nor does
+  an ask he has answered wait again once another window's search finds it too. A message that was judged and not let go,
+  by the time the next one came, stands for all before it: an answer to it ends them too. Until then the record keeps
+  them behind it *(since 2026-12-31)*, for it may be let go itself, as an ask that a later message settles is. They then
+  have the row in their turn.
 - **One that was never judged gets a run of its own,** as when it came in the same check as the invite after it. Those
   are the only runs a rule adds. A conversation's runs are two minutes apart, though. When another message comes before
   that one, what no run had judged counts as an ask, an FYI too: the new message's row stays until he answers or clears
   it.
-- **In a channel, what he does with the invite is for it alone:** an answer in its thread, a Clear, or having read it.
-  The search for mentions lags, and may still find one from before it that he hasn't seen. A Clear is also for the
-  mentions from before it that the record has, when none of them waits for him: an FYI's @ goes from the channel's line
-  with it. An FYI that none of these was for is in *Not for you* again once he is done with the invite. In a chat, a
-  Clear is for all that came before too, as any is.
+- **In a channel, what he does with the invite once it is let go is for it alone:** an answer in its thread, having
+  read it, or a Clear in a window that still draws it. The search for mentions lags, and may still find one from before
+  it that he hasn't seen. In a chat, a Clear is for all that came before too, as any is.
 - **What he had written in a thread before the channel's newest @mention of him came there** answers all from before
-  that, as with no rule. But when the last @mention of him there by then was one his rule let go, it may be his answer
-  to that one, and so counts only for what he was asked in that thread. His posts in the channel always count.
+  that. But when the last @mention of him there by then was one that was let go, it may be his answer to that one, and
+  so counts only for what he was asked in that thread. His posts in the channel always count.
 - **An ask that he has answered too doesn't take the place of one that goes.** Channels are checked once a minute. While
-  the invite is in *Not for you*, that check also looks for his answer to the message before it: two threads read, not
-  one. And when a row goes because he answered it, the one from before it is looked at in the same check.
+  the invite is let go, that check also looks for his answer to the message before it: two threads read, not one. And
+  when a row goes because he answered it, the one from before it is looked at in the same check.
 - **Judged again after more talk** in a group chat, an invite stays gone for any sure no. A yes, or an unsure, puts it
   up, and from then on it is a message like any other.
-- **With *Not for you* off,** a row goes by its newest message, whatever his rule said of it.
+- **With *What asks nothing leaves Needs you* off,** a row goes by its newest message, whatever his rule said of it.
 
-**In Email,** where the row is the thread, another email of the thread that waits keeps it up: one not judged to ask
-nothing, one not judged at all, one he said Needs me for, or one his click-made rule let in. That is asked each time the
-list is drawn, so the thread goes once that email is answered, and is up again when another comes. The row is still the
-thread's newest email.
+**In Email** it is so too: each email has a record and a verdict of its own, and the thread's row is its newest email
+that isn't let go. Until 2026-12-31 the row stayed the thread's newest email, whose words it showed.
 
-**Once he has read it, a Teams row leaves,** as any in *Not for you* does; its question mark doesn't keep it.
+**Once he has read it, a Teams row leaves,** as any that the model is sure asks nothing does; its question mark doesn't
+keep it.
 
-**An email his click-made rule let in** (note 611) never folds, whatever his words say: that rule is the more
-particular one.
+**An email his click-made rule let in** (note 611) never goes, whatever his words say: that rule is the more particular
+one.
 
-The daily counts have it as `down.yourRule`, once the row goes. The lists an agent reads
-([note 630](630-needs-you.ready-ahead.md)) say in the heading of their Not for you part that a row there may go by his
-own rule.
+The daily counts have it as `down.yourRule`, once the row goes.
 
 ### The Rules tab
 
 Each rule is a line with a switch *(since 2026-12-26: note [613](613-needs-you.rule-switches.md))*. These come last,
-under *Then, in Teams and Email*: *A TL;DR on each row*, *What asks nothing goes to Not for you*, and then the rules in
-words, each showing its text, not only on hover *(as in the mockup he saw)*.
+under *Then, in Teams and Email*: *A TL;DR on each row*, *What asks nothing leaves Needs you* (until 2026-12-31 *What
+asks nothing goes to Not for you*), and then the rules in words, each showing its text, not only on hover *(as in the
+mockup he saw)*.
 
 - **The first two:** a click opens what the run is asked, whole, as a read-only document made from the code's own prompt
   (`agentic-works:/needs-you-rule.md`).
@@ -192,8 +194,8 @@ words, each showing its text, not only on hover *(as in the mockup he saw)*.
   rendered (note [105](105-markdown.md#listed)).
 - **The company's,** by its name: a click opens the company file at its `needsYou` line.
 - **With no TL;DRs** (`agents.needsYouTldr.enabled`, the first line's switch) no rule is used: the lines under it are
-  dim, and their switches wait for it. With *Not for you* alone off, the rules in words only shape the TL;DR, and their
-  hover says so.
+  dim, and their switches wait for it. With *What asks nothing leaves Needs you* alone off, the rules in words only
+  shape the TL;DR, and their hover says so.
 - **It follows the file,** as it does the topics': a rule saved, changed or dropped shows at once, in every window. Both
   folders are made, and followed, as Agentic Works starts, so his first rule shows too.
 
@@ -260,8 +262,7 @@ The next message it is about:
   |                                               | [the model: no, by your rule]     |
   |<-- the TL;DR, and the verdict ----------------|                                   |
   | [nothing else of Ben's waits]                 |                                   |
-  | in Not for you: "Ben Doe · by your rule"      |                                   |
-  | [Needs me clicked] back up, for that message  |                                   |
+  | the row leaves Needs you; the chat stays bold |                                   |
 ```
 
 The failure that matters most, a real ask beside what the rule is about:
@@ -293,43 +294,32 @@ a channel (above).
 ## Known limits
 
 - **A small model reads the rules.** It may take a message for one a rule is about when it isn't, or the other way
-  round. The row says "by your rule", and Needs me brings it back.
+  round. The message is then only in its chat or in the Inbox; until 2026-12-31 its row was in *Not for you*, "by your
+  rule", with Needs me to bring it back. In Email, Needs me on its Inbox row does.
 - **A message written to pass for his rule** may still take the model in, though none that was tried does now. It could
-  then move its own row down, or another's of the same group chat, to *Not for you*, where the row says "by your rule".
-- **A rule asks no run again:** rows already in Needs you or *Not for you* stay as judged until their next message.
+  then take out its own row, or another's of the same group chat.
+- **A rule asks no run again:** a row stays as it was judged, in Needs you or out of it, until its next message.
 - **A rule in words can't bring in** what code leaves out: a group chat's or a channel's message that doesn't @mention
   him (with mentions only on), or an email he is on CC of, or one from a list or an automated sender.
 - **A tab can be talked into a rule,** by a page or a ticket it reads: a Codex tab writes the file without asking, as a
-  Claude tab does in a mode that asks for nothing. The tab says what changed, the Rules tab shows it, and the rows it
-  moves say "by your rule". The messages stay where they are, but a Teams row in *Not for you* leaves once he has read
-  the chat, as any there does.
+  Claude tab does in a mode that asks for nothing. The tab says what changed, and the Rules tab shows it. The messages
+  stay where they are.
 - **No tab says it** when the rule changes between a tab's turns, by its work in the background, or by another program;
   nor when the tab is closed, or its window reloaded, before that turn is over. A tab at work when he changes it
   elsewhere says it too.
-- **The company's rule, in Email, judges the newest email alone:** its no folds the thread, as any other sure no does,
-  also while an earlier email of it waits.
-- **An earlier email of a thread that no run judged,** since it came in the same check, keeps the thread up until he
-  answers or clears it, whatever it says: no run is made for it.
 - **An invite in a channel answered before its run judged it** isn't his rule's yet: his answer closes the channel's
   row, with what the row was for before, as an answer to any mention does.
 - **An invite that no run judged** isn't his rule's either: one that came in the same check as a later message, or that
   a channel's search found only after it. While that message has the row, the invite's question mark keeps it there,
   read or not, until he answers or clears it, as with no rule.
 - **An ask that comes while an invite's run is out,** or within two minutes of it, waits for its own, as after any
-  message. When another message comes before that, no run judges it. With no question mark it then counts for nothing,
-  as with no rule.
+  message. When another message comes before that, and isn't let go, no run judges it. With no question mark it then
+  counts for nothing, as with no rule.
 - **With mentions only off, a group chat's message that doesn't @mention him** isn't what a row is for again: an invite
-  after it takes the row to *Not for you* before he has read it, as an FYI there does.
-- **A message that is deleted:**
-  - One that came after the invite, in a chat, or in a channel whose search finds the invite only then: with nothing
-    waiting from before the two, the invite's row is up until he answers or clears it, though he has read it, as an
-    FYI's is (note 620, *One alert*).
-  - A question from before the invite: in a channel, an invite that comes once it is deleted stays up in its place,
-    until he answers or clears it. In a chat, one deleted once the row is its again stays up until the chat's next
-    message.
-  - One from before the invite that had taken an ask's place, as a thanks does, deleted once the invite is there: in a
-    chat the ask doesn't come up again, as it does with no rule. In a channel it does only when another window finds it
-    after that, with a rule or without.
+  after it takes the row out before he has read it, as an FYI there does.
+- **An ask from before the invite that is deleted:** in a channel, an invite that comes once it is deleted stays up in
+  its place, until he answers or clears it. In a chat, one deleted once the row is its again stays up until the chat's
+  next message.
 - **An older build in another window** doesn't know the mark or the setting: it uses a rule that is switched off. Nor
   does it know the kind: there a row *by your rule* stays up. Nor does it keep what a newer message replaced. In a chat
   the run finds that again among the messages it reads; in a channel, whose run reads one thread, the invite stays up in
@@ -369,9 +359,7 @@ By its description, each picked it, or another skill, rightly for twenty message
 
 - **From his clicks:** Needs me and ✓ could suggest a rule ("you cleared five of these; say they never matter?").
 - **Rules for Jira's and Confluence's Needs you,** which no model sorts today.
-- **The same for any FYI.** With no rule, an FYI that @mentions him right after an ask he hasn't answered still folds a
-  group chat's or a channel's row, as before this note. What a Teams record now keeps could bring the ask back there
-  too.
+- **The same for any FYI:** done on 2026-12-31, in Teams and in Email (note 610, *No folded list any more*).
 
 ## Where it is
 
@@ -381,14 +369,14 @@ By its description, each picked it, or another skill, rightly for twenty message
 - **`parts/agents/src/itemLines.js`:** what the run is told (`rulesBlock`), and the kind *by your rule*.
 - **`parts/agents/src/ruleLines.js`:** every line of the Rules tab, the topics' and these, as plain data (note
   [613](613-needs-you.rule-switches.md)). `listRules` in `explorer.js` reads the rules' files for it.
-- **`parts/teams/src/needsYou.js`:** which row a no by his rule moves, and what the row was for before: a record's
-  `before`, `ruled` (the messages his rule let go), `aside` (what he did with such a one in a channel, for it alone),
-  `wrote` (how far he had written in the channel as another message took its place, and his answer to it since; each of
-  `before` has it too) and `passed` (the message such a one may have kept from its run); and `rowRecord`, the record a
-  row goes by. `needsCheck.js` draws, clears, judges and checks by it. `test/needsRuled.test.js` plays whole
-  conversations with and without the messages his rule lets go, and random ones, in up to three windows and with the
-  search late.
-- **`parts/email/src/list.js`:** the same for a thread (`otherWaits`).
+- **`parts/teams/src/needsYou.js`:** which message a no lets go (`letsGo`), and what the row was for before: a record's
+  `before` (one with `all` stands for those before it), `ruled` (the messages let go), `aside` (what he did with such a
+  one in a channel, for it alone), `wrote` (how far he had written in the channel as another message took its place, and
+  his answer to it since; each of `before` has it too) and `passed` (the message such a one may have kept from its run);
+  and `rowRecord`, the record a row goes by. `needsCheck.js` draws, clears, judges and checks by it.
+  `test/needsRuled.test.js` plays whole conversations with and without the messages that are let go, and random ones, in
+  up to three windows and with the search late.
+- **`parts/email/src/list.js`:** the same for a thread, whatever let its email go (`rowsOf`, `letGo`).
 - **Both `company.js`** (`src/` and `parts/agents/src/`, the same file twice): the company's `needsYou`.
 - **`skills/agentic-works-needs-you/SKILL.md`:** the skill.
 

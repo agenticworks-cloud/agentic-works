@@ -14,7 +14,7 @@ holds the changes since 2026-11-28 that have no note of their own.
   wasn't, and what is still open
 - [214](214-agents.setup.md) — a guide: setting it up, step by step
 - [215](215-agents.changes.md) — changes from 2026-11-28: a "no" that stops the work, a prompt docked above the message
-  box, sessions that moved into a worktree, a stop for each background task
+  box, sessions that moved into a worktree, a stop for each background task, a Sessions list that keeps up by itself
 
 ## A tab
 
@@ -22,9 +22,10 @@ holds the changes since 2026-11-28 that have no note of their own.
 - [221](221-tab.new-fork-and-copy.md) — new tabs from the list of profiles, and fork and copy on an answer
 - [222](222-tab.switching-vendors.md) — switching a tab between Claude and Codex, the conversation carried over
 - [223](223-tab.adding-files.md) — adding files to a chat
-- [224](224-tab.open-chat.md) — Open chat, then **Ask**, now an icon: one Claude chat for each Teams chat, email thread,
-  ticket, page, PR and commit
-- [225](225-tab.other-windows.md) — a chat of another window, shown and driven in this one
+- [224](224-tab.open-chat.md) — Open chat, then **Ask**, now an icon, also on the side bars' rows: one Claude chat for
+  each Teams chat, email thread, ticket, page, PR and commit
+- [225](225-tab.other-windows.md) — remote sessions: a chat of another window, shown and driven in this one, such as the
+  office's from VS Code on the web; and an idea, not designed: a colleague in one, from a computer of their own
 
 ## How a tab connects
 
@@ -69,8 +70,9 @@ A company's own two Claude profiles are [821](821-company.two-claude-profiles.md
 
 ## The side bar
 
-- [290](290-side-bar.to-do-list.md) — its title, Agentic Development, and the to-do list at its top: a few words each,
-  to copy into a tab once one is free
+- [290](290-side-bar.to-do-list.md) — its title, AI Agents, and the to-do list at its top: a few words each,
+  to copy into a tab once one is free, with an alert for one that says when; the to-do offered under an answer; and
+  "remind me", said in a tab
 
 ## A third agent
 

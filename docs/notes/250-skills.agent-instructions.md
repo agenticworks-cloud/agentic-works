@@ -249,7 +249,7 @@ Agentic Works' skills passes keep the first two current, in Claude Code's skills
 
 | A skill about | Goes in | Who gets it |
 | --- | --- | --- |
-| Agentic Works' own parts, files and features | this repo's `skills/`, as `agentic-works-items`, `agentic-works-topic`, `agentic-works-search` (1.1.50, [note 242](242-search.everywhere.md)) and `agentic-works-needs-you` ([note 612](612-needs-you.in-your-own-words.md)) are; the pass for Agentic Works' own skills copies it ([Built](#built)) | every user, with each release. No company names: the repo is public |
+| Agentic Works' own parts, files and features | this repo's `skills/`, as `agentic-works-items`, `agentic-works-topic`, `agentic-works-search` (1.1.50, [note 242](242-search.everywhere.md)), `agentic-works-needs-you` ([note 612](612-needs-you.in-your-own-words.md)) and `agentic-works-todo` ([note 290](290-side-bar.to-do-list.md)) are; the pass for Agentic Works' own skills copies it ([Built](#built)) | every user, with each release. No company names: the repo is public |
 | The company's servers and repos, and the works folder its installer makes | the company file's `skills`, from the company's repo, as its Teams skill is ([row 5](#now)) | the company build's users; each skill has its switch in the Agents part's Skills tab |
 | One person's own way of working | their own skills folders, or a plugin of theirs ([row 11](#now)) | that person |
 
@@ -350,6 +350,35 @@ at, it asks which *(both my calls, from the builder check)*. Then:
 5. With nothing to read (signed out, nothing opened yet, or the part [switched off](#design-off), which deletes its
    copies *(Sean)*), it says so in one line and names the part to open.
 
+<a id="ask-on-rows"></a>
+
+**The item a chat is about is read where it is now (2027-01-01).** Since that day an Ask chat can be opened from a row
+of a side bar, with no page open ([note 224](224-tab.open-chat.md#from-a-row-of-a-side-bar)). A copy is kept up to date
+only while a tab shows its item; what stays after that, the copy of the last item of each kind looked at, is as it was
+([note 721](721-secrets.copies.md)). So for an item whose ids the conversation has, step 1 of the skill says now: the
+copy, if that item is in front; else the item itself, read at once with the connected server's tools or `gh`; and only
+without those the last one's copy, if it is this item's, saying when it was looked at, or else "open it" *(read at
+once: Sean's yes; the rest: my call)*. Before, the agent offered to read an item whose copy was gone, and waited; and it
+went by the last one's copy, however old. Behaviour 5 is for words that name no item.
+
+Tried on nine made-up chats, acted by fresh agents of three models in a sandbox, with a stand-in for the servers that
+kept the calls each made:
+
+| The chat | The old text | The new text |
+|---|---|---|
+| Opened from a row, its item never looked at: a Teams chat, an email, a ticket | read by its ids, 3 of 3 | 3 of 3 |
+| Its page closed since, another item's looked at last | read at once, 1 of 3; two asked first | 3 of 3 |
+| Its page closed yesterday, and written in since | the newest message, 1 of 3; two gave yesterday's request | 5 of 5 |
+| Its own page in front | the copy, 3 of 3 | 5 of 5 |
+| Its own page open, behind a code file | the copy, 3 of 3 | read by its ids, 3 of 3: as right, a little later |
+| No server to read it with, another chat's copy there | said what is missing, 3 of 3 | 3 of 3 |
+| No server, its own copy of yesterday | that copy, and when it was looked at, 3 of 3 | 5 of 5, and that newer messages can't be seen |
+
+Where the rule stands matters. Two wordings before this one had the agent look for the item's own copy first: with the
+first, all three models gave yesterday's request; the second added at the skill's end that such a copy may be old, and
+the smallest model, done by step 3, passed it over in one run of two. In step 1, where the agent picks what to read, all
+of them kept it.
+
 <a id="design-made"></a>
 
 ### How it's made *(my calls)*
@@ -370,8 +399,8 @@ at, it asks which *(both my calls, from the builder check)*. Then:
 - **Its body:** the table above (where each item is), behaviours 1 to 5, and how to read more: each file's header
   names its item (ids, key or address), to use with whatever tools are connected (a Microsoft 365 or Jira MCP server,
   `gh`); without one, the agent says which is missing. Added since: how to use a value kept out of a copy, and what to
-  do when a copy is gone (1.1.42, [note 721](721-secrets.copies.md#told)), and the lists of what needs the user (1.1.47,
-  [note 630](630-needs-you.ready-ahead.md)).
+  do when a copy is gone (1.1.42, [note 721](721-secrets.copies.md#told); since 2027-01-01 [as above](#ask-on-rows)),
+  and the lists of what needs the user (1.1.47, [note 630](630-needs-you.ready-ahead.md)).
 - **The pass** (`src/skills.js`) copies Agentic Works' own skills, from its own folder (`context.extensionPath`), at
   every start, with a company file or without one; the company's as today, only with a valid company file. Today's
   rules hold for both: a copy the user edited, or one Agentic Works never wrote, is left, with a line in the output;

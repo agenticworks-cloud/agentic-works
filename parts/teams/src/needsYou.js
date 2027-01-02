@@ -2,7 +2,7 @@
 // "Needs you" (design note 620): which chats are waiting on Sean. Pure functions only: the poller gathers the facts,
 // the store keeps the records, and these decide what is a fact, how records merge and which of them are rows.
 const { htmlToText } = require('./html');
-const { tipOf, tldrShape, VERDICT_KINDS, verdictShape, placeOf } = require('./ahead');
+const { tipOf, tldrShape, verdictShape, placeOf } = require('./ahead');
 const { faceOf, facesOf, isMeeting, first, chatName, mentionsUser, PREVIEW_CHARS } = require('./model');
 const { dayOf } = require('./counts');
 
@@ -10,7 +10,7 @@ const LOOK_BACK_MS = 7 * 24 * 3600 * 1000;
 const TIP_CHARS = 1000;
 const GONE_MAX = 50;
 const BEFORE_MAX = 10;   // what a row was for before (note 612), kept in its record
-const RULED_MAX = 50;    // the messages a rule of his own words let go, kept in a record
+const RULED_MAX = 50;    // the messages let go, kept in a record
 const BADGE_NAMES = 3;
 
 const ms = (iso) => Date.parse(iso);
@@ -145,7 +145,7 @@ function merge(stored, incoming) {
   // this build's shape (tldrShape: its `to` an ISO time) loses to any that is: a `to` that doesn't parse would win
   // every later merge, since nothing is later than NaN
   const rank = (t) => (tldrShape(t) ? ms(t.to) : -Infinity);
-  // (under a message his own rule let go, a channel's row has a TL;DR of its own thread: beforeOf)
+  // (under a message let go, a channel's row has a TL;DR of its own thread: beforeOf)
   const tl = [s.tldr, s.ruled && s.kind === 'channel' && isBefore(s, incoming.verdict) ? null : incoming.tldr].filter(Boolean)
     .reduce((a, t) => (!a || rank(t) >= rank(a) ? t : a), null);
   const vd = [s.verdict, incoming.verdict].filter(Boolean).reduce(laterVerdict, null);
@@ -165,10 +165,10 @@ function merge(stored, incoming) {
   const before = beforeOf(s, incoming, out);
   if (before.length || s.before) out.before = before;
   if (out.ruled) {
-    // a message in the place of one that his own rule let go comes after what the row was for before that: the newest whose
-    // ask still waits, else the newest he isn't done with, if any, with its ask, and in a channel how far he had answered
-    // it, which is no answer to a message found only after it (`missed`). Not what he wrote in the thread of the one let
-    // go, which a check may have noted before that one's run, nor in that of a later one of those before it
+    // a message in the place of one let go comes after what the row was for before that: the newest whose ask still waits,
+    // else the newest he isn't done with, if any, with its ask, and in a channel how far he had answered it, which is no
+    // answer to a message found only after it (`missed`). Not what he wrote in the thread of the one let go, which a check
+    // may have noted before that one's run, nor in that of a later one of those before it
     const k = slotOf(out), under = letGo(s) && out[k] && out[k].id !== s[k].id ? s.before || [] : [];
     const open = under.map((e) => asFor(s, e)).filter((x) => !isOver(x)), last = open.find(askOf) || open[0] || under[0];
     if (last && out.kind === 'channel') {
@@ -176,8 +176,8 @@ function merge(stored, incoming) {
       out.wrote = wroteTo(under[0]);
       if (ms(out.mine) >= ms(out[k].time)) out.missed = { id: out[k].id, mine: out.mine };
     }
-    // an ask that his own rule let go hides none before it; and under a message it let go, what waits is what `before` has.
-    // One known only now, or again, from before he last wrote (wroteTo) was answered by that, as with no rule
+    // an ask in a message let go hides none before it; and under such a message, what waits is what `before` has. One
+    // known only now, or again, from before he last wrote (wroteTo) was answered by that, as in any record
     const found = [incoming.asked, askAt(incoming.verdict)].filter((t) => sameTime(t, (out[k] || {}).time) || waitsPast(t, out.wrote));
     const known = letGo(out) ? [] : [s.asked, askAt(s.verdict), ...found, last && askedTo(last)];
     const passed = passedOver(s, incoming.verdict, out);
@@ -206,32 +206,34 @@ function askAt(v) {
 
 // whether something at `time` still waits, when `to` is how far it was dealt with (null: not at all)
 const waitsPast = (time, to) => !!time && !(to && ms(time) <= ms(to));
-/** The time of a record's last ask: in doubt its own message is one, when no run had judged that as his own rule let go of
- *  the next (`passed`: passedOver), nor has any since. */
+/** The time of a record's last ask: in doubt its own message is one, when no run had judged that as the next was let go
+ *  (`passed`: passedOver), nor has any since. */
 const askedTo = (r) => { const { time } = r[slotOf(r)] || {}; return sameTime(r.passed, time) && !isJudged(r) ? time : later(r.asked, askAt(r.verdict)); };
-/** The same while it still waits: he hasn't answered or cleared that far, nor has his own rule let it go. Null when none
- *  does. */
+/** The same while it still waits: he hasn't answered or cleared that far, nor is it let go. Null when none does. */
 const askOf = (r) => (waitsPast(askedTo(r), later(r.mine, r.cleared)) && !released(r, askedTo(r)) ? askedTo(r) : null);
 
-// What a row was for before (note 612). A message that a rule of his own words lets go is as if it hadn't come: the row
-// is again what it was for before that. A record has one message to go by, so it keeps in `before` those that newer ones
-// replaced, newest first, each with what the record had of it (entryOf), which is what it would have now had nothing come
-// after: those that still wait, and the newest that is over. In `ruled` are the messages his rule let go, each by its
-// time, and in a channel its thread too: { time, postId }; and in `aside`, for a channel, whose search may find an older
-// mention at any time, { id, mine, cleared, done }: such a message, and what he did with that one alone (asideFor). In
-// `passed` is the time of one that such a message may have kept from its run (passedOver). With no such rule, nothing goes
-// by any of them.
+// What a row was for before (notes 610 and 612). A message that is let go (letsGo), as the model is sure that it asks
+// nothing of him or by a rule of his own words, is as if it hadn't come: the row is again what it was for before that. A
+// record has one message to go by, so it keeps in `before` those that newer ones replaced, newest first, each with what
+// the record had of it (entryOf), which is what it would have now had nothing come after: those that still wait, and the
+// newest that is over. One that was judged by the time another took its place stands for all before it, as it does with no
+// `before`: it has `all`, and they are over once it is. Until then they stay behind it, for the talk after it may settle
+// what it asks, and let it go, while one of them still waits for an answer. In `ruled` are the messages let go (until
+// 2026-12-31 by his own rule only), each by its time, and in a channel its thread too: { time, postId }; and in `aside`,
+// for a channel, whose search may find an older mention at any time, { id, mine, cleared, done }: such a message, and what
+// he did with that one alone (asideFor). In `passed` is the time of one that such a message may have kept from its run
+// (passedOver). With none let go, nothing goes by them.
 
 /** Which of a record's facts puts it there: in a one-to-one any message of theirs, else an @mention. */
 const slotOf = (r) => (r.kind === 'oneOnOne' ? 'theirs' : 'mention');
 /** The post whose thread a channel's mention is in: itself, when it is a post. */
 const threadOf = (m) => m.postId || m.id;
-const byHisRule = (r, time) => (r.ruled || []).some((x) => sameTime(x.time, time));
-/** Whether his own rule let the message at `time` go, and he hasn't said Needs me for it since. */
-const released = (r, time) => byHisRule(r, time) && !sameTime(r.held, time);
-/** Whether what he wrote at `time` in a mention's thread, before that came, may be his answer to one there that his own
- *  rule had let go, and so none to those from before it: the last of him there by then was such a one (one whose thread
- *  isn't known may be in any). */
+const inRuled = (r, time) => (r.ruled || []).some((x) => sameTime(x.time, time));
+/** Whether the message at `time` was let go, and he hasn't said Needs me for it since, in a build that had that. */
+const released = (r, time) => inRuled(r, time) && !sameTime(r.held, time);
+/** Whether what he wrote at `time` in a mention's thread, before that came, may be his answer to one there that was let
+ *  go, and so none to those from before it: the last of him there by then was such a one (one whose thread isn't known may
+ *  be in any). */
 function maybeToLetGo(r, m, time) {
   const by = (x) => ms(x.time) <= ms(time), there = (x) => threadOf(x) === threadOf(m);
   const last = ms(time) < ms(m.time) && newest((r.ruled || []).filter((x) => by(x) && (!x.postId || there(x)) && released(r, x.time)), (x) => x.time);
@@ -245,8 +247,8 @@ const wroteTo = (r) => later(r.wrote, r.mine);
 const sureNo = (v) => v.asks === false && v.question !== true;
 
 /**
- * A record's `ruled` with a verdict just made (`s` the stored one, `out` the merged): in goes a message that his own rule
- * lets go, to stay there through any other sure no, as one for the talk after it; and out goes one that turns out to be
+ * A record's `ruled` with a verdict just made (`s` the stored one, `out` the merged): in goes the message that it lets go
+ * (letsGo), to stay there through any other sure no, as one for the talk after it; and out goes one that turns out to be
  * no sure no. A verdict made before the last on its message changes nothing.
  */
 function ruledBy(s, v, out) {
@@ -254,30 +256,30 @@ function ruledBy(s, v, out) {
   const all = [s, ...(s.before || [])], was = all.map((x) => x.verdict).find((x) => x && sameTime(x.for, v.for));
   if (laterVerdict(was, v) !== v) return s.ruled;
   if (!sureNo(v)) return s.ruled && s.ruled.filter((x) => !sameTime(x.time, v.for));
-  if (v.kind !== 'yourRule' || byHisRule(s, v.for)) return s.ruled;
-  const m = out.kind === 'channel' ? [out, ...all].map((x) => x.mention).find((x) => x && sameTime(x.time, v.for)) : null;
-  return (s.ruled || []).concat(Object.assign({ time: v.for }, m && { postId: threadOf(m) })).slice(-RULED_MAX);
+  const k = slotOf(out), m = [out, ...all].map((x) => x[k]).find((x) => x && sameTime(x.time, v.for));
+  if (!letsGo(ruleOf(out, m ? 'mention' : 'new'), v) || inRuled(s, v.for)) return s.ruled;
+  return (s.ruled || []).concat(Object.assign({ time: v.for }, m && out.kind === 'channel' && { postId: threadOf(m) })).slice(-RULED_MAX);
 }
 
-/** The time of the message right before one that a verdict just made lets go by his own rule, when no run has judged it:
- *  its own can go only minutes later (ahead.js), and by then another may have the row. Null when there is none. */
+/** The time of the message right before one that a verdict just made lets go, when no run has judged it: its own can go
+ *  only minutes later (ahead.js), and by then another may have the row. Null when there is none. */
 function passedOver(s, v, out) {
   if (out.ruled === s.ruled || !released(out, v.for)) return null;
   const k = slotOf(out), e = newest((out.before || []).filter((x) => ms(x[k].time) < ms(v.for)), (x) => x[k].time);
   return e && !isJudged(asFor(out, e)) ? e[k].time : null;
 }
 
-/** Whether a record's verdict is on the message that puts it there. */
-const isJudged = (r) => verdictShape(r.verdict) && sameTime(r.verdict.for, (r[slotOf(r)] || {}).time);
-/** Whether his own rule let go of the message that puts a record there, and nothing else keeps it up: its verdict is that
- *  rule's no, or, judged again for the talk after it, any other sure one; or it has none any more, as when a message after
- *  it, deleted since, had taken it. */
-function letGo(r) {
-  return released(r, (r[slotOf(r)] || {}).time) && (!isJudged(r) || sureNo(r.verdict));
+/** Whether a record's verdict is on the message that puts it there, or on the one at `at`. */
+const isJudged = (r, at = (r[slotOf(r)] || {}).time) => verdictShape(r.verdict) && sameTime(r.verdict.for, at);
+/** Whether the message that puts a record there, or the one at `at`, was let go, and nothing else keeps it up: its verdict
+ *  is a sure no, of the run that let it go or of one since, for the talk after it; or it has none any more, as when a
+ *  message after it, deleted since, had taken it. */
+function letGo(r, at = (r[slotOf(r)] || {}).time) {
+  return released(r, at) && (!isJudged(r, at) || sureNo(r.verdict));
 }
-/** Whether that message stands for all before it, as it does with no `before`: it is over, or was judged and not by his
- *  own rule. */
-const stands = (r) => isOver(r) || (isJudged(r) && r.verdict.kind !== 'yourRule');
+/** Whether that message stands for all before it, as it does with no `before`: it is over, or was judged and isn't let go
+ *  (nor was by his own rule, when he said Needs me for it since). */
+const stands = (r) => isOver(r) || (isJudged(r) && r.verdict.kind !== 'yourRule' && !letGo(r));
 
 /**
  * One of `before`: the message, and what the record has of it. A channel's threads are answered, read and summed up one
@@ -288,34 +290,43 @@ function entryOf(kind, fact, { verdict = null, asked = null, missed = null, mine
     : { [kind === 'oneOnOne' ? 'theirs' : 'mention']: fact, verdict, asked, missed };
 }
 /** A record as it is for one of its `before`, with `rest` the ones before that. */
-const asFor = (r, e, rest = []) => Object.assign({}, r, e, { before: rest });
+function asFor(r, e, rest = []) {
+  const out = Object.assign({}, r, e, { before: rest });
+  delete out.all;   // (of one of `before` only)
+  return out;
+}
 /** Whether a verdict is on one of a record's `before`. */
 const isBefore = (r, v) => verdictShape(v) && (r.before || []).some((e) => sameTime(e[slotOf(r)].time, v.for));
 /** The time of the newest of a record's `before`; null with none. */
 const lastBefore = (r) => { const [e] = r.before || []; return e ? e[slotOf(r)].time : null; };
 
-/** A record whose message his rule had let go, and which is deleted now: what it was for before, if anything was. */
+/** A record whose message was let go, and is deleted now: what it was for before, if anything was. */
 function withoutGone(r, gone) {
   const m = r[slotOf(r)], [e, ...rest] = r.before || [];
-  return e && m && gone.includes(m.id) && byHisRule(r, m.time) ? asFor(r, e, rest) : r;
+  return e && m && gone.includes(m.id) && inRuled(r, m.time) ? asFor(r, e, rest) : r;
 }
 
 /**
  * A merged record's `before`, newest first: `s` the stored one, `out` the merged. What the row was for goes in as another
- * message takes its place, unless his rule let it go; one that stands for all before it takes theirs. So do a channel's
- * older mention, found only now, and what a run found under a message his rule let go (`incoming.under`: beneath): what
- * such a one asks waits with each that came after it, as it does with the record's own message, and it goes in with what
- * waited before it, but for one that a later one here stands for. A verdict made meanwhile goes to the one it judged. Out
- * go those deleted, let go, or over: all but the newest that is over, since another window's search finds again what this
- * one had, and the one next before each that still waits, when what that one asks, or its verdict names, is from it or
- * before it: else its run would take that for an ask nothing here tells of (marksOf).
+ * message takes its place, unless it was let go, with `all` when it stands for those before it. So do a channel's older
+ * mention, found only now, and what a run found under a message let go (`incoming.under`: beneath): what such a one asks
+ * waits with each that came after it, as it does with the record's own message, and it goes in with what waited before
+ * it, but for one that a later one here stands for. A verdict made meanwhile goes to the one it judged. Out go those
+ * deleted, let go, behind one with `all` that is over, or over: all but the newest that is over, since another window's
+ * search finds again what this one had, and the one next before each that still waits, when what that one asks, or its
+ * verdict names, is from it or before it: else its run would take that for an ask nothing here tells of (marksOf).
  */
 function beforeOf(s, incoming, out) {
   const k = slotOf(out), top = out[k], was = s[k], channel = out.kind === 'channel', v = incoming.verdict;
   const sent = (e) => ms(e[k].time), over = (e) => isOver(asFor(out, e));
   let list = incoming.before || s.before || [];
   if (was && top && was.id !== top.id && !out.gone.includes(was.id) && !letGo(s)) {
-    list = [entryOf(s.kind, was, Object.assign({}, s, { asked: askOf(s), mine: answeredTo(s), wrote: wroteTo(s) }))].concat(stands(s) ? [] : list);
+    const e = entryOf(s.kind, was, Object.assign({}, s, { asked: askOf(s), mine: answeredTo(s), wrote: wroteTo(s) }));
+    list = [Object.assign(e, stands(s) && list.length ? { all: true } : null)].concat(list);
+  }
+  if (isBefore(s, v)) {
+    list = list.map((e) => (sameTime(e[k].time, v.for) && laterVerdict(e.verdict, v) === v
+      ? Object.assign({}, e, { verdict: v }, channel && incoming.tldr ? { tldr: incoming.tldr } : null) : e));
   }
   const wrote = !letGo(out) ? wroteTo(out) : list.length ? wroteTo(list[0]) : null;   // (of a channel)
   const late = channel && incoming.mention ? [entryOf('channel', incoming.mention, incoming)] : [];
@@ -325,46 +336,48 @@ function beforeOf(s, incoming, out) {
     const older = newest(list.filter((x) => sent(x) < sent(e)), (x) => x[k].time);
     list = list.concat(Object.assign({}, e, { asked: later(e.asked, older && askOf(asFor(out, older))) }, channel && { wrote }));
   }
-  if (isBefore(s, v)) {
-    list = list.map((e) => (sameTime(e[k].time, v.for) && laterVerdict(e.verdict, v) === v
-      ? Object.assign({}, e, { verdict: v }, channel && incoming.tldr ? { tldr: incoming.tldr } : null) : e));
-  }
   list = list.filter((e) => !out.gone.includes(e[k].id) && !(top && (e[k].id === top.id || sent(e) > ms(top.time))) && !letGo(asFor(out, e)))
     .sort((a, b) => sent(b) - sent(a));
+  const end = list.findIndex((e) => e.all && over(e));
+  if (end >= 0) list = list.slice(0, end + 1);
   const last = list.find(over), rest = list.filter((e) => !over(e));
   const told = rest.map((x) => list.find((e) => sent(e) < sent(x) && [x.asked, askAt(x.verdict)].some((t) => sent(e) >= ms(t))));
   return list.filter((e) => e === last || rest.includes(e) || told.includes(e)).slice(0, BEFORE_MAX);
 }
 
-/** Why the message that puts a record there makes it a row, as reasonOf has it; and of one that is a row, whether it is up
- *  with the filter on. */
+/** Why the message that puts a record there makes it a row, as reasonOf has it; and of one that is a row, whether its own
+ *  verdict leaves it in Needs you with the filter on, and whether it is there at all (isOut). */
 const itsReason = (r) => reasonOf(r, { mentionsOnly: true, channelsOn: true });
 const isUp = (r) => { const why = itsReason(r); return rowPlace(ruleOf(r, why), { on: true, verdict: r.verdict, held: r.held, at: why.message.time }) === 'up'; };
+const isThere = (r) => { const why = itsReason(r); return !isOut(r, ruleOf(r, why), why.message.time); };
 
-/** Under a message that his own rule let go, the record as it is for the one from before it that would have the row
- *  without that: the newest that is still a row and up, else the newest in the fold. Null with none. */
+/** Under a message let go, the record as it is for the one from before it that would have the row had that not come: the
+ *  newest that is still a row and up by its own verdict, else the newest. Null with none. */
 function recordBefore(r) {
   const list = (letGo(r) && r.before) || [], rows = list.map((e, i) => asFor(r, e, list.slice(i + 1))).filter(itsReason);
   return rows.find(isUp) || rows[0] || null;
 }
-/** The record its row goes by, with the filter on: where his own rule let go of the message that puts it there, that of
- *  before (recordBefore), when it is up, or once he is done with that message. Else, and with none, the record itself.
+/** The record its row goes by, with the filter on: where the message that puts it there was let go, that of before
+ *  (recordBefore), when it is there, or once he is done with that message. Else, and with none, the record itself.
  *  A group chat's is itself too while its @mentions are off (`off`, as reasonOf's): its row is then its newest message
  *  and no mention, so there is no older one to go back to. */
 function rowRecord(r, off = new Set()) {
   const was = r.kind === 'group' && off.has('groupMention') ? null : recordBefore(r);
-  return was && (isUp(was) || !itsReason(r)) ? was : r;
+  return was && (isThere(was) || !itsReason(r)) ? was : r;
 }
-/** A record as it is for a row of the message at `at`, which may be of one from before a message his own rule let go. */
+/** Whether the message that has the row again (`r`: rowRecord's, of `stored`) was last judged by a run that hadn't read
+ *  the one let go after it, which may settle what it asks: "Ben did it". Not for one that a rule of his own words let go,
+ *  which says nothing of it, nor in a channel for one in another thread. (False for the record itself: a run reads at
+ *  least as far as the message it judges.) */
+function judgedShort(stored, r) {
+  const top = stored[slotOf(stored)], v = r.verdict;
+  return verdictShape(v) && ms(v.to) < ms(top.time) && isJudged(stored) && stored.verdict.kind !== 'yourRule'
+    && (stored.kind !== 'channel' || threadOf(r.mention) === threadOf(top));
+}
+/** A record as it is for a row of the message at `at`, which may be of one from before a message let go. */
 function recordAt(r, at) {
   const e = letGo(r) && (r.before || []).find((x) => sameTime(x[slotOf(r)].time, at));
   return e ? asFor(r, e) : r;
-}
-/** How far a Clear of a message that his own rule let go, which is for that one alone in a channel (asideFor), is for
- *  those from before it too: past the newest, when none of them is up and no ask waits with any. Null else. (A Clear of
- *  any other message is for all before it as it is.) */
-function clearedUnder(r) {
-  return rowRecord(r) === r && !(r.before || []).some((e) => askOf(asFor(r, e))) ? lastBefore(r) : null;
 }
 
 /**
@@ -385,8 +398,8 @@ const asideOf = (r, k) => (r.aside && r.mention && r.aside.id === r.mention.id ?
 
 /**
  * What a put has when he answers, clears or is done with the message at `at`, the one that puts a record there: `change`
- * ({ mine }, { cleared } or { done }), which goes for all before it too. When it is a channel's and his own rule let it go,
- * it is for that one alone (`aside`): the search may still find one from before it, which he hasn't seen.
+ * ({ mine }, { cleared } or { done }), which goes for all before it too. When it is a channel's and was let go, it is for
+ * that one alone (`aside`): the search may still find one from before it, which he hasn't seen.
  */
 function asideFor(r, at, change) {
   const m = r.mention;
@@ -426,23 +439,31 @@ function reasonOf(r, { mentionsOnly, channelsOn, off = new Set() }) {
 }
 
 /**
+ * Whether anything keeps a row in Needs you until he answers or clears it, read or not: the message that put it there
+ * (at `at`) or an earlier one, when it asks him something or holds a question, unless it was let go (released), or when he
+ * said Needs me for it in a build that had that.
+ */
+function waiting(r, at) {
+  const reached = (time, to) => !!time && ms(time) >= ms(to);
+  const ask = [r.asked, askAt(r.verdict)].filter((t) => !released(r, t)).concat(r.held).reduce(later, null);
+  // the row is there, so its own message isn't answered or cleared, wherever else he has written since (answeredTo)
+  if (ask && (reached(ask, at) || !reached(later(r.mine, r.cleared), ask))) return true;
+  // so does an ask from before a message let go: in a channel each is answered in its own thread, or with the row's own
+  // message, as all before it are
+  return (r.before || []).map((e) => asFor(r, e)).some((x) => !isOver(x) && waitsPast(askOf(x), r.mine));
+}
+
+/**
  * How far a row is over because he has read it (note 620, "One alert"): the time of the message that put it there, when
  * he has read that far and the verdict on that message is that it asks nothing of him, or can't tell. Null while it
- * isn't judged yet, and while anything waits for his answer or Clear: that message or an earlier one that asks him
- * something or holds a question, unless a rule of his own let it go (released), or one he said Needs me for.
+ * isn't judged yet, and while anything waits for his answer or Clear (waiting).
  * @param {object} r a record
  * @param {{ message: { time: string } }|null} why reasonOf's answer for it
  */
 function doneAt(r, why) {
   if (!why) return null;
   const at = why.message.time, v = r.verdict;
-  const reached = (time, to) => !!time && ms(time) >= ms(to);
-  const waits = [r.asked, askAt(v)].filter((t) => !released(r, t)).concat(r.held).reduce(later, null);
-  // the row is there, so its own message isn't answered or cleared, wherever else he has written since (answeredTo)
-  if (!reached(r.read, at) || (waits && (reached(waits, at) || !reached(later(r.mine, r.cleared), waits)))) return null;
-  // nor while an ask from before a message his own rule let go does: in a channel each is answered in its own thread, or
-  // with the row's own message, as all before it are
-  if ((r.before || []).map((e) => asFor(r, e)).some((x) => !isOver(x) && waitsPast(askOf(x), r.mine))) return null;
+  if (!r.read || ms(r.read) < ms(at) || waiting(r, at)) return null;
   return verdictShape(v) && ms(v.for) === ms(at) ? at : null;
 }
 
@@ -462,9 +483,9 @@ function readTo(r, read) {
 /**
  * Whether one of the mentions that give a conversation's own line its @ is over: deleted, cleared that far, or in a chat
  * answered or read that far. A channel's threads are answered and read one by one, so there that ends only the mention
- * Needs you has, or had before one that a rule of his own words let go. `flag` is { id, time, late }: one with no time (an
- * older build's) takes the time of the mention Needs you has, when it is that one, else it stays until the conversation
- * is opened; for `late`, see lateBy.
+ * Needs you has, or had before one that was let go. `flag` is { id, time, late }: one with no time (an older build's)
+ * takes the time of the mention Needs you has, when it is that one, else it stays until the conversation is opened; for
+ * `late`, see lateBy.
  */
 function mentionOver(r, flag) {
   const { id, time, late } = flag;
@@ -507,22 +528,33 @@ function ruleOf(r, reason) {
 }
 
 /**
- * Whether a sure no may put a row in the fold. In a one-to-one, where whoever writes writes to him, only a thanks or an
- * ok with nothing else of theirs waiting to be read (`more`: marksOf), or one by a rule of his own words (note 612); any
- * other stays up until he has read it (Sean, 2026-12-24). For a mention or a group chat's message, any kind.
+ * Whether a sure no may take a row out of Needs you ('fold': placeOf). In a one-to-one, where whoever writes writes to
+ * him, a row stays until he has read it (Sean, 2026-12-24): only a thanks or an ok with nothing else of theirs waiting to
+ * be read (`more`: marksOf) takes it out before, or a no by a rule of his own words (note 612); and any, of a message he
+ * had read by then that has the row again (`read`: marksOf). For a mention or a group chat's message, any kind.
  */
-const mayFold = (rule, v) => rule !== 'oneOnOne' || v.kind === 'yourRule' || (v.kind === 'thanks' && v.more !== true);
-/** Whether a verdict puts its row in the fold: a sure no that no question keeps up, of a kind that may (mayFold). */
+const mayFold = (rule, v) => rule !== 'oneOnOne' || v.kind === 'yourRule' || v.read === true || (v.kind === 'thanks' && v.more !== true);
+/** Whether a verdict may take its row out: a sure no that no question keeps up, of a kind that may (mayFold). */
 const folds = (rule, v) => verdictShape(v) && v.asks === false && v.question !== true && mayFold(rule, v);
+/** Whether a verdict lets its message go, so that the row is what it would be had that one not come: one that may take
+ *  the row out (folds). Of a group chat's newest message, mention or not (groupNew), only one by a rule of his own words
+ *  does: no older message has a place in the record, for the row to go back to. */
+const letsGo = (rule, v) => folds(rule, v) && (rule !== 'groupNew' || v.kind === 'yourRule');
 
-/** Where a row goes, 'fold' or 'up': ahead.js's placeOf, with what may fold here (mayFold). */
+/** Where a row goes by its own verdict, 'fold' or 'up': ahead.js's placeOf, with what may fold here (mayFold). */
 function rowPlace(rule, o) {
   return placeOf(o) === 'fold' && mayFold(rule, o.verdict) ? 'fold' : 'up';
 }
 
+/** Whether a record's row, for the message at `at`, is out of Needs you with the filter on. The message was let go (letGo),
+ *  so what the row was for before is a row's own (rowRecord). Or its verdict takes it out (rowPlace) and nothing waits for
+ *  his answer or Clear (waiting), where a sure no lets no message go: a group chat's newest (letsGo), and one that a build
+ *  before 2026-12-31 judged. An ask from before that one has nowhere else to wait. */
+const isOut = (r, rule, at) => letGo(r, at) || (rowPlace(rule, { on: true, verdict: r.verdict, held: r.held, at }) === 'fold' && !waiting(r, at));
+
 /**
- * The rows, newest message first. With `fold`, a row that its verdict puts in the fold (rowPlace) is `fold: true`, with
- * the verdict's `kind`; its TL;DR is the one that reaches the message that put the row there.
+ * The rows, newest message first, each with the TL;DR that reaches the message that put it there. With `fold` (the filter
+ * on), one that is out of Needs you (isOut) is `fold: true`: nothing draws it, and the counts have it.
  */
 function rowsOf(records, { mentionsOnly, channelsOn, off, channelName, tldr = false, fold = false }) {
   const rows = [];
@@ -532,10 +564,8 @@ function rowsOf(records, { mentionsOnly, channelsOn, off, channelName, tldr = fa
     const channel = r.kind === 'channel';
     const at = why.message.time;
     const rule = ruleOf(r, why);
-    const folded = rowPlace(rule, { on: fold, verdict: r.verdict, held: r.held, at }) === 'fold';
     rows.push({
       key: r.key,
-      kind: folded ? r.verdict.kind : null,
       ref: channel ? { kind: 'channel', teamId: r.teamId, id: r.id } : { kind: 'chat', id: r.id },
       name: channel ? (channelName && channelName(r.teamId, r.id)) || r.name || 'Channel' : r.name,
       face: r.face,
@@ -547,7 +577,7 @@ function rowsOf(records, { mentionsOnly, channelsOn, off, channelName, tldr = fa
       tldr: tldr ? tldrOf(r, why.message) : null,
       rule,
       at,
-      fold: folded,
+      fold: fold && isOut(r, rule, at),
     });
   }
   return rows.sort((a, b) => ms(b.message.time) - ms(a.message.time));
@@ -564,9 +594,8 @@ function pageRow(row) {
     faces: row.faces || null,
     meeting: !!row.meeting,
     mention: row.reason === 'mention',
-    fold: !!row.fold,
     at: row.at,
-    preview: row.fold ? VERDICT_KINDS[row.kind] : row.rule === 'oneOnOne' ? m.text : `${first(m.from)}: ${m.text}`,
+    preview: row.rule === 'oneOnOne' ? m.text : `${first(m.from)}: ${m.text}`,
     tooltip: row.tldr ? tipOf(row.tldr, m.from, m.time) : `${m.from}: ${m.tip}\n${new Date(m.time).toLocaleString()}`,
   };
 }
@@ -623,40 +652,45 @@ const carries = (m) => /https?:\/\/|www\./i.test(String((m.body && m.body.conten
  * the run read. The model judges that one message, so what else there is, is looked at here:
  *
  * - `question`: a question keeps the row up, whatever the verdict, until he answers or clears it (note 610): in a
- *   one-to-one, one in any of theirs since his last; for an @mention, one in that message. Not one in a message that a
- *   rule of his own words let go (note 612). A no by that rule (`kind` yourRule) lets this one go too, whatever it asks,
- *   and what waits from before it is a row's own again (beneath): there it is only an ask known by its time alone, later
- *   than any the record keeps in `before`, as a window of an older build, which keeps none, leaves one that it replaced.
+ *   one-to-one, one in any of theirs since his last that wasn't let go; for an @mention, one in that message. A no by a
+ *   rule of his own words (`kind` yourRule: note 612) lets this one go whatever it asks. What waits from before a message
+ *   let go is a row's own again (beneath), so of that it is only an ask known by its time alone: none of the messages the
+ *   run read, and later than any the record keeps in `before`, as a window of an older build, which keeps none, leaves
+ *   one that it replaced.
  * - `more`, true: a one-to-one's thanks isn't all there is for him to read: another message since his last that he
  *   hasn't read, or a link, a picture or a file in the thanks itself, which "thanks!" sent after a link would take out of
- *   Needs you with it. One that the verdict before found a plain thanks doesn't count.
+ *   Needs you with it. One that the verdict before found a plain thanks doesn't count: a build before 2026-12-31 kept no
+ *   other word of it.
+ * - `read`, true: a one-to-one's message that has the row again (`again`), and that he has read. He had it for an ask of
+ *   its own, which the later message may have settled ("Ben did it"): any sure no lets it go now (mayFold).
  *
- * @param {{ reasonId: string, rule: string, at: string, record: object }} item the row the run was for (tldrWanted): the
- *   message that put it there, and its record as it was, with the verdict before this one
+ * @param {{ reasonId: string, rule: string, at: string, record: object, again?: boolean }} item the row the run was for
+ *   (tldrWanted): the message that put it there, its record as it was, with the verdict before this one, and whether it is
+ *   of one from before a message let go
  * @param {string|null} kind the verdict's kind
  */
-function marksOf(messages, meId, { reasonId, rule, at, record }, kind, hide = (t) => t) {
-  const theirs = theirsSince(messages, meId);
-  if (kind === 'yourRule') {
-    const mine = hisNewest(messages, meId), over = [record.mine, record.cleared, record.done, mine && mine.createdDateTime, lastBefore(record)].reduce(later, null);
-    const lost = (time) => waitsPast(time, over) && ms(time) < ms(at) && !released(record, time) && !messages.some((m) => sameTime(m.createdDateTime, time));
-    return { question: [record.asked, askAt(record.verdict)].some(lost) };
-  }
-  const one = rule === 'oneOnOne', mention = rule === 'groupMention' || rule === 'channelMention';
+function marksOf(messages, meId, { reasonId, rule, at, record, again = false }, kind, hide = (t) => t) {
+  const theirs = theirsSince(messages, meId), one = rule === 'oneOnOne', mention = rule === 'groupMention' || rule === 'channelMention';
+  const mine = hisNewest(messages, meId), over = [record.mine, record.cleared, record.done, mine && mine.createdDateTime, lastBefore(record)].reduce(later, null);
+  const byTime = (found) => [record.asked, askAt(record.verdict)].some((time) => waitsPast(time, over) && ms(time) < ms(at)
+    && !released(record, time) && !messages.some((m) => found(m) && sameTime(m.createdDateTime, time)));
+  if (kind === 'yourRule') return { question: byTime(() => true) };
   const counted = theirs.filter((m) => (one || (mention && m.id === reasonId)) && !released(record, m.createdDateTime));
-  const question = counted.some((m) => asksQuestion(hide(htmlToText(m.body && m.body.content))));
-  // the verdict before this one, past those on what his own rule let go
+  const question = counted.some((m) => asksQuestion(hide(htmlToText(m.body && m.body.content))))
+    || ((mention ? !!kind : one && kind === 'thanks') && byTime((m) => one || isDeleted(m) || mentionsUser(m, meId)));
+  // the verdict before this one, past those on what was let go
   const was = [record, ...(record.before || [])].map((x) => x.verdict).find((v) => verdictShape(v) && !released(record, v.for));
   const seen = later(record.read, was && was.kind === 'thanks' && folds(rule, was) ? was.for : null);
   const more = one && kind === 'thanks' && counted.some((m) => (m.id === reasonId ? carries(m) : waitsPast(m.createdDateTime, seen)));
-  return Object.assign({ question }, more ? { more } : null);
+  const read = one && again && !!kind && !!record.read && ms(record.read) >= ms(at);
+  return Object.assign({ question }, more ? { more } : null, read ? { read } : null);
 }
 
 /**
- * What there is under a message that his own rule let go (note 612), by the messages the run read, as merge takes it:
- * `under`, others that would put the row there had that one not come, but which came between two polls, so that no record
- * has them; each is judged in its turn. And in a chat, whose list shows only its last message, `mine`: his newest, which
- * answers what came before it.
+ * What there is under a message that a run lets go (letsGo), by the messages the run read, as merge takes it: `under`,
+ * others that would put the row there had that one not come, but which came between two polls, so that no record has them;
+ * each is judged in its turn. And in a chat, whose list shows only its last message, `mine`: his newest, which answers
+ * what came before it.
  * @param {object} item as marksOf's
  * @param {number|null} since the start of what counts (the store's look-back), in ms
  */
@@ -697,13 +731,13 @@ function nameCalls(messages, meId, firstName, dayStart) {
 
 /**
  * The counts of one view (note 610), as [name, key] pairs: `teams.<rule>.in` for each row (counts.js keeps a key once a
- * day, so a row counts `in` on each day it is drawn), with `on` (the filter) the verdict on the row's message as
- * `down.<kind>` (no, no question, and a kind that may fold: mayFold) or `up`, only on the day it was made (`today`, as counts.js's dayOf), so once for
- * each verdict (Ruling 14); then, for each row of `before` (the rows drawn last time; null: none) whose key and `at` are
- * no longer drawn, `cleared.<fold|up>` when its record's `cleared` reaches `at`, else `answered.<fold|up>` when its
- * `mine` does, else `read.<fold|up>` when its `done` does, else nothing. A row he read counts by its verdict, which it
- * has by then, also in a window that drew it before that came: one row, one count. The key is the row's key and `at`: no
- * name or text.
+ * day, so a row counts `in` on each day it is there), with `on` (the filter) the verdict on the row's message as
+ * `down.<kind>` when it takes the row out (isOut), else `up`, only on the day it was made (`today`, as counts.js's
+ * dayOf), so once for each verdict (Ruling 14); then, for each row of `before` (the rows there last time; null: none)
+ * whose key and `at` no longer are, `cleared.<fold|up>` when its record's `cleared` reaches `at`, else
+ * `answered.<fold|up>` when its `mine` does, else `read.<fold|up>` when its `done` does, else nothing. A row he read
+ * counts by its verdict, which it has by then, also in a window that had it before that came: one row, one count. The
+ * key is the row's key and `at`: no name or text.
  * @param {Array|null} before
  * @param {Array} rows
  * @param {Map<string, object>} byKey the current records, by key
@@ -714,10 +748,10 @@ function countsOf(before, rows, byKey, { on = false, today = null } = {}) {
   const keyOf = (row) => `${row.key}|${row.at}`;
   for (const row of rows) {
     out.push([`teams.${row.rule}.in`, keyOf(row)]);
-    const r = on && byKey.get(row.key), v = r && recordAt(r, row.at).verdict;
-    if (!on || !verdictShape(v) || ms(v.for) !== ms(row.at) || dayOf(ms(v.at)) !== today) continue;
+    const r = on && byKey.has(row.key) ? recordAt(byKey.get(row.key), row.at) : null, v = r && r.verdict;
+    if (!verdictShape(v) || ms(v.for) !== ms(row.at) || dayOf(ms(v.at)) !== today) continue;
     const by = v.by === 'codex' ? '.codex' : '';   // the model that judged, when it was Codex
-    out.push([folds(row.rule, v) ? `teams.${row.rule}${by}.down.${v.kind}` : `teams.${row.rule}${by}.up`, keyOf(row)]);
+    out.push([isOut(r, row.rule, row.at) ? `teams.${row.rule}${by}.down.${v.kind}` : `teams.${row.rule}${by}.up`, keyOf(row)]);
   }
   if (!before) return out;
   const drawn = new Set(rows.map(keyOf));
@@ -750,4 +784,4 @@ function clearedAt(r, at, shown) {
   return t && shown && ms(t) <= ms(shown) ? later(at, t) : at;
 }
 
-module.exports = { LOOK_BACK_MS, later, isDeleted, fromPerson, factOf, askedAt, hideRecord, listFacts, messageFacts, needsRead, merge, newestOf, tldrOf, tldrMessages, lastOfHis, marksOf, beneath, asideFor, threadOf, maybeToLetGo, letGo, recordBefore, clearedUnder, rowRecord, reasonOf, doneAt, readTo, mentionOver, lateBy, missedUnder, clearedAll, ruleOf, rowPlace, rowsOf, pageRow, badgeOf, clearedAt, asksQuestion, nameCalls, countsOf };
+module.exports = { LOOK_BACK_MS, later, isDeleted, fromPerson, factOf, askedAt, hideRecord, listFacts, messageFacts, needsRead, merge, newestOf, tldrOf, tldrMessages, lastOfHis, marksOf, beneath, letsGo, asideFor, threadOf, maybeToLetGo, letGo, recordBefore, rowRecord, judgedShort, reasonOf, doneAt, readTo, mentionOver, lateBy, missedUnder, clearedAll, ruleOf, rowsOf, pageRow, badgeOf, clearedAt, asksQuestion, nameCalls, countsOf };

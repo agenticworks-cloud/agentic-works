@@ -20,12 +20,14 @@ test('scopes carry chirp\'s app id and tenant', async () => {
   const c = authentication.calls[0];
   assert.strictEqual(c.provider, 'microsoft');
   assert.deepStrictEqual(c.scopes, ['VSCODE_CLIENT_ID:cid', 'VSCODE_TENANT:organizations', ...CHAT_SCOPES]);
-  assert.strictEqual(c.options.createIfNone, true);
+  assert.deepStrictEqual(c.options, { createIfNone: true });
   assert.strictEqual(a.method, 'editor');
   assert.deepStrictEqual(a.account(), { id: 'u1', username: 'alex@contoso.com', name: 'Alex', tenantId: 't1' });
   assert.strictEqual(a.tenantId(), 't1');
   assert.strictEqual(await a.accessToken(), MINE);
-  assert.strictEqual(authentication.calls[1].options.silent, true, 'later calls never prompt');
+  assert.deepStrictEqual([authentication.calls[1].provider, authentication.calls[1].options], ['microsoft', { silent: true }], 'later calls never prompt');
+  const none = createEditorAuth({ authentication, clientId: 'cid', tenant: '', state: memento() }); await none.signIn({});
+  assert.strictEqual(authentication.calls.at(-1).scopes[1], 'VSCODE_TENANT:organizations', 'an empty tenant is none');
 });
 
 test('cancel is SignInCancelled, other errors unusable', async () => {
@@ -222,7 +224,7 @@ test('a company app asks .default only, and counts calendar as held', async () =
   const a = createEditorAuth({ authentication, clientId: 'cid', state: memento(), granted: true });
   await a.signIn({ calendar: true });
   assert.deepStrictEqual(authentication.calls[0].scopes.slice(2), ['https://graph.microsoft.com/.default']);
-  assert.strictEqual(a.hasCalendar(), true);
+  assert.strictEqual(a.hasCalendar(), true); assert.strictEqual(a.hasPresence(), true);
 });
 
 test('a plain sign-in asks without mail, as it asks without channels', async () => {
@@ -234,4 +236,26 @@ test('a plain sign-in asks without mail, as it asks without channels', async () 
   assert.strictEqual(a.hasMail(), false);
   await a.accessToken();
   assert.deepStrictEqual(authentication.calls[2].scopes.slice(2), CHAT_SCOPES);
+});
+
+// ---- people's status (note 331): asked as the calendar is
+test('people\'s status is asked by name, remembered, and silently only while it is held and wanted', async () => {
+  let wanted = true;
+  const state = memento(), authentication = fakeAuthentication(() => session(MINE));
+  const a = createEditorAuth({ authentication, clientId: 'cid', state, wantsPresence: () => wanted });
+  const asked = () => authentication.calls.at(-1).scopes.slice(2);
+  await a.accessToken();
+  assert.deepStrictEqual(asked(), CHAT_SCOPES, 'never granted: not asked');
+  await a.signIn({ calendar: true, presence: true });
+  assert.deepStrictEqual(asked(), [...CHAT_SCOPES, ...CALENDAR_SCOPES, 'Presence.Read.All']);
+  assert.strictEqual(a.hasPresence(), true);
+  await a.accessToken();
+  assert.deepStrictEqual(asked(), [...CHAT_SCOPES, ...CALENDAR_SCOPES, 'Presence.Read.All']);
+  wanted = false; await a.accessToken();
+  assert.deepStrictEqual(asked(), [...CHAT_SCOPES, ...CALENDAR_SCOPES], 'the setting off');
+  assert.strictEqual(a.hasPresence(), false);
+  wanted = true; await a.signIn({ calendar: true });
+  assert.strictEqual(a.hasPresence(), false, 'a request without it drops it');
+  const plain = createEditorAuth({ authentication, clientId: 'cid', state: memento() }); await plain.signIn({ presence: true });
+  assert.strictEqual(plain.hasPresence(), true, 'wanted, unless it is told otherwise');
 });

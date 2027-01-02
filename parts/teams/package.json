@@ -242,6 +242,11 @@
           "scope": "application",
           "description": "A channel post or reply that @mentions you, or quotes a message of yours, needs you. Off: none does."
         },
+        "teams.status.show": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show whether people are available, busy or away, as a dot on their photo in Teams. It is Microsoft's own status where your company allows it, else busy and out of office from their calendars. Off, neither is asked for. Off and on again brings back a request you answered with Not now."
+        },
         "teams.calendar.show": {
           "type": "boolean",
           "default": true,

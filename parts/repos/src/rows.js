@@ -46,6 +46,7 @@ function toRow(item, id) {
     contextValue: item.contextValue || '', clickable: !!item.command,
     branch: item.branch || null,   // a repo with one checkout: its branch, a label that opens the branch drop-down
     git: item.git || null,         // the checkout it is in and its path there: { root, rel, outer? }
+    windowPlace: item.windowPlace || '',   // a copy, or a folder not on GitHub yet: what it is to the window, for its menu
   };
 }
 

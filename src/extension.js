@@ -36,6 +36,9 @@ const { closeInstallNote } = require('./installNote');
 const { createFullScreen } = require('./fullScreen');
 const { createStrayPage } = require('./strayPage');
 const { createKeyboard } = require('./keyboard');
+const { createOneWindow } = require('./oneWindow');
+const { createJoining } = require('../parts/repos/src/joining');
+const { createJoinRecord } = require('../parts/repos/src/joinRecord');
 
 const settingKey = (id) => `agenticWorks.${id}.enabled`;
 const failedKey = (id) => `agenticWorks.${id}.failed`;
@@ -925,6 +928,7 @@ let agenticWorks = null;
 // set by deactivate: an activate still waiting on the company's location then starts nothing
 let closed = false;
 let off = null;   // in a folder VS Code doesn't trust: what src/off.js does until it does
+let oneWindow = null;   // what has a company's window on the workspace file in its folder (src/oneWindow.js, note 151)
 
 // an editor tab had the focus's group
 const editorActive = () => { try { return !!vscode.window.tabGroups.activeTabGroup.activeTab; } catch (_) { return false; } };
@@ -1188,14 +1192,23 @@ function companySyncState(r, options = {}) {
 // returns nothing: Agentic Works' object holds the context, with the secret storage where the Teams part keeps a
 // sign-in code's tokens (docs/notes/101, 2026-12-06). In a folder VS Code doesn't trust nothing starts until it does:
 // Agentic Works only says so (src/off.js), and reads the company file in the home for its title, nothing in the folder.
+// Nor does anything start in a window that is to go over to its workspace file, or to close beside that one's window (note
+// 151): VS Code then waits for what this returns, and so does a tab that it gives back.
 function activate(context, options) {
   closed = false;
   const output = outputChannel(context);
-  const opts = { ...options, output };
-  if (vscode.workspace.isTrusted) return begin(context, opts);
-  const company = readCompany(companyFile());
-  off = offUntilTrusted({ vscode, state: context.workspaceState || memoryState(), name: (company.ok && company.company.title) || 'Agentic Works',
-    editorActive, only: markdownCommands(), begin: () => begin(context, opts), log: (l) => output.appendLine(l), timers: opts.timers });
+  const opts = { ...options, output }, log = (l) => output.appendLine(l);
+  const { company } = readCompany(companyFile());   // none when there is no file, or one that can't be used
+  oneWindow = createOneWindow({ vscode, context, company, log, ...opts.oneWindow });
+  const joining = createJoinRecord(context, log);   // the folders that Repos was adding to the window
+  if (vscode.workspace.isTrusted) {
+    joining.clear();   // none that VS Code doesn't trust
+    const going = oneWindow.over();
+    return going ? going.then(() => (closed ? undefined : begin(context, opts))) : begin(context, opts);
+  }
+  off = offUntilTrusted({ vscode, state: context.workspaceState || memoryState(), name: (company && company.title) || 'Agentic Works',
+    editorActive, only: markdownCommands(), joining: joining.list().length ? createJoining({ vscode, context, log }) : null,
+    types: () => readParts(context.extensionPath).flatMap((p) => p.webviews), begin: () => begin(context, opts), log, timers: opts.timers });
   return undefined;
 }
 
@@ -1224,6 +1237,8 @@ function begin(context, opts) {
 
 async function deactivate() {
   closed = true;
+  if (oneWindow) oneWindow.close();
+  oneWindow = null;
   if (off) off.dispose();
   off = null;
   if (!agenticWorks) return;

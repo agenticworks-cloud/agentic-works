@@ -35,7 +35,7 @@ chirp is not made by or affiliated with Microsoft.
   or cleared; the heading says how many are off. With the @mentions off,
   a mention counts as any new message does where every new message
   counts, and **Count Mentions Only** switches them on again. All four
-  are switches in the Rules tab of Agentic Development as well.
+  are switches in the Rules tab of the AI Agents side bar as well.
   The design: [note 620](../../docs/notes/620-needs-you.teams.md) and
   [note 613](../../docs/notes/613-needs-you.rule-switches.md).
 - **Chat tabs:** messages as in Teams, with a message box. Enter sends,
@@ -43,10 +43,9 @@ chirp is not made by or affiliated with Microsoft.
   Opening a chat marks it read in Teams, and so do new messages in the
   chat you are in, while the window has focus. A chat that is only on
   screen, beside the tab you are in, stays unread until you click in it.
-  A click on its number in the sidebar, clearing its row in Needs you, or
-  clearing all in Not for you, marks it read in Teams too, if nobody has
-  written since: whoever sent the message may then see that you have
-  seen it.
+  A click on its number in the sidebar, or clearing its row in Needs you,
+  marks it read in Teams too, if nobody has written since: whoever sent
+  the message may then see that you have seen it.
 - **Channel tabs:** one card per post, with its last two replies and a
   reply box, and a box at the bottom for a new post.
 - **Pasting an image:** a PNG, JPEG, GIF or WebP pasted into any of these
@@ -66,11 +65,14 @@ chirp is not made by or affiliated with Microsoft.
   [the design](../../docs/notes/310-teams.design.md)).
 - **Its Claude chat:** in Agentic Works, the icon at the foot of a tab,
   the one a new Claude chat would open with, opens the conversation's
-  chat, or makes it with its box empty; nothing is sent. **Ask** on a
-  message's hover bar opens the same chat with a
-  line naming that message in its box, for your question. When the chat
-  is open in another window that can't share it, the line goes on the
-  clipboard instead ([note 224](../../docs/notes/224-tab.open-chat.md)).
+  chat, or makes it with its box empty; nothing is sent. The same icon
+  is on a chat's, a channel's and a Needs you row of the sidebar when
+  you hover it, always on a touch screen: it opens the chat without the
+  conversation's tab, and marks nothing read. **Ask** on a message's
+  hover bar opens the same chat with a line naming that message in its
+  box, for your question. When the chat is open in another window that
+  can't share it, the line goes on the clipboard instead
+  ([note 224](../../docs/notes/224-tab.open-chat.md)).
 - **Images and files:** pasted and attached images show in the message
   (click for full size), and documents as a card with a thumbnail of the
   first page, the name and size. Each has **Download** (to `~/Downloads`),
@@ -138,6 +140,21 @@ chirp shows your Microsoft 365 calendar, and makes a new meeting.
   has it if that login does; otherwise Today says so.
 - The setting `teams.calendar.show` (on by default) turns it off: no
   Today section, no tab, no reads, and calendar access never asked for.
+
+## People's status
+
+In a chat of two, the photo has a dot for whether the person is available,
+busy, away, offline or out of office; hover over it for the words. They
+are beside the name at the top of the chat's tab too.
+
+- It is Microsoft's own status where the sign-in has `Presence.Read.All`.
+  With chirp's own app, **Allow** over Chats asks for it. A company's own
+  app or a token file has it if that login does.
+- Without it, but with calendar access, the dot shows only when a
+  person's calendar says busy or out of office. With neither, no dots.
+- The setting `teams.status.show` (on by default) turns it off.
+
+The design: [note 331](../../docs/notes/331-people.status.md).
 
 ## Reminders
 
@@ -319,56 +336,48 @@ at Sign Out, and when `teams.agentFiles` or that setting is turned off
 
 With the Agents part's `agents.needsYouFilter.enabled` on too (on by
 default), the run that makes a row's TL;DR also says whether the
-message that put the row there asks something of you. A row it is sure
-asks nothing goes to **Not for you** ("Not for you — model's guess"): a line at the foot of Needs you,
-with its own count, closed at first, and open or closed across a reload
-as you left it. Needs you's count and the badge leave it out. Open, the
-line has **Clear all**, and its rows, which the filter box filters too,
-each show the kind the model gave ("a file-share notice", "a thanks or
-an ok") in place of the message, with **Needs me** before the ✓. Needs
-me brings the row back up to Needs you, in every window, until a newer
-message puts it there again, which is judged afresh. Needs me and Clear
-all act only on a row whose message is still the one shown, and Clear
-all only on the rows shown. In a one-to-one only a plain thanks or ok goes to
-Not for you: anything else stays in Needs you until you have read it, as
-does a thanks sent with a link or a file, or after a message you haven't
-read. A question of theirs keeps a row up,
-whatever the model says: in a one-to-one, a `?` outside a link in their
-messages since your last; for an @mention, in that message. A message
-that a rule of your own words says doesn't matter to you goes all the
-same, as if it hadn't come: an earlier message that still waits for you
-has the row again, and with none the row is in Not for you, "by your
-rule" ([note 612](../../docs/notes/612-needs-you.in-your-own-words.md)).
-`needs-you.teams` then ends with a *Not for you* part: each row's name,
-ids and kind.
+message that put the row there asks something of you. One it is sure
+asks nothing is as if it hadn't come: an earlier message that still
+waits for you has the row again, with its own words, and with none the
+row leaves Needs you, its count, the badge and `needs-you.teams`. An
+earlier one that no run had judged gets a run then, and an ask is judged
+once more, with the later message read too, which may have settled it.
+The message stays where it is, in its chat or channel, and a newer one
+that puts the row there again is judged afresh. In a one-to-one only a
+plain thanks or ok goes at once: anything else stays in Needs you until
+you have read it, as does a thanks sent with a link or a file, or after
+a message you haven't read. A question of theirs keeps a row, whatever
+the model says: in a one-to-one, a `?` outside a link in their messages
+since your last; for an @mention, in that message. A message that a rule
+of your own words says doesn't matter to you goes all the same
+([note 612](../../docs/notes/612-needs-you.in-your-own-words.md)).
 
 A row whose message you have read, here or anywhere in Teams, then
-leaves Needs you or Not for you, unless the model says the message asks
-something of you, a question keeps it up, or you pressed Needs me. An
-earlier message that asked something, which you have neither answered
-nor cleared, keeps the row too, and a row not judged yet stays until it
-is. Teams keeps no read time for a channel, so a mention there is read
-when the channel's tab, the one you are in, shows it: a post, or one of its
-last two replies
+leaves Needs you, unless the model says the message asks something of
+you, or a question or an earlier message keeps it, as above. A row not
+judged yet stays until it is. Teams keeps no read time for a channel, so
+a mention there is read when the channel's tab, the one you are in,
+shows it: a post, or one of its last two replies
 ([note 620](../../docs/notes/620-needs-you.teams.md#one-alert-2026-12-23)).
 
 With this setting, the TL;DR's or the Agents part off,
 nothing is judged, every row is in Needs you, and reading takes out only
-a group chat's new messages; the verdicts kept fold
-their rows again when it is back on
-([note 610](../../docs/notes/610-needs-you.rules.md)). Where the Agents part ran the TL;DR on Codex, because the
-machine has no Claude, the counts of a row moved down, up or back carry `.codex` after the rule:
-`teams.<rule>.codex.down.<kind>`, `teams.<rule>.codex.up`, `teams.<rule>.codex.back`
+a group chat's new messages; the verdicts kept take their rows out again
+when it is back on ([note 610](../../docs/notes/610-needs-you.rules.md)).
+Where the Agents part ran the TL;DR on Codex, because the machine has no
+Claude, the counts of its verdicts carry `.codex` after the rule:
+`teams.<rule>.codex.down.<kind>`, `teams.<rule>.codex.up`
 ([note 631](../../docs/notes/631-needs-you.on-codex.md)).
 
 Needs you's counts are in `~/.config/agentic-works/teams/counts/`, by
 day, for 90 days. They hold no text, name or address, as each count is
-a file named by a hash, so Sign Out leaves them. Each row drawn counts
-under its rule as `teams.<rule>.<event>`, across windows: the rule is
-`oneOnOne`, `groupMention`, `channelMention` or `groupNew`; the event
-`in` (once a day for its message), `up` or `down.<kind>` (its verdict,
-once, on the day it was made), `back` (Needs me), `cleared.up|fold`,
-`answered.up|fold`, `read.up|fold` (it left because you had read it), or
+a file named by a hash, so Sign Out leaves them. Each row counts under
+its rule as `teams.<rule>.<event>`, across windows, one that the model
+took out too: the rule is `oneOnOne`, `groupMention`, `channelMention`
+or `groupNew`; the event `in` (once a day for its message), `up` or
+`down.<kind>` (its verdict, once, on the day it was made),
+`cleared.up|fold`, `answered.up|fold`, `read.up|fold` (it left because
+you had read it; `fold`: the model had taken it out), or
 `unjudged.cap|failed|notRead|noVerdict`.
 `teams.firstName.message` and `teams.firstName.chat` count today's
 messages by others in group and meeting chats, among those a poll reads

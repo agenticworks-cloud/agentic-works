@@ -62,7 +62,7 @@ const CSS = `
   #add-account:hover { text-decoration: underline; }
   #add-account:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
   /* Needs you and Review requests (note 512), above Workspaces: their heads fold, their rows are two lines */
-  #waiting:not([hidden]) + .sec, .wempty + .wsec, .wrow + .wsec, .wnote + .wsec, .wsec + .wsec { border-top: 1px solid var(--vscode-sideBarSectionHeader-border, var(--vscode-widget-border, transparent)); }
+  #waiting:not([hidden]) + .sec, .wempty + .wsec, .wrow + .wsec, .rowchat-note + .wsec, .wnote + .wsec, .wsec + .wsec { border-top: 1px solid var(--vscode-sideBarSectionHeader-border, var(--vscode-widget-border, transparent)); }
   .wsec, .wfold { display: flex; align-items: center; white-space: nowrap; overflow: hidden; cursor: pointer; padding-right: 8px; }
   .wsec { padding-left: 0; }
   .wsec.plain { cursor: default; padding-left: 8px; }
@@ -83,6 +83,8 @@ const CSS = `
   .wwhy.green { color: var(--vscode-charts-green); }
   .act.wclear { flex: none; display: none; margin-left: 4px; padding: 0 4px; font: inherit; line-height: 18px; }
   .wrow:hover .wclear, .wrow:focus-within .wclear { display: inline-flex; }
+  /* the button that opens the PR's Claude chat (rowChat.css, note 224): on the rows that show Clear, or would */
+  .rowchat-on .wrow:hover .rowchat, .rowchat-on .wrow:focus-within .rowchat { display: inline-flex; }
   .wempty { padding: 2px 8px 2px 0; line-height: 18px; color: var(--vscode-descriptionForeground); }   /* it wraps when it names the rules switched off */
   .wnote, .wmore { padding-right: 8px; line-height: 22px; color: var(--vscode-descriptionForeground); }
   .wnote { padding-left: 20px; line-height: 1.4; padding-bottom: 4px; overflow-wrap: anywhere; user-select: text; color: var(--vscode-editorWarning-foreground, var(--vscode-descriptionForeground)); }
@@ -168,6 +170,7 @@ const CSS = `
     .row .branch ~ .acts ~ .gbadge { margin-left: 0; visibility: visible; }
     .ws .lead .act { visibility: visible; }
     .wrow .wclear { display: inline-flex; }
+    .rowchat-on .wrow .rowchat { display: inline-flex; margin: -6px 0; padding: 4px 6px; }
   }
   input.name::placeholder { color: var(--vscode-input-placeholderForeground); }
   .hint { margin: 0 4px 2px 38px; padding: 2px 6px; font-size: 0.92em; line-height: 1.4; white-space: normal; border: 1px solid; }
@@ -229,14 +232,15 @@ const CSS = `
 `;
 
 /** The page: `boxUri` and `boxCssUri` are the Delete… box's drawing and look (media/deletebox.js and .css), which a
- *  workspace's tab shares; `waitingUri` is Needs you's and Review requests' (media/waiting.js). */
-function pageHtml({ cspSource, scriptUri, selectUri, boxUri, boxCssUri, waitingUri, nonce }) {
+ *  workspace's tab shares; `waitingUri` is Needs you's and Review requests' (media/waiting.js), and `rowChatUri` and
+ *  `rowChatCssUri` the button's on their rows (media/rowChat.js and .css). */
+function pageHtml({ cspSource, scriptUri, selectUri, boxUri, boxCssUri, waitingUri, rowChatUri, rowChatCssUri, nonce }) {
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src ${cspSource} data:;">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="stylesheet" href="${boxCssUri}">
-<style>${CSS}</style></head>
+<style>${CSS}</style><link rel="stylesheet" href="${rowChatCssUri}"></head>
 <body><div id="file-search" role="search" aria-label="Search Repos">
   <div class="search-bar">
     <input id="file-search-query" type="text" placeholder="Search files" aria-label="Search file contents" spellcheck="false" autocomplete="off">
@@ -257,7 +261,7 @@ function pageHtml({ cspSource, scriptUri, selectUri, boxUri, boxCssUri, waitingU
 </div>
 <div id="file-search-results" role="region" aria-label="File search results" hidden><div id="file-search-status" role="status"></div><div id="file-search-files"></div></div>
 <div id="browser"><div id="waiting" hidden></div><div class="sec">Workspaces</div><div id="ws"></div><div class="sec">GitHub<button id="add-account" type="button" title="Add a GitHub account">＋ Add Account…</button></div><div id="conn"></div><div id="sticky" aria-hidden="true"></div><div id="tree" role="tree" aria-multiselectable="true" tabindex="0"></div></div>
-<script nonce="${nonce}" src="${selectUri}"></script><script nonce="${nonce}" src="${boxUri}"></script><script nonce="${nonce}" src="${waitingUri}"></script><script nonce="${nonce}" src="${scriptUri}"></script></body></html>`;
+<script nonce="${nonce}" src="${selectUri}"></script><script nonce="${nonce}" src="${boxUri}"></script><script nonce="${nonce}" src="${rowChatUri}"></script><script nonce="${nonce}" src="${waitingUri}"></script><script nonce="${nonce}" src="${scriptUri}"></script></body></html>`;
 }
 
 module.exports = { pageHtml };

@@ -1057,6 +1057,25 @@ Each opens the one page (one at a time, like Get started), brought to the front 
   `What it stopped` (the view; a Claude tab, when one needed it), only for a row neither connected nor not checked
   yet ([call 40](#design-calls)), and `What Sign In does` *(my guess, agreed: the troubleshooting half)*. A row opened
   from outside, a view's link, counts as opened ([call 36](#design-calls)).
+- **The details in the open row, in a narrow window — Built** *(Sean, 2026-12-31: "yes to both", to my question whether
+  to put them inside the open row on this page too, as in Get started; note 101, A step's details in the open step)*.
+  - *What:* at 760 px and less, each open row has its own details, last in its box, and there is no column. Until now
+    the column went under all the rows. Wider, it is beside them as it was, for the row last opened.
+  - *Each open row its own (my call),* as in Get started. The rows not connected are all open here, so with several of
+    them the page is longer by each one's details, where the column had one row's: 178 px for a profile signed out.
+  - *Without the Why where the row says it (my call):* a row's reason stands in it already, a few lines up. The column
+    keeps it.
+    `Now` stays, also where no time is known and it says what the row's line says: each row's details begin alike.
+  - *Opened from outside,* a row higher than the window comes in by its top, where its name and its buttons are: in a
+    wide page too, where a low window can be less high than a row. It came in by whichever end was nearest.
+  - *A screen reader* says a row's name as the keyboard comes into it, in a wide page too: each row is a group of that
+    name. The column says what changes in it by itself; the rows' own don't, as several would speak at once *(my call)*.
+  - *How:* as in Get started: the page has both and its CSS picks by the width, one rule for the two pages, in
+    `src/signInControls.js`. So nothing moves as the width changes, and the keyboard stays where it is.
+  - *Checked:* the page's own test, seen to fail first; and VS Code itself, the app 1.148.0 and 1.151.1 and a browser,
+    the server beside it and 40 ms away: wide and half as wide, a row opened and closed, each row opened from outside
+    with the page at its top and at its end, and the keyboard on a row's name from one width to the other and back.
+  Built on connections-details, merged locally into main in `db39cab7` and included in 1.1.64.
 - **A row a Claude tab needed** is picked out and open *(my guess, agreed)*.
 - **Get started is left as it is:** its ticks, and when it opens *(my call)*.
 

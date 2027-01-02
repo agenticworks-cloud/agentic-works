@@ -160,7 +160,9 @@
     const copyPin = /^checkout-local/.test(row.contextValue || '') ? pinOf(row) + shield : '';   // a copy row's pin and shield, beside its bin
     // the right-click menu (a long press, where the browser makes it one) has the row's pin too (note 510)
     const pin = { all: 'add', recent: 'remove' }[pinPlaceOf(row)];
-    const ctx = esc(JSON.stringify({ webviewSection: 'row', viewItem: row.contextValue || '', nodeId: row.id, ...(many ? { gannetMany: true } : {}), ...(pin ? { gannetPin: pin } : {}), preventDefaultContextMenuItems: true }));
+    // and Add to Window, or for one more folder of the window Remove from Window (note 151)
+    const ctx = esc(JSON.stringify({ webviewSection: 'row', viewItem: row.contextValue || '', nodeId: row.id, ...(many ? { gannetMany: true } : {}), ...(pin ? { gannetPin: pin } : {}),
+      ...(row.windowPlace ? { gannetWindow: row.windowPlace } : {}), preventDefaultContextMenuItems: true }));
     const twistie = loading ? `<span class="spin">${ICONS.loading}</span>`
       : row.hasChildren ? `<span class="chev${open ? ' open' : ''}">${ICONS.chevron}</span>`
         : iconHtml(row.icon).replace('class="ic', 'class="lic');
@@ -903,6 +905,7 @@
 
   window.addEventListener('message', (e) => {
     const m = e.data || {};
+    if (rowChat.heard(m)) return;
     if (m.type === 'searchScope') {
       const changed = (m.id ?? null) !== searchScope;
       searchScope = m.id ?? null;
@@ -1175,8 +1178,8 @@
   $conn.addEventListener('click', () => vscode.postMessage({ type: 'connections' }));
   $conn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); vscode.postMessage({ type: 'connections' }); } });
 
-  // the Delete… box's buttons: Delete, for the box open, once it is on; Cancel or Close (Escape too), which a delete under
-  // way doesn't stop; "N more", which opens the rest of its list
+  // the Delete… box's buttons: Delete, for the box open, once it is on, or another question's own; Cancel or Close (Escape
+  // too), which a delete under way doesn't stop; "N more", which opens the rest of its list
   function goDelete() {
     if (del && canDelete(del.box, del.typed)) vscode.postMessage({ type: 'deleteGo', token: del.box.token, name: del.typed });
   }
@@ -1194,13 +1197,14 @@
     if (!sel.ids.includes(id)) setSel({ ids: [id], anchor: id }, false);
     vscode.postMessage({ type: 'delete', ids: S.inOrder(sel.ids, order), at: id });
   }
-  // a click in the box, in either section
+  // a click in the box, in either section; an answer brings a row up under the mouse
+  const answered = DB.oneClick(document);
   function delClick(e) {
     const b = e.target.closest('[data-del]');
     if (!b || !del) return;
-    if (b.dataset.del === 'go') goDelete();
-    else if (b.dataset.del === 'cancel') cancelDelete();
-    else if (b.dataset.del === 'more') { del.more = { ...del.more, [b.dataset.list]: true }; render(); }
+    if (b.dataset.del === 'more') { del.more = { ...del.more, [b.dataset.list]: true }; render(); return; }
+    answered();
+    if (b.dataset.del === 'go') goDelete(); else cancelDelete();
   }
   // a key in the box, in either section: the box's alone
   function delKey(e) {
@@ -1310,7 +1314,11 @@
     setTimeout(() => { if (naming && !$ws.contains(document.activeElement)) endNaming(); }, 0);
   });
 
-  const waiting = window.GannetWaiting.attach({ root: document.getElementById('waiting'), folds, save, post: (m) => vscode.postMessage(m), drawn: () => drawSticky() });
+  // the button on each PR's row that opens its Claude chat, and the line under the row (rowChat.js, note 224): as that
+  // line comes and goes, what is under it moves, as when the rows are drawn
+  const rowChat = window.rowChat({ d: document, post: (m) => vscode.postMessage(m), rows: '.wrow', change: (fn) => { fn(); drawSticky(); } });
+  const waiting = window.GannetWaiting.attach({ root: document.getElementById('waiting'), folds, save, post: (m) => vscode.postMessage(m),
+    chat: ({ key, url }) => rowChat.button("Open this PR's Claude chat", key, { url }), drawn: () => { rowChat.place(); drawSticky(); } });
   render();   // Loading… at once
   vscode.postMessage({ type: 'ready' });
   vscode.postMessage({ type: 'selection', ids: sel.ids });   // what the saved state holds, once

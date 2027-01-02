@@ -62,15 +62,20 @@ function rowsOf(list, left) {
  * - list(): the windows that are joined, in the order they were met, each { pid, window, how, said, version, same,
  *   rows }: `said` is its name as the user is told of it, `same` whether the two can show each other's chats, and
  *   `rows` its chats, in its own order, as Session.toRow gives them; none until they have come, or if not `same`.
- * - groups(): what this window's lists of sessions say of the others, in the same order: a group for each that has
- *   chats, or can't show them (groupOf). A chat that is this window's own too isn't in it, unless it is in a
- *   conversation there that this one's never had. A window whose connection breaks keeps its group for a second, and
- *   one that is back the rows it had till its new ones have come; one whose process has gone has none.
- * - onGroups(fn): from now on fn is called, with nothing, each time groups() has changed, but for how long ago a turn
- *   ended. Returns what ends that.
+ * - groups(listed): what a list of this window's sessions says of the others, in the same order: a group for each that
+ *   has chats, or can't show them (groupOf). `listed` has that list's sessions, by their `<kind>:<id>`. A chat that is
+ *   this window's own too isn't in it, unless it is in a conversation there that this one's never had. Nor is one that
+ *   the user has before him without it (isKnown), where both windows are on the desktop. A window whose connection
+ *   breaks keeps its group for a second, and one that is back the rows it had till its new ones have come; one whose
+ *   process has gone has none.
+ * - unlisted(listed): of the chats in those groups, the ones at rest in a window on the same desktop: the conversation
+ *   that each is in, by its `<kind>:<id>`. One goes from its group as soon as the list has it.
+ * - onGroups(fn): from now on fn is called, with nothing, each time something has changed that groups() or openThere()
+ *   goes by, but for how long ago a turn ended, and for what is `listed`. Returns what ends that.
  * - openThere(written): what the row of a session that is open in another window has of that, by its `<kind>:<id>`:
- *   { elsewhere, title }, the window's name and, where a chat runs it now, the name its tab has there. As the groups
- *   have them; of windows that aren't joined, by what they have `written` of themselves (ItemChats.openWindows).
+ *   { elsewhere, title }, the window's name and, where a chat runs it now, the name its tab has there. Also of a chat
+ *   that the groups leave out as known; of windows that aren't joined, by what they have `written` of themselves
+ *   (ItemChats.openWindows).
  * - where({ kind, id }): the other window with that conversation, for a click that leads to it. A joined one's chat is
  *   { pid, sid, said, can: true }: first one that runs it now, then, with `before: true`, one that ran it before or
  *   goes on in a copy of it; of several, that of the window that claims it. Else { said, window, can: false }, a window
@@ -108,11 +113,30 @@ function createOtherWindows(view, { vscode, dir, pid = process.pid, version, sta
     pid: end.pid, window: end.window, how: end.how, said: windowSaid(end), version: end.version, same: end.same, rows }));
   /** Whether that row's chat is this window's own too, with all that it has there (twins, the other way round). */
   const isOwn = (r) => view.sessions.some((s) => s.id === r.sid && r.conversations.every((id) => s.conversations().includes(id)));
-  /** What the groups are made of. */
+  /** Whether a tab of this window has that conversation. */
+  const isHere = (id) => view.sessions.some((s) => s.conversations().includes(id));
+  const hasGroup = ({ same, rows }) => !same || rows.length > 0;
+  /**
+   * What the groups are made of. `beside`: both windows are on the desktop, in front of the same user. Each row says of
+   * the conversation that its chat is in whether it is `here`, in a tab.
+   */
   const shown = () => [...offices.values()].filter(({ by }) => by).map(({ by, had }) => ({
-    pid: by.pid, said: windowSaid(by), same: by.same, number: by.number, version: by.version, rows: had.filter((r) => !isOwn(r)) }))
-    .filter(({ same, rows }) => !same || rows.length);
-  const groups = () => shown().map((x) => groupOf(x, now()));
+    pid: by.pid, said: windowSaid(by), same: by.same, number: by.number, version: by.version, beside: by.how === 'desktop' && view.me.how === 'desktop',
+    rows: had.filter((r) => !isOwn(r)).map((r) => ({ ...r, here: isHere(r.conversations[0]) })) })).filter(hasGroup);
+  /**
+   * Whether nothing goes on in that row's chat, or is to: no turn or task runs, and it waits neither for the user nor
+   * for an account.
+   */
+  const isAtRest = (r) => (r.state === 'done' || r.state === '') && !r.waits;
+  /**
+   * Whether the user has that row's chat before him without it: it is at rest, and its conversation is in the list that
+   * the groups stand above, or in a tab here. So is one that never had a message: there is nothing in it.
+   */
+  const isKnown = (r, listed) => isAtRest(r) && (r.blank || r.here || listed.has(r.conversations[0]));
+  /** What is left of shown() above a list that has the sessions `listed`. */
+  const left = (listed) => shown().map((x) => (x.beside ? { ...x, rows: x.rows.filter((r) => !isKnown(r, listed)) } : x)).filter(hasGroup);
+  const groups = (listed = new Set()) => left(listed).map((x) => groupOf(x, now()));
+  const unlisted = (listed) => left(listed).filter((x) => x.beside).flatMap((x) => x.rows).filter((r) => isAtRest(r) && r.conversations.length).map((r) => r.conversations[0]);
   function openThere(written) {
     const all = new Map(), add = (key, elsewhere, more) => { if (!all.has(key)) all.set(key, { elsewhere, ...more }); }, windows = shown();
     if (!link) return all;
@@ -125,11 +149,11 @@ function createOtherWindows(view, { vscode, dir, pid = process.pid, version, sta
     return all;
   }
 
-  const listeners = new Set(); let told = '[]';   // onGroups' own, and the groups as those were told of last
+  const listeners = new Set(); let told = '[]';   // onGroups' own, and what the groups are made of as those were told last
   // an error of one listener, or of what it began, holds up no other
   const call = async (fn) => { try { await fn(); } catch (e) { note((e && e.stack) || e); } };
   const onGroups = (fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
-  /** The groups may have changed: if so, the listeners are told. */
+  /** What the groups are made of may have changed: if so, the listeners are told. */
   function tell() {
     const text = JSON.stringify(shown());
     if (text === told) return;
@@ -300,7 +324,7 @@ function createOtherWindows(view, { vscode, dir, pid = process.pid, version, sta
     for (const tab of tabs.all()) if (tab.end) ask(tab.end, tabs.uiOf(tab));
     return [...asked.values()];
   }
-  return { open, front: tabs.front, run: tabs.run, tabs, start, close, changed, list, groups, onGroups, openThere, where, whereItem, rename, office, joined, askJoined, waiting };
+  return { open, front: tabs.front, run: tabs.run, tabs, start, close, changed, list, groups, unlisted, onGroups, openThere, where, whereItem, rename, office, joined, askJoined, waiting };
 }
 
 module.exports = { createOtherWindows };

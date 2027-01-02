@@ -180,11 +180,12 @@ function activate(context, deps = {}) {
   });
   tracker.onLeft((rows) => { mergeWatch.handle(rows); });
   const origins = createLocalOrigins({ find: handoff.findSession, onChange: () => panel.render() });
-  panel = new PanelProvider({ vscode, extensionUri: context.extensionUri, tracker, handoff, merger, reviewers, origins, hide });
+  panel = new PanelProvider({ vscode, extensionUri: context.extensionUri, tracker, handoff, merger, reviewers, origins, hide, services: context.services });
   const repoView = createRepoView({ client, tokenFor: sync.tokenFor, tracker, panel, handoff, origins, logins: () => sync.status().logins, now, hide });
 
   context.subscriptions.push(
     out,
+    panel,
     vscode.window.registerWebviewViewProvider('kestrel.prs', panel),
     // for the Connections page in Agentic Works: one row, never throwing; { fresh: true } runs a round first
     vscode.commands.registerCommand('kestrel.connectionState', (opts) => connectionState(opts)),

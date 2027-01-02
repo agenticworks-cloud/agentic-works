@@ -1,7 +1,7 @@
 # Gannet
 
 Your GitHub repos as a tree in VS Code, the way a drive shows your files before any of them are downloaded.
-Browse a repo's files without cloning it; when you want it, check it out into your workspace, and it pushes as the
+Browse a repo's files without cloning it; when you want it, check it out where you keep your repos, and it pushes as the
 account it came from.
 
 ## What you see
@@ -12,14 +12,16 @@ account, two folders come first, for the pull requests that wait on you:
 
 - **Needs you:** those that ask for your review by name, and your own that need something from you (conflicts, failed
   CI, changes requested, a branch to update, or ready to merge). The cat's badge is how many. ✓ clears a row until
-  something new happens on its pull request. Each of the two kinds has a switch, in the Rules tab of Agentic Development
-  and among [Pull Requests' settings](../pull-requests/README.md#settings). Off, its pull requests leave this folder and
-  the badge, and nothing else, and the folder's line says "1 rule off"
+  something new happens on its pull request. Each of the two kinds has a switch, in the Rules tab of the AI Agents side
+  bar and among [Pull Requests' settings](../pull-requests/README.md#settings). Off, its pull requests leave this folder
+  and the badge, and nothing else, and the folder's line says "1 rule off"
   ([note 613](../../docs/notes/613-needs-you.rule-switches.md)).
 - **Review requests:** every open one that asks for your review: **You**, by name, then **Your teams**, with those that
   bots opened in a folder of their own.
 
 A click opens the pull request's page in its repo's tab ([note 512](../../docs/notes/512-repos.review-requests.md)).
+The icon after its title, when you hover the row or always on a touch screen, opens the pull request's Claude chat
+without the page ([note 224](../../docs/notes/224-tab.open-chat.md)).
 
 ```
 REPOS                                           [⟳]
@@ -71,8 +73,9 @@ REPOS                                           [⟳]
   stays out until you pin it again; a new checkout is pinned, and a repo with no copy here comes back when you open or
   check it out in Gannet. A copy's pin is kept for this machine.
 - **A repo's PRs.** The small window on a repo's line, on hover, opens the repo's tab in the main window. On a
-  checked-out repo's line it is the only button, so that the branch and its ▾ keep their place; the copy's pin and
-  **Check Out Another Copy** are at the top of the tab, beside ⟳ and **Open on GitHub ↗**. A row of
+  checked-out repo's line it is the only button, so that the branch and its ▾ keep their place; the copy's pin,
+  **Check Out Another Copy** and, while the window hasn't the copy, [**Add to Window**](#checking-out) are at the top of
+  the tab, beside ⟳ and **Open on GitHub ↗**. A row of
   links, **PRs** and **Commits**, has the tab's branch on a line under it: the PRs into it, the one changed last
   first, or its commits as GitHub has them, each in GitHub's shape: its title, then a grey line with who and when.
   The branch is the one most open PRs go into until you pick another, with **Another branch…** for any of the
@@ -115,10 +118,10 @@ REPOS                                           [⟳]
   the Explorer; **Edit** in its tab row, or Ctrl+Shift+V (Cmd+Shift+V on a Mac), shows its text, and **Preview**
   turns it back. Files over 10 MB offer **Open on GitHub** instead.
 - **Using it.** Clicking a row opens or toggles it; what is expanded is remembered across reloads. Right-click a
-  row for its menu (Check Out, Check Out to…, Reveal, Add to Window, Push as This Account, Add to Recent or Remove
-  from Recent, Open on GitHub, Hide Account, Hide Owner), or a workspace's line for Remove from List. A row's
-  buttons show on hover and on the selected row; on a touch screen, which can't hover, they are always there. With
-  the list focused, Up/Down move, Right/Left expand and collapse, Enter or Space clicks.
+  row for its menu (Check Out, Check Out to…, Reveal, Add to Window or Remove from Window, Push as This Account, Add to
+  Recent or Remove from Recent, Open on GitHub, Hide Account, Hide Owner), or a workspace's line for Remove from List.
+  A row's buttons show on hover and on the selected row; on a touch screen, which can't hover, they are always there.
+  With the list focused, Up/Down move, Right/Left expand and collapse, Enter or Space clicks.
   While you scroll, the rows a row sits under (its owner, repo and folders, five at most) stay pinned at the top, as
   in VS Code's Explorer; clicking a pinned row scrolls to it.
 - **Git colours.** A checkout's files and folders look as they do in VS Code's Explorer: a changed file has its name
@@ -247,11 +250,11 @@ local copies and new folders Repos lists, or the folder VS Code itself runs from
 ## New folders
 
 For a repo that is not on GitHub yet (often a work repo that only the git admins can create), click **Create New
-Local Repo Folder…** (the folder with a plus) on a workspace directory. Type a name in the box that opens under it (Enter to take it, Escape to
-cancel), then pick the owner it is meant for from the list that opens in the same place; Gannet creates the folder,
-adds it to the window, and shows it as a dim row first under that owner, "not on GitHub yet". A name that is
-already a plain folder there is adopted, not created. Gannet never runs git in it; it only records which owner the
-folder belongs to, on this machine.
+Local Repo Folder…** (the folder with a plus) on a workspace directory. Type a name in the box that opens under it
+(Enter to take it, Escape to cancel), then pick the owner it is meant for from the list that opens in the same place;
+Gannet creates the folder and shows it as a dim row first under that owner, "not on GitHub yet". A name that is already
+a plain folder there is adopted, not created. The folder joins the window as [a checkout](#checking-out) does. Gannet
+never runs git in it; it only records which owner the folder belongs to, on this machine.
 
 Under the box, the folders already in the directory are listed, narrowed as you type; Down and Up move through
 them and Enter or a click picks one. A plain folder picked goes on to the owner list, as one typed by name does; a
@@ -259,9 +262,10 @@ clone picked becomes a copy of its repo, pinned, when it isn't shown in Recent u
 an owner needs nothing.
 
 Drag the row onto another owner, or right-click **Move to Owner…**, to move it; right-click **Forget** drops the
-row and keeps the folder. Reveal and Add to Window work on it as on a checkout. Once the folder's origin names a
-repo GitHub lists, it shows as an ordinary checkout under that repo's owner. ⟳ also rescans the workspaces, so a
-clone you made by hand shows up. The design: [docs/notes/510-repos.design.md](../../docs/notes/510-repos.design.md).
+row and keeps the folder. Reveal, Add to Window and Remove from Window work on it as on a checkout. Once the folder's
+origin names a repo GitHub lists, it shows as an ordinary checkout under that repo's owner. ⟳ also rescans the
+workspaces, so a clone you made by hand shows up. The design:
+[docs/notes/510-repos.design.md](../../docs/notes/510-repos.design.md).
 
 ## Checking out
 
@@ -276,8 +280,23 @@ at the top of its tab, as **Check Out Another Copy**; right-click still has **Ch
   there is a copy.
 
 The folder is the first free one of `<repo>`, `<owner>-<repo>`, `<repo>-2`, `<repo>-3`, …, with no prompt, so a repo
-can be checked out more than once. **Check Out to…** picks any folder for one checkout. The new folder is added to
-this window unless it already sits inside one of the window's folders; no new window opens.
+can be checked out more than once. **Check Out to…** picks any folder for one checkout. No new window opens.
+
+In a window on a workspace, which a company's is, the copy joins the window, so that VS Code's Explorer, search and
+Source Control have it too. Nothing reloads, and chats that are working go on. VS Code writes the copy's path into the
+workspace's file, so git shows a file that is kept in a repository as changed. VS Code may ask whether you trust the
+copy's files. After **No** it stays out of the window: the window reloads, and chats that are working stop. To be asked
+once and no more, trust the folder that your copies are in: **Workspaces: Manage Workspace Trust**, then **Add Folder**.
+**Remove from Window**, in its row's right-click menu, takes a copy out of the window again and leaves it on the disk.
+The design is in [note 151](../../docs/notes/151-window.one-for-every-repository.md#joins).
+
+Any other window stays as it is. **Add to Window**, at the top of the repo's tab and in its row's right-click menu, adds
+a copy that isn't in the window. To add a folder to a window of one folder, VS Code makes the window an untitled
+workspace, and opens that workspace at every start from then on. The window reloads, and the chats open in it close;
+they are in Sessions. So a box says that and asks first. If VS Code then asks whether you trust the folder's files and
+you say **No**, Agentic Works is off in that window until you trust the folder. VS Code lets go of such a workspace when
+you close its window, with another window open, and choose **Don't Save**. The design is in
+[note 510](../../docs/notes/510-repos.design.md#add-to-window-2026-12-31).
 
 A checked-out repo is set up, in its own `.git/config` only, to push as the account you checked it out with:
 

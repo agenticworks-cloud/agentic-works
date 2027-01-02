@@ -92,7 +92,7 @@ try {
     assert.deepStrictEqual(listSkills({ dir: d3, home: h3 }).map((x) => [x.name, x.source, x.group, x.label]), [
       ['agentic-works-items', 'this folder', undefined, undefined], ['agentic-works-items', 'agentic-works', 'agentic-works', 'items'], ['agentic-works-mine', 'yours', undefined, undefined],
       ['agentic-works-needs-you', 'agentic-works', 'agentic-works', 'needs-you'], ['agentic-works-search', 'agentic-works', 'agentic-works', 'search'],
-      ['agentic-works-topic', 'agentic-works', 'agentic-works', 'topic'], ['zebra', 'yours', undefined, undefined]]);
+      ['agentic-works-todo', 'agentic-works', 'agentic-works', 'todo'], ['agentic-works-topic', 'agentic-works', 'agentic-works', 'topic'], ['zebra', 'yours', undefined, undefined]]);
     const it = listSkills({ home: h3 })[0]; assert.deepStrictEqual([it.description, it.file, it.files], ['About agentic-works-items.', path.join(h3, 'skills', 'agentic-works-items', 'SKILL.md'), ['SKILL.md']]);
   }
   // as the bundled Claude Code does: a skill's folder may be a link, such as to a copy that Codex reads too, and in a
@@ -394,7 +394,7 @@ try {
   fs.mkdirSync(path.join(rules, 'tab-f.md'));
   const plain = write(path.join(tmp, 'company', 'plain.json'), '{ "name": "Acme Works" }'), bad = write(path.join(tmp, 'company', 'bad.json'), '{');
   const NO_COMPANY = [plain, bad, path.join(tmp, 'company'), path.join(tmp, 'nowhere.json'), '', undefined];
-  const REST = rest({}); assert.strictEqual(REST.length, 24, 'seven headings and seventeen lines');
+  const REST = rest({}); assert.strictEqual(REST.length, 27, 'eight headings and nineteen lines');
   for (const id of ['tab-z', 'tab-f', '../topic-rules/tab-a', 'a b', '', undefined, 3]) {
     const o = { tab: { id, title: 'Z' }, companyFile };
     assert.deepStrictEqual([inWords(o), rest(o)], [[TICKET, NONE, MAIL], REST], String(id));
@@ -414,7 +414,7 @@ try {
   fs.rmdirSync(myRule);
 
   // ---- what a click on a line opens: a page of its own for each of the code's, the documents of Agentic Works' own
-  // two rules, and for a rule in words the file it is in, the company's at its entry. Nothing for the emails picked,
+  // four rules, and for a rule in words the file it is in, the company's at its entry. Nothing for the emails picked,
   // whose click lists them, nor for an id that is no line's
   const opens = (id, o) => ruleTarget(id, { companyFile, home: ruleHome, ...o });
   const lines = list({ tab, companyFile }).filter((r) => r.id).map((r) => r.id), code = lines.filter((id) => /^(teams|email\.toYou|jira|confluence|repos)/.test(id));
@@ -422,12 +422,13 @@ try {
   assert.deepStrictEqual(Object.fromEntries(lines.map((id) => [id, opens(id)])), {
     ...Object.fromEntries(code.map((id) => [id, `agentic-works:/needs-you-code/${id}.md`])),
     topic: 'agentic-works:/topic-rule.md', tldr: 'agentic-works:/needs-you-rule.md', notForYou: 'agentic-works:/needs-you-rule.md',
+    'todo.alerts': 'agentic-works:/todo-alert-rule.md', 'todo.offers': 'agentic-works:/todo-offer-rule.md',
     'topic.tab:tab-a': tabRule, 'topic.company': companyFile + '#L3', 'words.own': myRule, 'words.company': companyFile + '#L7', 'email.picked': '',
   });
   for (const file of NO_COMPANY) assert.deepStrictEqual([opens('topic.company', { companyFile: file }), opens('words.company', { companyFile: file })], ['', ''], String(file));
   const needs = write(path.join(tmp, 'company', 'needs.json'), '{ "name": "Acme Works",\n  "needsYou"\n: { "rule": "All-hands mail is an announcement." } }');
   assert.deepStrictEqual([opens('topic.company', { companyFile: needs }), opens('words.company', { companyFile: needs })], ['', needs], 'an entry its line is not found of: the file');
-  for (const id of [undefined, null, '', 3, {}, ['topic'], 'teams', 'topic.tab', 'topic.tab:', 'topic.tab:../topic-rules/tab-a', 'words', 'constructor', 'agents.topic.enabled',
+  for (const id of [undefined, null, '', 3, {}, ['topic'], 'teams', 'todo', 'todo.list', 'topic.tab', 'topic.tab:', 'topic.tab:../topic-rules/tab-a', 'words', 'constructor', 'agents.topic.enabled',
     'setting:agents.topic.enabled', 'agentic-works:/topic-rule.md', 'agentic-works:/needs-you-code/teams.oneToOne.md', myRule, companyFile]) assert.strictEqual(opens(id), '', JSON.stringify(id));
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 

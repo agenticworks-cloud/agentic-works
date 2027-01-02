@@ -384,7 +384,7 @@ most skills would again be known by their name alone.
 ## The lists in the sidebar
 
 ```
- Sessions   Skills 312   Rules   MCP 5   Agents 9   Commands 4
+ Sessions   Skills   Rules   MCP   Agents   Commands
  ▾ widgets             99 · 15k tokens                       (on)
      code-review         instead of Claude Code's own
      release-notes       only when you type it
@@ -424,9 +424,11 @@ most skills would again be known by their name alone.
   (`disable-model-invocation`), which adds no tokens, or that it is [from Cursor](#cursor). The hover also says what was
   left out of the copy: "Without its hooks and allowed tools here." The rows of "this folder", below, keep all that they
   have today, a skill's other files too *(my call)*.
-- **The rest of the list** stays as it is, but for the grey rows. The number beside a tab's name doesn't count what a
-  new chat wouldn't get of the repos, nor [the company's skills](#catalog), of which Claude is told nothing as a chat
-  starts.
+- **The rest of the list** stays as it is, but for the grey rows.
+- **How many a list has** is in its tab's tooltip, "312 skills", and the tab has its name alone. Until 2026-12-31 the
+  number stood beside the name *(Sean: "remove th numbers on sessions skills rules tbas. make thee numbers show up only
+  as tooltips")*. It doesn't count what a new chat wouldn't get of the repos, nor [the company's skills](#catalog), of
+  which Claude is told nothing as a chat starts.
 
 **It follows the chat in front** *(my call, on "what skills are loaded for a session")*, as the Rules tab does. A switch
 counts from a chat's next message, so mostly there is nothing to add. For what can't come into an open chat, sub-agents
@@ -529,7 +531,7 @@ decided as for a chat that works in none of the repos.
 A server is a program that the repo names, or an address, not words. So it is in the same tree but goes another way.
 
 ```
- Sessions   Skills 312   Rules   MCP 5   Agents 9   Commands 4
+ Sessions   Skills   Rules   MCP   Agents   Commands
  ▾ widgets               3
      browser             5 tools                             (on)
      jira                                                   (off)     grey

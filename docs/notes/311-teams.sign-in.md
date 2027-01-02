@@ -184,8 +184,8 @@ browser, Cancel is the way out.
 ## Permissions
 
 chirp's app asks for delegated Graph permissions in steps, so chats
-never wait on an admin: chats, then channels, then mail for the Email part
-and the calendar.
+never wait on an admin: chats, then channels, then mail for the Email part,
+the calendar, and people's status.
 
 | Step | Permissions | Who can approve |
 | --- | --- | --- |
@@ -193,6 +193,7 @@ and the calendar.
 | Channels | `Team.ReadBasic.All`, `Channel.ReadBasic.All`, `ChannelMessage.Read.All`, `ChannelMessage.Send` | `ChannelMessage.Read.All` needs an admin |
 | Mail, for the Email part | `Mail.Read`, `Mail.Send` | usually the user, if their company allows user consent |
 | Calendar, since 1.1.46 ([note 313](313-teams.calendar.md#permission)) | `Calendars.Read` | usually the user, if their company allows user consent |
+| People's status ([note 331](331-people.status.md#the-permission)) | `Presence.Read.All` | usually the user, if their company allows user consent |
 
 - **Sign-in asks only for the chat permissions.** Chats, chat tabs,
   sending, read marking and chat mentions work with these.

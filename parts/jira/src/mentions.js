@@ -40,7 +40,7 @@ function createMentions({ events, meId, now, over = () => false }) {
     for (const [id, h] of hits) {
       if (!isLit(c, id) || over(h, c.known[id])) continue;
       out.push({ id, pageId: h.pageId == null ? null : String(h.pageId), title: h.title || '', byName: h.by ? h.by.displayName || null : null,
-        at: h.lastModified || null, lit: true, _t: c.lit[id] });
+        at: h.lastModified || null, lit: true, ...(h.type === 'blogpost' ? { blog: true } : {}), _t: c.lit[id] });
     }
     const time = (m) => { const v = Date.parse(m.at); return Number.isFinite(v) ? v : m._t; };
     out.sort((a, b) => time(b) - time(a) || b._t - a._t);

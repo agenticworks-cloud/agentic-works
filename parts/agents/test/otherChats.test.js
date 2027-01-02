@@ -98,11 +98,51 @@ async function inTheModule() {
   // the same id isn't the same chat where that window has gone on with it in another conversation than this one: after
   // a /clear there, in its other agent, or with the first message of a chat that is empty here. It is listed then
   await check('one of the same id, in another conversation', async () => {
-    const { perch, others, office, says } = await alone({ at: AT }), one = perch.addSession('claude', { resume: 'c1', title: 'Release notes' }), blank = perch.addSession('claude'), o = office(11, { list: null });
+    const { perch, others, office, says } = await alone({ at: AT }), one = perch.addSession('claude', { resume: 'c1', title: 'Release notes' }), blank = perch.addSession('claude'), o = office(11, { how: 'browser', list: null });
     const listed = (s, ...conversations) => { says(o, chats(row({ sid: s.id, conversations }))); return others.groups().flatMap((g) => g.rows.map((r) => r.sid)); };
     for (const [s, theirs, shows] of [[one, [], false], [one, ['claude:c1'], false], [one, ['claude:c2'], true], [one, ['codex:c1'], true], [one, ['codex:t1', 'claude:c1'], true], [one, ['claude:c1', 'codex:t1'], true], [blank, [], false], [blank, ['claude:c1'], true]]) same([theirs, listed(s, ...theirs)], [theirs, shows ? [s.id] : []]);
     // nor does it have more there where it is this one that has gone on
     one.switchVendor('codex', {}); one.send('two'); await flush(); same([one.conversations().length, listed(one, 'claude:c1'), listed(one, ...one.conversations())], [2, [], []]);
+  });
+
+  // two windows on one desktop: a chat that a list here has, or a tab, has no second row in a group, unless something
+  // goes on in it there (Sean, 2026-12-31: "we already have the full list of active or not transcripts"). From the
+  // tablet, and for the window there, each chat is listed
+  await check('a window on the same desktop', async () => {
+    const LISTED = new Set(['claude:t1', 'codex:t2']), DONE = { state: 'done', doneAt: AT - HOUR }, desktop = {}, browser = { uiKind: 2 }, SSH = { remote: 'ssh-remote+acme' };
+    for (const [is, how, beside] of [[desktop, 'desktop', true], [desktop, 'browser', false], [desktop, 'SSH', false], [browser, 'desktop', false], [browser, 'browser', false], [SSH, 'SSH', false], [SSH, 'desktop', false]]) {
+      const { perch, others, office, says } = await alone({ at: AT, ...is }), o = office(11, { how, list: null }); for (const resume of ['t4', 't5']) perch.addSession('claude', { resume, title: 'Fix the login page' });
+      const shows = (x, ...listed) => { says(o, chats(row({ sid: 's1', ...x }))); return others.groups(...listed).length === 1; };
+      for (const [x, left, sought] of [
+        // at rest: its session is in the list, or a tab here has it
+        [{ conversations: ['claude:t1'] }, true], [{ ...DONE, conversations: ['codex:t2'] }, true], [{ ...DONE, conversations: ['claude:t1', 'claude:t9'] }, true], [{ ...DONE, conversations: ['claude:t5'] }, true],
+        // of another folder, or in another conversation by now than the one in the list: that is looked for
+        [{ ...DONE, conversations: ['claude:t9'] }, false, 'claude:t9'], [{ ...DONE, conversations: ['codex:t1'] }, false, 'codex:t1'], [{ conversations: ['claude:t9', 'claude:t1', 'claude:t5'] }, false, 'claude:t9'],
+        // nothing was said in it yet; or its first message got no answer, and it is in no list
+        [{ blank: true }, true], [{}, false],
+        // something goes on in it, or is to: a turn, a task of its, a question, the wait for an account
+        ...[{ state: 'working' }, { state: 'working', doneAt: AT - HOUR }, { state: 'waits' }, { ...DONE, waits: 'Waits for Work' }, { waits: 'Waits for Work' }].flatMap((now) => ['claude:t1', 'claude:t5', 'claude:t9'].map((id) => [{ ...now, conversations: [id] }, false])), [{ blank: true, state: 'waits' }, false],
+      ]) same([how, x, shows(x, LISTED), others.unlisted(LISTED)], [how, x, !(beside && left), beside && sought ? [sought] : []]);
+      same([shows({ conversations: ['claude:t1'] }), shows({ conversations: ['claude:t5'] })], [true, !beside], 'asked for no list');
+    }
+    // the list is read again for every chat that it hasn't, of every window here
+    const { others, office } = await alone({ at: AT }), rest = (...ids) => ids.map((id) => row({ sid: id, ...DONE, conversations: [`claude:${id}`] }));
+    office(11, { list: rest('t8', 't1', 't9') }); office(12, { window: 'acme', list: rest('t7') }); office(13, { window: 'tools', how: 'browser', list: rest('t6') });
+    same(others.unlisted(LISTED).sort(), ['claude:t7', 'claude:t8', 'claude:t9']);
+  });
+
+  await check('what is left of its group', async () => {
+    const { perch, others, office, says } = await alone({ at: AT }), LISTED = new Set(['claude:t1', 'claude:t2']), told = [], one = perch.addSession('claude', { resume: 't5', title: 'Fix the login page' }), o = office(11, { list: null });
+    const groups = () => others.groups(LISTED).map((g) => [g.head, g.rows.map((r) => r.sid)]), WORKS = row({ sid: 'a1', state: 'working', conversations: ['claude:t1'] }), RESTS = row({ sid: 'a2', title: 'Notes', conversations: ['claude:t2', 'claude:t3'] });
+    others.onGroups(() => { told.push(groups()); });
+    says(o, chats(RESTS, WORKS, row({ sid: 'a3', state: 'waits', conversations: ['claude:t2'] }))); same(told.splice(0), [[['works (desktop) · 2 chats, 1 waits for you', ['a1', 'a3']]]], 'its head counts those');
+    // a session of this folder has where it is open, and its name there, whether or not its chat has a row in the group
+    says(o, chats(RESTS)); same(told.splice(0), [[]]); same([...others.openThere([])], [['claude:t2', { elsewhere: 'works (desktop)', title: 'Notes' }], ['claude:t3', { elsewhere: 'works (desktop)' }]]);
+    says(o, chats({ ...RESTS, title: 'Notes of 1.2' })); same([told.splice(0), others.openThere([]).get('claude:t2').title], [[[]], 'Notes of 1.2'], 'and that is told');
+    // the tab here that has it is closed: it is in that window alone, and is told of at once
+    says(o, chats(row({ sid: 'a5', conversations: ['claude:t5'] }))); told.length = 0; perch.closeSession(one.id); same(told.splice(0), [[['works (desktop) · 1 chat', ['a5']]]]);
+    // one whose chats can't be shown here says so, as ever
+    office(12, { same: false, number: 2, version: '1.9.0' }); same(groups().at(-1), ['works (desktop)', []]);
   });
 
   // what is told of a window as it goes and comes back, the timer being the test's: held for a second, to the ms
@@ -230,7 +270,7 @@ async function inTheSideBar() {
     same(list(), [...THEIRS, ...OURS]); same($$('#past .w.there').map((w) => w.textContent), Array(2).fill('open in acme (desktop)'), 'cut at its end, in a narrow one');
     same($$('#past .row').map((r) => r.title), ['Notes of 1.2\nwaits for you', 'Compare the two parsers\ndone · 2 h', 'Notes of 1.2\n/home/me/t1.jsonl\nopen in acme (desktop) · 3h ago', 'Tidy the tests', 'Look at the logs\nopen in acme (desktop) · now'], 'the age is on hover');
     same($$('#past .w.waits').map((w) => w.parentNode.title), ['Notes of 1.2\nwaits for you'], 'that one alone stands out');
-    same([$('#past .etab').textContent, $$('#past .win .rename, #past .win .fork').length], ['Sessions 3', 0], "the number is this folder's");
+    same([$('#past .etab').title, $$('#past .win .rename, #past .win .fork').length], ['3 sessions', 0], "the number is this folder's");
     // a window that isn't joined, by what it wrote of itself: its chats aren't known, and a row says where all the same
     itsRecord(a.perch, { pid: OTHER, window: 'api', codex: ['t2'], sharing: false }); a.perch.sendPast(); await side.settled(); same(endOf(rowNamed('Tidy the tests')), 'open in api (desktop)');
     a.says(acme, chats(A1)); await side.settled(); same(['Tidy the tests', 'Look at the logs'].map((t) => endOf(rowNamed(t))), ['open in api (desktop)', 'now'], 'also as the chats of the others change');
@@ -250,6 +290,20 @@ async function inTheSideBar() {
     // the count's end goes where nothing of that name is left: a share of 1 comes to nothing beside 99999
     const [name, how, count] = heads[0].children, CUT = ['overflow', 'textOverflow'], cut = ['hidden', 'ellipsis'];
     same([look(name, 'flexShrink', ...CUT), look(how, 'flexShrink', 'whiteSpace'), look(count, 'flexShrink', 'whiteSpace', ...CUT)], [['99999', ...cut], ['0', 'pre'], ['1', 'pre', ...cut]]);
+  });
+
+  await check('a window on the same desktop has what the list has not', async () => {
+    const a = await withPast(), NOTES = row({ sid: 'a1', title: 'Notes of 1.2', conversations: ['claude:t1'] }), LOGIN = row({ sid: 'a4', title: 'Fix the login page', state: 'done', doneAt: AT - HOUR, conversations: ['claude:t9'] });
+    const o = a.office(11, { window: 'acme', list: [NOTES, row({ sid: 'a5', title: 'Claude 2', blank: true })] }), { list, settled } = await sideBar(a), says = async (...rows) => { a.says(o, chats(...rows)); await settled(); return list(); };
+    const OWN = [['claude', 'Notes of 1.2', 'open in acme (desktop)'], ['codex', 'Tidy the tests', '2d'], ['claude', 'Look at the logs', 'now']], group = (...rows) => ['acme (desktop)', ` · ${rows.length} chat${rows.length === 1 ? '' : 's'}`, rows];
+    same(list(), OWN);
+    // it comes as something goes on in a chat there, and goes as that ends; one of another folder stands there at rest
+    same(await says({ ...NOTES, state: 'working' }), [group(['claude', 'Notes of 1.2', 'working']), ...OWN]); same(await says({ ...NOTES, state: 'done', doneAt: AT }), OWN);
+    same(await says(NOTES, LOGIN), [group(['claude', 'Fix the login page', 'done · 1 h']), ...OWN]);
+    same(await says({ ...NOTES, title: 'Notes of 1.3' }), [['claude', 'Notes of 1.3', OWN[0][2]], ...OWN.slice(1)], 'its name there, with no group to change');
+    // one that isn't in the list, or not yet, as that was read before the chat began: in the group till the list has it
+    a.m.store.sessions = PAST.slice(1); a.perch.sendPast(); await settled(); same(list(), [group(['claude', 'Notes of 1.3', '']), ...OWN.slice(1)]);
+    a.m.store.sessions = PAST; same(await says({ ...NOTES, state: 'done', doneAt: AT }), OWN, 'looked for there again');
   });
 
   await check('it is told what is new, once its page is there', async () => {
@@ -273,33 +327,33 @@ async function inTheSideBar() {
   // what a chat of theirs does is told by itself, and drawn in what stands: a list read and drawn anew would take 200
   // sessions, and lose a copy's name being typed
   await check('it follows the other windows', async () => {
-    const a = await withPast(), o = a.office(11, { window: 'acme', list: [A1, A2] }), side = await sideBar(a), { list, rowNamed, settled, $, $$ } = side, reads = a.m.store.lists.length, nodes = () => $$('#past .row, #past .win');
+    const a = await withPast(), o = a.office(11, { window: 'acme', how: 'browser', list: [A1, A2] }), side = await sideBar(a), { list, rowNamed, settled, $, $$ } = side, reads = a.m.store.lists.length, nodes = () => $$('#past .row, #past .win');
     const says = async (...rows) => { a.says(o, chats(...rows)); await settled(); }, was = nodes(), [group, one, two, first, tidy] = was;
     rowNamed('Look at the logs').querySelector('.fork').click(); const named = $('input.forkname'); named.value = 'half a na'; named.setSelectionRange(2, 5);
     let moves = 0; const eye = new ($('#past').ownerDocument.defaultView.MutationObserver)((all) => { moves += all.length; }); for (const box of [$('#past .rows'), group]) eye.observe(box, { childList: true });
     await says({ ...A1, state: 'working', title: 'Notes of 1.3' }, { ...A2, kind: 'claude', state: 'waits', doneAt: 0 });
-    same(list().slice(0, 2), [['acme (desktop)', ' · 2 chats, 1 waits for you', [['claude', 'Notes of 1.3', 'working'], ['claude', 'Compare the two parsers', 'waits for you']]], ['claude', 'Notes of 1.3', 'open in acme (desktop)']], 'in the order they had'); same(moves, 0, 'none is taken out and put back: a click on its way is not lost');
+    same(list().slice(0, 2), [['acme (browser)', ' · 2 chats, 1 waits for you', [['claude', 'Notes of 1.3', 'working'], ['claude', 'Compare the two parsers', 'waits for you']]], ['claude', 'Notes of 1.3', 'open in acme (browser)']], 'in the order they had'); same(moves, 0, 'none is taken out and put back: a click on its way is not lost');
     same([nodes().map((n) => was.indexOf(n)), one.title, $$('#past .w.waits').length, two.querySelector('.w').className], [[0, 1, 2, 3, 4, 5], 'Notes of 1.3\nworking', 1, 'w waits']);
     // one comes between them, one goes; and the row below of the one that is closed there has its age again
-    const A3 = row({ sid: 'a3', title: 'Fix the login page', conversations: ['codex:t2'] }); await says(A1, A3, A2); same(nodes().map((n) => was.indexOf(n)), [0, 1, -1, 2, 3, 4, 5]); same([list()[0][1], endOf(tidy)], [' · 3 chats, 1 waits for you', 'open in acme (desktop)']);
+    const A3 = row({ sid: 'a3', title: 'Fix the login page', state: 'working', conversations: ['codex:t2'] }); await says(A1, A3, A2); same(nodes().map((n) => was.indexOf(n)), [0, 1, -1, 2, 3, 4, 5]); same([list()[0][1], endOf(tidy)], [' · 3 chats, 1 waits for you', 'open in acme (browser)']);
     await says(A3, A2); same(nodes().map((n) => was.indexOf(n)), [0, -1, 2, 3, 4, 5]); same([endOf(first), first.title], ['3h', 'Notes of 1.2\n/home/me/t1.jsonl']);
     await says(A2, A3); same([...group.querySelectorAll('.t')].map((t) => t.textContent), ['Compare the two parsers', 'Fix the login page'], 'moved there');
     // another window comes, and stands behind it; the first goes at once
-    a.office(12, { list: [A1] }); await settled(); same(list().map((x) => x[0]), ['acme (desktop)', 'works (desktop)', 'claude', 'codex', 'claude']); const [, second] = $$('#past .win'); assert.strictEqual(nodes()[0], group);
+    a.office(12, { list: [A1] }); await settled(); same(list().map((x) => x[0]), ['acme (browser)', 'works (desktop)', 'claude', 'codex', 'claude']); const [, second] = $$('#past .win'); assert.strictEqual(nodes()[0], group);
     a.goes(o, { dead: true }); await settled(); same(list().map((x) => x[0]), ['works (desktop)', 'claude', 'codex', 'claude']); assert.strictEqual(nodes()[0], second);
     same([named.isConnected, named.ownerDocument.activeElement === named, named.value, named.selectionStart, named.selectionEnd], [true, true, 'half a na', 2, 5]); same(a.m.store.lists.length, reads, 'no list was read');
     // drawn whole again it is the same, and while another tab shows, what comes is there after
     const tab = (name) => $$('#past .etab').find((b) => b.textContent.startsWith(name)).click(), now = list(); tab('Rules'); tab('Sessions'); same(list(), now);
-    tab('Rules'); a.office(11, { window: 'acme', list: [A2] }); await settled(); same($$('#past .win').length, 0); tab('Sessions'); same(list()[1], ['acme (desktop)', ' · 1 chat', [['codex', 'Compare the two parsers', 'done · 2 h']]]); same(endOf(rowNamed('Look at the logs')), 'open in acme (desktop)');
+    tab('Rules'); a.office(11, { window: 'acme', how: 'browser', list: [A2] }); await settled(); same($$('#past .win').length, 0); tab('Sessions'); same(list()[1], ['acme (browser)', ' · 1 chat', [['codex', 'Compare the two parsers', 'done · 2 h']]]); same(endOf(rowNamed('Look at the logs')), 'open in acme (browser)');
   });
 
   await check('a session has the name that its chat is given there', async () => {
-    const a = await withPast(), { ui, perch } = a, o = a.office(11, { list: [A1, A2] }), { v, $, $$, list, find, settled } = await sideBar(a), its = $$('#past .rows > .row')[0];
+    const a = await withPast(), { ui, perch } = a, o = a.office(11, { how: 'browser', list: [A1, A2] }), { v, $, $$, list, find, settled } = await sideBar(a), its = $$('#past .rows > .row')[0];
     const says = async (...rows) => { a.says(o, chats(...rows)); await settled(); }, offered = async (id = 't1') => { v.fire({ type: 'renamePast', key: `claude:${id}` }); await flush(); return ui.asked.at(-1).value; };
     same([await offered(), await offered('t3')], ['Notes of 1.2', 'Look at the logs'], "✎ offers the row's name, not the record's; a chat there that only ran the session before has another");
     its.querySelector('.fork').click(); const copy = $('input.forkname'); copy.setSelectionRange(2, 5); find('notes of 1.3'); same(list(), []);
-    await says({ ...A1, title: 'Notes of 1.3' }, A2); same(list(), [['works (desktop)', ' · 2 chats, 1 waits for you', [['claude', 'Notes of 1.3', 'waits for you']]], ['claude', 'Notes of 1.3', 'open in works (desktop)']], 'the search finds it by that');
-    same([its.title, await offered()], ['Notes of 1.3\n/home/me/t1.jsonl\nopen in works (desktop) · 3h ago', 'Notes of 1.3']);
+    await says({ ...A1, title: 'Notes of 1.3' }, A2); same(list(), [['works (browser)', ' · 2 chats, 1 waits for you', [['claude', 'Notes of 1.3', 'waits for you']]], ['claude', 'Notes of 1.3', 'open in works (browser)']], 'the search finds it by that');
+    same([its.title, await offered()], ['Notes of 1.3\n/home/me/t1.jsonl\nopen in works (browser) · 3h ago', 'Notes of 1.3']);
     same([copy.isConnected, copy.value, copy.selectionStart, copy.selectionEnd], [true, 'Notes of 1.2 (fork)', 2, 5], "a copy's name that he is typing is his");
     // closed there it keeps that name, and so has the tab that a click opens
     await says(A2); same([list(), await offered()], [[['claude', 'Notes of 1.3', '3h']], 'Notes of 1.3']); v.fire({ type: 'openPast', key: 'claude:t1' }); await settled(); same(perch.sessions.map((s) => s.title), ['Notes of 1.3']);
@@ -402,6 +456,14 @@ async function inTheLists() {
     a.m.store.sessions = [...PAST, ...['t4', 't5', 't6'].map((id) => ({ kind: 'claude', id, title: id, updatedAt: AT }))]; await open(); same(list().slice(2).map((x) => x[1]), ['Notes of 1.2', 'Tidy the tests', 'Look at the logs', 't4', 't5']);
     a.perch.addSession('claude', { resume: 't1', location: 'sidebar' }); await open(); same(list().slice(2).map((x) => x[1]), ['Tidy the tests', 'Look at the logs', 't4', 't5', 't6']); await all(); same(list()[2], ['claude', 'Release notes', 'open · 3h'], 'its own tab comes first');
     same(panel.got.filter((x) => x.type === 'recent').at(-1).windows, a.others.groups());
+  });
+
+  // as in the side bar. Of the sessions to go back to, the few that show aren't all that this folder has
+  await check('a window on the same desktop in them', async () => {
+    const a = await withPast(), SIX = [...PAST, ...['t4', 't5', 't6'].map((id) => ({ kind: 'claude', id, title: id, updatedAt: AT }))], THERE = ['t3', 't6', 't9'].map((id) => row({ sid: id, title: `${id} there`, conversations: [`claude:${id}`] })); a.m.store.sessions = SIX;
+    const o = a.office(11, { list: THERE }), { open, all, list } = await itsTab(a), GROUP = ['works (desktop)', ' · 1 chat', [['claude', 't9 there', '']]], box = async () => (await a.perch.pickSession()).items.map((x) => x.label);
+    for (const [go, rows] of [[open, 5], [all, 6]]) { await go(); same([list()[0], list().length - 1], [GROUP, rows]); } same((await box()).slice(0, 4), ['works (desktop) · 1 chat', 't9 there', '', 'Release notes']);
+    a.says(o, chats(THERE[1])); for (const go of [open, all]) { await go(); same(list()[0][1], 'Release notes'); } same((await box())[0], 'Release notes', 'and no line above the first');
   });
 
   await check('a click in them, and Enter, open the chat', async () => {

@@ -61,13 +61,16 @@ function vscodeOpens(w) {
   return opened;
 }
 
-// a fresh page, with what it posted and helpers to drive and read it
-function page() {
+// a fresh page, with what it posted and helpers to drive and read it. jsdom knows no width: a page is a narrow window's
+// once its rules for one hold for any screen
+const NARROW = '@media (max-width: 760px)';
+function page({ narrow = false } = {}) {
   const virtualConsole = new VirtualConsole();
   virtualConsole.on('jsdomError', (e) => { throw new Error('PAGE SCRIPT ERROR: ' + ((e.detail && e.detail.message) || e.message)); });
   const out = [];
   const raw = connectionsHtml({ nonce: 'n', cspSource: 'x' });
-  const html = raw.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
+  assert.ok(raw.includes(NARROW));
+  const html = raw.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '').replaceAll(NARROW, narrow ? '@media screen' : NARROW);
   const dom = new JSDOM(html, { runScripts: 'dangerously', virtualConsole, beforeParse(w) { w.acquireVsCodeApi = () => ({ postMessage: (m) => out.push(JSON.parse(JSON.stringify(m))) }); } });
   const w = dom.window, d = w.document;
   const shown = (el) => { for (let e = el; e && e !== d.body; e = e.parentElement) if (e.hidden) return false; return true; };
@@ -628,7 +631,7 @@ test("a group is a box around its accounts' rows, with its name, its buttons and
   const p = page();
   p.state(groupState());
   const { texts, sw, on, button, sent, list } = inBox(p);
-  assert.deepStrictEqual([texts('.group h3'), texts('.group .step .name'), texts('.groupHead button')], [['personal'], ['first@example.com', 'second@example.com'], ['Rename', 'Remove Group']]);
+  assert.deepStrictEqual([texts('.groupHead h3'), texts('.group .step .name'), texts('.groupHead button')], [['personal'], ['first@example.com', 'second@example.com'], ['Rename', 'Remove Group']]);
   // on the closed rows of the box, and no other row; with no reset known, nothing is said of it
   const opened = () => p.open().filter((id) => id.startsWith('profile:'));
   assert.deepStrictEqual([on(), opened()], [[['a', true, 'week resets Monday 9:00 PM'], ['b', false, '']], []]);
@@ -637,7 +640,7 @@ test("a group is a box around its accounts' rows, with its name, its buttons and
   const does = '. Neighbours in the group with Due date on: the one whose week resets first is used first.';
   assert.deepStrictEqual([sw('a').title, sw('b').title], ['On: click to turn off' + does, 'Off: click to turn on' + does]);
   assert.deepStrictEqual([...sw('a').children].map((e) => e.className), ['knob']);
-  assert.deepStrictEqual([...p.row('profile:a').children].map((e) => e.className), ['head', 'due', 'body']);
+  assert.deepStrictEqual([...p.row('profile:a').children].map((e) => e.className), ['head', 'due', 'body', 'details']);
   sw('a').click(); sw('b').click(); button('Remove Group').click(); button('Rename').click();
   assert.deepStrictEqual(sent('groupAction'), [{ action: 'due', group: 'personal', id: 'a', on: false }, { action: 'due', group: 'personal', id: 'b', on: true }, { action: 'remove', group: 'personal' }, { action: 'rename', group: 'personal' }]);
   assert.deepStrictEqual([opened(), sent('select')], [[], []], 'a switch opens no row');
@@ -670,7 +673,7 @@ test('a state with no groups draws what it drew before', () => {
   const html = (s) => { const p = page(); p.state(s); return p.d.getElementById('rows').innerHTML; };
   const before = html(profileState());
   assert.strictEqual(html({ ...profileState(), groups: [] }), before);
-  assert.ok(!before.includes('group'));
+  assert.ok(!/class="group/.test(before));
   // one that had a group, and no longer, is as one that never had
   const p = page();
   p.state(groupState([PERSONAL], [account('a', 'first@example.com', { use: { text: 'in use by 1 tab', tone: 'green' } }), ACCOUNTS[1]]));
@@ -692,7 +695,7 @@ test("a group comes, is renamed, gains an account and goes: its rows stay open o
   assert.deepStrictEqual(list(), [['personal', 'profile:a', 'profile:b'], 'profile:c', 'addProfile', 'github', 'addAccount', 'tools', 'teams', 'jira']);
   const first = p.d.querySelector('.group');
   p.state(groupState([{ ...PERSONAL, name: 'Personal' }])); same();
-  assert.deepStrictEqual([texts('.group h3'), p.d.querySelector('.group') === first], [['Personal'], true], 'the box is kept');
+  assert.deepStrictEqual([texts('.groupHead h3'), p.d.querySelector('.group') === first], [['Personal'], true], 'the box is kept');
   p.state(groupState([{ ...PERSONAL, ids: ['profile:a', 'profile:b', 'profile:c'] }])); same();
   assert.deepStrictEqual(list()[0], ['personal', 'profile:a', 'profile:b', 'profile:c']);
   // the group's order changes: the rows move within it
@@ -784,7 +787,7 @@ test('two groups, each its own box; a row gone from a group leaves the box', () 
   p.state(groupState(two, more));
   const { list, sw, sent, texts } = inBox(p);
   assert.deepStrictEqual(list().slice(0, 3), [['personal', 'profile:c', 'profile:a'], ['work', 'profile:b', 'profile:d'], 'addProfile']);
-  assert.deepStrictEqual(texts('.group h3'), ['personal', 'work']);
+  assert.deepStrictEqual(texts('.groupHead h3'), ['personal', 'work']);
   [...p.d.querySelectorAll('.group')][1].querySelector('button').click();
   sw('b').click(); sw('a').click();
   assert.deepStrictEqual(sent('groupAction'), [{ action: 'rename', group: 'work' }, { action: 'due', group: 'work', id: 'b', on: true }, { action: 'due', group: 'personal', id: 'a', on: false }]);
@@ -803,7 +806,7 @@ test("a group's name with markup is text", () => {
   const p = page();
   const evil = '<img src=x onerror=alert(1)><b>"Acme\'s" & co</b>';
   p.state(groupState([{ ...PERSONAL, key: evil, name: evil }]));
-  assert.deepStrictEqual([p.d.querySelector('.group h3').textContent, p.d.querySelectorAll('.group img, .group b').length], [evil, 0]);
+  assert.deepStrictEqual([p.d.querySelector('.groupHead h3').textContent, p.d.querySelectorAll('.group img, .group b').length], [evil, 0]);
 });
 
 test('a signed-out row in a box is open, with its Sign In', () => {
@@ -829,6 +832,126 @@ test('what an account says of its use: in place of the line of a connected row, 
   }
   of(undefined);
   assert.deepStrictEqual(head(p, 'profile:a'), plain, 'as it was');
+});
+
+// ---- the details in a narrow window: in each open row, last in it, and no column (note 110, 2026-12-31). Until then the
+// column went under all the rows there, out of sight. A wide window has the column alone
+
+// what is in sight of the details: each row's own, by its label and text, then the column's heading
+const seenDetails = (p) => {
+  const inSight = (e) => { for (let x = e; x; x = x.parentElement) if (x.hidden || p.w.getComputedStyle(x).display === 'none') return false; return true; };
+  const pairs = (e) => [...e.querySelectorAll('h3')].map((h) => [h.textContent, h.nextElementSibling.textContent]);
+  return [...[...p.d.querySelectorAll('.step .details')].filter(inSight).map((e) => [e.closest('.step').dataset.id, pairs(e)]),
+    ...[...p.d.querySelectorAll('#details .detailsTitle')].filter(inSight).map((e) => e.textContent)];
+};
+const ownIds = (p) => seenDetails(p).map(([id]) => id);
+const press = (p, id) => p.row(id).querySelector('.name').click();
+
+test('in a narrow window each open row has its own details in it, and there is no column', () => {
+  const p = page({ narrow: true });
+  p.state(stateOf());
+  const by = (id) => rowsOf(ANSWERS).find((r) => r.id === id).details;
+  assert.deepStrictEqual(ownIds(p), p.open(), 'the rows open by themselves');
+  assert.ok(p.open().includes('teams') && !p.open().includes('jira'));
+  // its Why is its reason, which stands in the row right above: once is enough there
+  const teams = [['Now', by('teams').now], ['What it stopped', by('teams').stopped], ['What Sign In does', by('teams').does]];
+  assert.deepStrictEqual(seenDetails(p).find(([id]) => id === 'teams')[1], teams);
+  assert.ok(by('teams').why && p.row('teams').querySelector('.body').textContent.includes(by('teams').why));
+  press(p, 'jira');
+  assert.deepStrictEqual(ownIds(p), p.open(), 'one more open, one more with its own');
+  assert.deepStrictEqual(seenDetails(p).find(([id]) => id === 'jira')[1], [['Now', by('jira').now], ['What Sign In does', by('jira').does]]);
+  press(p, 'teams');
+  assert.ok(!ownIds(p).includes('teams'), 'closed: its details go with it');
+  assert.deepStrictEqual(ownIds(p), p.open());
+  // a row picked from outside opens with its own
+  p.state(stateOf({ pick: 'claude', pickSeq: 1 }));
+  assert.ok(ownIds(p).includes('claude'));
+  // wide: the column alone, with the Why, whichever rows are open
+  const q = page();
+  q.state(stateOf({ pick: 'teams' }));
+  assert.deepStrictEqual(seenDetails(q), ['Sign in to Teams']);
+  assert.ok(q.details().textContent.includes('Why' + by('teams').why));
+  press(q, 'jira');
+  assert.deepStrictEqual(seenDetails(q), ['Connect Jira and Confluence']);
+});
+
+test("a row's own details say what has changed, stay as they are when nothing has, and are no empty box", () => {
+  const p = page({ narrow: true });
+  const rows = (details) => rowsOf(ANSWERS).map((r) => (r.id === 'teams' ? { ...r, details } : r));
+  const show = (details) => { p.state(stateOf({ rows: rows(details) })); return seenDetails(p).find(([id]) => id === 'teams'); };
+  assert.deepStrictEqual(show({ now: 'One' }), ['teams', [['Now', 'One']]]);
+  const first = p.row('teams').querySelector('.details p');
+  show({ now: 'One' });
+  assert.strictEqual(p.row('teams').querySelector('.details p'), first, 'what is chosen in them stays chosen');
+  assert.deepStrictEqual(show({ now: 'Two', change: 'Three' }), ['teams', [['Now', 'Two'], ['What Change… does', 'Three']]]);
+  // a Why that isn't the reason shown above it is said
+  assert.deepStrictEqual(show({ why: 'Another reason.' }), ['teams', [['Why', 'Another reason.']]]);
+  // and a Now that says that reason stays: only the Why is left out for it
+  assert.deepStrictEqual(show({ now: 'Teams asks for a sign-in.', why: 'Teams asks for a sign-in.' }), ['teams', [['Now', 'Teams asks for a sign-in.']]]);
+  for (const none of [{}, undefined, 'text', { now: '' }, { why: 'Teams asks for a sign-in.' }]) assert.strictEqual(show(none), undefined, JSON.stringify(none));
+  assert.deepStrictEqual(show({ now: 'Back' }), ['teams', [['Now', 'Back']]]);
+  // a part's words are text there too
+  show({ now: '<img src=x>' });
+  assert.deepStrictEqual([p.d.querySelectorAll('img').length, p.row('teams').querySelector('.details').textContent], [0, 'Now<img src=x>']);
+});
+
+test("a new state leaves each open row its own details, whichever was clicked last, and one whose part isn't running has them too", () => {
+  const p = page({ narrow: true }), rows = rowsOf({ ...ANSWERS, teams: { error: 'notRunning' } });
+  p.state(stateOf({ rows }));
+  press(p, 'jira');
+  p.state(stateOf({ rows }));
+  const now = Object.fromEntries(seenDetails(p).map(([id, [[label, words]]]) => [id, [label, words]]));
+  assert.deepStrictEqual(now, Object.fromEntries(rows.filter((r) => p.open().includes(r.id)).map((r) => [r.id, ['Now', r.details.now]])));
+  assert.deepStrictEqual([now.teams, now.jira], [['Now', "Teams isn't running."], ['Now', 'Signed in as lee@acme.example']]);
+});
+
+test("the column's heading is the name of the row it is of, also where two rows' details are the same", () => {
+  const p = page();
+  p.state(stateOf({ rows: rowsOf(ANSWERS).map((r) => ({ ...r, details: { now: 'The same.' } })) }));
+  for (const [id, name] of [['teams', 'Sign in to Teams'], ['codex', 'Codex'], ['teams', 'Sign in to Teams']]) {
+    press(p, id);
+    assert.deepStrictEqual(seenDetails(p), [name]);
+  }
+});
+
+test("a row's own details are last in it, under what it keeps in sight, wherever Connect Claude's control goes", () => {
+  const p = page({ narrow: true });
+  const last = () => [...p.d.querySelectorAll('.step')].filter((r) => r.lastElementChild.className !== 'details' || r.querySelectorAll('.details').length !== 1).map((r) => r.dataset.id);
+  p.state(stateOf());
+  assert.deepStrictEqual(last(), []);
+  // the control, and its note with it, goes from a profile's row to another's, and back
+  for (const id of ['profile:company', 'profile:p-1', 'profile:company']) {
+    p.state(profileState(walkthrough(id)));
+    assert.ok(p.row(id).querySelector('.fitNote'), id);
+    assert.deepStrictEqual(last(), [], id);
+  }
+  p.state(groupState());
+  assert.ok(p.row('profile:a').querySelector('.due'));
+  assert.deepStrictEqual(last(), [], 'a row in a box, with its Due date');
+  // at their full height, going along with the page, a long word in them broken where the row ends
+  const { position, maxHeight, overflowWrap } = p.w.getComputedStyle(p.row('github').querySelector('.details'));
+  assert.deepStrictEqual([position, maxHeight, overflowWrap], ['static', 'none', 'anywhere']);
+});
+
+test('each row is a group of its name, which a screen reader says as the keyboard comes into it', () => {
+  const p = page({ narrow: true });
+  const named = () => [...p.d.querySelectorAll('.step')].map((r) => [r.getAttribute('role'), r.getAttribute('aria-label')]);
+  const names = () => [...p.d.querySelectorAll('.step > .head .name')].map((n) => ['group', n.textContent]);
+  p.state(stateOf());
+  assert.deepStrictEqual(named(), names());
+  p.state(stateOf({ rows: rowsOf(ANSWERS).map((r) => ({ ...r, name: r.id === 'jira' ? '' : r.name + ' now' })) }));
+  assert.deepStrictEqual(named(), names(), 'by the name it has now');
+  assert.strictEqual(p.row('jira').getAttribute('aria-label'), 'jira');
+});
+
+test('a row the page is opened at comes in by its top when it is higher than the window', () => {
+  for (const [more, block] of [[1, 'start'], [0, 'nearest'], [-1, 'nearest']]) {
+    const p = page({ narrow: true }), went = [];
+    Object.defineProperty(p.w.HTMLElement.prototype, 'offsetHeight', { get() { return this.classList.contains('step') ? p.w.innerHeight + more : 0; } });
+    p.w.Element.prototype.scrollIntoView = function scrollIntoView(how) { went.push([this.dataset.id, how.block]); };
+    p.state(stateOf({ pick: 'teams', pickSeq: 1 }));
+    assert.deepStrictEqual(went, [['teams', block]], `${more} px higher than the window`);
+  }
 });
 
 test('the CSP is nonce-only, with no inline handlers', () => {

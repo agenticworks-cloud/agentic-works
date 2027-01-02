@@ -161,30 +161,31 @@ async function until(what, ok) {
   assert.strictEqual(p.options.retainContextWhenHidden, true);
   assert.deepStrictEqual(p.options.localResourceRoots.map((u) => u.path), ['/ext/repos/media']);
 
-  // the page's policy: no inline script; the switches' page code, shared with a workspace's tab (note 710), then the
-  // tab's own, each with its styles, both scripts by one nonce
+  // the page's policy: no inline script; the switches' page code, shared with a workspace's tab (note 710), that of the
+  // box it asks in, shared with the Repos view (note 510), then the tab's own, each with its styles, all by one nonce
   const html = p.webview.html;
   const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(html);
   const scripts = [...html.matchAll(/<script nonce="([A-Za-z0-9]+)" src="([^"]+)"><\/script>/g)];
-  assert.ok(csp && scripts.length === 2, html);
+  assert.ok(csp && scripts.length === 3, html);
   assert.strictEqual(csp[1], `default-src 'none'; style-src vscode-res:; img-src vscode-res: data: https://github.com https://*.githubusercontent.com; script-src 'nonce-${scripts[0][1]}'`);
-  assert.strictEqual(scripts[1][1], scripts[0][1], 'one nonce');
-  assert.ok(scripts[0][2].endsWith('/ext/repos/media/switches.js') && scripts[1][2].endsWith('/ext/repos/media/repo.js'), html);
+  assert.ok(scripts.every((s) => s[1] === scripts[0][1]), 'one nonce');
+  assert.ok(['switches.js', 'deletebox.js', 'repo.js'].every((f, i) => scripts[i][2].endsWith('/ext/repos/media/' + f)), html);
   // and, first, the code of the Jira links (note 411) and of the chat button's icon (note 224), written into the page
   // under the same nonce
   const inline = ['jiraLinks.js', 'chatIcon.js'].map((f) => `<script nonce="${scripts[0][1]}">${fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8')}</script>`).join('');
-  assert.strictEqual(html.match(/<script nonce/g).length, 4);
+  assert.strictEqual(html.match(/<script nonce/g).length, 5);
   assert.ok(html.indexOf(inline) > 0 && html.indexOf(inline) < html.indexOf('/media/switches.js'), 'inline, before the others');
   const at = (s) => html.indexOf(s);
-  assert.ok(at('/media/switches.css') > 0 && at('/media/switches.css') < at('/media/repo.css') && at('/media/repo.css') < at('/media/switches.js'), html);
+  const inOrder = ['switches.css', 'deletebox.css', 'repo.css', 'switches.js'].map((f) => at(`/media/${f}"`));
+  assert.ok(inOrder.every((x, i) => x > (i ? inOrder[i - 1] : 0)), html);
 
   // reading…, then the list, read with the row's account; the header shows the first copy as the tree does. Until its
   // branch is settled the tab names none; then, with nothing kept, the branch most open PRs go into, and the PRs into it
   await until('the list', () => posts(p).length >= 2);
   assert.ok(HEADER.place.endsWith('/git/widgets · main'), HEADER.place);
-  assert.deepStrictEqual(posts(p)[0], { type: 'draw', view: { header: HEADER, links: { shown: 'prs', branch: null, choices: [] }, want: { kind: 'list' }, body: { kind: 'reading' } } });
+  assert.deepStrictEqual(posts(p)[0], { type: 'draw', view: { header: HEADER, links: { shown: 'prs', branch: null, choices: [] }, want: { kind: 'list' }, body: { kind: 'reading' } }, saved: { repo: 'acme/widgets' } });
   assert.deepStrictEqual(posts(p)[1], { type: 'draw', view: { header: HEADER, links: { shown: 'prs', branch: 'main', choices: ON_MAIN }, want: { kind: 'list' },
-    body: { kind: 'list', pulls: PULLS.pulls, total: 2, login: 'lee', branch: 'main' } } });
+    body: { kind: 'list', pulls: PULLS.pulls, total: 2, login: 'lee', branch: 'main' } }, saved: { repo: 'acme/widgets' } });
   assert.deepStrictEqual(calls.splice(0), [['repoBases', { repo: 'acme/widgets', account: 'lee' }], ['repoPulls', { repo: 'acme/widgets', account: 'lee', base: 'main' }]]);
   assert.ok(ghCalls.length > 0 && ghCalls.every(([, login, owner, name]) => login === 'lee' && owner === 'acme' && name === 'widgets'), JSON.stringify(ghCalls));
   ghCalls.length = 0;
@@ -464,8 +465,8 @@ async function until(what, ok) {
     assert.deepStrictEqual([posts(panel), calls], [[], []]);
     inst.dispose();
   }
-  {
-    const { inst, panel } = await restore({ repo: 'acme/widgets', number: 45 }, { kept: {} });
+  for (const kept of [{}, { 'acme/widgets': '-lee' }]) {
+    const { inst, panel } = await restore({ repo: 'acme/widgets', number: 45 }, { kept });
     await tick();
     assert.deepStrictEqual(body(panel), { kind: 'error', error: { kind: 'other', message: "Open this repo's panel again from Repos or the PRs panel." } });
     assert.deepStrictEqual(calls, []);
@@ -3064,6 +3065,7 @@ async function until(what, ok) {
       pinned: (...k) => !out.has(k.join(' ')),
       pin: async (login, repo, dir, on) => { did.push(['pin', login, repo, dir, on]); const k = [login, repo, dir].join(' '); if (on) out.delete(k); else out.add(k); },
       checkOut: async (...a) => { did.push(['checkOut', ...a]); },
+      adding: () => null,
     };
     const make = (o = {}) => createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches, rowActions, pollMs: 1e9, ...o });
     const opened = async (inst, spec) => { await inst.open(spec); const p = rec.panels.at(-1); await until('its page', () => posts(p).length && body(p).kind !== 'reading'); return p; };
@@ -3125,6 +3127,48 @@ async function until(what, ok) {
       assert.deepStrictEqual(head(q), [WIDGETS2, true], what);
       early.dispose(); q.dispose();
     }
+  }
+
+  // Add to Window (note 510): the header has what is asked first of the chosen copy when the window hasn't it, on every
+  // page, for a tab with no account too; a click is for the copy its page was drawn for
+  {
+    reset();
+    const ONE = { title: 'Add widgets?', lines: ['One.'] }, TWO = { title: 'Add widgets-2?', lines: [] };
+    const did = [], asked = new Set(), outside = new Map([[WIDGETS, ONE], [WIDGETS2, TWO]]);
+    let fails = false;
+    const rowActions = {
+      pinned: () => undefined,
+      adding: (dir) => { asked.add(dir); if (fails) throw new Error('not yet'); return outside.get(dir) || null; },
+      addToWindow: async (dir) => { did.push(dir); },
+    };
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches, rowActions, pollMs: 1e9 });
+    const opened = async (spec) => { await inst.open(spec); const p = rec.panels.at(-1); await until('its page', () => posts(p).length && body(p).kind !== 'reading'); return p; };
+    const head = (p) => { const h = lastView(p).header; return [h.copy, 'add' in h ? h.add : 'none']; };
+    const p = await opened({ repo: 'acme/widgets', account: 'lee', copy: WIDGETS2 });
+    assert.deepStrictEqual(lastView(p).header, { ...HEADER, place: `${WIDGETS2} · token-cache`, copy: WIDGETS2, add: TWO });
+    await send(p, { type: 'copy', path: WIDGETS });
+    assert.deepStrictEqual(head(p), [WIDGETS, ONE]);
+    await send(p, { type: 'pull', number: 45 });
+    await until('the PR', () => body(p).kind === 'pull');
+    assert.deepStrictEqual(head(p), [WIDGETS, ONE]);
+    // looked at again, as when the window's folders change: none once the window has it, nor when that can't be said, and
+    // the page is drawn all the same
+    for (const [change, want] of [[() => outside.delete(WIDGETS), 'none'], [() => outside.set(WIDGETS, TWO), TWO], [() => { fails = true; }, 'none'], [() => { fails = false; }, TWO]]) {
+      change();
+      inst.recheck();
+      assert.deepStrictEqual([body(p).kind, ...head(p)], ['pull', WIDGETS, want]);
+    }
+    // not one of the repo's copies: nothing
+    for (const path of [WIDGETS2, '/elsewhere', 5, undefined]) await send(p, { type: 'addToWindow', path });
+    assert.deepStrictEqual(did, [WIDGETS2]);
+    p.dispose();
+    const noone = await opened({ repo: 'acme/widgets', view: 'permissions' });
+    assert.deepStrictEqual(head(noone), [WIDGETS, TWO]);
+    noone.dispose();
+    const none = await opened({ repo: 'acme/gears', account: 'lee' });
+    assert.deepStrictEqual([head(none), [...asked].sort()], [[null, 'none'], [WIDGETS, WIDGETS2].sort()], 'no copy here: not asked of');
+    none.dispose();
+    inst.dispose();
   }
 
   // the ↓ that pulls (note 510, "The arrow that pulls"), beside the chosen copy's branch: the header says how far behind

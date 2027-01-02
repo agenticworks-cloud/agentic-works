@@ -31,9 +31,13 @@ body { padding: 0; margin: 0; font-family: var(--vscode-font-family); font-size:
 .row .eye svg { display: block; }
 .row .hide { opacity: 0; }
 .row:hover .hide, .row.selected .hide, .row .hide:focus-visible { opacity: 1; }
+/* The button of the PR's Claude chat (rowChat.css, note 224) likewise: it has its place while it's faded out, as in a
+   panel as narrow as a side bar a row would wrap as it came. */
+.rowchat-on .row .rowchat { display: inline-flex; opacity: 0; }
+.rowchat-on .row:hover .rowchat, .rowchat-on .row.selected .rowchat, .rowchat-on .row .rowchat:focus-visible { opacity: 1; }
 /* a finger can't hover (Sean, 2026-12-13, on a tablet): faded out, the eye still took a tap there, unseen, so on a screen
-   that can't hover it is always there (note 101, Buttons a finger can reach) */
-@media (hover: none) { .row .hide { opacity: 1; } }
+   that can't hover it is always there, and that button too (note 101, Buttons a finger can reach) */
+@media (hover: none) { .row .hide, .rowchat-on .row .rowchat { opacity: 1; } }
 /* Asking for a review: who is asked, on the row. A long name is cut short, never its ✕. */
 .asked { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: 0 8px; min-width: 0; }
 .asked-label, .ask-text, .ask-label, .said { flex: none; color: var(--vscode-descriptionForeground); }

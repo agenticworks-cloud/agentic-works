@@ -41,6 +41,14 @@ test('a new id lights, newest first, with who mentioned me; seen clears it', () 
   assert.strictEqual(mentions.hit('5001').type, 'comment', 'the hit is still known, for opening it');
 });
 
+test("a blog post that mentions me is marked as one, for its row to have no button of a page's chat (note 224)", () => {
+  const { mentions, clock } = make();
+  mentions.observe([]);
+  clock.t += 60000;
+  mentions.observe([hit('7001', { type: 'blogpost' }), hit('1003')]);
+  assert.deepStrictEqual(mentions.list().map((m) => [m.id, m.blog]), [['7001', true], ['1003', undefined]]);
+});
+
 test('content I wrote or last edited does not light; nor does an edit to a known id', () => {
   const { mentions, clock } = make();
   mentions.observe([hit('1001')]);

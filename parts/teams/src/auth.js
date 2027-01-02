@@ -1,6 +1,6 @@
 'use strict';
 // Signing in (design 311). Every way to sign in returns the same Auth object, which the rest of chirp uses for tokens:
-//   { method, accessToken(), refresh(), tenantId(), account(), signIn(opts), hasChannels(), hasMail(), hasCalendar(), signOut() }
+//   { method, accessToken(), refresh(), tenantId(), account(), signIn(opts), hasChannels(), hasMail(), hasCalendar(), hasPresence(), signOut() }
 const { createTokenStore, SignInNeeded, Offline } = require('./tokenStore');
 
 /** chirp's app registration in Microsoft Entra: multitenant, a public client. Not a secret. */
@@ -19,6 +19,8 @@ const MAIL_SCOPES = ['Mail.Read', 'Mail.Send'];
 // The calendar (note 313) is asked as mail is, by name: Calendars.Read only. New meeting makes one with a
 // token that may already (a token file's, a company app's), and opens Outlook on the web with any other.
 const CALENDAR_SCOPES = ['Calendars.Read'];
+// People's status (note 331) likewise: a step of its own, so a company that doesn't allow it blocks nothing else.
+const PRESENCE_SCOPES = ['Presence.Read.All'];
 
 class SignInCancelled extends Error { constructor() { super('Sign-in was cancelled'); this.name = 'SignInCancelled'; } }
 /** kind: 'expired' | 'declined' | 'consent' | 'personal' | 'misconfigured' | 'unusable' | 'storage' | 'other' */
@@ -73,6 +75,8 @@ function claims(token) {
 }
 /** Whether a token's scopes give calendar access: any Calendars.Read… or Calendars.ReadWrite…; null when it lists none. */
 const calendarIn = (scopes) => (!scopes || !scopes.length ? null : scopes.some((x) => /^Calendars\.Read/.test(x)));
+/** Whether a token's scopes let it read other people's status. One that lists none doesn't say, so no. */
+const presenceIn = (scopes) => (scopes || []).includes('Presence.Read.All');
 
 const accountOf = (token, tenant) => { const c = claims(token); return c && c.oid ? { id: c.oid, username: c.upn, name: c.name, tenantId: c.tid || tenant || null } : null; };
 
@@ -92,6 +96,7 @@ function createTokenFileAuth({ file, fetch }) {
     hasMail: () => true,   // likewise; Teams asks for nothing with this method
     // the token says, when it lists its scopes; one that doesn't counts as having it until a 403 says otherwise
     hasCalendar: () => calendarIn((claims(last) || {}).scopes) !== false,
+    hasPresence: () => presenceIn((claims(last) || {}).scopes),
     async signOut() { last = null; },   // never touches the file
   };
 }
@@ -159,8 +164,9 @@ function createAuth({ method = 'auto', tokenFile = '', preferCode = false, makeE
     hasChannels: () => (active ? active.hasChannels() : false),
     hasMail: () => (active ? active.hasMail() : false),
     hasCalendar: () => (active ? active.hasCalendar() : false),
+    hasPresence: () => (active ? active.hasPresence() : false),
     async signOut() { if (active) await active.signOut(); active = null; },
   };
 }
 
-module.exports = { GRANTED_SCOPE, CHIRP_CLIENT_ID, DEFAULT_TENANT, createAuth, FALLBACK_NOTE, CODE_FALLBACK_NOTE, AUTHORITY, authorityFor, adminConsentLink, signInApp, clientIdProblem, tenantProblem, CHAT_SCOPES, CHANNEL_SCOPES, MAIL_SCOPES, CALENDAR_SCOPES, graphScope, claims, calendarIn, accountOf, createTokenFileAuth, SignInNeeded, Offline, SignInCancelled, SignInFailed };
+module.exports = { GRANTED_SCOPE, CHIRP_CLIENT_ID, DEFAULT_TENANT, createAuth, FALLBACK_NOTE, CODE_FALLBACK_NOTE, AUTHORITY, authorityFor, adminConsentLink, signInApp, clientIdProblem, tenantProblem, CHAT_SCOPES, CHANNEL_SCOPES, MAIL_SCOPES, CALENDAR_SCOPES, PRESENCE_SCOPES, graphScope, claims, calendarIn, presenceIn, accountOf, createTokenFileAuth, SignInNeeded, Offline, SignInCancelled, SignInFailed };

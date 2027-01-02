@@ -2,7 +2,7 @@
 // The company file: ~/.config/agentic-works/company.json, written by a company's installer (AGENTIC_WORKS_COMPANY_FILE overrides the
 // path). It names an LLM gateway and the MCP servers the company offers. readCompany validates it whole: any error
 // makes the file invalid, and the error starts with the path of the offending value (mcpServers[1].connect.kind: ...).
-// The exceptions are the optional jira, email, teams, topic, needsYou and skillPack sections, keepSignIns and a
+// The exceptions are the optional jira, email, teams, topic, needsYou and skillPack sections, folder, keepSignIns and a
 // server's connect.button, connect.screen and connect.keep: a bad value there is dropped with a note (readCompany's
 // notes), and the rest of the file still loads.
 // This file is copied byte for byte to parts/agents/src/company.js (a part never requires Agentic Works' src/); an Agentic Works test
@@ -656,10 +656,21 @@ function publishing(data, notes) {
   return out;
 }
 
+// folder: the folder the company's people open VS Code on, whose window Agentic Works keeps on a workspace file in it
+// (note 151). As VS Code writes a folder: absolute, no slash at its end. A bad one is dropped with a note.
+function folderPath(v, home, notes) {
+  if (v === undefined || v === null) return '';
+  const p = isString(v) ? expand(v, home) : '';
+  const abs = path.isAbsolute(p) ? path.resolve(p) : '';
+  if (abs && abs !== path.parse(abs).root) return abs;
+  notes.push('folder: must be an absolute path, or one from ~/, and not the whole disk; it is ignored');
+  return '';
+}
+
 function validate(data, home, notes = [], dir = home) {
   if (!isObject(data)) throw new Invalid('', 'the file must hold a JSON object');
   if (!isString(data.name) || !data.name) throw new Invalid('name', 'must be a non-empty string');
-  const company = { name: data.name, title: '', steps: { email: '', gateway: '', tools: '', talk: '', signIn: '' }, email: null, gateway: null, mcpServers: [], jira: { site: '', email: '' }, skills: [], hooks: [], notes: {}, icons: {}, teams: null, topic: null, needsYou: null, skillPack: null, signIn: null,
+  const company = { name: data.name, title: '', folder: folderPath(data.folder, home, notes), steps: { email: '', gateway: '', tools: '', talk: '', signIn: '' }, email: null, gateway: null, mcpServers: [], jira: { site: '', email: '' }, skills: [], hooks: [], notes: {}, icons: {}, teams: null, topic: null, needsYou: null, skillPack: null, signIn: null,
     ...publishing(data, notes) };
   // optional wording for the Get started page: its title, and the names of its email, gateway, tools and signIn steps
   // (talk, the talk step's, is still checked and kept, and unused: the step is gone since 2026-12-18)
@@ -730,7 +741,7 @@ function hooks(v, home, dir) {
 // the user turns it off.
 const SKILL_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 // The ids of Agentic Works' own skills (its skills/ folder, copied by src/skills.js): a company entry with one is dropped, with a note.
-const OWN_SKILL_IDS = ['agentic-works-items', 'agentic-works-needs-you', 'agentic-works-search', 'agentic-works-topic'];
+const OWN_SKILL_IDS = ['agentic-works-items', 'agentic-works-needs-you', 'agentic-works-search', 'agentic-works-todo', 'agentic-works-topic'];
 function skills(v, home, dir, notes) {
   if (!Array.isArray(v)) throw new Invalid('skills', 'must be an array');
   const seen = new Set();

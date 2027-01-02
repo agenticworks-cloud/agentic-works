@@ -301,7 +301,7 @@ Email's sign-in too; Email has no row of its own in the first version *(my call)
 
 - **An envelope outline** in the Activity Bar, titled Email, after Teams *(my call)*.
 - **The badge** counts the threads that need him *(Sean; one per thread, my call)*. There's no badge when none do.
-  Since 1.1.50 those in *Not for you* don't count ([note 610](610-needs-you.rules.md)).
+  Since 1.1.50 those a small model is sure ask nothing of him don't count ([note 610](610-needs-you.rules.md)).
 - **Its tooltip** names them, newest first *(Sean)*, at most three *(my call)*: "2 emails need you: Ben Carter: RE:
   Nightly job failed; Ana Silva: Budget numbers by Friday?" Past three it ends "and 2 more".
 
@@ -393,7 +393,8 @@ waits since a reload as it is shown, and never one left like this. Email took it
 opened the next email, with the reply he had typed in it. Now the email comes back by itself about a second after the
 restart: a new tab takes the old one's place, with what he has typed up to then. Built on restart-extensions, merged
 locally into main in `3716f68b` and included in 1.1.57. The tabs of Teams, Jira and Confluence do the same since
-2026-12-24, below.
+2026-12-24, below, and a repo's tab and a workspace's since 2027-01-01, in a simpler way, as they hold no typed text
+(note 520, [After the extensions restart](520-repo-tab.panel.md#restarted)).
 
 - **How such a tab is known:** it has been in front of its column for a second, and Email has no page for it. One that
   waits is given its page about 0.1 s after Email's start in a window with all of Agentic Works, and within 0.25 s with
@@ -666,6 +667,10 @@ As in the Teams tab ([note 224](224-tab.open-chat.md)) *(Sean)*.
     in the message's bubble, so long ids cost nothing there;
   - **tldr**, since 1.1.47: the thread's TL;DR made ahead, when it has one, which the chat shows at its end
     ([note 630](630-needs-you.ready-ahead.md)).
+- **A row's Ask**, since 2027-01-01, opens the same chat from the side bar, without the thread's tab
+  ([note 224](224-tab.open-chat.md#from-a-row-of-a-side-bar)). A row knows its own email alone. So the **about** of a
+  chat made from it names that email, "message id AAMkAD…", and not the newest; and its **tooltip** has the name on the
+  row, not all the people on the thread *(my calls)*.
 - **A message's Ask** sits on the message's hover, at its top right *(Sean; the place, my call)*, and since 2026-12-14
   also shows once a finger has tapped the message, until a tap elsewhere (note 101, *Buttons a finger can reach*). It
   opens the same chat and puts a line naming the message in its box *(my call on the wording)*:
@@ -708,7 +713,8 @@ are in `~/.cache/agentic-works/copies/teams`, Repos' in `copies/repos`):
   `# Brought to the front:` line, as `current.teams` has.
 - **`needs-you.email`**, in the same folder *(2026-12-17, [note 630](630-needs-you.ready-ahead.md))*: the threads in
   Needs you now, each with its TL;DR made ahead, which a copy's header carries too (*A TL;DR ahead (2026-12-17)*, in
-  the third version). Since 1.1.50 those in *Not for you* follow them ([note 610](610-needs-you.rules.md)).
+  the third version). From 1.1.50 until 2026-12-31 those in *Not for you* followed them
+  ([note 610](610-needs-you.rules.md)).
 - **The files** are mode 600, in folders of mode 700.
 - **The setting `email.agentFiles`** (on by default) turns them off, which deletes them, as `teams.agentFiles` does.
   Turned on again, the open threads are copied at once *(my call, in the build)*.
@@ -1046,8 +1052,8 @@ asks; the rows show that line in place of the first lines. Questions for then, n
 whose budget, the cost per email, sending email text to a model, and whether his clears ("not for me") teach it.
 
 *(Built since, with a small model, for Teams too: what each email asks is a TL;DR on its row's hover, not in place of
-the first lines ([note 630](630-needs-you.ready-ahead.md), 1.1.47), and the ones it is sure ask nothing of him go to
-*Not for you* ([note 610](610-needs-you.rules.md), 1.1.50). Those notes answer the questions; his clears don't teach it
+the first lines ([note 630](630-needs-you.ready-ahead.md), 1.1.47), and the ones it is sure ask nothing of him leave
+Needs you ([note 610](610-needs-you.rules.md), 1.1.50). Those notes answer the questions; his clears don't teach it
 yet.)*
 
 ## Constraints
@@ -1240,9 +1246,9 @@ Expected from the design:
   or reloaded. The other one then stops in turn *(my call, in the build)*.
 - Simple checks light up FYIs and thanks, and miss asks that reach him only on CC or through a group list.
 - An automated sender with an ordinary address, mailing him in To without any of the markers, counts until the
-  agent-based rules come. *(For both: since 1.1.50 *Not for you* takes out the threads a small model is sure ask
-  nothing of him ([note 610](610-needs-you.rules.md)), and since 1.1.54 a rule he makes lets in the emails like one he
-  picks ([note 611](611-needs-you.your-own-rule.md)).)*
+  agent-based rules come. *(For both: since 1.1.50 a small model takes out the threads it is sure ask nothing of him
+  ([note 610](610-needs-you.rules.md)), and since 1.1.54 a rule he makes lets in the emails like one he picks ([note
+  611](611-needs-you.your-own-rule.md)).)*
 - An email's own formatting shows only in Outlook. *(Since 2026-12-14, in the tab too, but for an email in Junk, one
   over a megabyte, or one past a thread's newest 100: [As it's written](#as-its-written-2026-12-14).)*
 - A reply that Microsoft shows on the thread more than 2 minutes after its POST left, or after its outcome turned
@@ -2057,21 +2063,22 @@ EMAIL                                                        🔍 ⟳
 - **Clear** stays on **Needs you's rows only** *(the second version's call)*, a button on a row's hover: "Clear: done,
   or not for me". No other folder's rows have it. *(2026-12-13: and always on a screen that can't hover, a tablet's,
   where the tap on a row opens its thread and the list no longer has the focus that showed it: note 101, Buttons a
-  finger can reach)* Since 1.1.50 the rows of *Not for you*, at the foot of Needs you, have it too, with **Needs me**
-  beside it ([note 610](610-needs-you.rules.md)). Since 1.1.54 an Inbox row can have a **Needs me** of its own, to make
-  a rule from it (since 2026-12-24 a search's row too, when its email is in the Inbox), and a row a rule let in says
-  "your rule" after the name ([note 611](611-needs-you.your-own-rule.md)).
-  - *Its mark is a ✓*, as on the thread tab and in Teams' and Jira's Needs you, on Not for you's rows too. The list
-    page had drawn a ✕ with "Clear" alone for its tooltip *(Sean, 2026-12-21: "at the moment, needs you folders across
-    email, chat and jira, dismissing one line sometimes is x mark, other times check mark. can we unify?", then "yes"
-    to ✓, which had been a builder's call; the ✕ that closes a search stays)*. Built in `43b72811`, included in 1.1.54.
+  finger can reach)* Since 1.1.54 an Inbox row can have **Needs me**, to make a rule from it (since 2026-12-24 a
+  search's row too, when its email is in the Inbox), and a row a rule let in says "your rule" after the name
+  ([note 611](611-needs-you.your-own-rule.md)).
+  - *Its mark is a ✓*, as on the thread tab and in Teams' and Jira's Needs you. The list page had drawn a ✕ with "Clear"
+    alone for its tooltip *(Sean, 2026-12-21: "at the moment, needs you folders across email, chat and jira, dismissing
+    one line sometimes is x mark, other times check mark. can we unify?", then "yes" to ✓, which had been a builder's
+    call; the ✕ that closes a search stays)*. Built in `43b72811`, included in 1.1.54.
+- **A row's Ask** *(Sean, 2027-01-01)* is on a row's hover too, after the subject: the icon that opens the thread's
+  Claude chat without its tab ([Asking Claude](#asking-claude)). It is in every folder and in a search's results, but
+  not on a draft, which opens in Outlook *(my call)*. The thread stays in Needs you.
 - **Clicking a row** opens the thread's tab, as before (*The thread tab*). A draft's row opens the draft in Outlook
   *(my call, kept)*.
 - **Needs you's count and last check** *(Sean)* ride on its quick link (since 2026-12-15 on its section's line), muted
   and smaller — "2 · Last checked 05:40" — always shown, not only while Needs you is the pick, and "Checking…" or
   "…; retrying" as the second version's line says, so a stalled check shows whatever folder is open. Since 1.1.54 it
-  also says when a rule of his can't be read. The badge counts Needs you and only it, wherever a folder is picked (since
-  1.1.50 not those in *Not for you*).
+  also says when a rule of his can't be read. The badge counts Needs you and only it, wherever a folder is picked.
 - **Search** (🔍) and **Check Now** (⟳) stay in the title bar *(my call, kept)*. A search's results are the list, with
   the picker reading **Search: budget** and a ✕ on its line to close it and go back to the last folder *(my call)*.
   *(2026-12-15: 🔍 opens a box in the sidebar, whose ✕ closes the search, and the line is gone: *The search box in
@@ -2108,8 +2115,7 @@ EMAIL                                                        🔍 ⟳
   and Ask are the thread tab's.)* 🔍 and ⟳ stay, as a webview view keeps its title-bar buttons. The page sends:
   which folder, or the Focused/Other toggle, is picked; a row opened; Clear on a Needs you row; More…; a search and
   its ✕. The extension sends back the folder's rows, More…'s next rows, the error line, and the sign-in states. Since
-  then the page also sends **Needs me** and **Clear all** of *Not for you* (1.1.50, note 610), and **Add rule** and
-  **Remove rule** (1.1.54, note 611).
+  then the page also sends **Add rule** and **Remove rule** (1.1.54, note 611).
 - **A folder found gone** (a 404) drops from the picker's list, as it left the second version's tree *(my call)*; if it
   was the pick, the list shows "Couldn't read this folder." until another is picked. Other is the Inbox's own, so a 404
   on it says the same without dropping anything (*Focused and Other (2026-12-09)*).
@@ -2165,7 +2171,7 @@ has the `emailId` its row showed, and goes as far as that email: [note 613](613-
 - **All folders is a dropdown**, not a tab strip — too many folders for tabs.
 - **No unread mark**, kept from the second version, so the list won't bold unread the way Outlook does. The clearest
   departure from the Outlook look; say if you want unread shown.
-- **Clear on Needs you's rows only**, unchanged. (Since 1.1.50 on *Not for you*'s too.)
+- **Clear on Needs you's rows only**, unchanged.
 - **The avatar sits on every row**, in every folder, including Sent Items (where it is the recipient's, matching the
   "To:" name) *(my call)* — say if Sent should show no face.
 - **The whole Email view becomes a page.** Type-to-search within the list and VS Code's own row keyboard moves, which
@@ -2308,18 +2314,18 @@ EMAIL                                                        🔍 ⟳
 - **It folds; open at first** *(Sean: "make it foldable, but, by default expanded")*. A click on its line, or Enter or
   Space, folds or opens it. Folded, it stays so while the page lives, as the list's pick does; a reload opens it again
   *(my call, as Teams' does in a window)*. Its line keeps the count and "Last checked" either way. Since 2026-12-27 it
-  folds only while an email needs him (since 2026-12-28 Not for you's don't count): empty, its line is plain, with no
-  arrow *(Sean; [note 620](620-needs-you.teams.md#what-it-looks-like))*.
+  folds only while an email needs him: empty, its line is plain, with no arrow *(Sean; [note
+  620](620-needs-you.teams.md#what-it-looks-like))*.
 - **The quick links are the Inbox and Sent Items**, and the list starts on the Inbox, Focused *(my call)*. All folders
   never listed Needs you.
 - **With none, one muted line under its line**: "Checking…", pulsing, until a check has worked, then "Nothing needs
   you." *(my call, as in Teams)*. So *An emptied Needs you (2026-12-11)* goes: no greyed link, no move to the Inbox and
   no fade, since the list is never on Needs you.
 - **An email that needs him still shows in its folder too** *(my call, as a chat stays in Chats)*.
-- **Unchanged:** the badge counts Needs you and only it; Clear is on its rows only. (Since 1.1.50 the section ends with
-  a folded line, *Not for you*: the threads a small model is sure ask nothing of him, out of the count and the badge,
-  each with **Needs me** and **Clear** ([note 610](610-needs-you.rules.md)). Since 1.1.54 his own rules let emails in
-  too, each made with **Needs me** on an Inbox row ([note 611](611-needs-you.your-own-rule.md)).)
+- **Unchanged:** the badge counts Needs you and only it; Clear is on its rows only. (Since 1.1.50 the threads a small
+  model is sure ask nothing of him aren't in it; until 2026-12-31 the section ended with a folded line that had them,
+  *Not for you* ([note 610](610-needs-you.rules.md)). Since 1.1.54 his own rules let emails in too, each made with
+  **Needs me** on an Inbox row ([note 611](611-needs-you.your-own-rule.md)).)
 
 How: the extension's state gives `needs` its `rows` (`recordRow`) and `note`, and the pick starts at the Inbox
 (`src/extension.js`); `EmailSidebar.post()` gives those rows their faces too; the page (`media/list.js`) draws the
@@ -2389,13 +2395,13 @@ first):
 - **One window makes each,** after a check: it claims the thread in `claims/`, beside the records, which Sign Out
   empties with them, then reads the thread as its tab does and hands on the emails after his last reply, less junk
   and deleted ones.
-- **`needs-you.email`**, at the top of `~/.cache/agentic-works/` beside `current.email`, lists the threads in Needs
-  you now, newest first: each one's subject and conversation id, its newest email's sender, time and first words, and
-  its TL;DR or "(no TL;DR yet)"; "Nothing needs you." when none do. Since 1.1.50 those in *Not for you* follow, each
-  with its kind ([note 610](610-needs-you.rules.md)). It is written once a check has worked, while the copies
-  (`email.agentFiles`) and the switch are on. It goes with the copies (at Sign Out, at a sign-in as another account,
-  with the copies off, and with Email switched off) and when the switch goes off. A thread's copy has its TL;DR in its
-  header too.
+- **`needs-you.email`**, at the top of `~/.cache/agentic-works/` beside `current.email`, lists the threads in Needs you
+  now, newest first: each one's subject and conversation id, its newest email's sender, time and first words, and its
+  TL;DR or "(no TL;DR yet)"; "Nothing needs you." when none do. From 1.1.50 until 2026-12-31 those in *Not for you*
+  followed, each with its kind ([note 610](610-needs-you.rules.md)). It is written once a check has worked, while the
+  copies (`email.agentFiles`) and the switch are on. It goes with the copies (at Sign Out, at a sign-in as another
+  account, with the copies off, and with Email switched off) and when the switch goes off. A thread's copy has its TL;DR
+  in its header too.
 
 ## As it's written (2026-12-14)
 

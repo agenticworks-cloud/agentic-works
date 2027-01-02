@@ -92,7 +92,7 @@ function make(o = {}) {
   const threads = new Threads({
     extensionUri: MEDIA, now: () => T0, signIn: () => world.signIn, store: o.folder || (() => store), saved, account: () => accountIn(path.join(dir, 'email')),
     faces: o.faces, photosDir: o.photosDir, faceRepaintMs: o.faceRepaintMs, onCleared: () => { world.cleared++; }, chatEveryMs: o.chatEveryMs, serial: o.serial, fetchWeb: o.fetchWeb, log: (l) => world.logs.push(String(l)),
-    toYouOn: o.toYouOn, ...(o.worker ? (o.worker === true ? {} : { treeWorker: o.worker }) : { htmlTree: o.htmlTree || ((h) => treeOf(h)) }), readClock: o.readClock,
+    toYouOn: o.toYouOn, foldOn: o.foldOn, ...(o.worker ? (o.worker === true ? {} : { treeWorker: o.worker }) : { htmlTree: o.htmlTree || ((h) => treeOf(h)) }), readClock: o.readClock,
   });
   return Object.assign(world, { threads, store, saved, panels: () => ui.panels.filter((p) => p.viewType === 'pigeon.thread') });
 }
@@ -339,6 +339,17 @@ test('the tab offers Clear only while its row shows', async () => {
   assert.strictEqual(lastThread(panel).counting, false);
   const ruled = make({ toYouOn: () => false });
   assert.strictEqual(lastThread(await tabOf(ruled, [at('c1', 30, { rule: 'r1' }), at('later', 20)])).counting, true);
+});
+
+test('the tab offers no Clear once the model let its thread go, with the filter on; with none handed in, it does', async () => {
+  const fyi = at('shown', 30, { verdict: { asks: false, kind: 'fyi', for: iso(T0 - 30 * MIN), at: iso(T0) } });
+  let on = false;
+  const w = make({ foldOn: () => on });
+  const panel = await tabOf(w, [fyi]);
+  const offered = [lastThread(panel).counting];
+  for (const now of [true, false]) { on = now; w.threads.recount(); offered.push(lastThread(panel).counting); }
+  assert.deepStrictEqual(offered, [true, false, true]);
+  assert.strictEqual(lastThread(await tabOf(make(), [fyi])).counting, true, 'none handed in');
 });
 
 test('Clear in the tab goes as far as the row', async () => {

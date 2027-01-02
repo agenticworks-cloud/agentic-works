@@ -105,13 +105,13 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
    as it is. The step runs before any extension goes in, and a failure stops the run there, with exit status 1, so
    nothing lands in the user's own profile. With VS Code closed, the helper makes the profile, with the user's
    settings, keybindings, tasks and snippets copied in. With VS Code open, a window opened on the name makes it (on
-   `--folder <dir>` when given; with `--trust-folder`, not in Restricted Mode), and the helper puts the user's
-   settings and the look in as VS Code makes it. Since 2026-12-24 a text file in that window says that Agentic Works is
-   still being installed (*A note in the early window*, below). Lines: `✓ Profile Acme Works (made, with your
-   settings)`, `✓ Profile Acme Works (already)`, `✓ Profile Acme Works (made in a window VS Code opened on it, with your
-   settings; on <folder>)`, `✗ Profile Acme Works: VS Code didn't make it in the window opened on it; quit VS Code
-   and rerun`, `✗ Profile Acme Works: couldn't make it; see <log>`. Why it is done this way, and what was found about
-   VS Code's instances, windows and trusted folders on the way: *A profile of its own, and how VS Code's instances
+   `--folder <dir>` or its workspace file when given; with `--trust-folder`, not in Restricted Mode), and the helper
+   puts the user's settings and the look in as VS Code makes it. Since 2026-12-24 a text file in that window says that
+   Agentic Works is still being installed (*A note in the early window*, below). Lines: `✓ Profile Acme Works (made,
+   with your settings)`, `✓ Profile Acme Works (already)`, `✓ Profile Acme Works (made in a window VS Code opened on it,
+   with your settings; on <folder>)`, `✗ Profile Acme Works: VS Code didn't make it in the window opened on it; quit VS
+   Code and rerun`, `✗ Profile Acme Works: couldn't make it; see <log>`. Why it is done this way, and what was found
+   about VS Code's instances, windows and trusted folders on the way: *A profile of its own, and how VS Code's instances
    work*, below.
 
    *(1.1.13)* The helper needs python3. A Mac with VS Code installed, no Homebrew and no Command Line Tools has only
@@ -182,10 +182,30 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
    goes into Agentic Works' marked PATH block in the login profile (inside the block that is there, the PATH step's,
    never the Homebrew step's; a block of its own only when there is none) unless `ORIG_PATH` already holds it. A dry run
    prints the two commands. `--skip claude` leaves it out; `AGENTIC_WORKS_INSTALL_CLAUDE_INSTALLER` (a test seam)
-   replaces the URL. Skipped, with no line, when the standalone-five question was answered Stop, like the skill packs,
-   git, GitHub and Homebrew (Companions, Settings and Icons say `skipped — Agentic Works was not installed`).
-3b. **Skill packs** *(Sean, 2026-12-06; note 251, Installing)*. After Claude Code is ensured, the three packs
-   (Trivialpowers, Superpowers, pstack) are installed for Claude Code and, where it can, for Codex, and only
+   replaces the URL. Skipped, with no line, when the standalone-five question was answered Stop, like git, the skill
+   packs, GitHub and Homebrew (Companions, Settings and Icons say `skipped — Agentic Works was not installed`).
+4a. **git, for real** *(Sean, 2026-11-24; built in 0.4.0)*. Claude Code, Codex and the PRs part expect a working `git`,
+   and before 0.4.0 it only arrived as a side effect (Apple's Command Line Tools through Homebrew's installer; a
+   dependency of the `gh` package on RHEL/Fedora, and probably on Debian/Ubuntu). The installer checks that
+   `git --version` actually runs (on macOS `/usr/bin/git` is a stub that opens Apple's install dialog until the Command
+   Line Tools are installed) and installs it when not: the Command Line Tools (`xcode-select --install`, or Homebrew's
+   `brew install git` when Homebrew is already there) on macOS, the distro's `git` package on Linux (`apt-get update`,
+   then `DEBIAN_FRONTEND=noninteractive apt-get install -y git`, as the other apt installs; `dnf install -y git`; listed
+   in the up-front sudo list). Git counts as working when `git --version` exits 0; on macOS, `/usr/bin/git` is not run
+   at all while `xcode-select -p` fails (it would open Apple's dialog) and counts as missing. Without Homebrew on a Mac
+   the step runs `xcode-select --install` and waits for `xcode-select -p` (600 s, `AGENTIC_WORKS_INSTALL_CLT_WAIT`;
+   polled every 5 s): `✗ git: finish the Command Line Tools install Apple opened, then run the installer again` when it
+   doesn't come (up to 1.1.63 "then run git --version", after which the skill packs were still missing; *my call*).
+   Lines: `✓ git (already)`, `✓ git (installed)`, `✗ git: couldn't be installed; see <log>`. A checklist line of its
+   own, after Claude Code's and before the skill packs' (step 3b); `AGENTIC_WORKS_INSTALL_GIT` (a test seam) is the git
+   path taken as found. Skipped, with no line, when the standalone-five question was answered Stop.
+   **Homebrew on the PATH** *(built in 0.4.0)* (macOS only, step name `homebrew`, after GitHub): when this run installed
+   Homebrew or anything through it, or Homebrew is there and `code`, `gh` or `git` resolves inside its bin directory,
+   the login profile gets `# added by agentic-works-install: Homebrew`, `[ -x <brew> ] && eval "$(<brew> shellenv)"`,
+   `# end agentic-works-install`, unless the profile already has a `brew shellenv` line or `ORIG_PATH` already holds the
+   directory (`✓ Homebrew on the PATH (already)`). No line at all when Homebrew wasn't involved.
+3b. **Skill packs** *(Sean, 2026-12-06; note 251, Installing)*. After Claude Code and git (step 4a) are ensured, the
+   three packs (Trivialpowers, Superpowers, pstack) are installed for Claude Code and, where it can, for Codex, and only
    Trivialpowers is left on. Claude Code: `claude plugin marketplace add <repo>` where `claude plugin marketplace list`
    lacks the marketplace, `claude plugin install <id>` where `claude plugin list --json` lacks the plugin, then `claude
    plugin disable` for `superpowers@claude-plugins-official` and `pstack@open-pstack` unless the list says they are
@@ -211,25 +231,15 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
    list read one marketplace at a time, and a log that a line names kept: Sean's upgrade to 1.1.40 sat at the step's
    Codex line, 2026-12-12; built on `skill-packs-hang` from local `main` at `ca5fc66`, merged locally into main in
    `58eeb0e0` and included in 1.1.42)*
-4a. **git, for real** *(Sean, 2026-11-24; built in 0.4.0)*. Claude Code, Codex and the PRs part expect a working `git`, and
-   before 0.4.0 it only arrived as a side effect (Apple's Command Line Tools through Homebrew's installer; a dependency
-   of the `gh` package on RHEL/Fedora, and probably on Debian/Ubuntu). The installer checks that `git --version`
-   actually runs (on macOS `/usr/bin/git` is a stub that opens Apple's install dialog until the Command Line Tools
-   are installed) and installs it when not: the Command Line Tools (`xcode-select --install`, or Homebrew's
-   `brew install git` when Homebrew is already there) on macOS, the distro's `git` package on Linux (`apt-get update`, then
-   `DEBIAN_FRONTEND=noninteractive apt-get install -y git`, as the other apt installs; `dnf install -y git`; listed in
-   the up-front sudo list). Git counts as working when `git --version` exits
-   0; on macOS, `/usr/bin/git` is not run at all while `xcode-select -p` fails (it would open Apple's dialog) and
-   counts as missing. Without Homebrew on a Mac the step runs `xcode-select --install` and waits for `xcode-select -p`
-   (600 s, `AGENTIC_WORKS_INSTALL_CLT_WAIT`; polled every 5 s): `✗ git: finish the Command Line Tools install Apple opened,
-   then run git --version` when it doesn't come. Lines: `✓ git (already)`, `✓ git (installed)`, `✗ git: couldn't be
-   installed; see <log>`. A checklist line of its own, before GitHub; `AGENTIC_WORKS_INSTALL_GIT` (a test seam) is the git
-   path taken as found. Skipped, with no line, when the standalone-five question was answered Stop.
-   **Homebrew on the PATH** *(built in 0.4.0)* (macOS only, step name `homebrew`, after GitHub): when this run installed Homebrew or
-   anything through it, or Homebrew is there and `code`, `gh` or `git` resolves inside its bin directory, the login
-   profile gets `# added by agentic-works-install: Homebrew`, `[ -x <brew> ] && eval "$(<brew> shellenv)"`, `# end
-   agentic-works-install`, unless the profile already has a `brew shellenv` line or `ORIG_PATH` already holds the directory
-   (`✓ Homebrew on the PATH (already)`). No line at all when Homebrew wasn't involved.
+   **git's step comes first** *(2026-12-31; Sean said yes to it)*: `claude` and `codex` fetch a pack's repository with
+   git. Up to 1.1.63 this step ran just before git's. A computer without git then got a warning for each pack
+   (`claude`'s lines in the log say `Executable not found in $PATH: "git"`), none of the packs, and then git; only a
+   second run of the installer added them. Seen in containers without git, on Ubuntu 24.04 and on Rocky Linux 8, 9 and
+   10: five warnings each. With git's step first, git and every pack came in with no warning, on Ubuntu 24.04, Rocky
+   Linux 9 and Fedora 45. On a Mac whose git is still Apple's placeholder, the old order had `claude` open Apple's
+   dialog for the Command Line Tools before git's step could open it and wait for it (not tried on such a Mac). Where
+   git can't be installed, the packs still warn and the run goes on *(my call)*. Built on branch `git-before-packs`,
+   from local main at `fe7f5992`, merged locally into main in `c6c96cc8` and included in 1.1.64.
 4b. **GitHub, for the PRs panel.** kestrel reads pull requests through the GitHub CLI and cannot sign in by itself, so:
    install `gh` if missing (Homebrew; GitHub's apt repository on Ubuntu/Debian; on RHEL/Rocky GitHub's rpm
    repository, added and then `dnf install gh` without `--repo gh-cli`, which GitHub's page gives but which hides
@@ -408,7 +418,7 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
    <name>`), and not at all when the Profile step already opened a window (step 2a).
 
 Flags: `--dry-run` (print what would be done), `--skip <step>` (`vscode path launcher profile standalone extension
-companions claude skillpacks git github homebrew settings icons open`), `--yes` (answer the standalone-five question
+companions claude git skillpacks github homebrew settings icons open`), `--yes` (answer the standalone-five question
 with Uninstall; needed with no terminal), `--no-open` (do not open VS Code at the end), `--codebase-search` (codebase
 search on; off otherwise), `--teams-app <clientId>:<tenant>` (the Teams sign-in's company app, step 5; a malformed value
 is a usage error, exit 2), `--help`. Exit status 0 when no step failed, else 1. *(my call)*
@@ -450,7 +460,7 @@ Design: note 811. On Linux every run sets Agentic Works up in a VS Code of its o
   lowercase, each run of other characters a dash; "Agentic Works" without `--name`. Every `code` call goes through
   `code_argv`, which adds the three folders; a test fails on a `"$CODE"` used anywhere else. The helper gets
   `AGENTIC_WORKS_VSCODE_USER_DIR`, `AGENTIC_WORKS_VSCODE_EXTENSIONS_DIR` and `AGENTIC_WORKS_TERMINAL_BIN`.
-- **Steps.** `vscode path launcher extension companions claude skillpacks git github settings icons open`: no Profile or
+- **Steps.** `vscode path launcher extension companions claude git skillpacks github settings icons open`: no Profile or
   Standalone line (`--skip profile|standalone` still parse); `--profile` exits 2 ("--profile is gone on Linux: …;
   update the command that ran this"). The reload hint and "VS Code is open" look only at its own instance
   (`vscode-running`, which asks its own data folder's socket).
@@ -479,8 +489,8 @@ Design: note 811. On Linux every run sets Agentic Works up in a VS Code of its o
   (VS Code takes `SNAP_INSTANCE_NAME` out of a terminal itself). The value 1.1.19 to 1.1.21's installer wrote (PATH
   alone, exactly) is replaced; any other is the user's and is kept.
 - **Open:** on a first install only, through the launcher (`--disable-workspace-trust` with `--trust-folder`, then
-  `--folder`); a rerun opens nothing. As root: "Running as root, so VS Code is not opened. To start it: <launcher>
-  --no-sandbox".
+  `--folder` or its workspace file, as with a profile: *What the installer does with it*, below); a rerun opens nothing.
+  As root: "Running as root, so VS Code is not opened. To start it: <launcher> --no-sandbox".
 - Flags: `--name <name>` (the profile-name rule, with a letter or digit in it; since 1.1.47 not one whose folder
   Agentic Works keeps for itself, such as `jira`: [note 131](131-folders-under-one-name.md)) and `--icon <file>` (a PNG,
   or an SVG: an `<svg` element in it; made absolute). `--folder`, `--trust-folder` and `--window-mark` work without
@@ -532,11 +542,11 @@ A fresh Mac:
    |                    |<-- file; SHA-256 matches  |                      |                      |
    |                    |-- --install-extension agentic-works, claude-code, chatgpt,              |
    |                    |   agentic-works-audio; rm perch-audio --------------------------------->|
-   |                    |-- Claude Code's CLI, the skill packs, git: what is missing              |
+   |                    |-- Claude Code's CLI, git, the skill packs: what is missing              |
    |                    |-- gh missing: install it (signed in later, in the walkthrough)        |
    |                    |-- settings: the look (none set before)           |                      |
    |                    |-- state.vscdb absent: write the icon layout      |                      |
-   |<-- ✓ checklist (platform, VS Code, PATH, Agentic Works, companions, Claude Code CLI, skill packs, git, GitHub,
+   |<-- ✓ checklist (platform, VS Code, PATH, Agentic Works, companions, Claude Code CLI, git, skill packs, GitHub,
    |    Homebrew on the PATH, settings, icons); Done: 12 ✓ 0 – 0 ✗
    |                    |-- open VS Code ------------------------------------------------------> |
    |                    |                                    [Agentic Works first start: PRs tab opens]   |
@@ -874,9 +884,13 @@ Four flags, for a setup around the installer (`--profile` alone works for anyone
 
 - `--profile <name>`: the extensions (`code --profile`), the look and the icons go into that profile. A name is
   letters, digits, spaces, dots, dashes and underscores, up to 40.
-- `--folder <dir>` (an absolute path, there): with VS Code open, the window that makes the profile opens on it.
+- `--folder <dir>` (an absolute path, there): with VS Code open, the window that makes the profile opens on it. Since
+  2027-01-01 it opens on the folder's workspace file when there is one, `<dir>/.agents/<its name>.code-workspace`: a
+  company's window is on that, so that repositories from anywhere can join it ([note
+  151](151-window.one-for-every-repository.md#company)).
 - `--trust-folder` (only with `--folder`): that window opens the folder trusted. For a setup that made the folder
-  itself, and so vouches for it.
+  itself, and so vouches for it. Trust is off for the whole window then. So with it a workspace file opens only while it
+  names nothing but its own folder, and else the folder does *(my call)*.
 - `--window-mark <file>` (an absolute path): made when the run opened a window, so the setup opens no other.
 
 **VS Code closed.** The helper's `vscode-profile NAME` finds no `code.lock` naming a live process, and makes the
@@ -929,7 +943,8 @@ window opened on the name. In order:
    were given; and the note is written, if the window may have it (*A note in the early window*, above). Nothing
    answers, `code` gives no version, or `VSCODE_PORTABLE`, `VSCODE_APPDATA` or `VSCODE_DEV` is set (other data):
    neither option and no note, and the window opens as it did before 1.1.12.
-3. `code [options] --profile NAME --new-window DIR [note]`, run behind; the window mark is made.
+3. `code [options] --profile NAME --new-window DIR [note]`, run behind, with the workspace file in place of DIR when it
+   opens on that; the window mark is made.
 4. Beside it, `vscode-profile NAME --fill --look --wait 30`. Every 0.01 s it looks for the one new folder under
    `User/profiles` that `storage.json` doesn't list yet, and writes `settings.json` into it: the user's own, with
    the look's keys added where absent. That is before the window reads it. Once the profile is listed, it copies
@@ -1029,7 +1044,9 @@ window opened from inside it. The socket is VS Code's own test for the hand-over
   before it runs the installer, because Agentic Works starts in that window as soon as it is installed;
 - runs the installer with `--profile NAME --folder DIR --trust-folder --window-mark FILE --no-open`, and never
   `--yes`;
-- afterwards calls `code --profile NAME DIR`, with no option, unless the mark is there.
+- afterwards calls `code --profile NAME DIR`, with no option, unless the mark is there. With `folder` in the company
+  file, it makes DIR's workspace file along with DIR, and opens that (the README, *A command that opens the company's
+  folder*).
 
 ### Checked
 
@@ -1098,7 +1115,7 @@ window opened from inside it. The socket is VS Code's own test for the hand-over
 - Files: `installer/agentic-works-install.sh` (bash 3.2-safe) and `installer/agentic-works-install-helper` (Python, stdlib only: the
   settings merge and `state.vscdb`), carved from the company installer's generic half; tests in `installer/test/` with
   Python's `unittest` (no extra dependency) and the company installer's stub-on-PATH harness.
-- Step names for `--skip`: `vscode path launcher profile standalone extension companions claude skillpacks git github
+- Step names for `--skip`: `vscode path launcher profile standalone extension companions claude git skillpacks github
   homebrew settings icons open`.
 - Release URL `https://github.com/agenticworks-cloud/agentic-works/releases/download/v<version>/agentic-works-<version>.vsix`; the script
   carries `@AGENTIC_WORKS_VERSION@` / `@AGENTIC_WORKS_SHA256@`, stamped by `make release`; an unstamped script refuses the Agentic Works step.

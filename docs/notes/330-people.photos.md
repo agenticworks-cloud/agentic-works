@@ -44,6 +44,7 @@ has no photo.
   1.1.41 a row in Jira's Needs you shows who wrote, with their Atlassian picture or initials
   ([note 621](621-needs-you.jira.md)); assignees are still names.
 - **Presence** — the green/away dot Outlook overlays on a photo. Out of scope unless asked.
+  Asked for on 2026-12-31, for Teams: [note 331](331-people.status.md).
 - **Editing or uploading** a photo. Read-only.
 
 ## Anti-goals (this fails, even if it works, if…)

@@ -372,6 +372,8 @@ The code as it was before this build:
   repo's tab](710-permissions.per-folder.md#repotab)), and since 2026-12-09 on Search, likewise.
 - Its branch is the one the file keeps for the repo, or with none, the one a tab starts on before any pick, settled
   again then.
+- After VS Code's **Restart Extensions** it comes back in the same way, by itself, since 2027-01-01: note 520, [After
+  the extensions restart](520-repo-tab.panel.md#restarted).
 
 <a id="parts"></a>
 
@@ -574,7 +576,9 @@ Made while planning the build, for the same check:
     With no branch, the reason given is the one from reading the default branch.
 23. **What the page keeps for after a reload:** the repo, plus at most one of these: a PR's number, `view:
     'commits'`, or a commit's hash (7 to 40 of 0-9 and a-f). Anything else closes the tab, as a bad number does now.
-    *(Since then also `view: 'permissions'` or `view: 'search'`, each with its copy's path in `copy`.)*
+    *(Since then also `view: 'permissions'` or `view: 'search'`, each with its copy's path in `copy`. Since 2027-01-01
+    the host makes these words and keeps them as well, and the page saves what it is given: note 520, [After the
+    extensions restart](520-repo-tab.panel.md#restarted).)*
 24. **The pages' files:**
     - **Where:** `~/.cache/agentic-works/copies/repos/<owner>/<name>/commit-<first 12 of the hash>.md`, and
       `…/pr-<number>.md` for a PR. The owner and the name are in lower case.

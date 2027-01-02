@@ -27,21 +27,22 @@ function fakeReviewers() {
   };
 }
 
-function setup(prs) {
+/** `openItemChat`: what the Agents part does with a PR's chat; `more`: the panel's other parameters. */
+function setup(prs, { openItemChat, ...more } = {}) {
   const { vscode, ui } = install();
   delete require.cache[require.resolve('../src/panel')];
   const { PanelProvider } = require('../src/panel');
   const tracker = createTracker({ now: () => Date.parse('2026-03-01T00:00:00Z') });
   tracker.apply('octo-dev', prs);
   const sent = [], merged = [], updated = []; const busySet = new Set(), failedSet = new Set(); const kinds = new Map();
-  const handoff = { send: async (p) => { sent.push(p); } };
+  const handoff = { send: async (p) => { sent.push(p); }, openItemChat };
   const merger = {
     merge: async (u) => { merged.push(u); }, update: async (u) => { updated.push(u); },
     busy: (u) => busySet.has(u), busyKind: (u) => (busySet.has(u) ? kinds.get(u) || 'merge' : null),
     updateFailed: (u) => failedSet.has(u),
   };
   const reviewers = fakeReviewers();
-  const panel = new PanelProvider({ vscode, extensionUri: vscode.Uri.file('/ext'), tracker, handoff, merger, reviewers });
+  const panel = new PanelProvider({ vscode, extensionUri: vscode.Uri.file('/ext'), tracker, handoff, merger, reviewers, ...more });
   ui.providers['kestrel.prs'] = panel;
   const view = ui.resolveView();
   view.webview._receive({ type: 'ready' });
@@ -56,6 +57,12 @@ test('page html has a nonce script and a CSP', () => {
   assert.match(h, /Content-Security-Policy[^>]*script-src 'nonce-[^']+'/);
   assert.match(h, /style-src vscode-resource:/);
   assert.match(h, /media\/panel\.js/);
+});
+
+test("the page may show the icon of its rows' button, which comes as data, and has the button before its own script, its looks after its own (note 224)", () => {
+  const { html } = setup([pr(1)]).view.webview;
+  assert.match(html, /img-src data:;/);
+  assert.deepStrictEqual(html.match(/[a-zA-Z]+\.(?:css|js)(?=")/g), ['panel.css', 'rowChat.css', 'rowChat.js', 'panel.js']);
 });
 
 test('ready posts render with rows, in tracker order, and no prompt text', () => {
@@ -296,6 +303,42 @@ test('rows carry ready and where the PR was made; with no repo tab a click opens
   view.webview._receive({ type: 'pull', url: U(1) });
   await new Promise((r) => setImmediate(r));
   assert.deepStrictEqual([ui.infos, ui.opened.length], [[], 1]);
+});
+
+// A row's button for the PR's Claude chat (note 224, "From a row of a side bar")
+const settled = () => new Promise((r) => { setImmediate(r); });
+const chatLines = (view) => view.webview.posted.filter((m) => m.type === 'claudeChatNote').map((m) => [m.row, m.text]);
+
+test("a row's button opens the PR's chat as its page's does, and no page: what there is to say goes under the row, in no message", async () => {
+  const specs = []; let answer = { result: 'opened' };
+  const origins = { want: () => {}, get: (u) => (u === U(2) ? { session: 'sess-2', cwd: '/w', transcript: '/t.jsonl' } : null) };
+  const { ui, view } = setup([pr(1), pr(2)], { origins, openItemChat: async (spec) => { specs.push(spec); return answer; } });
+  const ask = async (n) => { view.webview._receive({ type: 'claudeChat', row: U(n), url: U(n) }); await settled(); return chatLines(view).at(-1); };
+  ui.executed.length = 0;
+  assert.deepStrictEqual(await ask(2), [U(2), ''], 'it opened here: nothing to say');
+  assert.deepStrictEqual(ui.executed, [], "the PR's page stays as it is");
+  view.webview._receive({ type: 'pull', url: U(2) }); await settled();
+  assert.strictEqual(specs[0].pr.session, 'sess-2');
+  assert.deepStrictEqual(specs[0], specs[1], 'as a click on the row opens it with no repo tab');
+  for (const [a, text] of [[{ result: 'elsewhere', window: 'acme' }, 'Its chat is open in the acme window.'], [{ result: 'pending' }, 'Its chat is being opened in another window.'],
+    [{ result: 'opened', inFront: 'Token cache' }, 'Its chat is "Token cache", already in front.'], [{ result: 'none' }, "Couldn't open its chat; see the Agents output."]]) {
+    answer = a;
+    assert.deepStrictEqual(await ask(1), [U(1), text]);
+  }
+  assert.deepStrictEqual([ui.infos, ui.opened], [[], []], 'nor the PR on GitHub');
+});
+
+test('the line says so while the chat that made the PR is looked for, once that takes half a second', async (t) => {
+  let found; const { view } = setup([pr(1)], { openItemChat: () => new Promise((r) => { found = r; }) });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const ask = () => view.webview._receive({ type: 'claudeChat', row: U(1), url: U(1) });
+  ask(); t.mock.timers.tick(499); found({ result: 'opened' }); await null; await null; await null;
+  t.mock.timers.tick(1000);
+  assert.deepStrictEqual(chatLines(view), [[U(1), '']], 'found by then');
+  ask(); t.mock.timers.tick(500);
+  assert.deepStrictEqual(chatLines(view).slice(1), [[U(1), 'Looking for its chat…']]);
+  found({ result: 'opened' }); await null; await null; await null;
+  assert.deepStrictEqual(chatLines(view).slice(2), [[U(1), '']]);
 });
 
 test('a row\'s detail lines go in its tooltip, before where it was made', () => {

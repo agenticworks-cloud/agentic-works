@@ -3,7 +3,7 @@
 // search from the folders model, the badge, and the rows the page draws. The extension says when to show what.
 const { clock, dayClock } = require('./time');
 const { fromHim, ruleSubject, isEvent } = require('./rules');
-const { tipOf, tldrShape, VERDICT_KINDS, verdictShape, placeOf } = require('./ahead');
+const { tipOf, tldrShape, verdictShape, placeOf } = require('./ahead');
 const { dayOf } = require('./counts');
 
 const SHOWN_IN_TOOLTIP = 3;
@@ -12,16 +12,23 @@ const senderOf = (r) => (r.from && (r.from.name || r.from.address)) || '';
 const subjectOf = (r) => r.subject || '(no subject)';
 const time = (r) => Date.parse(r.receivedDateTime);
 
-/** The newest counting record of each conversation, newest first: a thread is one row, counted once. `toYou`: whether
- *  the rule "email to you from a person" is on (note 613); off, only a record that a rule of his let in makes a row. */
-function rowsOf(records, { toYou = true } = {}) {
-  const newest = new Map();
+/**
+ * A row for each conversation with a counting record, newest first: a thread is one row, counted once. Its record is the
+ * thread's newest that isn't let go, as one that is let go is as if it hadn't come (note 610): its verdict is on that
+ * email alone, and an earlier one may still wait for him. Only with each of them let go is the row the newest one's, with
+ * `fold` true: out of Needs you. (The name is from the fold at its foot, Not for you, where such rows were until
+ * 2026-12-31.)
+ * @param {object} o toYou: whether the rule "email to you from a person" is on (note 613); off, only a record that a rule
+ *   of his let in makes a row. on: whether the filter is; off, none is let go
+ */
+function rowsOf(records, { toYou = true, on = false } = {}) {
+  const rows = new Map();
   for (const r of records) {
     if (r.state !== 'counting' || !(toYou || byRule(r))) continue;
-    const seen = newest.get(r.conversationId);
-    if (!seen || time(r) > time(seen)) newest.set(r.conversationId, r);
+    const fold = letGo(r, on), had = rows.get(r.conversationId);
+    if (!had || (had.fold !== fold ? had.fold : time(r) > time(had))) rows.set(r.conversationId, Object.assign({}, r, { fold }));
   }
-  return [...newest.values()].sort((a, b) => time(b) - time(a));
+  return [...rows.values()].sort((a, b) => time(b) - time(a));
 }
 
 function badgeOf(rows) {
@@ -49,16 +56,14 @@ const oneLine = (s) => String(s || '').replace(/\s+/g, ' ');
 /** A Needs-you record as the page's row: its id is the thread's, and Clear is there. `tldr`: the tooltip is its TL;DR,
  *  unless it is of another shape (ahead.js's tldrShape: a window of another version may write another). `rules` (key →
  *  rule): a record a rule let in says which, while that rule is still there. */
-function recordRow(r, now, { tldr = false, fold = false, rules = new Map() } = {}) {
+function recordRow(r, now, { tldr = false, rules = new Map() } = {}) {
   const from = r.from || {};
-  const kind = fold && verdictShape(r.verdict) && r.verdict.asks === false ? r.verdict.kind : null;
   const rule = rules.get(r.rule);
   return {
     tip: tldr && tldrShape(r.tldr) ? tipOf(r.tldr, senderOf(r), r.receivedDateTime) : '',
     id: r.conversationId, name: senderOf(r), time: dayClock(r.receivedDateTime, now), subject: subjectOf(r),
-    preview: kind ? VERDICT_KINDS[kind] : oneLine(r.preview),
-    face: { key: from.address || '', name: from.name || '' }, clearable: true, draft: false,
-    fold: !!fold, kind, emailId: r.id,
+    preview: oneLine(r.preview),
+    face: { key: from.address || '', name: from.name || '' }, clearable: true, draft: false, emailId: r.id,
     rule: rule ? { key: rule.key, address: rule.address, subject: rule.subject } : null, unconfirmed: !!r.unconfirmed,
   };
 }
@@ -66,37 +71,45 @@ function recordRow(r, now, { tldr = false, fold = false, rules = new Map() } = {
 // His own rule let it in (note 611): no verdict has a say on it.
 const byRule = (r) => typeof r.rule === 'string';
 
-/** Whether a record's row is in the fold: the filter is `on`, its verdict says no to its own email, Needs me not given,
- *  no rule of his let it in, and nothing else of its thread keeps it up (otherWaits). `records`: the folder's. */
-function foldOf(r, on, records) {
-  if (byRule(r) || otherWaits(r, records)) return false;
-  return placeOf({ on, verdict: r.verdict, held: r.held, at: r.receivedDateTime }) === 'fold';
+/** Whether an email is let go: the filter is `on`, its verdict says no to its own email, it isn't held (Needs me, until
+ *  2026-12-31), and no rule of his let it in. */
+function letGo(r, on) {
+  return !byRule(r) && placeOf({ on, verdict: r.verdict, held: r.held, at: r.receivedDateTime }) === 'fold';
+}
+
+/** Whether an email's verdict, of the shape this build keeps, is on that email. */
+const isJudged = (r) => verdictShape(r.verdict) && Date.parse(r.verdict.for) === time(r);
+
+/** The newest email of a row's thread that the model let go after the row's own; null with none. Not one that a rule of his
+ *  own words let go, which says nothing of the row's. */
+function laterOf(row, records, on) {
+  return records.filter((r) => r.conversationId === row.conversationId && r.state === 'counting' && time(r) > time(row)
+    && letGo(r, on) && r.verdict.kind !== 'yourRule').reduce((a, r) => (!a || time(r) > time(a) ? r : a), null);
 }
 
 /**
- * Whether a no by a rule of his own words (note 612) leaves its email's thread up, since the run judged that email alone:
- * another email of it, not answered or cleared, waits for him, as its run didn't find it to ask nothing, he said Needs
- * me for it, or a rule he made with a click let it in. Asked of the records as they are now: that email may come, be
- * answered or be judged after this one was.
+ * Whether a TL;DR's run is wanted for a row (note 630): its email has none, or one of another shape, as a window of
+ * another build may write it. With the filter `on` (note 610), unless a rule he made with a click let it in, also while no
+ * run has judged that email, and once more when a `later` one (laterOf) was let go that the run which judged it hadn't
+ * read: that one may have settled what this one asks ("Ben approved it").
  */
-function otherWaits(r, records) {
-  return verdictShape(r.verdict) && r.verdict.kind === 'yourRule'
-    && records.some((x) => x.state === 'counting' && x.conversationId === r.conversationId && x.id !== r.id
-      && (byRule(x) || !!x.held || !verdictShape(x.verdict) || x.verdict.asks !== false));
+function wantsRun(r, later, on) {
+  if (!tldrShape(r.tldr)) return true;
+  return on && !byRule(r) && (!isJudged(r) || (!!later && Date.parse(r.tldr.to) < time(later)));
 }
 
 /**
  * The counts of Needs you (note 610), as [name, key] pairs, the key the email's id: `email.toYou.in` for each of
  * `records` (counts.js keeps a key once a day, so a thread counts `in` on each day it is drawn); with `on` (the filter),
  * the verdict on the record's own email as `email.toYou.down.<kind>` (it asks nothing) or `email.toYou.up` (else), only
- * on the day it was made (`today`, as counts.js's dayOf), so once for each verdict (Ruling 14); no verdict, one of
- * another email or shape, or one while another email of the thread keeps it up (otherWaits), nothing. A record a rule let
- * in counts `email.toYou.rule.in`, `email.toYou.rule.unconfirmed` when its sender wasn't confirmed, and no verdict. Then,
- * for each record of `before` (the records drawn last time, each with its `fold`; null: none) not drawn now,
- * `email.toYou.cleared.<fold|up>` or `email.toYou.answered.<fold|up>` by its current state in `byId`, where it was drawn
- * before; else nothing.
+ * on the day it was made (`today`, as counts.js's dayOf), so once for each verdict (Ruling 14); no verdict, or one of
+ * another email or shape, nothing. So an email that is let go while an earlier one has its thread's row counts no `down`:
+ * it is no record of these. A record a rule let in counts `email.toYou.rule.in`, `email.toYou.rule.unconfirmed` when its
+ * sender wasn't confirmed, and no verdict. Then, for each record of `before` (the records of last time; null: none) not
+ * among them now, `email.toYou.cleared.<fold|up>` or `email.toYou.answered.<fold|up>` by its current state in `byId`,
+ * where it was: out of Needs you (`fold`), or in it; else nothing.
  * @param {Array|null} before
- * @param {Array} records the records drawn now, each with `fold`
+ * @param {Array} records the rows' records now (rowsOf), each with `fold`, those out of Needs you too
  * @param {Map<string, object>} byId email id → its current record, in any state
  * @param {{ on?: boolean, today?: string }} o today: 'YYYY-MM-DD', the day the counts are added to
  */
@@ -110,8 +123,7 @@ function countsOf(before, records, byId, { on = false, today = null } = {}) {
       continue;
     }
     const v = r.verdict;
-    if (!on || !verdictShape(v) || Date.parse(v.for) !== time(r) || dayOf(Date.parse(v.at)) !== today) continue;
-    if (otherWaits(r, [...byId.values()])) continue;
+    if (!on || !isJudged(r) || dayOf(Date.parse(v.at)) !== today) continue;
     const by = v.by === 'codex' ? '.codex' : '';   // the model that judged, when it was Codex
     out.push([v.asks === false ? `email.toYou${by}.down.${v.kind}` : `email.toYou${by}.up`, r.id]);
   }
@@ -146,4 +158,4 @@ function messageRow(m, { mine, now, hide = (t) => t, ruleable = false }) {
   };
 }
 
-module.exports = { rowsOf, badgeOf, needsYouLine, NEEDS_YOU, recordRow, foldOf, countsOf, messageRow };
+module.exports = { rowsOf, badgeOf, needsYouLine, NEEDS_YOU, recordRow, isJudged, laterOf, wantsRun, countsOf, messageRow };

@@ -4,6 +4,7 @@ const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const path = require('path');
 const { JSDOM } = require('jsdom');
 
+const ROW_CHAT = fs.readFileSync(path.join(__dirname, '..', 'media', 'rowChat.js'), 'utf8');
 const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'sidebar.js'), 'utf8');
 const CSS = fs.readFileSync(path.join(__dirname, '..', 'media', 'sidebar.css'), 'utf8');
 
@@ -31,7 +32,7 @@ function page(saved0, width) {
   w.clearTimeout = (id) => { timers.delete(id); };
   const advance = (ms) => { clock += ms; for (const [id, t] of [...timers]) if (t.at <= clock) { timers.delete(id); t.fn(); } };
   if (width) w.innerWidth = width;
-  w.eval(SCRIPT);
+  w.eval(ROW_CHAT); w.eval(SCRIPT);
   const send = (data) => w.dispatchEvent(new w.MessageEvent('message', { data }));
   return { w, d: w.document, posted, send, advance, opened, saved: () => saved };
 }
@@ -50,13 +51,15 @@ const search = (p, text) => { const i = p.d.querySelector('input.search'); i.val
 // up
 const drill = (p, ...ks) => { for (const k of ks) p.d.querySelector(`.row[data-key="${k}"] .drill`).click(); };
 const crumbs = (p) => p.d.querySelector('.tree .crumbs');
+// what is in a row but the button of its Claude chat, which has no words and, below, tests of its own
+const inRow = (r) => [...r.children].filter((c) => c.className !== 'rowchat');
 // the path row's pieces, in order: the chips, the › between them, then the key you are in and its title, out of the box
 // they share
-const crumbBits = (p) => [...crumbs(p).children].flatMap((c) => (c.className === 'ticket' ? [...c.children] : [c]));
+const crumbBits = (p) => [...crumbs(p).children].flatMap((c) => (c.className === 'ticket' ? inRow(c) : [c]));
 // "Mine › DEMO-1 › DEMO-2", a space, then the open ticket's title
 const crumbText = (p) => crumbBits(p).map((c) => c.textContent).join(' ');
 // a row's cells, in order; in search a match with a path has them in a box after it
-const cellsOf = (r) => [...(r.querySelector('.ticket') || r).children];
+const cellsOf = (r) => inRow(r.querySelector('.ticket') || r);
 
 test('asks for state when ready', () => { assert.deepStrictEqual(page().posted[0], { type: 'ready' }); });
 
@@ -1013,7 +1016,7 @@ test('with the style sheet, the title\'s background fills the path row to its en
   p.send(state({ mode: 'all' })); drill(p, 'DEMO-1');
   const px = (e, prop) => parseFloat(p.w.getComputedStyle(e)[prop]);
   const line = crumbs(p), name = line.querySelector('.name');
-  assert.strictEqual(name, line.lastElementChild.lastElementChild, 'the title is the last on the line, in the last box');
+  assert.strictEqual(name, inRow(line.lastElementChild).at(-1), 'the title is the last on the line, in the last box');
   for (const side of ['Top', 'Right', 'Bottom']) {
     const pad = px(line, 'padding' + side);
     assert.ok(pad > 0, `the line has room at its ${side}`);
@@ -1034,7 +1037,7 @@ test('with the style sheet, the key you are in and its title are one box, which 
   p.send(state({ mode: 'all' })); drill(p, 'DEMO-1', 'DEMO-2');
   const css = (e, prop) => p.w.getComputedStyle(e)[prop], px = (e, prop) => parseFloat(css(e, prop)) || 0;
   const line = crumbs(p), box = line.lastElementChild, [here, name] = box.children;
-  assert.deepStrictEqual([box.className, here.className, name.className, box.children.length], ['ticket', 'here', 'name', 2]);
+  assert.deepStrictEqual([box.className, here.className, name.className, inRow(box).length], ['ticket', 'here', 'name', 2]);
   assert.strictEqual(line.querySelectorAll('.ticket').length, 1, 'the keys above it are chips on the line itself');
   assert.strictEqual(css(line, 'flexWrap'), 'wrap');
   assert.deepStrictEqual(['display', 'flexGrow', 'flexShrink', 'flexBasis', 'minWidth', 'alignItems'].map((k) => css(box, k)), ['flex', '1', '1', '170px', '0px', 'baseline']);
@@ -1052,7 +1055,7 @@ test('with the style sheet, a match\'s own cells are one box after its path, whi
   const p = page(), sheet = p.d.createElement('style'); sheet.textContent = CSS; p.d.head.append(sheet);
   p.send(state({ mode: 'all', columns: ['key', 'summary', 'status'] })); search(p, 'i');
   const css = (e, prop) => p.w.getComputedStyle(e)[prop], px = (e, prop) => parseFloat(css(e, prop)) || 0;
-  const names = (e) => [...e.children].map((c) => c.className.split(' ')[0]), cells = ['col-key', 'col-summary', 'col-status'];
+  const names = (e) => inRow(e).map((c) => c.className.split(' ')[0]), cells = ['col-key', 'col-summary', 'col-status'];
   assert.deepStrictEqual(rows(p).map((r) => [r.dataset.key, names(r)]), [['DEMO-1', cells], ['DEMO-2', ['path', 'ticket']], ['DEMO-3', ['path', 'ticket']], ['DEMO-4', ['path', 'ticket']], ['DEMO-5', cells]]);
   const [plain, found] = rows(p), [way, box] = found.children;
   assert.deepStrictEqual(names(box), cells);
@@ -2169,14 +2172,19 @@ test("search, project, period and space don't narrow it", () => {
   assert.deepStrictEqual(text(c), cb); assert.strictEqual(cb.length, 2);
 });
 
-test('a state update keeps focus on the same Needs you row, its Clear button, or the heading', () => {
+test('a state update keeps focus on the same Needs you row, its button that had it, or the heading', async () => {
   const p = page(); const ns = () => needs([nrow(), nrow({ key: 'jira:ACME-9', id: 'ACME-9' })]);
   p.send(state({ needs: ns() }));
   const row = () => p.d.querySelector('.needs-row[data-needs="jira:ACME-9"]');
   row().focus(); p.send(state({ needs: ns() }));
   assert.strictEqual(p.d.activeElement, row());
-  row().querySelector('.clear').focus(); p.send(state({ needs: ns() }));
-  assert.strictEqual(p.d.activeElement, row().querySelector('.clear'));
+  for (const is of ['clear', 'rowchat']) {
+    row().querySelector('.' + is).focus();
+    const took = []; p.d.addEventListener('focus', (e) => took.push(e.target.className), true);
+    p.send(state({ needs: ns() })); await null;
+    assert.strictEqual(p.d.activeElement, row().querySelector('.' + is));
+    assert.deepStrictEqual(took, ['row needs-row', is], 'the row first: until it is hovered or has the focus its buttons are hidden, and take none');
+  }
   p.d.querySelector('.needs-head').focus(); p.send(state({ needs: ns() }));
   assert.strictEqual(p.d.activeElement, p.d.querySelector('.needs-head'));
   row().focus(); p.send(state({ needs: needs([nrow()]) }));   // its row went: the heading
@@ -2296,7 +2304,7 @@ test('a folder\'s rows are the tree\'s: its columns, whole keys, the key\'s colo
   const his = [fitem('OTH-12', { mine: true, owner: 'me', who: 'Ann', assignee: 'Ann Example', status: 'In Progress' }), fitem('DEMO-7', { mine: true, owner: 'me' })];
   const filed = [fitem('DEMO-8'), fitem('OTH-3', { owner: 'none', who: '-', assignee: null })];
   p.send(fstate({ assigned: fopen(his), filed: fopen(filed) }, { events: { 'DEMO-8': { mention: true, bold: true, newEpic: false } } }));
-  const cells = (f) => [...flist(p, f).children].map((r) => [...r.children].map((c) => c.textContent));
+  const cells = (f) => [...flist(p, f).children].map((r) => inRow(r).map((c) => c.textContent));
   assert.deepStrictEqual(cells('assigned'), [['OTH-12', 'OTH-12 title', 'In Progress'], ['DEMO-7', 'DEMO-7 title', '']]);
   assert.deepStrictEqual(cells('filed'), [['DEMO-8', 'DEMO-8 title', ''], ['OTH-3', 'OTH-3 title', '']]);
   assert.deepStrictEqual([...p.d.querySelectorAll('.folders .col-key')].map((c) => c.className), ['me', 'me', 'other', 'none'].map((o) => 'col-key owner-' + o));
@@ -2369,6 +2377,100 @@ test('with the style sheet, a folder reaches the sidebar\'s edges, its arrow at 
     assert.strictEqual(arrow, 8);
     for (const r of flist(p, f).children) assert.strictEqual(edge + px(r, 'paddingLeft'), name, r.className);
   }
+});
+
+// ---- a row's button for the Claude chat of its ticket or page (note 224, "From a row of a side bar"; the button itself
+// and its line: test/rowChat.test.js of the root)
+/**
+ * The buttons in `e`, each as [what it stands after, the row's own name in the page, what a click on it asks the host for].
+ * A click on one does nothing else.
+ */
+const chatsIn = (p, e = p.d) => [...e.querySelectorAll('.rowchat')].map((b) => {
+  const n = p.posted.length; b.click();
+  const [{ type, row, ...item }, ...more] = p.posted.slice(n), after = b.previousElementSibling;
+  assert.deepStrictEqual([type, more], ['claudeChat', []]);
+  return [after ? after.className.split(' ')[0] : 'its words', row, item];
+});
+const chatWords = (p) => [...new Set([...p.d.querySelectorAll('.rowchat')].map((b) => b.title))];
+
+test('each ticket has the button of its Claude chat, after its title: in Needs you, the folders, the path and the tree', () => {
+  const p = page(), g = tree();
+  Object.assign(g[0].nodes[0], { summary: 'Widget: launch' }); Object.assign(g[0].nodes[0].children[0], { summary: 'Widget: build it' });
+  p.send(fstate({ filed: fopen([fitem('DEMO-8')], { more: true }) }, { mode: 'all', groups: g, needs: needs([nrow()]) }));
+  drill(p, 'DEMO-1');
+  assert.deepStrictEqual(chatsIn(p), [
+    ['name', 'needs:ACME-412', { key: 'ACME-412', summary: 'Rotate the deploy keys' }],
+    ['col-summary', 'filed:DEMO-8', { key: 'DEMO-8', summary: 'DEMO-8 title' }],
+    ['name', 'path:DEMO-1', { key: 'DEMO-1', summary: 'Widget: launch' }],
+    ['col-summary', 'tree:DEMO-2', { key: 'DEMO-2', summary: 'Widget: build it' }],   // its row leaves out "Widget:"
+    ['col-summary', 'tree:DEMO-4', { key: 'DEMO-4', summary: 'Paint it' }]]);
+  assert.deepStrictEqual(chatWords(p), ["Open this ticket's Claude chat"]);
+  p.d.querySelector('.tree .col-summary').click();
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'open', key: 'DEMO-2' }, 'the rest of the row opens the ticket, as it did');
+});
+
+test('in a search too: a match under its path, a key typed that isn\'t in the tree, and what the site finds; with no title shown the button ends the row', () => {
+  const p = page(); p.send(state({ mode: 'all', columns: ['key', 'status'], events: { 'DEMO-3': { newEpic: true } } }));
+  search(p, 'flange');
+  assert.deepStrictEqual(chatsIn(p), [['newmark', 'tree:DEMO-3', { key: 'DEMO-3', summary: 'Wire the flange' }]]);
+  search(p, 'oth-7'); p.advance(400);
+  p.send({ type: 'searchResults', id: sent(p, 'search').at(-1).id, items: [{ key: 'OTH-9', summary: 'Other work' }] });
+  assert.deepStrictEqual(chatsIn(p), [['its words', 'open:OTH-7', { key: 'OTH-7' }], ['col-status', 'tree:OTH-9', { key: 'OTH-9', summary: 'Other work' }]]);
+});
+
+test('each page has it: in Needs you, Mentions, My pages, the space\'s pages and a search; a folder, other content and a blog post have none', () => {
+  const p = page(), mention = (id, pageId, title, o) => ({ id, pageId, title, byName: 'Kim Lee', at: null, lit: true, ...o });
+  p.send(cstate({ mentions: [mention('5001', '1001', 'Re: Handbook'), mention('1003', '1003', 'Re: the plan'), mention('7001', '7001', 'News', { blog: true }), mention('5002', null, 'Re: gone')],
+    mine: { items: [{ id: '1003', title: 'Roadmap', spaceKey: 'DEMO' }], hasMore: true }, open: { mine: true, tree: true }, rootsHasMore: true },
+  { needs: needs([nrow({ key: 'conf:1001', kind: 'conf', id: '1001', title: 'Handbook' })]) }));
+  crow(p, '1002').querySelector('.twisty').click();   // the folder, with a whiteboard in it
+  assert.deepStrictEqual(chatsIn(p), [
+    ['name', 'needs:1001', { id: '1001', title: 'Handbook' }],
+    ['col-title', 'mention:5001', { id: '1001', title: 'Handbook' }],   // a comment's own title is its page's after "Re: "
+    ['col-title', 'mention:1003', { id: '1003', title: 'Re: the plan' }],   // this page's is its own
+    ['col-title', 'my-page:1003', { id: '1003', title: 'Roadmap', space: 'DEMO' }],
+    ['col-title', 'page:1001', { id: '1001', title: 'Handbook' }],
+    ['col-title', 'page:1003', { id: '1003', title: 'Roadmap' }]]);
+  assert.deepStrictEqual([!!crow(p, '1005'), chatWords(p)], [true, ["Open this page's Claude chat"]]);
+  csearch(p, 'plan'); p.advance(400);
+  p.send({ type: 'confSearchResults', id: sent(p, 'confSearch').at(-1).id, items: [{ id: '1099', title: 'Plan', spaceKey: 'OPS' }] });
+  assert.deepStrictEqual(chatsIn(p).at(-1), ['col-title', 'result:1099', { id: '1099', title: 'Plan', space: 'OPS' }]);
+});
+
+test('a recent ticket or page has it: a click on it opens neither, and leaves the list as it is, where the line goes', async () => {
+  for (const [side, item, asked] of [
+    ['jira', jt('DEMO-9'), ['col-summary', 'recent:DEMO-9', { key: 'DEMO-9', summary: 'DEMO-9 title' }]],
+    ['confluence', { id: '55', title: 'Plan', spaceKey: 'OPS', at: null }, ['col-title', 'recent:55', { id: '55', title: 'Plan', space: 'OPS' }]]]) {
+    const r = recentP(side); r.box.focus(); r.reply({ items: [item] });
+    const [row] = r.rowsOf(), list = row.parentNode;   // each side has a list of its own
+    assert.deepStrictEqual([chatsIn(r.p, list), list.hidden], [[asked], false], side);
+    r.p.send({ type: 'claudeChatNote', row: asked[1], text: 'here' });
+    assert.strictEqual(row.nextElementSibling.textContent, 'here', side);
+  }
+});
+
+test('what there is to say of a click stands under the row clicked, the path\'s too, and not under the same ticket\'s other one, also once drawn anew', async () => {
+  const p = page(), text = 'Its chat is open in the works window.';
+  const draw = () => p.send(state({ mode: 'all', needs: needs([nrow({ key: 'jira:DEMO-2', id: 'DEMO-2' })]) }));
+  draw(); drill(p, 'DEMO-1');
+  const over = () => { const n = p.d.querySelector('.rowchat-note'); return [n.textContent, n.previousElementSibling.className]; };
+  for (const [row, is] of [['tree:DEMO-2', 'row other'], ['path:DEMO-1', 'crumbs'], ['needs:DEMO-2', 'row needs-row']]) {
+    p.send({ type: 'claudeChatNote', row, text });
+    assert.deepStrictEqual(over(), [text, is]);
+    draw(); await null;
+    assert.deepStrictEqual(over(), [text, is], 'drawn anew');
+  }
+});
+
+test('Enter on a Needs you row\'s button is the button\'s: it doesn\'t open the ticket', () => {
+  const p = page(); p.send(state({ needs: needs([nrow()]) })); const n = p.posted.length;
+  const ev = pressIn(p, p.d.querySelector('.needs-row .rowchat'), 'Enter');
+  assert.deepStrictEqual([p.posted.slice(n), ev.defaultPrevented], [[], false], 'the browser makes it the button\'s click');
+});
+
+test('the CSS: the path\'s button shows on its ticket hovered or with the focus in it, past the 8 px its title\'s background reaches', () => {
+  assert.match(cssRule('.rowchat-on .crumbs .ticket:hover .rowchat, .rowchat-on .crumbs .ticket:focus-within .rowchat'), /display: inline-flex/);
+  assert.match(cssRule('.crumbs .name'), /margin: -2px -8px -3px 2px/); assert.match(cssRule('.crumbs .rowchat'), /margin-left: 8px/);
 });
 
 test('signed out, nothing of the folders is left in the page', () => {

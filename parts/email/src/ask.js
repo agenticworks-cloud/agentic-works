@@ -2,9 +2,10 @@
 // Ask (design note 320, after note 224): what a thread tab sends to the Agents part's perch.openItemChat, and the line
 // to show when the chat did not open in this window. The Agents part finds the thread's one chat and shows it, or makes
 // it with its box empty and the sentence naming the thread kept for its first message; this file only words the
-// thread. A message's Ask sends the same, with a line naming the message for the chat's box (messageLine).
+// thread. A message's Ask sends the same, with a line naming the message for the chat's box (messageLine). A row of the
+// side bar sends it too, with no tab open (rowSpec).
 const { dayClock } = require('./time');
-const { fromHim } = require('./rules');
+const { fromHim, cleanSubject } = require('./rules');
 const COMMAND = 'perch.openItemChat';
 
 /** A tab name of at most `max` characters: cut at a word and ended with an ellipsis; a short text is unchanged. */
@@ -33,6 +34,14 @@ function people(messages, mine) {
   return out;
 }
 
+/** What opens a thread's chat. `id`: the conversation's; `who` is on it; `message`: an email of it, in words, or ''. */
+const specOf = ({ id, subject, who, message, tldr }) => Object.assign({
+  key: `email:${id}`,   // as Microsoft gives the id: case-sensitive, so not lower-cased
+  name: shortName(subject),
+  tooltip: [subject, who].filter(Boolean).join('\n'),
+  about: `This chat is about the email thread ${subject} (conversation id ${id}${message}).`,
+}, tldr ? { tldr } : null);
+
 /**
  * The spec for a thread's chat.
  * @param thread  { conversationId, subject, messages }, as the tab has read it (messages oldest first)
@@ -44,14 +53,17 @@ function threadSpec(thread, { mine = new Set(), hide = (t) => t, tldr = null } =
   const subject = hide(String(thread.subject == null ? '' : thread.subject));
   const messages = thread.messages || [];
   const newest = messages[messages.length - 1];
-  return Object.assign({
-    key: `email:${thread.conversationId}`,   // as Microsoft gives the id: case-sensitive, so not lower-cased
-    name: shortName(subject),
-    tooltip: [subject, people(messages, mine).join(', ')].filter(Boolean).join('\n'),
-    about: `This chat is about the email thread ${subject} (conversation id ${thread.conversationId}`
-      + (newest ? `, newest message id ${newest.id}` : '') + ').',
-  }, tldr ? { tldr } : null);
+  return specOf({ id: thread.conversationId, subject, who: people(messages, mine).join(', '), message: newest ? `, newest message id ${newest.id}` : '', tldr });
 }
+
+/**
+ * The same chat from a row of the side bar, whose thread hasn't been read (note 224, "From a row of a side bar").
+ * @param row  what the row shows, its words hidden already: { id: the conversation's, emailId: the row's email's, subject,
+ *             name: who the email is from, or to }
+ * @param o    { tldr: as threadSpec's }
+ */
+const rowSpec = ({ id, emailId, subject, name }, { tldr = null } = {}) =>
+  specOf({ id, subject: cleanSubject(subject), who: name, message: `, message id ${emailId}`, tldr });
 
 /**
  * A message's Ask: the line naming the message, for the chat's box, ending in a space for the question. Its sender
@@ -136,4 +148,4 @@ function audienceOf(m, mine) {
   return cc.some((a) => mine.has(a)) ? 'you on CC' : '';
 }
 
-module.exports = { tldrMessages, audienceOf, shortName, threadSpec, messageLine, canOpen, open, ask, COMMAND };
+module.exports = { tldrMessages, audienceOf, shortName, threadSpec, rowSpec, messageLine, canOpen, open, ask, COMMAND };

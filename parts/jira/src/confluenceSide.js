@@ -13,6 +13,7 @@ const { createPageTree } = require('./pageTree');
 const { createMentions } = require('./mentions');
 const { parsePageUrl } = require('./pageLinks');
 const { createPoller } = require('./poller');
+const { pageSpec } = require('./openChat');
 
 const PROBE_MS = 300000;   // a probe that failed for another reason than a refusal tries again
 const TAB_MS = 30000;
@@ -399,6 +400,16 @@ function createConfluenceSide(o) {
     };
   }
 
+  /**
+   * The spec of the Claude chat of a page's row in the sidebar, as its tab's button would send it: `title` and `space`,
+   * its space's key, are the row's; a page of the tree has its own title there (the home page's row reads "Overview").
+   */
+  function chatSpec({ id, title, space }) {
+    const c = s.conf || {}, page = c.tree && c.tree.items.get(String(id));
+    const inSpace = page ? c.space : (c.spaces || []).find((x) => x.key === space);
+    return pageSpec({ id, title: page ? page.title : title }, inSpace, { hide: o.hide });
+  }
+
   /** myself() answered: the page writer, then the tabs that were waiting. */
   function onSession(who) {
     const c = s.conf;
@@ -408,7 +419,7 @@ function createConfluenceSide(o) {
   }
 
   return {
-    build, start, stop, state, note, message, title, pages, onSession, confluence: confRef,
+    build, start, stop, state, note, message, title, pages, onSession, chatSpec, confluence: confRef,
     /** Another account than before: what is held in memory was theirs. */
     forget() {
       const c = s.conf;

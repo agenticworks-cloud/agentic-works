@@ -18,6 +18,11 @@ question came up only then. The repository is public: the people and the rules i
 included in 1.1.60. Asked whether they should have lines too, he said "suggest", then "do as you suggest" to
 [the two lines below](#what-sean-said-yes-to).
 
+**The to-dos' two came on 2026-12-31,** on branch `todo-alerts`, merged locally into main in `951535b3` and included
+in 1.1.64 *(Sean, to my proposal)*: whether a to-do that says when alerts, and whether one is offered under an answer
+([note 290](290-side-bar.to-do-list.md#alerts)). They have nothing to do with Needs you. Their names, and their heading
+after the topic's, are *my calls*.
+
 **It is built on [note 612](612-needs-you.in-your-own-words.md)** *(Sean, to my proposal)*, works4's, merged on
 2026-12-26: it lets a person say in their own words what matters to them, and lists those rules in this tab.
 
@@ -58,11 +63,14 @@ One line a rule *(Sean, 2026-12-26: "A", over B, the same lines with a descripti
 who decides, the code or the AI *(my call)*:
 
 ```
- Sessions 108   Skills 36   Rules 19   MCP 3   …
+ Sessions   Skills   Rules   MCP   …              <- how many each has is in its tooltip: "21 rules"
  [ Search rules…                               ]
 
  Topic                                       AI
    Names each tab's work                   [on]
+ To-dos                                      AI
+   Alerts for to-dos that say when         [on]
+   Offers a to-do under an answer          [on]
  Needs you in Teams                        code
    One-to-one chats                        [on]
    @mentions of you in group chats         [on]
@@ -84,7 +92,7 @@ who decides, the code or the AI *(my call)*:
    Your own PRs that need you              [on]
  Then, in Teams and Email                    AI
    A TL;DR on each row                     [on]
-   What asks nothing goes to Not for you   [on]
+   What asks nothing leaves Needs you      [on]
    File shares from Kim matter…    yours   [on]
    All-hands mail is an annou…      Acme   [on]
 ```
@@ -95,6 +103,9 @@ who decides, the code or the AI *(my call)*:
   *(my call, at the build)*.
   - **With Repos' two,** and a company's topic rule as well, all 20 lines still show at once in such a view: 669 px of
     685, in a font with lines of 24 px, where those above have 22 *(2026-12-27)*.
+  - **With the to-dos' two** under a heading of their own, these 22 lines take 744 px there, and the list has 703 while
+    there is no to-do above it: the last two are out of sight until it is scrolled. In a font with lines of 21 px they
+    take 662, and all show *(2026-12-31)*.
 - **With a description under each line** they take 786 px: the last two are out of sight until the list is scrolled.
 - **So the name says what the rule is, and the description is on hover** *(Sean: "A")*. A click opens the whole text in
   the main window, as the topic's row did *(my call)*.
@@ -130,16 +141,18 @@ What would make it a failure even if it works:
 
 ### What each line says *(my calls)*
 
-On hover: the line's name *(my call, at the build)*, what the rule lets in, and until when.
+On hover: the line's name *(my call, at the build)*, what the rule lets in, and until when. Below, *the filter* stands
+for "What asks nothing leaves Needs you", which each hover names in full. Until 2026-12-31 that was "Not for you", and
+only two of them named it: now each does whose rows the model can take out *(my call)*.
 
 | Line | Lets in | Until |
 | --- | --- | --- |
-| One-to-one chats | The other person wrote last. | You answer or clear it; with Not for you on, also once you have read it and it asks nothing of you. |
-| @mentions of you in group chats | Someone @mentions you, or quotes a message of yours. | The same. |
-| Every new message in group chats | Anyone writes. | You read, answer or clear it. |
-| @mentions of you in channels | Someone @mentions you, or quotes a message of yours. | You reply in its thread, post in the channel or clear it; with Not for you on, also once you have read it and it asks nothing of you. |
-| Email to you from a person | You are in To, and a person sent it: not a list, an invite or a no-reply address. | You answer or clear it, or it leaves the Inbox. |
-| Emails like ones you picked | The same sender and subject as an email you added a rule from ([note 611](611-needs-you.your-own-rule.md)). | The same. |
+| One-to-one chats | The other person wrote last. | You answer or clear it; with *the filter* on, also once you have read it and it asks nothing of you. |
+| @mentions of you in group chats | Someone @mentions you, or quotes a message of yours. | You answer or clear it; with *the filter* on, also when it asks nothing of you. |
+| Every new message in group chats | Anyone writes. | You read, answer or clear it; with *the filter* on, also when it asks nothing of you. |
+| @mentions of you in channels | Someone @mentions you, or quotes a message of yours. | You reply in its thread, post in the channel or clear it; with *the filter* on, also when it asks nothing of you. |
+| Email to you from a person | You are in To, and a person sent it: not a list, an invite or a no-reply address. | You answer or clear it, or it leaves the Inbox; with *the filter* on, also when it asks nothing of you. |
+| Emails like ones you picked | The same sender and subject as an email you added a rule from ([note 611](611-needs-you.your-own-rule.md)). | You answer or clear it, or it leaves the Inbox. |
 | Mentions of you *(Jira)* | An @mention in a comment or a description. | You comment, or clear it. |
 | Tickets assigned to you | Someone else assigns one to you. | You change the ticket, comment on it or clear it, or it goes to someone else. |
 | Comments on your tickets | Someone else comments on a ticket assigned to you. | You comment or clear it, or it goes to someone else. |
@@ -159,7 +172,8 @@ is at the right: *yours*, the company's name, or *this tab*.
 | One of the code's | A read-only page of that rule: what it lets in, until when, and its setting |
 | Emails like ones you picked | Email's list of them, to take one off (note 611); signed out, it says to sign in first |
 | Names each tab's work | What the topic is asked with, `agentic-works:/topic-rule.md` |
-| A TL;DR on each row; Not for you | What the run is asked with, note 612's own document |
+| Alerts for to-dos that say when; Offers a to-do under an answer | What a small model is asked, and what its answer comes to, `agentic-works:/todo-alert-rule.md` and `agentic-works:/todo-offer-rule.md` |
+| A TL;DR on each row; What asks nothing leaves Needs you | What the run is asked with, note 612's own document |
 | A rule in words | The file it is in: his, the tab's, or the company file at its line |
 
 **The read-only pages open rendered,** and his own file and the tab's as any rule does (note
@@ -175,8 +189,9 @@ page of its own, `agentic-works:/needs-you-code/<its line>.md` *(my call, at the
   them all could hide an email a person sent him.
 - **A line that hangs on another** is dim, and its switch can't be clicked, while that one is off; it keeps its own on
   or off, and its hover says which to switch on. On *Names each tab's work*: the company's topic rule and the tab's own.
-  On *A TL;DR on each row*: Not for you and both rules in words. With Not for you alone off, the rules in words still
-  shape the TL;DR, and their hover says that this is all they do.
+  On *Alerts for to-dos that say when*: the offers, as each comes with its alert.
+  On *A TL;DR on each row*: *What asks nothing leaves Needs you* and both rules in words. With *What asks nothing leaves
+  Needs you* alone off, the rules in words still shape the TL;DR, and their hover says that this is all they do.
 - **A line shows only where it does something:** the code's while their part is on, Confluence's while Confluence is on
   too, and a rule in words while there is one. Email signs in through Teams, so its lines show while both are on, and
   those of the last heading while Teams is. The channels' shows while Teams is on, and its hover says that channels must
@@ -188,17 +203,17 @@ page of its own, `agentic-works:/needs-you-code/<its line>.md` *(my call, at the
 - **With no rule of his own** there is note 612's line that says how to write one, with no switch. One that can't be
   read, or isn't used whole, says so as it does there; the one that can't be read has no switch.
 - **The rows there were for Agentic Works' own rules are gone,** the topic's and note 612's: *Names each tab's work*, *A
-  TL;DR on each row* and *What asks nothing goes to Not for you* are those rules. So are their "Off: …" rows: the
-  switches say it.
+  TL;DR on each row* and *What asks nothing leaves Needs you* (until 2026-12-31 *What asks nothing goes to Not for you*)
+  are those rules. So are their "Off: …" rows: the switches say it.
 - **It follows the settings and the rules' files,** wherever they are changed: here, in Settings, in another window,
   from Teams' menu, by a tab's agent. The list stays where it was scrolled, and the keyboard on the switch it was on.
   So it does when all the lists are read again, by ↻ or as the view comes back; and the view comes back to the Rules
-  tab when that was the one that showed. Told of a change while another tab shows, the page writes the number alone, and
-  that tab's list stays as it is *(my calls, at the build)*.
+  tab when that was the one that showed. Told of a change while another tab shows, the page writes the number in the
+  Rules tab's tooltip alone, and the list that shows stays as it is *(my calls, at the build)*.
 - **When a switch can't be written** (VS Code's settings file has an error, or the rule's file can't be changed), an
   error message gives the reason, and the switch goes on showing what is in force.
 - **The search** finds a line by its name, what it says on hover, whose it is and its heading ("jira" finds the four
-  under it), and shows the heading with it. The number on the tab counts lines, not headings.
+  under it), and shows the heading with it. The number in the tab's tooltip counts lines, not headings.
 - **Read out,** a switch says its heading as well, "Needs you in Jira: Mentions of you": two lines have that name. What
   the line says on hover is its description *(my call, at the final review)*.
 
@@ -209,6 +224,8 @@ page of its own, `agentic-works:/needs-you-code/<its line>.md` *(my call, at the
 | Names each tab's work | `agents.topic.enabled` | there already |
 | The company's topic rule | `agents.topic.companyRule` | new |
 | The tab's own topic rule | none: `off: true` in its file's front matter, beside `words:` | new |
+| Alerts for to-dos that say when | `agents.todoAlerts.enabled` | new, 2026-12-31 |
+| Offers a to-do under an answer | `agents.todoOffers.enabled` | new, 2026-12-31 |
 | One-to-one chats | `teams.needsYou.oneToOne` | new |
 | @mentions of you in group chats | `teams.needsYou.groupMentions` | new |
 | Every new message in group chats | `teams.needsYou.mentionsOnly`, the other way round | there already |
@@ -218,7 +235,7 @@ page of its own, `agentic-works:/needs-you-code/<its line>.md` *(my call, at the
 | Confluence's two | `jira.needsYou.pageMentions`, `.pageComments` | new |
 | Repos' two | `pullRequests.needsYou.reviews`, `.yours` | new |
 | A TL;DR on each row | `agents.needsYouTldr.enabled` | there already |
-| What asks nothing goes to Not for you | `agents.needsYouFilter.enabled` | there already |
+| What asks nothing leaves Needs you | `agents.needsYouFilter.enabled` | there already |
 | His own words | none: `<!-- off -->` as the first line of their file | new |
 | The company's words | `agents.needsYouTldr.companyRule` | new |
 
@@ -255,8 +272,8 @@ page of its own, `agentic-works:/needs-you-code/<its line>.md` *(my call, at the
   tree, a page its line in Mentions, a pull request its place in Review requests or the PRs tab. But some things in Jira
   and Confluence have no sign except their row in Needs you: a ticket assigned to him, a comment on or the close of one
   he only reported, and a comment on his page.
-- **What comes from the rows follows the switch:** the badge, *Not for you*, the TL;DR runs, Clear and Clear all, and
-  the TL;DR that Ask and the copies hold.
+- **What comes from the rows follows the switch:** the badge, the TL;DR runs, Clear, and the TL;DR that Ask and the
+  copies hold.
   - **A conversation with no row gets no run.** In Teams, one whose row shows gets the same run as with no rule off: for
     the message, and under the rule, its row would then have. Its record is every window's, and holds one verdict *(my
     call, at the build)*.
@@ -305,7 +322,7 @@ page of its own, `agentic-works:/needs-you-code/<its line>.md` *(my call, at the
 
 **The topic, and the model's rules**
 
-- **The topic, the TL;DR and Not for you** switch as they did (notes 101, 630 and 610).
+- **The topic, the TL;DR and the model's filter** switch as they did (notes 101, 630 and 610).
 - **A rule in words that is off** isn't sent with the question, from the next message on. The company's topic rule takes
   its `words` limit with it. What was judged with the rule stays as judged.
 - **A tab that worked while his own words changed says so as its work ends,** by note 612. It now says so of the switch
@@ -328,7 +345,7 @@ page of its own, `agentic-works:/needs-you-code/<its line>.md` *(my call, at the
   to begin with, nor a rule that would let nothing in anyway: Confluence's two while Confluence is off, the channels'
   one while channels aren't on. Jira and Confluence share one Needs you, so theirs are "mentions of you in Jira" and
   "mentions of you in Confluence".
-- **Both hovers say where the switches are:** in the Rules tab of Agentic Development, or in Settings, as the Agents
+- **Both hovers say where the switches are:** in the Rules tab of the AI Agents side bar, or in Settings, as the Agents
   part may be off.
 - **The lists agents read** (`needs-you.teams`, `needs-you.email`) have a line `# Switched off: …`, also when they
   aren't empty, and the items skill passes it on *(my call)*. Asked "what needs me?", an agent would otherwise answer as
@@ -506,9 +523,9 @@ him.
   the day's 100.
   - **In Teams it then judges the newest message alone,** the one the row is for, and never one from before it that came
     while the rule was off. So a one-to-one's second thanks in a row stays in Needs you until he has read it, where it
-    would have gone to *Not for you*. And a message that asks something without a question mark, with one after it that
-    asks nothing, leaves with that one once he has read both. A question mark in any of them still keeps a one-to-one's
-    row.
+    would have gone at once. And a message that asks something without a question mark, with one after it that asks
+    nothing, leaves with that one: a one-to-one's once he has read both, another's at once. A question mark in any of
+    them still keeps a one-to-one's row.
 - **An older build in another window** knows none of this: there the rows stay, and a rule in words marked off is used.
 - **With a rule's file that is a link,** the tab shows a change made at the other end, as another window's switch makes
   it, only the next time its lines are sent: the folder the link is in is watched, and no other *(my call)*. What a run

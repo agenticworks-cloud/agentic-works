@@ -4,6 +4,8 @@
 const assert = require('assert');
 const { createWaiting, badgeOf } = require('../src/waiting.js');
 const { fakeVscode } = require('./stubs.js');
+const { Services } = require('../../../src/services');
+const { SPLASH, CUBE, offering } = require('../../../test/chatIconOffer');
 const W = require('../media/waiting.js');
 const { GannetSidebar } = require('../src/sidebar.js');
 
@@ -14,15 +16,15 @@ const viewOf = (more = {}) => ({ signedIn: true, checked: true, needsYou: [], no
 
 /** The host's part, with a fake PRs part: `answer` is what kestrel.waiting gives (an Error: thrown). */
 function host() {
-  const h = { vscode: fakeVscode(), posted: [], badge: {}, on: true, answer: viewOf(), ran: [], panel: 'shown' };
+  const h = { vscode: fakeVscode(), posted: [], badge: {}, on: true, answer: viewOf(), ran: [], panel: 'shown', chat: { result: 'opened' } };
   h.vscode.commands.executeCommand = async (id, ...args) => {
     h.ran.push([id, ...args]);
-    const v = id === 'kestrel.waiting' ? h.answer : id === 'gannet.openRepoPanel' ? h.panel : undefined;
+    const v = id === 'kestrel.waiting' ? h.answer : id === 'gannet.openRepoPanel' ? h.panel : id === 'kestrel.openPullChat' ? h.chat : undefined;
     const got = typeof v === 'function' ? await v() : v;
     if (got instanceof Error) throw got;
     return got;
   };
-  h.waiting = createWaiting({ vscode: h.vscode, isOn: () => h.on, badge: h.badge, post: (m) => h.posted.push(m) });
+  h.waiting = createWaiting({ vscode: h.vscode, isOn: () => h.on, badge: h.badge, post: (m) => h.posted.push(m), copyOf: (repo) => (repo === 'acme/widgets' ? '/git/widgets' : undefined), lookingMs: 20 });
   return h;
 }
 const last = (h) => h.posted.at(-1);
@@ -95,6 +97,39 @@ const last = (h) => h.posted.at(-1);
     await h.waiting.clear(1, 'm1'); await h.waiting.clear(pr(1).url);
     assert.strictEqual(h.ran.length, 2);
   }
+  // the button on a row opens its PR's Claude chat as its repo's tab does (note 224, "From a row of a side bar"), through
+  // the PRs part: a new one in the repo's copy here. That part knows little of a PR it lists for a review, so it is told
+  // the title, and that the PR is another's: no chat here made it
+  {
+    const h = host(), said = [], say = (text) => said.push(text);
+    await h.waiting.openChat(pr(1).url, say);
+    assert.deepStrictEqual([h.ran, said], [[], []], 'nothing known yet');
+    h.answer = viewOf({ needsYou: [need(1, { author: null })], requests: { you: [pr(2)], teams: [pr(3, { repo: 'acme/tools' })], bots: [pr(4)] } });
+    await h.waiting.ask();
+    h.ran.length = 0;
+    for (const n of [1, 2, 3, 4, 5]) await h.waiting.openChat(pr(n).url, say);
+    const asked = (number, mine, more = { dir: '/git/widgets' }) => ['kestrel.openPullChat', { repo: 'acme/widgets', number, title: `Change ${number}`, mine, dir: undefined, ...more }];
+    assert.deepStrictEqual(h.ran, [asked(1, true), asked(2, false), asked(3, false, { repo: 'acme/tools' }), asked(4, false)], 'one in no list, none');
+    assert.deepStrictEqual(said, ['', '', '', ''], 'opened: nothing to say, and what was said under that row goes');
+    // what the screen doesn't show is said, in the words the repo's tab has; a PRs part that isn't running too
+    const words = async (chat) => { h.chat = chat; said.length = 0; await h.waiting.openChat(pr(1).url, say); return said.slice(); };
+    for (const [chat, text] of [[{ result: 'elsewhere', window: 'acme' }, 'Its chat is open in the acme window.'], [{ result: 'pending' }, 'Its chat is being opened in another window.'],
+      [{ result: 'opened', inFront: 'Token cache' }, 'Its chat is "Token cache", already in front.'],
+      ...[{ result: 'none' }, undefined, new Error('no such command')].map((none) => [none, "Couldn't open its chat; see the Agents output."])]) assert.deepStrictEqual(await words(chat), [text], text);
+    // slow to come, as the first search for the chat that made a PR of his is: that it is looked for
+    let answer;
+    const slow = words(() => new Promise((r) => { answer = r; }));
+    assert.deepStrictEqual(said, [], 'not at once');
+    for (let i = 0; i < 200 && !said.length; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.deepStrictEqual(said, ['Looking for its chat…']);
+    answer({ result: 'created' });
+    assert.deepStrictEqual(await slow, ['Looking for its chat…', '']);
+    await words({ result: 'created' });
+    await new Promise((r) => setTimeout(r, 60));
+    assert.deepStrictEqual(said, [''], 'nor after an answer that came at once');
+    const soon = () => new Promise((r) => { setTimeout(() => r({ result: 'created' }), 5); });
+    assert.deepStrictEqual(await words(soon), [''], 'nor for one that takes a moment: the words would only flicker');
+  }
   // the page's messages reach it through the sidebar, and a page made is told what is known
   {
     const vscode = fakeVscode(), heard = [];
@@ -102,16 +137,25 @@ const last = (h) => h.posted.at(-1);
     const sidebar = new GannetSidebar({ vscode, tree, workspaces: { list: () => [] }, home: '/h', extensionUri: vscode.Uri.file('/ext') });
     await sidebar._handle({ type: 'waitingOpen', url: 'u' });   // before it is set: nothing
     const note = (what) => (...a) => { heard.push([what, ...a]); };
-    sidebar.waiting = { open: note('open'), clear: note('clear'), openMore: note('more'), tell: note('tell') };
+    await sidebar._handle({ type: 'claudeChat', row: 'you:u', url: 'u' });
+    sidebar.waiting = { open: note('open'), clear: note('clear'), openMore: note('more'), tell: note('tell'), openChat: async (url, say) => { heard.push(['chat', url]); say('here'); } };
     await sidebar._handle({ type: 'waitingOpen', url: 'u' });
     await sidebar._handle({ type: 'waitingClear', url: 'u', mark: 'm' });
     await sidebar._handle({ type: 'waitingMore' });
     assert.deepStrictEqual(heard, [['open', 'u'], ['clear', 'u', 'm'], ['more']]);
+    // the button on a row that opens its PR's chat: what there is to say goes back to the page, for that row
+    const told = [];
+    sidebar.post = (m) => told.push(m);
+    await sidebar._handle({ type: 'claudeChat', row: 'you:u', url: 'u' });
+    assert.deepStrictEqual([heard.pop(), told], [['chat', 'u'], [{ type: 'claudeChatNote', row: 'you:u', text: 'here' }]]);
+    delete sidebar.post;
     sidebar.store.root = async () => null;
     sidebar.refreshWorkspaces = () => {};
     await sidebar._handle({ type: 'ready' });
     assert.deepStrictEqual(heard.at(-1), ['tell']);
-    const html = require('../src/page.js').pageHtml({ cspSource: 'x', scriptUri: 'P', selectUri: 'S', boxUri: 'B', waitingUri: 'WAIT', nonce: 'n' });
+    const html = require('../src/page.js').pageHtml({ cspSource: 'x', scriptUri: 'P', selectUri: 'S', boxUri: 'B', waitingUri: 'WAIT', rowChatUri: 'ROW', rowChatCssUri: 'LOOKS', nonce: 'n' });
+    assert.match(html, /<\/style><link rel="stylesheet" href="LOOKS"><\/head>/, "the chat button's looks, after the page's own");
+    assert.match(html, /<script nonce="n" src="ROW"><\/script><script nonce="n" src="WAIT">/);
     const script = html.indexOf('<script nonce="n" src="WAIT">'), place = html.indexOf('id="waiting" hidden');
     assert.ok(script > 0 && script < html.indexOf('src="P"'), 'let in, and loaded before the page that uses it');
     assert.ok(place > 0 && place < html.indexOf('Workspaces</div>'), 'above Workspaces, and nothing there until it is known');
@@ -120,8 +164,31 @@ const last = (h) => h.posted.at(-1);
     require('vm').runInNewContext(require('fs').readFileSync(require.resolve('../media/waiting.js'), 'utf8'), { window: win });
     assert.strictEqual(typeof (win.GannetWaiting || {}).attach, 'function', 'window.GannetWaiting');
     vscode.window.registerWebviewViewProvider(GannetSidebar.viewType, sidebar);
-    assert.ok(vscode._resolveView('gannet.main').webview.html.includes('/ext/media/waiting.js'));
+    const made = vscode._resolveView('gannet.main').webview.html;
+    for (const file of ['waiting.js', 'rowChat.js', 'rowChat.css']) assert.ok(made.includes(`/ext/media/${file}"`), file);
     sidebar.dispose();
+  }
+  // the rows have the button while the Agents part is there, with the icon a new chat would open with now (note 224)
+  {
+    const vscode = fakeVscode(), services = new Services({ log: assert.fail }), agents = offering(SPLASH);
+    const tree = { onDidChangeTreeData() {}, roots: async () => [], children: async () => [] };
+    const sidebar = new GannetSidebar({ vscode, tree, workspaces: { list: () => [] }, home: '/h', extensionUri: vscode.Uri.file('/ext'), services: services.forPart('repos') });
+    sidebar.refreshWorkspaces = () => {}; sidebar.store.root = async () => null;
+    vscode.window.registerWebviewViewProvider(GannetSidebar.viewType, sidebar);
+    const view = vscode._resolveView('gannet.main');
+    const told = () => view._posted.filter((m) => m.type === 'claudeChatIcon').map(({ type, ...m }) => m);
+    await view._send({ type: 'ready' });
+    assert.deepStrictEqual(told(), [], 'not there yet: the page starts without the button');
+    const offer = services.offer('agents', 'newChatIcon', agents.value);
+    agents.change(CUBE);
+    await view._send({ type: 'ready' });   // a page drawn again (its view hidden and shown) knows nothing
+    agents.change(null);
+    offer.dispose();
+    assert.deepStrictEqual(told(), [{ on: true, icon: SPLASH }, { on: true, icon: CUBE }, { on: true, icon: CUBE }, { on: true, icon: null }, { on: false, icon: null }]);
+    services.offer('agents', 'newChatIcon', agents.value);
+    assert.strictEqual(agents.listening.size, 1);
+    sidebar.dispose();
+    assert.strictEqual(agents.listening.size, 0);
   }
 
   // ---- the page
@@ -266,7 +333,7 @@ const last = (h) => h.posted.at(-1);
     const el = (key) => { const e = { dataset: { key }, focus: (o) => { focused = e; still = !!o && o.preventScroll === true; }, closest: (q) => (q === '[data-key]' ? e : q === '[data-fold]' && key.startsWith('fold:') ? { dataset: { fold: key.slice(5) } }
       : q === '[data-more]' && key === 'more' ? e : q === '.wrow' && /^(needs|you|teams|bots):/.test(key) ? { dataset: { url: key.replace(/^\w+:/, ''), mark: 'm' } } : null) }; return e; };
     const root = { get innerHTML() { return html; }, set innerHTML(h) { html = h; els = [...h.matchAll(/data-key="([^"]*)"/g)].map((m) => el(m[1])); },
-      hidden: true, querySelectorAll: () => els, contains: (x) => !!x && els.includes(x), addEventListener: (t, fn) => { on[t] = fn; } };
+      hidden: true, querySelectorAll: (q) => (q === '[data-key]' ? els : []), contains: (x) => !!x && els.includes(x), addEventListener: (t, fn) => { on[t] = fn; } };
     const page = W.attach({ root, folds, save: () => { saves++; }, post: (m) => posted.push(m), drawn: () => { draws++; }, now: () => now, active: () => focused, every: (fn, ms) => { tick = [fn, ms]; } });
     tick[0]();
     assert.strictEqual(draws, 0, 'nothing to age yet');

@@ -188,10 +188,10 @@ waiting on a permission prompt or a question while hidden starts with
 was open, no longer counts as waiting. Closing the editor tab closes the
 session.
 
-**`sidebar`**: sessions are tabs inside the Agentic Development view,
+**`sidebar`**: sessions are tabs inside the AI Agents view,
 under its icon in the activity bar.
 
-With no tab of its own, the Perch view lists the past sessions of the
+With no tab of its own, the AI Agents view lists the past sessions of the
 workspace folder, Claude's and Codex's together, newest first, under the
 two buttons that start a new tab. Type to search: switching to the view
 puts the focus in the search box. Click a session to open it, or to go
@@ -203,9 +203,14 @@ named "… (fork)", with the settings of the tab open on the original, and
 the original is left as it is. Codex rows have none: Codex forks only in
 its own terminal (`codex fork`).
 
-Tabs across the top of the list show the folder's other parts, each with
-its count. The search box searches the tab showing, and picking a tab
-puts the focus in it:
+The list keeps up by itself: a new chat is in it as its first answer
+begins, a chat you close stays there to go back to, and a new name shows
+there wherever you gave it. The ages, and the order, are those of the
+last time the list was read; **↻** above it reads it again.
+
+Tabs across the top of the list show the folder's other parts; hover one
+for how many it has. The search box searches the tab showing, and picking
+a tab puts the focus in it:
 
 - **Skills**: your repositories come first
   ([below](#skills-commands-sub-agents-and-servers-of-your-repositories)),
@@ -250,12 +255,14 @@ puts the focus in it:
   used ([below](#skills-commands-sub-agents-and-servers-of-your-repositories)).
   Agentic Works fetches the list once a window, and again on ↻ or the
   switch turned on. The search finds them too.
-- **Rules**: a line for each rule that decides what names a tab's work and
-  what is in Needs you, under headings that say who goes by it, code or the
-  AI: the topic, with the rule of the tab in front (of this window's own
-  chats) and the company's; Needs you in Teams, in Email, in Jira, in
-  Confluence and in Repos, each while it is on; and what a small model then
-  does in Teams and Email, with your own rule and the company's (see below).
+- **Rules**: a line for each rule that decides what names a tab's work, when
+  a to-do alerts and what is in Needs you, under headings that say who goes
+  by it, code or the AI: the topic, with the rule of the tab in front (of
+  this window's own chats) and the company's; the alerts of your
+  [to-dos](#to-dos-at-the-top-of-the-side-bar), and the ones offered under
+  an answer; Needs you in Teams, in Email, in Jira, in Confluence and in
+  Repos, each while it is on; and what a small model then does in Teams and
+  Email, with your own rule and the company's (see below).
   Each has a switch, but for *Emails like
   ones you picked*, which a click lists, to take one off, and your own rule
   while there is none or its file can't be read. Off, a rule of the code's
@@ -312,22 +319,57 @@ and each resumes its session.
 
 ### To-dos at the top of the side bar
 
-For what comes to mind while every tab is busy: type a few words in the box at the top of Agentic Development and press
-Enter. Once a tab is free, **⧉** copies the words, for its message box. The line stays and turns grey, until **×** takes
-it off; **Undo** in its place brings it back. Double-click the words to change them. The list is the same in all of your
-windows on this computer, in `~/.config/agentic-works/todo/list.json`, and no agent is shown it. The design is
-[note 290](../../docs/notes/290-side-bar.to-do-list.md).
+For what comes to mind while every tab is busy: type a few words in the box at the top of the AI Agents side bar and
+press Enter. Once a tab is free, **⧉** copies the words, for its message box. The line stays and turns grey, until **×**
+takes it off; **Undo** in its place brings it back. Double-click the words to change them. The list is the same in all
+of your windows on this computer, in `~/.config/agentic-works/todo/list.json`, and no tab's agent is shown it. The
+design is [note 290](../../docs/notes/290-side-bar.to-do-list.md).
+
+**Say when, and it alerts.** *Check PR 12 in 1 day*, *call the bank at 3pm* and *renew the badge on Friday* each get a
+bell on their line. At that time the words pulse between their own colour and red, and the side bar's icon has a number.
+A click on the words stops it, and so does copying, changing or removing the to-do.
+
+- Hover the bell for the time. A click on it switches that alert off, and another on again. On a touch screen the time
+  is under the words.
+- *In 1 day* counts from when you pressed Enter. A day with no hour means 9 AM, and *tonight* typed in the evening an
+  hour later.
+- An alert comes once: *every Monday* is the next one alone.
+- **⧉** leaves out the words that say when, as a tab that got them might wait the day itself.
+- What came due while VS Code was closed pulses once you open it.
+
+**Under an answer that leaves you something to do later,** such as "check again in a day whether the errors are gone",
+the tab offers a to-do for it. **Add to-do** puts it on the list, with its alert; **×** or your next message takes the
+offer away.
+
+**Or tell a tab:** *remind me tomorrow to check PR 12*. Its agent puts it on the list with Agentic Works'
+`agentic-works-todo` skill, through the folder `~/.config/agentic-works/todo/new/`. A Claude tab in a mode that asks
+shows a prompt first. Hover such a to-do, and it says that an agent left it.
+
+A small model reads a to-do's words once, when you add or change them, on the Claude profile used last. It reads the
+end of an answer only where that has words of a time to come, on the tab's own profile. Secrets are hidden first, and a
+day has at most 200 runs for to-dos and 100 for answers. Two lines in the Rules tab, under *To-dos*, open what the model
+is asked, and have a switch:
+
+| Line | Setting | Off |
+| --- | --- | --- |
+| Alerts for to-dos that say when | `agents.todoAlerts.enabled` | No to-do is read: no bell, no alert, and nothing offered under an answer. On again, the alerts that were set are back |
+| Offers a to-do under an answer | `agents.todoOffers.enabled` | No answer is read for one |
 
 ### Chats of your other windows
 
 A chat runs in the VS Code window that its tab is in. Another window on the same machine, such as VS Code on the web
 opened on your tablet, can show it in a **shared tab** and drive it: you type, answer its prompts, stop it or change its
-model from either window, and no second agent starts. A quiet line in the tab says where the chat runs.
+model from either window, and no second agent starts. Such a tab has a blue title, and a blue band in it says "Remote
+session" and where the chat runs.
 
 Every list of sessions begins with the chats of your other windows, a group for each window, such as "works (desktop) ·
-4 chats, 1 waits for you": the Perch view's, **Go back to** and **All sessions…** in the **+** list, and the box of
+4 chats, 1 waits for you": the AI Agents view's, **Go back to** and **All sessions…** in the **+** list, and the box of
 `Agents: Sessions…`. Each row says how its chat stands: "waits for you", "working", or "done" and how long ago. A click
 opens it in a shared tab.
+
+Where both windows are on the same desktop, the group leaves out each chat at rest that you have here already, in the
+list below it or in a tab. So it has the chats of another folder, and those that work or wait for you, and with none of
+these there is no group. A chat that began over there is in the list once its turn has ended.
 
 - **A session of this folder that is open in another window** has "open in works (desktop)" on its own row as well. A
   click on it opens it shared, and so does the chat button at the foot of the ticket, the Teams chat or the pull request
@@ -356,7 +398,7 @@ Only your own windows on one machine are joined, and what they tell each other s
 ## Tabs
 
 Press **+** to open the list of profiles, headed *New tab on*: in the editor
-title bar, in the title bar of Agentic Development (beside Connections), or in
+title bar, in the title bar of the AI Agents view (beside Connections), or in
 the sidebar view's tab bar. Every profile of both vendors is a row, with its mark
 and its way in grey. To name the tab, type a name in the box at the top
 first; Enter there opens it on the first row. Click a row to open a tab on it, or **›** to pick one of
@@ -781,7 +823,7 @@ a terminal, as elsewhere. See
 (`Signed in as <email>`, `Connected with …`) and its controls: **Sign In** for a Claude sign-in, **Log In** and
 **Device Code** for ChatGPT, then **Change…**, and **Rename** and **Remove** on those you added. The profile Connect
 Claude set up has Connect Claude's control in place of its way's, then **Change…** unless it is the company's gateway
-profile. The company's sign-in profile has **Sign In** alone. The **Connections** button of Agentic Development opens
+profile. The company's sign-in profile has **Sign In** alone. The **Connections** button of the AI Agents view opens
 the page at the profile of the active tab (of this window's own chats), and the list's plug at its own tab's.
 
 - **Change…** opens the profile's name, its icon (below) and its way's form. A Claude sign-in's, ChatGPT's and the
@@ -1063,7 +1105,7 @@ from the gear on a workspace line in the Repos sidebar, and a copy's in its repo
 from the copy's row or the repo's). Five more are not about a folder and are set
 once for every tab: run shell commands, fetch from the web, read from Jira, Confluence, Teams, …, send, post or change
 there, and start sub-agents. They live in the central **Permissions** tab, opened from the **Permissions** entry in the
-Agents sidebar (or the shield in the Repos sidebar's title bar), and all start on, in a fresh install and in one
+AI Agents side bar (or the shield in the Repos sidebar's title bar), and all start on, in a fresh install and in one
 updated from an earlier version. The tab's **This tab** section shows, for one Claude tab, each of the ten rows, whether
 it is on or asks, and where that comes from; it follows the Claude tab used last. **Permissions…**, the last row of a
 Claude tab's permission mode menu, opens it for that tab. It opens where a file would, as a repo's tab does, and
@@ -1221,11 +1263,12 @@ named the same way, by a file with what the page shows, labelled `(PR)` or `(com
 ([note 521](../../docs/notes/521-repo-tab.branch-and-commits.md)).
 
 **Open chat.** The button at the foot of the other parts' tabs (a Teams chat, an email thread, a Jira ticket, a
-Confluence page, a PR, a commit) has the icon a new chat would open with now, which this part offers the others
-(`src/newChatIcon.js`): that of the profile you last used for a Claude tab. It calls the hidden command
-`perch.openItemChat`, which opens the item's one Claude chat, sending nothing, or makes it with
-its box empty for your question, nothing sent. A sentence naming the item goes ahead of the new chat's first message,
-unseen in its bubble. A chat open in another window is shown here in a [shared tab](#chats-of-your-other-windows), and
+Confluence page, a PR, a commit), and on these items' rows in the side bars, has the icon a new chat would open with
+now, which this part offers the others (`src/newChatIcon.js`): that of the profile you last used for a Claude tab. It
+calls the hidden command `perch.openItemChat`, which opens the item's one Claude chat, sending nothing, or makes it
+with its box empty for your question, nothing sent. A sentence naming the item goes ahead of the new chat's first
+message, unseen in its bubble. A chat open in another window is shown here in a
+[shared tab](#chats-of-your-other-windows), and
 only named where that window can't share it ([note 224](../../docs/notes/224-tab.open-chat.md)). A
 PR's chat is the one that made it on this machine, if one did; one that only mentioned it doesn't count, and for a PR
 said to be another person's (`pr.mine` false) none is looked for. The chat shown has the keyboard in its box, a draft
@@ -1267,19 +1310,20 @@ message's line. Nothing is sent: they go with your next message, in a `<tldr_ahe
 the item, and a chat read back later draws that block as the TL;DR it was. `agents.needsYouTldr.enabled` (on by
 default) turns it off: nothing is read or run, and a chat opens as above.
 
-**Not for you.** While `agents.needsYouFilter.enabled` is on too (on by default), Teams and Email ask each run to
+**What asks nothing.** While `agents.needsYouFilter.enabled` is on too (on by default), Teams and Email ask each run to
 judge (`judge` in the request) and mark the message that put the row there (`reason`); Email's emails also say whom
 each went to (`to`: "to you alone", "to you and 12 others", "you on CC"). A run that reads that message whole is asked,
 after its lines, for a verdict line: `VERDICT: yes`, `VERDICT: unsure`, or `VERDICT: no, ` and the kind that fits
 best, of ten, from "a file-share notice" to "nothing asked of you"; no only when it is sure. Every verdict line is
 taken out before the lines are kept, and the answer adds `verdict`, `{ asks, kind }`: `asks` true, false or null
 (unsure), `kind` the kind's id or null. With no verdict that can be read, or verdict lines that don't all say the
-same, it adds `unjudged: 'no verdict'`. A run whose 8,000 characters cut or leave out the marked message is asked as
-above and adds `unjudged: 'not read'`; one not asked to judge, or with this switch off, is asked as above, byte for
-byte. The output's line for a run ends with its verdict (`yes`, `unsure`, or `no` and the kind's id), or why it is
-unjudged; never the kind's words.
-Teams and Email keep the verdict and fold the rows it is sure ask nothing (their READMEs); in Teams a row you have read
-also leaves, unless its verdict is yes. Every Needs you run, this
+same, it adds `unjudged: 'no verdict'`. An email thread whose later emails leave the marked one out of the 8,000
+characters is read only as far as that one. Any other run that cuts or leaves out the marked message is asked as above
+and adds `unjudged: 'not read'`; one not asked to judge, or with this switch off, is asked as above, byte for byte. The
+output's line for a run ends with its verdict (`yes`, `unsure`, or `no` and the kind's id), or why it is unjudged; never
+the kind's words.
+Teams and Email keep the verdict, and what it is sure asks nothing leaves Needs you (their READMEs); in Teams a row you
+have read also leaves, unless its verdict is yes. Every Needs you run, this
 switch on or off, is one of the day's 100: each start of `claude`, Haiku's fallback included, is counted just before
 it in `~/.config/agentic-works/agents/counts/` as `runs.<teams|email|other>.<reason|talk>` (a start of `codex` as
 `runs.<teams|email|other>.<reason|talk>.codex`, against the same 100), every window and editor
@@ -2125,6 +2169,10 @@ itself is installed with `make install` in the repository's root.
 - `src/stay.js` — which chat's tab you are in, whose message box then takes the keyboard
 - `src/chatPicks.js` — what was picked for a chat, as a file, for a window that is opened later; no VS Code dependency
 - `src/todoList.js` — the to-do list at the top of the side bar, a file that every window reads; no VS Code dependency
+- `src/todoHost.js`, `src/todoTime.js` — its alerts in a window, and the time that a to-do's words name; no VS Code
+  dependency
+- `src/chatOffer.js`, `src/todoOffer.js` — the to-do that a tab offers under its last answer, and what an answer leaves
+  you to do later; no VS Code dependency
 - `scripts/cubeIcon.js` — draws the cube's files in `media/`; run by hand, not shipped
 - `media/cube-*.svg` — the cube, a profile's icon: still and turning, for a light and a dark theme
 - `src/voice.js`, `src/voiceHost.js` — the speech-to-text engine, and dictation
@@ -2163,6 +2211,9 @@ itself is installed with `make install` in the repository's root.
 - `test/voice.test.js` — the engine, against a stand-in server
 - `test/todoList.test.js`, `test/todoPage.test.js` — the to-do list: its file, in a throwaway folder, and its lines in
   the page
+- `test/todoHost.test.js`, `test/todoTime.test.js` — its alerts, with a clock and a small model of the tests' own
+- `test/chatOffer.test.js`, `test/todoOffer.test.js`, `test/chatOfferHost.test.js`, `test/offerPage.test.js` — the to-do
+  offered under an answer: when and what, in a window with a made-up agent, and in the page
 - `test/codeIndex.test.js` — codebase search's install and server choice, against a stand-in Python
 - `test/codeindex_test.py` — the index, against throwaway git repositories, no model
 - `test/codeservice_test.py` — the service, the indexer and the tabs' servers, against throwaway git repositories and

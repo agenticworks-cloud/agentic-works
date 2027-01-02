@@ -60,8 +60,8 @@ What matters to you in Teams and Email, in your own words, one rule a line. For 
   File shares from Kim matter to me.
   Lunch invites never matter to me.
 
-A small model goes by them when it sorts Needs you: what you say matters stays up, what you say doesn't goes to
-Not for you. They go for messages from now on. Up to 1,000 characters; a comment like this one isn't read.
+A small model goes by them when it sorts Needs you: what you say matters stays, what you say doesn't leaves. They go
+for messages from now on. Up to 1,000 characters; a comment like this one isn't read.
 -->
 `);
   assert.strictEqual(N.ownRule(at), null, 'no rule yet');
@@ -209,10 +209,18 @@ assert.strictEqual(N.DEFAULT_RULE, 'agentic-works:/needs-you-rule.md');
   const shown = lines.filter((l) => l.startsWith('    ')).map((l) => l.slice(4)).join('\n');
   assert.strictEqual(shown, asked.split('2026-01-02 03:04').join('<when>'));
   assert.ok(text.startsWith("# Agentic Works' rule for Needs you\n\n") && text.endsWith('\n') && !text.endsWith('\n\n'));
-  assert.ok(text.includes('Only a sure no'));
-  assert.ok(text.endsWith("\n\nTo say what matters to you, tell any tab, or click your own line in the Rules tab of Agentic Development. The company's rule is needsYou in its company file.\n\n"
+  // what becomes of an answer, as note 610 has it for each part
+  assert.ok(text.includes('\n\nWhat becomes of its verdict:\n\n'
+    + '- Only a sure no takes a row out of Needs you. Its message stays in the chat, the channel or the Inbox. With a yes, an unsure or no verdict the row stays.\n'
+    + '- In Teams, a question mark keeps a row whatever the verdict, and so does an earlier message that still waits for you. '
+    + 'A one-to-one goes at once only for a plain thanks or ok, and else once you have read it, as any row does on an unsure. '
+    + 'A no by your own rule goes past all of that at once: the row is then again what it was for before, if anything. '
+    + "One by the company's rule goes past none of it.\n"
+    + '- In Email, each email of a thread is judged by itself: one that goes is as if it hadn\'t come, so an earlier one that may need you keeps the row. '
+    + 'An email that a rule you made with Needs me let in never goes.\n\nTo say what matters'), text.slice(-1900));
+  assert.ok(text.endsWith("\n\nTo say what matters to you, tell any tab, or click your own line in the Rules tab of the AI Agents side bar. The company's rule is needsYou in its company file.\n\n"
     + "The switches are in that tab too, those of the code's rules among them. \"A TL;DR on each row\" switches the model off (agents.needsYouTldr.enabled), "
-    + 'and "What asks nothing goes to Not for you" its verdict alone (agents.needsYouFilter.enabled). '
+    + 'and "What asks nothing leaves Needs you" its verdict alone (agents.needsYouFilter.enabled). '
     + "A rule in words that is switched off isn't there: yours with `<!-- off -->` as the first line of its file, the company's with a setting (agents.needsYouTldr.companyRule).\n"), text.slice(-800));
   // what it says isn't asked with neither rule: with that taken out, it is what such a run is asked
   const from = asked.indexOf('Go by these rules too'), to = asked.indexOf('The name and the messages'), end = asked.indexOf('\n', to);

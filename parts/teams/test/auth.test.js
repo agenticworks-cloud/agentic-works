@@ -264,3 +264,23 @@ test('a company app: a restart finds the editor session too', async () => {
   assert.strictEqual(await auth.accessToken(), 'editor-token');
   assert.strictEqual(auth.current().method, 'editor');
 });
+
+// ---- people's status (note 331): Presence.Read.All, held only when the token says so
+test('presenceIn reads the permission from the scopes; a token that lists none has not got it', () => {
+  assert.deepStrictEqual(A.PRESENCE_SCOPES, ['Presence.Read.All']);
+  assert.strictEqual(A.presenceIn(['Chat.ReadWrite', 'Presence.Read.All']), true);
+  assert.strictEqual(A.presenceIn(['Presence.Read']), false, 'his own status only');
+  assert.strictEqual(A.presenceIn([]), false);
+  assert.strictEqual(A.presenceIn(undefined), false);
+});
+
+test('a token file has people\'s status when its token says so, and createAuth forwards it', async () => {
+  for (const [scp, has] of [['Chat.ReadWrite Presence.Read.All', true], ['Chat.ReadWrite', false], [undefined, false]]) {
+    const f = A.createTokenFileAuth({ file: tokenFile({ oid: 'me', scp }), fetch: async () => null });
+    assert.strictEqual(f.hasPresence(), false, 'no token read yet');
+    const a = A.createAuth({ method: 'tokenFile', tokenFile: '/x', makeTokenFile: () => f });
+    assert.strictEqual(a.hasPresence(), false);
+    await a.signIn({});
+    assert.strictEqual(a.hasPresence(), has, String(scp));
+  }
+});

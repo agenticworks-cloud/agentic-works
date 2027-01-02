@@ -19,11 +19,12 @@ function chat(id, o) { return Object.assign({ id, chatType: 'group', topic: 'Cha
 
 const JWT = (payload) => ['{"alg":"none"}', JSON.stringify(payload), 's'].map((x, i) => (i < 2 ? Buffer.from(x).toString('base64url') : x)).join('.');
 const MY_TOKEN = JWT({ appid: 'cid', oid: 'me', tid: 'tid', upn: 'sean@example.com', name: 'Sean Ahn' });
-/** Microsoft's sign-in endpoints: a device code, then tokens (or what world.loginAnswers says, in order). */
+/** Microsoft's sign-in endpoints: a device code, then tokens (or what world.loginAnswers says, in order); world.noLogin: no network. */
 function login(world, url, init, calls) {
   const body = new URLSearchParams(String(init.body));
   calls.push({ method: 'POST', path: 'login:' + url.split('/').pop(), url, body: init.body, scope: body.get('scope'), clientId: body.get('client_id') });
   const ok = (b, status = 200, headers) => new Response(JSON.stringify(b), { status, headers: Object.assign({ 'content-type': 'application/json' }, headers) });
+  if (world.noLogin) throw new TypeError('fetch failed');
   if (url.endsWith('/devicecode')) return ok({ device_code: 'dc', user_code: world.userCode || 'ABCD-1234', verification_uri: 'https://microsoft.com/devicelogin', expires_in: 900, interval: 1 });
   const a = (world.loginAnswers || []).shift();
   if (a && a.never) return new Promise(() => {});   // still out when the test ends
@@ -236,8 +237,7 @@ const reads = (h, id) => h.fetch.calls.filter((c) => c.path.startsWith(`/chats/$
 const keys = (view) => needsOf(view).rows.map((r) => r.key);
 /** The ✓ on a row, as the page sends it: with the time of the message the row is drawn for. */
 function clearRow(view, key) {
-  const { rows, folded } = needsOf(view);
-  view.webview._receive({ type: 'clear', key, at: rows.concat(folded).find((r) => r.key === key).at });
+  view.webview._receive({ type: 'clear', key, at: needsOf(view).rows.find((r) => r.key === key).at });
 }
 
 test('a chat nobody wrote in stays out of Chats, as in Teams: read once per last message, back when someone writes (note 310)', async () => {
@@ -6062,6 +6062,105 @@ test('a tab is told the icon a new chat would open with as it is ready, before i
   assert.strictEqual(agents.listening.size, 0, 'followed no more once the part has stopped');
 });
 
+test("a row's button opens the conversation's chat as its tab's button does, with no tab: nothing is marked read, and it still needs him (note 224)", async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const agents = agentsStandIn(), specs = [];
+  ui.commands['perch.openItemChat'] = (spec) => { specs.push(spec); return { result: 'opened' }; };
+  try {
+    const { teams, channels, posts } = channelWorld();
+    const h = start(Object.assign(aheadWorld(), { teams, channels, posts }), { now: nowAt }); const view = ui.resolveSidebar();
+    await until(() => tldrIn(h, 'chat:g')); await settle();
+    const general = { kind: 'channel', teamId: TEAM, id: CHAN };
+    view.webview._receive({ type: 'claudeChat', row: 'needs:chat:g', ref: { kind: 'chat', id: 'g' }, name: 'Ops' });
+    view.webview._receive({ type: 'claudeChat', row: JSON.stringify(general), ref: general, name: 'chirp-test' });
+    await settle();
+    assert.deepStrictEqual([specs.length, ui.panels.length, h.world.marked, keys(view), lastState(view).chats.map((c) => c.unread)], [2, 0, [], ['chat:g'], [true]]);
+    assert.deepStrictEqual(view.webview.posted.filter((x) => x.type === 'claudeChatNote'), [], 'it opened here: nothing to say');
+    // the same chats as the tabs' buttons, in the same words, a Needs you row's with its TL;DR
+    const inTab = [];
+    for (const panel of [await openTab(h, 'g'), await openChannel(h)]) { panel.webview._receive({ type: 'openChat' }); await settle(); inTab.push(specs.at(-1)); }
+    assert.deepStrictEqual(specs.slice(0, 2), inTab);
+    assert.deepStrictEqual(specs.slice(0, 2).map((s) => [s.key, s.name, 'tldr' in s]), [['teams:chat:g', 'Ops', true], [`teams:channel:${TEAM}/${CHAN}`, 'chirp-test', false]]);
+  } finally { agents.off(); delete ui.commands['perch.openItemChat']; }
+});
+
+test('what the click has to say goes under its row: where the chat is, or that it could not be opened (note 224)', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  let answer = () => ({ result: 'elsewhere', window: 'acme' });
+  ui.commands['perch.openItemChat'] = (...a) => answer(...a);
+  try {
+    const h = start(chatWorld()); const view = ui.resolveSidebar(); await settle();
+    const said = async () => {
+      view.webview._receive({ type: 'claudeChat', row: 'r1', ref: { kind: 'chat', id: PLAT }, name: 'Design Team Chat' }); await settle();
+      return view.webview.posted.filter((x) => x.type === 'claudeChatNote').at(-1);
+    };
+    assert.deepStrictEqual(await said(), { type: 'claudeChatNote', row: 'r1', text: 'Its chat is open in the acme window.' });
+    answer = () => { throw new Error('no'); };
+    assert.strictEqual((await said()).text, "Couldn't open its chat; see the Agents output.");
+    h.api.conversations.me = async () => { throw new Error('offline'); };
+    const logged = ui.out.length;
+    assert.strictEqual((await said()).text, "Couldn't open its chat; see the Teams output.", 'who he is could not be read, which the page of a tab needs too');
+    assert.ok(ui.out.slice(logged).some((l) => /offline/.test(l)), 'and that output has why');
+  } finally { delete ui.commands['perch.openItemChat']; }
+});
+
+test("a row's chat that the lists don't have goes by the row's name (note 224)", async () => {
+  const specs = [];
+  ui.commands['perch.openItemChat'] = (spec) => { specs.push(spec); return { result: 'created' }; };
+  try {
+    start(chatWorld()); const view = ui.resolveSidebar(); await settle();
+    for (const ref of [{ kind: 'chat', id: 'old' }, { kind: 'channel', teamId: 'T9', id: 'K9' }]) view.webview._receive({ type: 'claudeChat', row: 'r', ref, name: 'Kim Lee' });
+    await settle();
+    assert.deepStrictEqual(specs.map((s) => [s.key, s.name, s.about]), [['teams:chat:old', 'Kim Lee', 'This chat is about the Teams chat Kim Lee (chat id old).'],
+      ['teams:channel:T9/K9', 'Kim Lee', 'This chat is about the Teams channel Kim Lee (team id T9, channel id K9).']]);
+  } finally { delete ui.commands['perch.openItemChat']; }
+});
+
+test("a row's chat in the lists goes by its own name, as its tab does, whatever the row's is (note 224)", async () => {
+  const specs = [], group = chat(PLAT, { topic: null, members: [mem('me', 'Sean Ahn'), mem('a', 'Ana Silva'), mem('b', 'Ben Doe'), mem('c', 'Kim Lee'), mem('d', 'Dana Fox')] });
+  ui.commands['perch.openItemChat'] = (spec) => { specs.push(spec); return { result: 'created' }; };
+  try {
+    start(Object.assign(chatWorld(), { chats: [group] })); const view = ui.resolveSidebar(); await settle();
+    view.webview._receive({ type: 'claudeChat', row: 'r', ref: { kind: 'chat', id: PLAT }, name: 'four of them' }); await settle();
+    assert.deepStrictEqual(specs.map((s) => [s.name, s.about]), [['Ana +3', `This chat is about the Teams chat Ana, Ben, Dana, +1 (chat id ${PLAT}).`]]);
+  } finally { delete ui.commands['perch.openItemChat']; }
+});
+
+test('a click on that button that names no conversation, or no row, opens no chat (note 224)', async () => {
+  const specs = [];
+  ui.commands['perch.openItemChat'] = (spec) => { specs.push(spec); return { result: 'none' }; };
+  try {
+    start(chatWorld()); const view = ui.resolveSidebar(); await settle();
+    const ref = { kind: 'chat', id: PLAT };
+    for (const m of [{ ref }, { row: 'r' }, ...[{}, { kind: 'chat' }, { kind: 'chat', id: '' }, { kind: 'chat', id: 9 }, { kind: 'channel', id: 'K9' }, { kind: 'team', id: 'T9' }].map((x) => ({ row: 'r', ref: x }))]) view.webview._receive({ type: 'claudeChat', name: 'Kim Lee', ...m });
+    await settle();
+    assert.deepStrictEqual([specs, view.webview.posted.filter((x) => x.type === 'claudeChatNote')], [[], []]);
+  } finally { delete ui.commands['perch.openItemChat']; }
+});
+
+test("the side bar's page has its rows' button before its own script, and the button's looks after its own (note 224)", async () => {
+  start(chatWorld()); const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual(view.webview.html.match(/[a-zA-Z]+\.(?:css|js)(?=")/g), ['sidebar.css', 'statusDot.css', 'rowChat.css', 'bell.js', 'rowChat.js', 'sidebar.js']);
+});
+
+test("the side bar is told the icon of its rows' button as its page is ready, each new one, and that the Agents part has gone (note 224)", async () => {
+  const registry = new Services({ log: assert.fail }), h = start(chatWorld(), { services: registry.forPart('teams') }), agents = offering(SPLASH);
+  registry.offer('agents', 'newChatIcon', agents.value); registry.withdraw('agents');   // with no side bar yet there is no page to tell
+  const view = ui.resolveSidebar(); await settle();
+  const told = () => view.webview.posted.filter((x) => x.type === 'claudeChatIcon').map(({ on, icon }) => [on, icon]);
+  const ready = () => view.webview._receive({ type: 'ready' });
+  ready();
+  assert.deepStrictEqual(told(), [], 'no Agents part: no row has a button');
+  registry.offer('agents', 'newChatIcon', agents.value);
+  agents.change(CUBE);
+  ready();   // the page loaded again, as it is after its side bar was hidden
+  registry.withdraw('agents');
+  assert.deepStrictEqual(told(), [[true, SPLASH], [true, CUBE], [true, CUBE], [false, null]]);
+  registry.offer('agents', 'newChatIcon', agents.value);
+  h.api.dispose();
+  assert.strictEqual(agents.listening.size, 0, 'followed no more once the part has stopped');
+});
+
 test('the rules are asked again every five minutes, and the timer stops with the part', async () => {
   const jira = jiraPart({});
   try {
@@ -6190,7 +6289,7 @@ test('Needs you ahead: a mention lands a group chat in Needs you; one run gets t
     const mark = ui.out.length;
     const h = start(aheadWorld(), { now: nowAt }); const view = ui.resolveSidebar();
     await until(() => tldrIn(h, 'chat:g'));
-    // each message's time is Graph's own, so the TL;DR's `to` is an ISO time. With Not for you's filter on (note 610),
+    // each message's time is Graph's own, so the TL;DR's `to` is an ISO time. With the filter on (note 610),
     // the run is asked to judge, and Ana's mention, the message that put the row there, is marked
     assert.deepStrictEqual(agents.calls, [{ key: 'teams:chat:g', name: 'Ops', unit: 'message', kind: 'group', me: 'Sean Ahn', judge: true, part: 'teams', trigger: 'reason', messages: [
       { from: 'Ben Carter', time: '2026-11-17T11:50:00Z', text: 'Deploy moved to Thursday' },
@@ -7087,10 +7186,9 @@ test("a change made by another window's store redraws Today and the Calendar tab
   } finally { dropCompanion(); }
 });
 
-// ---- Not for you (note 610): with the filter on, the TL;DR's run also judges whether the message that put the row
-// there asks something of him; a row it is sure asks nothing goes to the fold, out of the badge, with Needs me and
-// Clear all, and is listed after Needs you. teams/counts keeps what was let in, what moved, and what was left
-// unjudged, and why.
+// ---- The filter (note 610): with it on, the TL;DR's run also judges whether the message that put the row there asks
+// something of him; a row it is sure asks nothing leaves Needs you, its badge and its list, and the conversation's own
+// line has it still. teams/counts keeps what was let in, what left, and what was left unjudged, and why.
 const { createCounts, dayOf } = require('../src/counts');
 const FILTER = 'agents.needsYouFilter.enabled';
 const kim = (id, time, html) => msg(id, 'k', time, html, { from: { user: { id: 'k', displayName: 'Kim Lee' } } });
@@ -7110,15 +7208,16 @@ function fyiWorld() {
 const judged = (verdict, extra) => (spec) => Object.assign(linesOf(spec), verdict ? { verdict } : null, extra);
 const thanks = judged({ asks: false, kind: 'thanks' });
 /** Needs you's state on the page; none yet before the first render. */
-const needsNow = (view) => ((lastState(view) || {}).needs) || { rows: [], folded: [] };
+const needsNow = (view) => ((lastState(view) || {}).needs) || { rows: [] };
 const upKeys = (view) => needsNow(view).rows.map((r) => r.key);
-const foldKeys = (view) => (needsNow(view).folded || []).map((r) => r.key);
+/** Until a conversation's verdict has taken its row out of Needs you. */
+const letGo = (h, view, key = 'chat:k') => until(() => (folderOf(h).get(key) || {}).verdict && !upKeys(view).includes(key));
 /** The day's counts in the window's teams/counts, on the tests' clock. */
 const countsIn = (h) => createCounts({ dir: path.join(h.configDir, 'teams', 'counts'), now: nowAt }).read()[dayOf(nowAt())] || {};
 /** A TL;DR run's reads of a chat: its newest 50 (a poll reads 20). */
 const fullRead = (h, id) => h.fetch.calls.filter((c) => c.path === `/chats/${id}/messages?$top=50`).length;
 
-test("Not for you: the filter on, the run judges Kim's message, marked; its sure no moves her row to the fold, out of the badge, and is counted", async () => {
+test("The filter: on, the run judges Kim's message, marked; its sure no takes her row out of Needs you and the badge, and is counted; her chat's own line has it still", async () => {
   ui.focused = true;
   let release; const held = new Promise((r) => { release = r; });
   const agents = agentsStandIn({ answer: (spec) => held.then(() => thanks(spec)) });
@@ -7129,106 +7228,110 @@ test("Not for you: the filter on, the run judges Kim's message, marked; its sure
       judge: true, part: 'teams', trigger: 'reason', messages: [{ from: 'Kim Lee', time: at('11:50'), text: 'Thanks, that works', reason: true }],
       last: { time: at('11:40'), text: 'the keys are in the vault' } }]);
     // no delay: the row is in Needs you, and the badge counts it, until its verdict comes
-    assert.deepStrictEqual([upKeys(view), foldKeys(view), badge().value], [['chat:k'], [], 1]);
-    release(); await until(() => foldKeys(view).length > 0);
-    // kept with the TL;DR: the message it judged, when it was made, and no question of hers
-    assert.deepStrictEqual(folderOf(h).get('chat:k').verdict, { asks: false, kind: 'thanks', for: at('11:50'), at: '2026-11-17T12:00:05.000Z', question: false });
-    assert.deepStrictEqual([upKeys(view), needsNow(view).folded.map((r) => [r.key, r.preview, r.at]), badge()],
-      [[], [['chat:k', 'a thanks or an ok', at('11:50')]], { value: 0, tooltip: '' }]);
+    assert.deepStrictEqual([upKeys(view), badge().value], [['chat:k'], 1]);
+    release(); await letGo(h, view);
+    // kept with the TL;DR: the message it judged, when it was made, how far its run read, and no question of hers
+    assert.deepStrictEqual(folderOf(h).get('chat:k').verdict, { asks: false, kind: 'thanks', for: at('11:50'), at: '2026-11-17T12:00:05.000Z', to: at('11:50'), question: false });
+    assert.deepStrictEqual([upKeys(view), badge(), chatLine(view, 'k')], [[], { value: 0, tooltip: '' }, [true, 1, false]]);
+    assert.ok(!JSON.stringify(needsNow(view)).includes('Kim Lee'), 'the page is told nothing of it');
     assert.deepStrictEqual(countsIn(h), { 'teams.oneOnOne.in': 1, 'teams.oneOnOne.down.thanks': 1 });
   } finally { agents.off(); }
 });
 
-test("Not for you: a question in Kim's message keeps her row up whatever the verdict, counted as judged and kept up", async () => {
+test("The filter: a question in Kim's message keeps her row up whatever the verdict, counted as judged and kept up", async () => {
   ui.focused = true;
   const agents = agentsStandIn({ answer: thanks });
   try {
     const h = start(kimWorld('Can you check the keys?'), { now: nowAt }); const view = ui.resolveSidebar();
     await until(() => (folderOf(h).get('chat:k') || {}).verdict);
-    assert.deepStrictEqual(folderOf(h).get('chat:k').verdict, { asks: false, kind: 'thanks', for: at('11:50'), at: '2026-11-17T12:00:05.000Z', question: true });
-    assert.deepStrictEqual([upKeys(view), foldKeys(view), badge().value], [['chat:k'], [], 1]);
+    assert.deepStrictEqual(folderOf(h).get('chat:k').verdict, { asks: false, kind: 'thanks', for: at('11:50'), at: '2026-11-17T12:00:05.000Z', to: at('11:50'), question: true });
+    assert.deepStrictEqual([upKeys(view), badge().value], [['chat:k'], 1]);
     assert.deepStrictEqual(countsIn(h), { 'teams.oneOnOne.in': 1, 'teams.oneOnOne.up': 1 });
   } finally { agents.off(); }
 });
 
-test('Not for you: a one-to-one that asks nothing stays in Needs you, with the badge, until he reads it; the run is handed his last message (2026-12-24)', async () => {
+test('The filter: a one-to-one that asks nothing stays in Needs you, with the badge, until he reads it; the run is handed his last message (2026-12-24)', async () => {
   ui.focused = true; ui.panels.length = 0;
   const agents = agentsStandIn({ answer: judged({ asks: false, kind: 'fyi' }) });
   try {
     const h = start(kimWorld('Here is the repo: https://example.com/r'), { now: nowAt }); const view = ui.resolveSidebar();
     await until(() => (folderOf(h).get('chat:k') || {}).verdict); await settle();
     assert.deepStrictEqual(agents.calls[0].last, { time: at('11:40'), text: 'the keys are in the vault' });
-    assert.deepStrictEqual([upKeys(view), needsNow(view).rows[0].preview, foldKeys(view), badge().value], [['chat:k'], 'Here is the repo: https://example.com/r', [], 1]);
+    assert.deepStrictEqual([upKeys(view), needsNow(view).rows[0].preview, badge().value], [['chat:k'], 'Here is the repo: https://example.com/r', 1]);
     assert.deepStrictEqual(countsIn(h), { 'teams.oneOnOne.in': 1, 'teams.oneOnOne.up': 1 });
     assert.ok(!('more' in folderOf(h).get('chat:k').verdict), 'kept with a thanks alone');
     await openTab(h, 'k');
-    assert.deepStrictEqual([upKeys(view), foldKeys(view), badge().value], [[], [], 0]);
+    assert.deepStrictEqual([upKeys(view), badge().value], [[], 0]);
   } finally { agents.off(); }
 });
 
-test('Not for you: a link, then a thanks in a message of its own: the row stays up until he has read the link', async () => {
+test('The filter: a link, then a thanks in a message of its own: the row stays up until he has read the link, and its own run has found that it asks nothing', async () => {
   for (const read of [false, true]) {
     ui.focused = true;
     const agents = agentsStandIn({ answer: thanks });
     try {
+      let clock = nowAt();
       const w = kimWorld(); w.messages.k.splice(1, 0, kim('k1b', at('11:45'), 'https://example.com/repo'));
       if (read) w.chats[0].viewpoint = { lastMessageReadDateTime: at('11:46') };
-      const h = start(w, { now: nowAt }); const view = ui.resolveSidebar();
+      const h = start(w, { now: () => clock }); const view = ui.resolveSidebar();
       await until(() => (folderOf(h).get('chat:k') || {}).verdict); await settle();
       assert.strictEqual(folderOf(h).get('chat:k').verdict.more, read ? undefined : true);
-      assert.ok(!('before' in folderOf(h).get('chat:k')), 'what the run read under it is kept only when a rule of his own let it go');
-      assert.deepStrictEqual([upKeys(view), foldKeys(view), badge().value], read ? [[], ['chat:k'], 0] : [['chat:k'], [], 1], `read: ${read}`);
+      assert.deepStrictEqual((folderOf(h).get('chat:k').before || []).map((e) => e.theirs.id), read ? ['k1b'] : [], 'what the run read under it is kept once it is let go');
+      assert.deepStrictEqual([needsNow(view).rows.map((r) => r.preview), badge().value], [[read ? 'https://example.com/repo' : 'Thanks, that works'], 1], `read: ${read}`);
+      clock += 2 * 60000 + 1000;   // two runs of one conversation are two minutes apart
+      await h.api.refresh(); await until(() => agents.calls.length > (read ? 1 : 0)); await settle();
+      assert.deepStrictEqual([agents.calls.length, upKeys(view), badge().value], read ? [2, [], 0] : [1, ['chat:k'], 1], `two minutes on, read: ${read}`);
       h.api.dispose();
     } finally { agents.off(); }
   }
 });
 
-test('Not for you: a question mark inside a secret, which is hidden, asks nothing', async () => {
+test('The filter: a question mark inside a secret, which is hidden, asks nothing', async () => {
   ui.focused = true;
   const agents = agentsStandIn({ answer: thanks });
   try {
     const h = start(kimWorld(`password: ${['Xk9?', 'vQ2m!zR7'].join('')}`), { now: nowAt }), view = ui.resolveSidebar();
     await until(() => (folderOf(h).get('chat:k') || {}).verdict); await settle();
-    assert.deepStrictEqual([folderOf(h).get('chat:k').verdict.question, upKeys(view), foldKeys(view)], [false, [], ['chat:k']]);
+    assert.deepStrictEqual([folderOf(h).get('chat:k').verdict.question, upKeys(view)], [false, []]);
   } finally { agents.off(); }
 });
 
-test('Not for you: a second thanks after a plain one goes to the fold too', async () => {
+test('The filter: a second thanks after a plain one brings no row back either', async () => {
   ui.focused = true;
   const agents = agentsStandIn({ answer: thanks });
   try {
     let clock = nowAt();
     const w = kimWorld(), h = start(w, { now: () => clock }), view = ui.resolveSidebar();
-    await until(() => foldKeys(view).length > 0);
+    await letGo(h, view);
     const again = kim('k3', at('12:01'), 'thanks again!');
     w.messages.k.unshift(again); w.chats[0] = Object.assign({}, w.chats[0], { lastMessagePreview: again });
     clock += 3 * 60000;
     await h.api.refresh();
     await until(() => folderOf(h).get('chat:k').verdict.for === at('12:01')); await settle();
-    assert.deepStrictEqual([agents.calls.length, upKeys(view), foldKeys(view), badge().value], [2, [], ['chat:k'], 0]);
+    assert.deepStrictEqual([agents.calls.length, upKeys(view), badge().value], [2, [], 0]);
   } finally { agents.off(); }
 });
 
-test('Not for you: a lunch invite his own rule covers goes to the fold, question mark and all, and the next one too; read, the row leaves (note 612)', async () => {
+test('The filter: a lunch invite his own rule covers leaves Needs you, question mark and all, and so does the next one (note 612)', async () => {
   ui.focused = true; ui.panels.length = 0;
   const agents = agentsStandIn({ answer: judged({ asks: false, kind: 'yourRule' }) });
   try {
     let clock = nowAt();
     const w = kimWorld('Lunch at 12:30?'), h = start(w, { now: () => clock }), view = ui.resolveSidebar();
-    await until(() => foldKeys(view).length > 0);
+    await letGo(h, view);
     assert.deepStrictEqual(folderOf(h).get('chat:k').verdict,
-      { asks: false, kind: 'yourRule', for: at('11:50'), at: '2026-11-17T12:00:05.000Z', question: false });
-    assert.deepStrictEqual([upKeys(view), needsNow(view).folded.map((r) => [r.key, r.preview]), badge().value], [[], [['chat:k', 'by your rule']], 0]);
+      { asks: false, kind: 'yourRule', for: at('11:50'), at: '2026-11-17T12:00:05.000Z', to: at('11:50'), question: false });
+    assert.deepStrictEqual([upKeys(view), badge().value], [[], 0]);
     assert.deepStrictEqual(countsIn(h), { 'teams.oneOnOne.in': 1, 'teams.oneOnOne.down.yourRule': 1 });
     const again = kim('k3', at('12:01'), 'Or at 1?');
     w.messages.k.unshift(again); w.chats[0] = Object.assign({}, w.chats[0], { lastMessagePreview: again });
     clock += 3 * 60000;
     await h.api.refresh();
     await until(() => folderOf(h).get('chat:k').verdict.for === at('12:01')); await settle();
-    assert.deepStrictEqual([agents.calls.length, upKeys(view), foldKeys(view), badge().value], [2, [], ['chat:k'], 0]);
+    assert.deepStrictEqual([agents.calls.length, upKeys(view), badge().value], [2, [], 0]);
     assert.deepStrictEqual(folderOf(h).get('chat:k').ruled, [{ time: at('11:50') }, { time: at('12:01') }]);
     await openTab(h, 'k');
-    assert.deepStrictEqual([upKeys(view), foldKeys(view)], [[], []], 'read');
+    assert.deepStrictEqual(upKeys(view), [], 'read, and nothing comes back');
   } finally { agents.off(); }
 });
 
@@ -7238,10 +7341,10 @@ const lunchNever = (asks) => (spec) => {
   const its = spec.messages.find((m) => m.reason).text;
   return Object.assign(judged(/lunch/i.test(its) ? { asks: false, kind: 'yourRule' } : { asks, kind: null })(spec), { lines: [`Judged: ${its}`] });
 };
-/** Needs you's rows on the page, each with its text and its time, the fold's keys, and the badge. */
-const drawnIn = (view) => [needsNow(view).rows.map((r) => [r.preview, r.at]), foldKeys(view), badge().value];
+/** Needs you's rows on the page, each with its text and its time, and the badge. */
+const drawnIn = (view) => [needsNow(view).rows.map((r) => [r.preview, r.at]), badge().value];
 
-test("Not for you: a lunch invite his own rule lets go is as if it hadn't come: the question just before it, which no poll had by itself, is the row, judged in its turn (note 612)", async () => {
+test("The filter: a lunch invite his own rule lets go is as if it hadn't come: the question just before it, which no poll had by itself, is the row, judged in its turn (note 612)", async () => {
   ui.focused = true; ui.panels.length = 0;
   const agents = agentsStandIn({ answer: lunchNever(true) });
   try {
@@ -7249,7 +7352,7 @@ test("Not for you: a lunch invite his own rule lets go is as if it hadn't come: 
     const w = kimWorld('Lunch at 12:30?'), said = (key) => `Can you review the budget? The key is ${key}`;
     // the question holds a secret; under it, one from before the look-back, which is none of Needs you's
     w.messages.k = [w.messages.k[0], kim('k1b', at('11:45'), said(KEY)), kim('k0', '2026-11-08T09:00:00Z', 'Seen this?'), msg('k', 'me', '2026-11-07T09:00:00Z', 'hi')];
-    const h = start(w, { now: () => clock }), view = ui.resolveSidebar(), asked = [[[said(SHORT), at('11:45')]], [], 1];
+    const h = start(w, { now: () => clock }), view = ui.resolveSidebar(), asked = [[[said(SHORT), at('11:45')]], 1];
     await until(() => (folderOf(h).get('chat:k') || {}).verdict); await settle();
     assert.deepStrictEqual([folderOf(h).get('chat:k').ruled, folderOf(h).get('chat:k').before.map((e) => e.theirs.id), drawnIn(view)], [[{ time: at('11:50') }], ['k1b'], asked]);
     clock += 3 * 60000; await h.api.refresh();
@@ -7260,11 +7363,11 @@ test("Not for you: a lunch invite his own rule lets go is as if it hadn't come: 
     await openTab(h, 'k');
     assert.deepStrictEqual(drawnIn(view), asked, 'read, and it asks');
     clearRow(view, 'chat:k'); await settle();
-    assert.deepStrictEqual(drawnIn(view), [[], [], 0], 'cleared, and the invite with it');
+    assert.deepStrictEqual(drawnIn(view), [[], 0], 'cleared, and the invite with it');
   } finally { agents.off(); }
 });
 
-test("Not for you: in a channel, an invite his own rule lets go leaves the row, its TL;DR and Ask's to the mention before it, in its own thread (note 612)", async () => {
+test("The filter: in a channel, an invite his own rule lets go leaves the row, its TL;DR and Ask's to the mention before it, in its own thread (note 612)", async () => {
   ui.focused = true; ui.panels.length = 0;
   const agents = agentsStandIn({ answer: lunchNever(true) }), specs = [];
   ui.commands['perch.openItemChat'] = (spec) => { specs.push(spec); return { result: 'opened', filled: true }; };
@@ -7293,7 +7396,7 @@ test("Not for you: in a channel, an invite his own rule lets go leaves the row, 
   } finally { agents.off(); delete ui.commands['perch.openItemChat']; delete ui.config[FILTER]; }
 });
 
-test("Not for you: a channel's invite that he opens from there leaves it, and keeps its TL;DR in Ask as any row he has read does, until he clears it (note 612)", async () => {
+test("The filter: a channel's invite that he opens from there leaves it, and keeps its TL;DR in Ask as any row he has read does, until he clears it (note 612)", async () => {
   ui.focused = true; ui.panels.length = 0;
   const agents = agentsStandIn({ answer: lunchNever(true) }), specs = [];
   ui.commands['perch.openItemChat'] = (spec) => { specs.push(spec); return { result: 'opened', filled: true }; };
@@ -7301,9 +7404,9 @@ test("Not for you: a channel's invite that he opens from there leaves it, and ke
     const w = mentionWorld(); w.posts[CHAN][0].body.content = 'Sean, lunch?';
     const h = start(w, { now: at18 }), view = ui.resolveSidebar();
     await until(() => chanVerdict(h)); await settle(60);
-    assert.deepStrictEqual(drawnIn(view), [[], [CHAN_KEY], 0]);
+    assert.deepStrictEqual(drawnIn(view), [[], 0]);
     await openChannel(h);
-    assert.deepStrictEqual(drawnIn(view), [[], [], 0], 'read');
+    assert.deepStrictEqual(drawnIn(view), [[], 0], 'read');
     ui.panels.at(-1).webview._receive({ type: 'openChat' }); await settle();
     folderOf(h).put({ key: CHAN_KEY, aside: { id: 'p2', cleared: '2026-11-18T10:00:00Z' } }); await settle(300);   // Clear in another window
     ui.panels.at(-1).webview._receive({ type: 'openChat' }); await settle();
@@ -7311,7 +7414,7 @@ test("Not for you: a channel's invite that he opens from there leaves it, and ke
   } finally { agents.off(); delete ui.commands['perch.openItemChat']; }
 });
 
-test('Not for you: in a channel, a post of his in Teams, or a reply in each thread, answers at one pass both mentions that wait there under an invite his own rule let go; a reply in the thread of one, that one (note 612)', async () => {
+test('The filter: in a channel, a post of his in Teams, or a reply in each thread, answers at one pass both mentions that wait there under an invite his own rule let go; a reply in the thread of one, that one (note 612)', async () => {
   for (const [how, left] of [['post', []], ['replies', []], ['reply', ['2026-11-18T10:00:00Z']]]) {
     ui.focused = true; ui.panels.length = 0;
     const agents = agentsStandIn({ answer: lunchNever(true) });
@@ -7330,7 +7433,7 @@ test('Not for you: in a channel, a post of his in Teams, or a reply in each thre
   }
 });
 
-test("Not for you: in a channel, a post of his answers the question from before an invite his own rule let go, though one more mention has come since; his reply to the invite, in whose thread that one is, doesn't (note 612)", async () => {
+test("The filter: in a channel, a post of his answers the question from before an invite his own rule let go, though one more mention has come since; his reply to the invite, in whose thread that one is, doesn't (note 612)", async () => {
   for (const [how, left] of [['post', []], ['reply', ['2026-11-18T11:45:00Z']]]) {
     ui.focused = true; ui.panels.length = 0;
     // (what a hello is, the model can't tell)
@@ -7356,7 +7459,7 @@ test("Not for you: in a channel, a post of his answers the question from before 
   }
 });
 
-test("Not for you: the run is handed his last message with its secrets hidden, in a one-to-one and in a channel's thread", async () => {
+test("The filter: the run is handed his last message with its secrets hidden, in a one-to-one and in a channel's thread", async () => {
   const said = (id, time, extra) => msg(id, 'me', time, `the key is ${KEY}`, extra);
   const oneToOne = kimWorld(); oneToOne.messages.k[1] = said('k1', at('11:40'));
   const thread = hiddenMentionWorld(); thread.posts[CHAN][1].replies.push(said('r0', '2026-11-18T09:02:00Z', { replyToId: 'p1' }));
@@ -7372,7 +7475,7 @@ test("Not for you: the run is handed his last message with its secrets hidden, i
   }
 });
 
-test('Not for you: the filter off, no verdict is asked, and one kept leaves the row up, in the badge; on again it folds at once, with no run, and off again it is back', async () => {
+test('The filter: off, no verdict is asked, and one kept leaves the row up, in the badge; on again the row leaves at once, with no run, and off again it is back', async () => {
   ui.focused = true;
   const agents = agentsStandIn();   // lines only, as a run not asked to judge answers
   ui.config[FILTER] = false;
@@ -7384,17 +7487,17 @@ test('Not for you: the filter off, no verdict is asked, and one kept leaves the 
     // a verdict on her message, kept while the filter was on (another window's run, before it went off)
     folderOf(h).put({ key: 'chat:k', verdict: { asks: false, kind: 'thanks', for: at('11:50'), at: '2026-11-17T12:00:05.000Z', question: false } });
     await settle(300);
-    assert.deepStrictEqual([upKeys(view), foldKeys(view), badge().value], [['chat:k'], [], 1], 'off');
+    assert.deepStrictEqual([upKeys(view), badge().value], [['chat:k'], 1], 'off');
     ui.setConfig(FILTER, true);
-    assert.deepStrictEqual([upKeys(view), foldKeys(view), badge().value], [[], ['chat:k'], 0], 'on again, at once');
+    assert.deepStrictEqual([upKeys(view), badge().value], [[], 0], 'on again, at once');
     await settle(60);
     assert.strictEqual(agents.calls.length, 1, 'no run: the TL;DR kept reaches her message');
     ui.setConfig(FILTER, false);
-    assert.deepStrictEqual([upKeys(view), foldKeys(view), badge().value], [['chat:k'], [], 1], 'off again, at once');
+    assert.deepStrictEqual([upKeys(view), badge().value], [['chat:k'], 1], 'off again, at once');
   } finally { agents.off(); delete ui.config[FILTER]; }
 });
 
-test("Not for you: a group's @mention is judged at once; talk after it waits 15 minutes, not 2, runs as talk's, and moves the row only by its verdict on the mention", async () => {
+test("The filter: a group's @mention is judged at once; talk after it waits 15 minutes, not 2, runs as talk's, and moves the row only by its verdict on the mention", async () => {
   ui.focused = true;
   // the mention's run: an FYI; talk's first: the mention not read; its second: a mention in passing, made later
   const answers = [judged({ asks: false, kind: 'fyi' }), judged(null, { unjudged: 'not read' }),
@@ -7403,67 +7506,30 @@ test("Not for you: a group's @mention is judged at once; talk after it waits 15 
   try {
     let clock = nowAt();
     const w = fyiWorld();
-    const h = start(w, { now: () => clock }); const view = ui.resolveSidebar();
-    await until(() => foldKeys(view).length > 0);
+    const h = start(w, { now: () => clock }); const view = ui.resolveSidebar(), verdict = () => folderOf(h).get('chat:g').verdict;
+    await letGo(h, view, 'chat:g');
     // Ben's question is to the room: for an @mention, only the mention's own text could keep the row up
-    assert.deepStrictEqual([agents.calls[0].trigger, folderOf(h).get('chat:g').verdict.question, needsNow(view).folded[0].preview], ['reason', false, 'an FYI']);
+    assert.deepStrictEqual([agents.calls[0].trigger, verdict().question, verdict().kind], ['reason', false, 'fyi']);
     const talk = (id, hm, text) => { const m = msg(id, 'b', at(hm), text); w.chats[0] = chat('g', { topic: 'Ops', lastMessagePreview: m }); w.messages.g.unshift(m); };
     talk('g4', '11:58', 'and the rollback plan');
     clock += 2 * 60000 + 1000;
     await h.api.refresh(); await settle();
-    assert.deepStrictEqual([agents.calls.length, foldKeys(view)], [1, ['chat:g']], 'two minutes on: no run, and talk leaves the row in the fold');
+    assert.deepStrictEqual([agents.calls.length, upKeys(view)], [1, []], 'two minutes on: no run, and talk brings no row back');
     clock += 13 * 60000;
     await h.api.refresh(); await until(() => tldrIn(h, 'chat:g').to === at('11:58'));
     const t = agents.calls[1];
     assert.deepStrictEqual([t.trigger, t.judge, t.kind, t.messages.filter((m) => m.reason).map((m) => m.time)], ['talk', true, 'group', [at('11:55')]]);
-    assert.deepStrictEqual([foldKeys(view), needsNow(view).folded[0].preview], [['chat:g'], 'an FYI'], "talk's run judged nothing: the verdict before stands");
+    assert.deepStrictEqual([upKeys(view), verdict().kind], [[], 'fyi'], "talk's run judged nothing: the verdict before stands");
     talk('g5', '12:10', 'rolled back');
     clock += 15 * 60000 + 1000;
-    await h.api.refresh(); await until(() => (needsNow(view).folded[0] || {}).preview === 'a mention in passing');
-    // talk's verdict is on the mention, so it takes the place of the one before
-    assert.deepStrictEqual(folderOf(h).get('chat:g').verdict, { asks: false, kind: 'passing', for: at('11:55'), at: '2026-11-17T12:30:05.000Z', question: false });
+    await h.api.refresh(); await until(() => verdict().kind === 'passing');
+    // talk's verdict is on the mention, so it takes the place of the one before, with how far talk's run read
+    assert.deepStrictEqual(verdict(), { asks: false, kind: 'passing', for: at('11:55'), at: '2026-11-17T12:30:05.000Z', to: at('12:10'), question: false });
     assert.ok(!Object.keys(countsIn(h)).some((n) => n.includes('unjudged')), "talk's runs judge no row of their own: none counted unjudged");
   } finally { agents.off(); }
 });
 
-test('Not for you: Needs me on the page brings the row back up, in this window and in another on the same folder, and is counted', async () => {
-  ui.focused = true;
-  const agents = agentsStandIn({ answer: thanks });
-  try {
-    const h = start(kimWorld(), { now: nowAt }); const view = ui.resolveSidebar(); const badge1 = ui.treeViews['chirp.badge'];
-    await until(() => foldKeys(view).length > 0);
-    const h2 = start(kimWorld(), { now: nowAt, configDir: h.configDir }); const view2 = ui.resolveSidebar(); const badge2 = ui.treeViews['chirp.badge'];
-    await until(() => foldKeys(view2).length > 0);
-    assert.deepStrictEqual([badge1.badge.value, badge2.badge.value], [0, 0]);
-    view.webview._receive({ type: 'needsMe', key: 'chat:k', at: needsNow(view).folded[0].at });
-    assert.deepStrictEqual([upKeys(view), foldKeys(view), badge1.badge.value], [['chat:k'], [], 1], 'here, at once');
-    await until(() => upKeys(view2).length > 0);
-    assert.deepStrictEqual([upKeys(view2), foldKeys(view2), badge2.badge.value], [['chat:k'], [], 1], 'the other window, from the folder');
-    assert.deepStrictEqual([folderOf(h2).get('chat:k').held, countsIn(h)['teams.oneOnOne.back'], agents.calls.length], [at('11:50'), 1, 1]);
-  } finally { agents.off(); }
-});
-
-test("Not for you: Clear all on the page clears the fold's rows as it showed them; a row a newer message brought up meanwhile is left", async () => {
-  ui.focused = true;
-  const agents = agentsStandIn({ answer: thanks });
-  try {
-    const w = kimWorld();
-    const bens = msg('b2', 'b', at('11:45'), 'Thanks!');
-    w.chats.push(one('b', bens)); w.messages.b = [bens];
-    const h = start(w, { now: nowAt }); const view = ui.resolveSidebar();
-    await until(() => foldKeys(view).length === 2);
-    const shown = needsNow(view).folded.map((r) => ({ key: r.key, at: r.at }));
-    // Ben writes again, as another window's poll records it: his row is up until its verdict comes
-    folderOf(h).put({ key: 'chat:b', theirs: { id: 'b3', time: at('11:58'), from: 'Ben Carter', text: 'One more: can you look?', tip: 'One more: can you look?' } });
-    await until(() => upKeys(view).includes('chat:b'));
-    view.webview._receive({ type: 'clearAll', rows: shown });
-    assert.deepStrictEqual([upKeys(view), foldKeys(view), badge().value], [['chat:b'], [], 1]);
-    assert.deepStrictEqual([folderOf(h).get('chat:k').cleared, !!folderOf(h).get('chat:b').cleared], [at('11:50'), false]);
-    assert.strictEqual(countsIn(h)['teams.oneOnOne.cleared.fold'], 1);
-  } finally { agents.off(); }
-});
-
-test("Not for you: the day's runs used, nothing is claimed or read and the row stays up, unjudged: counted so with the filter on", async () => {
+test("The filter: the day's runs used, nothing is claimed or read and the row stays up, unjudged: counted so with the filter on", async () => {
   for (const filter of [true, false]) {
     ui.focused = true;
     const agents = agentsStandIn({ ready: () => ({ ok: false, why: "the day's 100 runs are used", cap: true }) });
@@ -7479,11 +7545,11 @@ test("Not for you: the day's runs used, nothing is claimed or read and the row s
   }
 });
 
-test('Not for you: the Agents part not ready (no Claude sign-in): no run goes, and the rows in the fold stay there', async () => {
+test('The filter: the Agents part not ready (no Claude sign-in): no run goes, and what an earlier one let go stays out', async () => {
   ui.focused = true;
   const agents = agentsStandIn({ ready: () => ({ ok: false, why: 'no Claude sign-in' }) });
   try {
-    // Kim's row folded by an earlier run; Ana's mention in Ops waits for its first
+    // Kim's thanks judged by an earlier run; Ana's mention in Ops waits for its first
     const w = aheadWorld(); const k = kimWorld(); w.chats.push(...k.chats); Object.assign(w.messages, k.messages);
     const kept = { key: 'chat:k', kind: 'oneOnOne', id: 'k', name: 'Kim Lee', face: 'k', hidden: false,
       theirs: { id: 'k2', time: at('11:50'), from: 'Kim Lee', text: 'Thanks, that works', tip: 'Thanks, that works' },
@@ -7491,26 +7557,20 @@ test('Not for you: the Agents part not ready (no Claude sign-in): no run goes, a
       verdict: { asks: false, kind: 'thanks', for: at('11:50'), at: '2026-11-17T11:51:00.000Z', question: false } };
     start(w, { now: nowAt, configDir: folderWith([kept]) }); const view = ui.resolveSidebar();
     await until(() => agents.asked.length > 0); await settle(60);
-    assert.deepStrictEqual([agents.calls.length, upKeys(view), foldKeys(view), badge().value], [0, ['chat:g'], ['chat:k'], 1]);
+    assert.deepStrictEqual([agents.calls.length, upKeys(view), badge().value], [0, ['chat:g'], 1]);
   } finally { agents.off(); }
 });
 
-test("Not for you: needs-you.teams lists Needs you's rows, then the fold's: how many, and each one's name, ids and kind; the filter off, the list as before", async () => {
+test("The filter: needs-you.teams lists what Needs you shows, and nothing of a row let go; the filter off, that one too", async () => {
   ui.focused = true;
   const agents = agentsStandIn({ answer: (spec) => (spec.key === 'teams:chat:k' ? thanks(spec) : linesOf(spec)) });
   try {
     const w = aheadWorld(); const k = kimWorld(); w.chats.push(...k.chats); Object.assign(w.messages, k.messages);
     const h = start(w, { now: nowAt }); const view = ui.resolveSidebar();
-    await until(() => (listOf(h) || '').includes('# Not for you'));
-    assert.strictEqual(needsOf(view).count, 1, "one row up and one in the fold: the count is Needs you's");
+    await letGo(h, view);
+    assert.strictEqual(needsOf(view).count, 1);
     const ops = ['## Ops', '  ids: chat id g', `  newest: Ana Silva, ${stamp(at('11:55'))}: @Sean the key is ${SHORT}, can you check?`, ...headerLines(tldrIn(h, 'chat:g'), '  ')];
-    assert.strictEqual(listOf(h), [...LIST_HEAD, '', ...ops, '',
-      '# Not for you: 1, judged by a small model to ask nothing of you; Needs me in the sidebar brings one back.',
-      '',
-      '## Kim Lee',
-      '  ids: chat id k',
-      '  not for you: a thanks or an ok',
-      ''].join('\n'));
+    assert.strictEqual(listOf(h), [...LIST_HEAD, '', ...ops, ''].join('\n'));
     ui.setConfig(FILTER, false);
     assert.strictEqual(listOf(h), [...LIST_HEAD, '', ...ops, '',
       '## Kim Lee',
@@ -7521,20 +7581,31 @@ test("Not for you: needs-you.teams lists Needs you's rows, then the fold's: how 
   } finally { agents.off(); delete ui.config[FILTER]; }
 });
 
-test("Not for you: with two chats in the fold, needs-you.teams counts and lists both", async () => {
-  ui.focused = true;
-  const agents = agentsStandIn({ answer: thanks });
-  try {
-    const w = kimWorld(), ok = msg('d2', 'b', at('11:45'), 'Thanks!');
-    w.chats.push(one('d', ok)); w.messages.d = [ok, msg('d1', 'me', at('11:35'), 'sent it')];
-    const h = start(w, { now: nowAt }); ui.resolveSidebar();
-    await until(() => (listOf(h) || '').includes('# Not for you: 2, '));
-    const fold = (listOf(h) || '').split('# Not for you: 2, ')[1] || '';
-    assert.ok(fold.includes('\n## Kim Lee\n') && fold.includes('\n## ' + BEN_REC.name + '\n'), listOf(h));
-  } finally { agents.off(); }
+test('The filter: an ask judged once more has its verdict already: nothing is counted unjudged when that run fails, or when the day has none left', async () => {
+  for (const how of ['fails', 'none left']) {
+    ui.focused = true;
+    let left = true;
+    const answers = [judged({ asks: true, kind: null }), judged({ asks: false, kind: 'fyi' }), () => ({ none: 'x' })];
+    const agents = agentsStandIn({ ready: () => (left ? { ok: true } : { ok: false, why: 'x', cap: true }), answer: (spec) => answers[agents.calls.length - 1](spec) });
+    try {
+      let clock = nowAt();
+      const ask = ana('g1', at('11:50'), 'Sean, please check the deploy', MENTION), fyi = ana('g2', at('12:01'), 'Sean, it is out', MENTION);
+      const w = { chats: [opsChat(ask)], messages: { g: [ask, msg('g0', 'me', at('09:00'), 'morning')] } };
+      const h = start(w, { now: () => clock }); const view = ui.resolveSidebar();
+      await until(() => agents.calls.length === 1); await settle();
+      w.messages.g.unshift(fyi); w.chats[0] = opsChat(fyi);
+      clock += 3 * 60000; await h.api.refresh(); await until(() => agents.calls.length === 2); await settle();
+      assert.deepStrictEqual(needsNow(view).rows.map((r) => r.preview), ['Ana: Sean, please check the deploy'], how);
+      left = how === 'fails'; const asked = agents.asked.length;
+      clock += 3 * 60000; await h.api.refresh(); await until(() => agents.asked.length > asked); await settle();
+      assert.deepStrictEqual([agents.calls.length, upKeys(view)], [left ? 3 : 2, ['chat:g']], how);
+      assert.deepStrictEqual(Object.keys(countsIn(h)).filter((n) => n.includes('unjudged')), [], how);
+      h.api.dispose();
+    } finally { agents.off(); }
+  }
 });
 
-test('Not for you: a run for the message that put the row there, left unjudged, is counted by why with the filter on; off, or after Sign Out, not', async () => {
+test('The filter: a run for the message that put the row there, left unjudged, is counted by why with the filter on; off, or after Sign Out, not', async () => {
   const cases = [['not read', judged(null, { unjudged: 'not read' }), 'unjudged.notRead'],
     ['no verdict', judged(null, { unjudged: 'no verdict' }), 'unjudged.noVerdict'],
     ['a verdict of another shape', judged({ asks: false, kind: 'gossip' }), 'unjudged.noVerdict'],
@@ -7569,7 +7640,7 @@ test('Not for you: a run for the message that put the row there, left unjudged, 
   } finally { agents.off(); }
 });
 
-test('Not for you: a run stopped by a Sign Out, or by the filter going off, counts nothing unjudged, also when it throws (Ruling 9)', async () => {
+test('The filter: a run stopped by a Sign Out, or by the filter going off, counts nothing unjudged, also when it throws (Ruling 9)', async () => {
   const got = {};   // each case's counts, the run ended
   // a Sign Out while the run's read, or the run, is out; then it throws
   for (const where of ['the read', 'the run']) {
@@ -7618,7 +7689,7 @@ test('Not for you: a run stopped by a Sign Out, or by the filter going off, coun
   });
 });
 
-test("Not for you: Kim's message that came while her row's run was out is judged too: one more run, for it, after the two minutes; its no folds the row", async () => {
+test("The filter: Kim's message that came while her row's run was out is judged too: one more run, for it, after the two minutes; its no takes the row out", async () => {
   ui.focused = true;
   // her first message's run: unsure; her second's: a thanks
   const answers = [judged({ asks: null, kind: null }), thanks];
@@ -7641,14 +7712,14 @@ test("Not for you: Kim's message that came while her row's run was out is judged
     await h.api.refresh(); await settle(60);
     assert.deepStrictEqual([agents.calls.length, upKeys(view)], [1, ['chat:k']]);
     clock += 61000;
-    await h.api.refresh(); await until(() => foldKeys(view).length > 0);
+    await h.api.refresh(); await letGo(h, view);
     assert.deepStrictEqual([agents.calls.length, (agents.calls[1] || {}).trigger, ((agents.calls[1] || {}).messages || []).filter((m) => m.reason).map((m) => m.time)],
       [2, 'reason', [at('11:52')]]);
-    assert.deepStrictEqual([folderOf(h).get('chat:k').verdict.for, foldKeys(view), badge().value], [at('11:52'), ['chat:k'], 0]);
+    assert.deepStrictEqual([folderOf(h).get('chat:k').verdict.for, upKeys(view), badge().value], [at('11:52'), [], 0]);
   } finally { agents.off(); }
 });
 
-test('Not for you: a message whose run kept its TL;DR but no verdict (not read, no verdict, an older Agents part) runs no more while no newer message comes', async () => {
+test('The filter: a message whose run kept its TL;DR but no verdict (not read, no verdict, an older Agents part) runs no more while no newer message comes', async () => {
   const cases = { 'not read': judged(null, { unjudged: 'not read' }), 'no verdict': judged(null, { unjudged: 'no verdict' }), 'an older Agents part': linesOf };
   for (const [how, answer] of Object.entries(cases)) {
     ui.focused = true;
@@ -7697,15 +7768,14 @@ test("his first name typed in a group chat (note 610): a message the count can't
   assert.deepStrictEqual(Object.keys(countsIn(h)).filter((k) => k.startsWith('teams.firstName.')), []);
 });
 
-test("Not for you: the run's by reaches the record, and a Codex-judged row counts apart, down and back", async () => {
+test("The filter: the run's by reaches the record, and a Codex-judged row counts apart", async () => {
   ui.focused = true;
   const agents = agentsStandIn({ answer: judged({ asks: false, kind: 'thanks' }, { by: 'codex' }) });
   try {
     const h = start(kimWorld(), { now: nowAt }); const view = ui.resolveSidebar();
-    await until(() => foldKeys(view).length > 0);
-    assert.deepStrictEqual(folderOf(h).get('chat:k').verdict, { asks: false, kind: 'thanks', for: at('11:50'), at: '2026-11-17T12:00:05.000Z', question: false, by: 'codex' });
-    view.webview._receive({ type: 'needsMe', key: 'chat:k', at: needsNow(view).folded[0].at });
-    assert.deepStrictEqual(countsIn(h), { 'teams.oneOnOne.in': 1, 'teams.oneOnOne.codex.down.thanks': 1, 'teams.oneOnOne.codex.back': 1 });
+    await letGo(h, view);
+    assert.deepStrictEqual(folderOf(h).get('chat:k').verdict, { asks: false, kind: 'thanks', for: at('11:50'), at: '2026-11-17T12:00:05.000Z', to: at('11:50'), question: false, by: 'codex' });
+    assert.deepStrictEqual(countsIn(h), { 'teams.oneOnOne.in': 1, 'teams.oneOnOne.codex.down.thanks': 1 });
   } finally { agents.off(); }
 });
 
@@ -7868,34 +7938,24 @@ test("One alert: a chat is marked only when the last look at it goes back to the
 });
 
 test("One alert: an @mention nobody here had found, under many posts and a plain message he cleared with the row, is a row with its @ and bold line, not marked read; a Clear of that one marks the chat", async () => {
-  for (const all of [false, true]) {
-    ui.focused = true;
-    const agents = all ? agentsStandIn({ answer: thanks }) : null;
-    try {
-      const first = ana('g1', at('11:00'), '@Sean thanks for the build', MENTION);
-      const w = { chats: [opsChat(first)], messages: { g: [first, msg('g0', 'b', at('09:00'), 'morning')] } };
-      const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
-      if (all) await until(() => foldKeys(view).length === 1);
-      const down = msg('g2', 'b', at('11:05'), '@Sean prod is down', MENTION), last = msg('g3', 'b', at('11:40'), 'looking');
-      const built = Array.from({ length: 25 }, (_, i) => app(`w${i}`, at(`11:${String(35 - i).padStart(2, '0')}`)));
-      const every = [last, ...built, down, first];
-      // a poll reads the newest 20, the last look 50
-      Object.defineProperty(w.messages, 'g', { get: () => (LAST_LOOK.test(w.path) ? every : every.slice(0, 20)) });
-      w.fail = (p) => { w.path = p; return undefined; };
-      w.chats = [opsChat(last)]; await h.api.refresh(); await settle();
-      assert.deepStrictEqual(folderOf(h).get('chat:g').mention.id, 'g1', 'all this window knows of');
-      if (all) view.webview._receive({ type: 'clearAll', rows: needsNow(view).folded.map((r) => ({ key: r.key, at: r.at })) });
-      else clearRow(view, 'chat:g');
-      await settle(80);
-      assert.deepStrictEqual([w.marked, needsNow(view).rows.concat(needsNow(view).folded || []).map((r) => r.at), chatLine(view, 'g')[0], chatLine(view, 'g')[2]], [[], [at('11:05')], true, true]);
-      await h.api.refresh(); await settle(80);
-      assert.deepStrictEqual([w.marked, needsNow(view).rows.concat(needsNow(view).folded || []).map((r) => r.at)], [[], [at('11:05')]], 'and stays');
-      if (needsNow(view).rows.length) clearRow(view, 'chat:g'); else view.webview._receive({ type: 'clearAll', rows: needsNow(view).folded.map((r) => ({ key: r.key, at: r.at })) });
-      await settle(80);
-      assert.deepStrictEqual([w.marked, upKeys(view), foldKeys(view), chatLine(view, 'g')], [['g'], [], [], QUIET]);
-      h.api.dispose();
-    } finally { if (agents) agents.off(); }
-  }
+  ui.focused = true;
+  const first = ana('g1', at('11:00'), '@Sean thanks for the build', MENTION);
+  const w = { chats: [opsChat(first)], messages: { g: [first, msg('g0', 'b', at('09:00'), 'morning')] } };
+  const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  const down = msg('g2', 'b', at('11:05'), '@Sean prod is down', MENTION), last = msg('g3', 'b', at('11:40'), 'looking');
+  const built = Array.from({ length: 25 }, (_, i) => app(`w${i}`, at(`11:${String(35 - i).padStart(2, '0')}`)));
+  const every = [last, ...built, down, first];
+  // a poll reads the newest 20, the last look 50
+  Object.defineProperty(w.messages, 'g', { get: () => (LAST_LOOK.test(w.path) ? every : every.slice(0, 20)) });
+  w.fail = (p) => { w.path = p; return undefined; };
+  w.chats = [opsChat(last)]; await h.api.refresh(); await settle();
+  assert.deepStrictEqual(folderOf(h).get('chat:g').mention.id, 'g1', 'all this window knows of');
+  clearRow(view, 'chat:g'); await settle(80);
+  assert.deepStrictEqual([w.marked, needsNow(view).rows.map((r) => r.at), chatLine(view, 'g')[0], chatLine(view, 'g')[2]], [[], [at('11:05')], true, true]);
+  await h.api.refresh(); await settle(80);
+  assert.deepStrictEqual([w.marked, needsNow(view).rows.map((r) => r.at)], [[], [at('11:05')]], 'and stays');
+  clearRow(view, 'chat:g'); await settle(80);
+  assert.deepStrictEqual([w.marked, upKeys(view), chatLine(view, 'g')], [['g'], [], QUIET]);
 });
 
 test('One alert: an ask he answered on his phone, with a later message there and read before the next poll, keeps no row', async () => {
@@ -7910,7 +7970,7 @@ test('One alert: an ask he answered on his phone, with a later message there and
     w.messages.k.unshift(next, msg('k3', 'me', at('12:00'), 'done, they work'));
     w.chats = [Object.assign({}, w.chats[0], { lastMessagePreview: next, viewpoint: { lastMessageReadDateTime: at('12:02') } })];
     await h.api.refresh(); await until(() => folderOf(h).get('chat:k').verdict.asks === null); await settle();
-    assert.deepStrictEqual([upKeys(view), foldKeys(view), folderOf(h).get('chat:k').mine], [[], [], at('12:00')]);
+    assert.deepStrictEqual([upKeys(view), folderOf(h).get('chat:k').mine], [[], at('12:00')]);
     const reads = () => h.fetch.calls.filter((c) => PLAIN_READ.test(c.path)).length, n = reads();
     await h.api.refresh(); await settle();
     assert.strictEqual(reads(), n, 'read once for it');
@@ -8223,24 +8283,7 @@ test('One alert: chats another window finds read go quiet here within a second, 
   assert.deepStrictEqual([chatLine(view, 'g'), chatLine(view, 'k'), listReads(h) - polls], [QUIET, QUIET, 0]);
 });
 
-test('One alert: Clear all ends the alert on the line of each chat it clears, and marks each read in Teams', async () => {
-  ui.focused = true;
-  const agents = agentsStandIn({ answer: thanks });
-  try {
-    const w = kimWorld(); const bens = msg('b2', 'b', at('11:45'), 'Thanks!');
-    w.chats.push(one('b', bens)); w.messages.b = [bens];
-    for (const id of ['k', 'b']) w.messages[id].push(msg(id + '0', 'me', at('09:00'), 'morning'));   // read, so the unread can be counted
-    start(w, { now: nowAt }); const view = ui.resolveSidebar();
-    await until(() => foldKeys(view).length === 2);
-    assert.deepStrictEqual([chatLine(view, 'k'), chatLine(view, 'b')], [[true, 1, false], [true, 1, false]]);
-    view.webview._receive({ type: 'clearAll', rows: needsNow(view).folded.map((r) => ({ key: r.key, at: r.at })) });
-    assert.deepStrictEqual([chatLine(view, 'k'), chatLine(view, 'b'), foldKeys(view)], [QUIET, QUIET, []]);
-    await until(() => w.marked.length === 2); await settle();
-    assert.deepStrictEqual([...w.marked].sort(), ['b', 'k']);
-  } finally { agents.off(); }
-});
-
-test('One alert: a chat he opens, reads elsewhere, or marks read by its number, leaves Needs you too when its message asks nothing of him, or the model is unsure; one that asks stays', async () => {
+test('One alert: a chat he opens, reads elsewhere, or marks read by its number, leaves Needs you too when the model is unsure of its message; one that asks stays; a thanks, let go at once, is read with its line', async () => {
   const cases = [['a sure no', { asks: false, kind: 'thanks' }, 'Thanks, that works', 'fold'], ['unsure', { asks: null, kind: null }, 'I moved the deploy', 'up'],
     ['it asks', { asks: true, kind: null }, 'Please check the keys', null], ['a question, whatever the verdict', { asks: false, kind: 'thanks' }, 'Can you check the keys?', null]];
   for (const how of ['opened', 'read elsewhere', 'its number clicked']) {
@@ -8250,11 +8293,11 @@ test('One alert: a chat he opens, reads elsewhere, or marks read by its number, 
       try {
         const w = kimWorld(text); const h = start(w, { now: nowAt }); const view = ui.resolveSidebar();
         await until(() => (folderOf(h).get('chat:k') || {}).verdict); await settle();
-        assert.strictEqual(upKeys(view).length + foldKeys(view).length, 1, `${name}: there until he reads it`);
+        assert.deepStrictEqual(upKeys(view), left === 'fold' ? [] : ['chat:k'], `${name}: there until he reads it, a thanks apart`);
         if (how === 'opened') await openTab(h, 'k');
         else if (how === 'its number clicked') { clickNumber(view, 'k'); await settle(); }
         else { w.chats = [Object.assign({}, w.chats[0], { viewpoint: { lastMessageReadDateTime: at('11:52') } })]; await h.api.refresh(); await settle(); }
-        assert.deepStrictEqual([upKeys(view), foldKeys(view), badge().value, chatLine(view, 'k')], [left ? [] : ['chat:k'], [], left ? 0 : 1, QUIET], `${how}: ${name}`);
+        assert.deepStrictEqual([upKeys(view), badge().value, chatLine(view, 'k')], [left ? [] : ['chat:k'], left ? 0 : 1, QUIET], `${how}: ${name}`);
         assert.deepStrictEqual(Object.keys(countsIn(h)).filter((n) => n.includes('.read.')), left ? [`teams.oneOnOne.read.${left}`] : [], `${how}: ${name}`);
         h.api.dispose();
       } finally { agents.off(); }
@@ -8265,7 +8308,7 @@ test('One alert: a chat he opens, reads elsewhere, or marks read by its number, 
 /** Teams' list says he has read the chat up to `time`. */
 const readUpTo = async (h, time) => { const c = h.world.chats[0]; h.world.chats = [Object.assign({}, c, { viewpoint: { lastMessageReadDateTime: time } })]; await h.api.refresh(); await settle(); };
 
-test('One alert: an ask he has read and not answered keeps its row when a later message asks nothing; his answer, or Clear, ends it', async () => {
+test('One alert: an ask he has read and not answered has its row again when a later message asks nothing; his answer, or Clear, ends it', async () => {
   for (const how of ['answered', 'cleared']) {
     ui.focused = true;
     const agents = agentsStandIn({ answer: (spec) => judged(/check the keys/.test(spec.messages.find((m) => m.reason).text) ? { asks: true, kind: null } : { asks: false, kind: 'thanks' })(spec) });
@@ -8274,40 +8317,49 @@ test('One alert: an ask he has read and not answered keeps its row when a later 
       const w = kimWorld('Please check the keys'); const h = start(w, { now: () => clock }); const view = ui.resolveSidebar();
       const verdict = () => (folderOf(h).get('chat:k') || {}).verdict || {};
       await until(() => verdict().asks === true); await readUpTo(h, at('11:52'));
-      assert.deepStrictEqual([upKeys(view), foldKeys(view)], [['chat:k'], []], 'read: it asks');
+      assert.deepStrictEqual(upKeys(view), ['chat:k'], 'read: it asks');
       clock += 5 * 60000;   // past the two minutes between two runs of one conversation
       const later = kim('k3', at('12:01'), 'The build is green now');
       w.chats = [Object.assign({}, w.chats[0], { lastMessagePreview: later })]; w.messages.k.unshift(later);
       await h.api.refresh(); await until(() => verdict().asks === false); await readUpTo(h, at('12:02'));
-      assert.deepStrictEqual([upKeys(view), foldKeys(view), chatLine(view, 'k')], [[], ['chat:k'], QUIET], 'read as well: still there, where the filter puts it');
+      assert.deepStrictEqual([upKeys(view), needsNow(view).rows[0].preview, badge().value, chatLine(view, 'k')], [['chat:k'], 'Please check the keys', 1, QUIET], 'read as well: the later one is let go, and the ask, still his to answer, has the row with its own words');
       if (how === 'cleared') clearRow(view, 'chat:k');
       else { const his = msg('k4', 'me', at('12:03'), 'they work'); w.chats = [Object.assign({}, w.chats[0], { lastMessagePreview: his })]; w.messages.k.unshift(his); await h.api.refresh(); }
       await settle();
-      assert.deepStrictEqual([upKeys(view), foldKeys(view)], [[], []], how);
+      assert.deepStrictEqual(upKeys(view), [], how);
       h.api.dispose();
     } finally { agents.off(); }
   }
 });
 
-test('One alert: of two mentions that come together the model judges the newer; a question in the older keeps the row when he reads both, in a group chat and in a channel', async () => {
+test('One alert: of two mentions that come together the model judges the newer, then, let go, the older: he has read both, and only a question in the older keeps the row, in a group chat and in a channel', async () => {
   for (const [older, stays] of [['Sean, can you check the deploy?', true], ['Sean, the deploy is out', false]]) {
     ui.focused = true;
     const agents = agentsStandIn({ answer: thanks });
+    const ran = () => agents.calls.splice(0).map((c) => c.messages.find((m) => m.reason).text);
     try {
       const second = ana('g2', at('11:55'), 'Sean, thanks for the doc', MENTION);
       const w = { chats: [opsChat(second)], messages: { g: [second, ana('g1', at('11:50'), older, MENTION), msg('g0', 'me', at('09:00'), 'morning')] } };
-      const h = start(w, { now: nowAt }); const view = ui.resolveSidebar();
+      let clock = nowAt();
+      const h = start(w, { now: () => clock }); const view = ui.resolveSidebar(), shown = (v) => needsNow(v).rows.map((r) => r.preview.replace(/^\w+: /, ''));
       await until(() => (folderOf(h).get('chat:g') || {}).verdict); await readUpTo(h, at('11:56'));
-      assert.deepStrictEqual([upKeys(view), foldKeys(view)], [[], stays ? ['chat:g'] : []], `a group chat: ${older}`);
+      assert.deepStrictEqual([ran(), shown(view)], [['Sean, thanks for the doc'], [older]], `a group chat: ${older}`);
+      clock += 2 * 60000 + 1000;   // two runs of one conversation are two minutes apart
+      await h.api.refresh(); await until(() => agents.calls.length); await settle();
+      assert.deepStrictEqual([ran(), shown(view)], [[older], stays ? [older] : []], `a group chat, the older judged too: ${older}`);
       h.api.dispose();
       ui.panels.length = 0;
       const c = channelWorld(), posts = [['p4', '2026-11-18T11:30:00Z', 'Sean, thanks for the doc'], ['p3', '2026-11-18T11:00:00Z', older]].map(([id, time, text]) => msg(id, 'b', time, text, Object.assign({ replies: [] }, MENTION)));
       c.posts[CHAN].unshift(...posts);
       c.search = posts.map(({ id }) => ({ resource: { id, createdDateTime: new Date(Date.now() + 60000).toISOString(), channelIdentity: { teamId: TEAM, channelId: CHAN } } }));
-      const h2 = start(c, { now: at18 }); const view2 = ui.resolveSidebar();
+      clock = at18();
+      const h2 = start(c, { now: () => clock }); const view2 = ui.resolveSidebar();
       await until(() => chanVerdict(h2)); await settle(60);
       await openChannel(h2);
-      assert.deepStrictEqual([upKeys(view2), foldKeys(view2)], [[], stays ? [CHAN_KEY] : []], `a channel: ${older}`);
+      assert.deepStrictEqual([ran(), shown(view2)], [['Sean, thanks for the doc'], [older]], `a channel: ${older}`);
+      clock += 2 * 60000 + 1000;
+      await h2.api.refresh(); await until(() => agents.calls.length); await settle(60);
+      assert.deepStrictEqual([ran(), shown(view2)], [[older], stays ? [older] : []], `a channel, the older judged too: ${older}`);
       h2.api.dispose();
     } finally { agents.off(); }
   }
@@ -8811,4 +8863,482 @@ test('a sign-in that ends after Teams has stopped starts no poll', async () => {
   ext.deactivate();
   release(); await settle(80);
   assert.deepStrictEqual(h.fetch.calls.filter((c) => c.path.startsWith('/me/chats')), []);
+});
+
+// ---- people's status (note 331)
+const BEN = '11111111-1111-4111-8111-111111111111', MIA = '22222222-2222-4222-8222-222222222222';
+const person = (id, name, o) => ({ userId: id, displayName: name, email: `${name.split(' ')[0].toLowerCase()}@example.com`, tenantId: 'tid', ...o });
+/** Chats of two with Ben and Mia, and a group. w.presence, w.mia: what presence says of each; `view`: Ben's free/busy. */
+function statusWorld({ availability = 'Busy', activity = 'InAMeeting', view = '2'.repeat(24), mia } = {}) {
+  const w = { chats: [
+    chat('19:ben@t', { chatType: 'oneOnOne', topic: null, members: [mem('me', 'Sean Ahn'), person(BEN, 'Ben Doe')], lastMessagePreview: msg('m1', 'me', '2026-11-17T09:00:00Z') }),
+    chat('19:mia@t', { chatType: 'oneOnOne', topic: null, members: [mem('me', 'Sean Ahn'), person(MIA, 'Mia Torres', mia)], lastMessagePreview: msg('m2', 'me', '2026-11-17T08:00:00Z') }),
+    chat(PLAT, { members: [mem('me', 'Sean Ahn'), person(BEN, 'Ben Doe'), person(MIA, 'Mia Torres')], lastMessagePreview: msg('m3', 'me', '2026-11-17T07:00:00Z') })], messages: {} };
+  w.presence = { availability, activity }; w.view = view;
+  w.fail = (p, init) => {
+    const json = (b) => new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
+    if (p === '/communications/getPresencesByUserId') return w.noPresence ? new Response('{}', { status: w.noPresence }) : json({ value: JSON.parse(init.body).ids.map((id) => ({ id, ...(id === BEN ? w.presence : w.mia) })) });
+    if (p === '/me/calendar/getSchedule') return json({ value: JSON.parse(init.body).schedules.map((m) => ({ scheduleId: m, availabilityView: m.startsWith('ben') ? w.view : '0'.repeat(24) })) });
+    return undefined;
+  };
+  return w;
+}
+const presences = (h) => h.fetch.calls.filter((c) => c.path === '/communications/getPresencesByUserId');
+const schedules = (h) => h.fetch.calls.filter((c) => c.path === '/me/calendar/getSchedule');
+const fileToken = (scp) => ({ accessToken: JWT({ oid: 'me', tid: 'tid', scp }) });
+const MEETING = { kind: 'busy', text: 'In a meeting' }, BUSY = { kind: 'busy', text: 'Busy (from the calendar)' };
+
+test('status: a sign-in with the permission asks for the people of chats of two, at once', async () => {
+  ui.focused = true;
+  const h = start(statusWorld(), fileToken('Chat.ReadWrite Calendars.Read Presence.Read.All')); const view = ui.resolveSidebar(); await settle(60);
+  assert.deepStrictEqual(JSON.parse(presences(h).at(-1).body).ids.sort(), [BEN, MIA]);
+  assert.deepStrictEqual(lastState(view).statuses, { [BEN]: MEETING });
+  assert.strictEqual(schedules(h).length, 0, 'the calendars are not asked too');
+  assert.strictEqual(lastState(view).statusOffer, null, 'a token file is offered nothing');
+});
+
+test('status: without it the calendars are asked, and say what they can', async () => {
+  ui.focused = true;
+  const h = start(statusWorld(), fileToken('Chat.ReadWrite Calendars.Read')); const view = ui.resolveSidebar(); await settle(60);
+  assert.strictEqual(presences(h).length, 0);
+  assert.deepStrictEqual(JSON.parse(schedules(h)[0].body).schedules.sort(), ['ben@example.com', 'mia@example.com']);
+  assert.deepStrictEqual(lastState(view).statuses, { [BEN]: BUSY });
+  assert.strictEqual(lastState(view).statusOffer, null, 'a token file is offered nothing');
+});
+
+test('status: with neither, nothing is asked and nothing shows', async () => {
+  ui.focused = true;
+  const h = start(statusWorld(), fileToken('Chat.ReadWrite')); const view = ui.resolveSidebar(); await settle(60);
+  assert.deepStrictEqual([presences(h).length, schedules(h).length], [0, 0]);
+  assert.ok(!Object.keys(lastState(view).statuses || {}).length);
+});
+
+test('status: someone of another company is not asked about', async () => {
+  ui.focused = true;
+  const h = start(statusWorld({ mia: { tenantId: 'other' } }), fileToken('Presence.Read.All')); ui.resolveSidebar(); await settle(60);
+  assert.deepStrictEqual(JSON.parse(presences(h).at(-1).body).ids, [BEN]);
+  const h2 = start(statusWorld({ mia: { tenantId: undefined } }), fileToken('Presence.Read.All')); ui.resolveSidebar(); await settle(60);
+  assert.strictEqual(JSON.parse(presences(h2).at(-1).body).ids.length, 2, 'one whose company is not said is');
+});
+
+test('status: a refusal or a failure of it says nothing about the sign-in', async () => {
+  ui.focused = true;
+  for (const [code, says] of [[403, { [BEN]: BUSY }], [500, undefined], [429, undefined]]) {
+    const w = statusWorld(), said = ui.out.length; w.noPresence = code;
+    const h = start(w, fileToken('Chat.ReadWrite Calendars.Read Presence.Read.All')); const view = ui.resolveSidebar(); await settle(60);
+    assert.deepStrictEqual(lastState(view).statuses, says, String(code));
+    assert.strictEqual(lastState(view).status, null, `${code}: no line`); assert.strictEqual(lastState(view).chats.length, 3);
+    if (code !== 429) assert.ok(ui.out.slice(said).some((l) => l.includes(String(code))), `${code}: the log has it`);
+    // a refusal holds for its token, a throttle is waited out, anything else is tried again
+    view._setVisible(false); view._setVisible(true); await settle();
+    assert.strictEqual(presences(h).length, code === 500 ? 2 : 1, String(code));
+  }
+});
+
+test('status: refused, it is asked for again with a new token', async () => {
+  ui.focused = true;
+  const w = statusWorld(); w.noPresence = 403;
+  const h = start(w, fileToken('Presence.Read.All')); const view = ui.resolveSidebar(); await settle(60);
+  await comeForward(); assert.strictEqual(presences(h).length, 1);
+  w.noPresence = 0;
+  fs.writeFileSync(path.join(h.dir, 'token.json'), JSON.stringify({ access_token: JWT({ oid: 'me', tid: 'tid', scp: 'Presence.Read.All', iat: 2 }), refresh_token: 'r', client_id: 'c', tenant_id: 'tid', expires_at: Date.now() / 1000 + 3600 }));
+  await comeForward(); await comeForward();
+  assert.deepStrictEqual(lastState(view).statuses, { [BEN]: MEETING });
+});
+
+test('status: the setting off while Microsoft asks to wait: the dots go at once all the same', async () => {
+  ui.focused = true;
+  try {
+    const w = statusWorld(); start(w, fileToken('Presence.Read.All')); const view = ui.resolveSidebar(); await settle(60);
+    assert.deepStrictEqual(lastState(view).statuses, { [BEN]: MEETING });
+    w.noPresence = 429; view._setVisible(false); view._setVisible(true); await settle();
+    assert.deepStrictEqual(lastState(view).statuses, { [BEN]: MEETING }, 'what is known shows on');
+    ui.setConfig('teams.status.show', false); await settle();
+    assert.deepStrictEqual(lastState(view).statuses, {});
+  } finally { delete ui.config['teams.status.show']; }
+});
+
+test('status: somebody new in the list is asked about at once, wherever he is in it; the same people, in any order, are not', async () => {
+  ui.focused = true;
+  const ALI = '33333333-3333-4333-8333-333333333333', w = statusWorld();
+  const h = start(w, fileToken('Presence.Read.All')); ui.resolveSidebar(); await settle(60);
+  const n = presences(h).length;
+  await h.api.refresh(); await settle();
+  w.chats.unshift(...w.chats.splice(1, 1));   // Mia's chat goes to the top
+  await h.api.refresh(); await settle();
+  assert.strictEqual(presences(h).length, n);
+  w.chats.push(chat('19:ali@t', { chatType: 'oneOnOne', topic: null, members: [mem('me', 'Sean Ahn'), person(ALI, 'Ali Kaya')], lastMessagePreview: msg('m0', 'me', '2026-11-16T07:00:00Z') }));
+  await h.api.refresh(); await settle();
+  assert.strictEqual(presences(h).length, n + 1);
+  assert.ok(JSON.parse(presences(h).at(-1).body).ids.includes(ALI));
+});
+
+test('status: a sidebar never opened is no error, and both pages have their styles', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const said = ui.out.length, h = start(statusWorld(), fileToken('Presence.Read.All')); await settle(60);
+  assert.strictEqual(presences(h).length, 0);
+  assert.deepStrictEqual(ui.out.slice(said).filter((l) => /TypeError/.test(l)), []);
+  const view = ui.resolveSidebar(); await settle(); const tab = await openTab(h, '19:ben@t');
+  for (const [name, page] of [['sidebar', view], ['conversation', tab]]) {
+    const files = [...page.webview.html.matchAll(/(?:href|src)="([^"]+\.(?:css|js))"/g)].map((m) => path.basename(m[1]));
+    assert.ok(files.includes('statusDot.css') && files.includes(`${name}.css`) && files.includes(`${name}.js`), files.join());
+    for (const f of files) assert.ok(fs.existsSync(path.join(__dirname, '..', 'media', f)), `${name}: ${f}`);
+  }
+});
+
+test('status: an open chat of two shows it beside the name, at once when it changes; a group shows none', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = statusWorld(); const h = start(w, fileToken('Presence.Read.All')); const view = ui.resolveSidebar(); await settle(60);
+  const tab = await openTab(h, '19:ben@t');
+  const last = (t) => tab.webview.posted.filter((m) => m.type === t).at(-1);
+  assert.deepStrictEqual(last('init').status, MEETING);
+  assert.deepStrictEqual([last('init').members, last('init').me], [['Sean Ahn', 'Ben Doe'], { id: 'me' }]);
+  w.presence = { availability: 'Available', activity: 'Available' };
+  view._setVisible(false); view._setVisible(true); await settle();
+  assert.deepStrictEqual(last('header').status, { kind: 'available', text: 'Available' });
+  assert.deepStrictEqual(last('header').members, last('init').members);
+  assert.deepStrictEqual(lastState(view).statuses, { [BEN]: { kind: 'available', text: 'Available' } });
+  await openTab(h, PLAT);
+  assert.strictEqual(ui.panels.at(-1).webview.posted.filter((m) => m.type === 'init').at(-1).status, null);
+});
+
+test('status: not asked while nobody sees it', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(statusWorld(), fileToken('Presence.Read.All')); const view = ui.resolveSidebar(); view.visible = false; await settle(60);
+  assert.strictEqual(presences(h).length, 0);
+  view._setVisible(true); await settle();
+  assert.strictEqual(presences(h).length, 1);
+  await openTab(h, '19:ben@t'); view.visible = false;
+  ui.setFocus(false); ui.setFocus(true); await settle();
+  assert.strictEqual(presences(h).length, 2, 'the tab shows it');
+});
+
+test('status: the setting off, the dots go at once and nothing is asked; on again, they are back', async () => {
+  ui.focused = true;
+  try {
+    const h = start(statusWorld(), fileToken('Presence.Read.All')); const view = ui.resolveSidebar(); await settle(60);
+    ui.setConfig('teams.status.show', false); await settle();
+    assert.deepStrictEqual(lastState(view).statuses, {});
+    const n = presences(h).length; ui.setFocus(false); ui.setFocus(true); await settle();
+    assert.strictEqual(presences(h).length, n);
+    ui.setConfig('teams.status.show', true); await settle();
+    assert.deepStrictEqual(lastState(view).statuses, { [BEN]: MEETING });
+  } finally { delete ui.config['teams.status.show']; }
+});
+
+test('status: Agentic Works\' own app offers it, asks for it by itself on Allow, and keeps it in later steps', async () => {
+  ui.focused = true;
+  const w = statusWorld(); const h = start(w, { method: 'deviceCode', services: fakeServices() }); const view = ui.resolveSidebar(); await settle();
+  assert.strictEqual(lastState(view).statusOffer || null, null, 'not before the sign-in');
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.ok(!/Presence/.test(codes(h).at(-1).scope), 'never a part of the first sign-in');
+  assert.strictEqual(lastState(view).statusOffer, 'ask');
+  view.webview._receive({ type: 'allowStatus' }); await settle(60);
+  assert.ok(/ https:\/\/graph\.microsoft\.com\/Presence\.Read\.All$/.test(codes(h).at(-1).scope), codes(h).at(-1).scope);
+  assert.strictEqual(lastState(view).statusOffer, null);
+  assert.deepStrictEqual(lastState(view).statuses, { [BEN]: MEETING });
+  assert.strictEqual(await h.api.calendar.allow(), 'allowed');
+  assert.ok(/Calendars\.Read .*Presence\.Read\.All$/.test(codes(h).at(-1).scope), 'kept by the calendar\'s step');
+  await ui.commands['chirp.enableChannels'](); await settle();
+  assert.ok(/Presence\.Read\.All$/.test(codes(h).at(-1).scope), 'and the channels\'');
+  await h.context.services.offered.microsoftSignIn.signIn(); await settle();
+  assert.ok(/Presence\.Read\.All$/.test(codes(h).at(-1).scope), 'and asked again at a sign-in');
+  assert.strictEqual(lastState(view).statusOffer, null, 'held again: nothing to offer');
+  await ui.commands['chirp.signOut'](); await settle();
+  assert.strictEqual(lastState(view).statusOffer, null);
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.ok(!/Presence/.test(codes(h).at(-1).scope), 'forgotten at Sign Out');
+  assert.strictEqual(lastState(view).statusOffer, 'ask');
+});
+
+test('status: a refused Allow says so and leaves the chats; Not now puts the line away for good, until the setting is turned on again', async () => {
+  ui.focused = true;
+  try {
+    const w = statusWorld(); const h = start(w, { method: 'deviceCode' }); const view = ui.resolveSidebar(); await settle();
+    await ui.commands['chirp.signIn'](); await settle();
+    w.loginAnswers = [{ status: 400, body: { error: 'access_denied' } }];
+    view.webview._receive({ type: 'allowStatus' }); await settle(60);
+    assert.strictEqual(lastState(view).statusOffer, 'refused'); assert.strictEqual(lastState(view).chats.length, 3);
+    view.webview._receive({ type: 'hideStatusOffer' }); await settle();
+    assert.strictEqual(lastState(view).statusOffer, null);
+    const h2 = start(w, { method: 'deviceCode', memento: h.context.globalState, secrets: h.secrets }); const view2 = ui.resolveSidebar(); await settle(60);
+    assert.strictEqual(lastState(view2).statusOffer, null, 'after a restart too'); assert.ok(h2);
+    ui.setConfig('teams.needsYou.mentionsOnly', false); await settle();
+    assert.strictEqual(lastState(view2).statusOffer, null, 'another setting is no reason to ask');
+    ui.setConfig('teams.status.show', false); await settle(); ui.setConfig('teams.status.show', true); await settle();
+    assert.strictEqual(lastState(view2).statusOffer, 'ask');
+    assert.strictEqual(lastState(view).statusOffer, 'ask', 'and no word of the refusal, in the window that had it');
+    view2.webview._receive({ type: 'hideStatusOffer' }); await settle(); assert.strictEqual(lastState(view2).statusOffer, null);
+    await ui.commands['chirp.signOut'](); await settle(); await ui.commands['chirp.signIn'](); await settle();
+    assert.strictEqual(lastState(view2).statusOffer, 'ask', 'Sign Out forgets it');
+  } finally { delete ui.config['teams.status.show']; }
+});
+
+test('status: Cancel during Allow offers it again, with no word of a refusal', async () => {
+  ui.focused = true;
+  const w = statusWorld(); start(w, { method: 'deviceCode', sleep: () => new Promise((r) => setTimeout(r, 5)) }); const view = ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signIn'](); await settle();
+  w.loginAnswers = { shift: () => ({ body: { error: 'authorization_pending' } }) };
+  view.webview._receive({ type: 'allowStatus' }); await settle();
+  assert.strictEqual(lastState(view).statusOffer, 'asking');
+  await ui.commands['chirp.cancelSignIn'](); await settle(60);
+  assert.deepStrictEqual([lastState(view).statusOffer, lastState(view).signIn], ['ask', null]);
+});
+
+test('status: while Allow waits for him it says so, and a second click asks no second time', async () => {
+  ui.focused = true;
+  const w = statusWorld(); const h = start(w, { method: 'deviceCode', sleep: () => new Promise((r) => setTimeout(r, 5)) }); const view = ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signIn'](); await settle();
+  w.loginAnswers = { shift: () => ({ body: { error: 'authorization_pending' } }) };
+  const n = codes(h).length; view.webview._receive({ type: 'allowStatus' }); await settle();
+  assert.strictEqual(lastState(view).statusOffer, 'asking');
+  view.webview._receive({ type: 'allowStatus' }); await settle();
+  assert.deepStrictEqual([codes(h).length - n, lastState(view).statusOffer], [1, 'asking']);
+  w.loginAnswers = []; await settle(60);
+  assert.deepStrictEqual([lastState(view).statusOffer, lastState(view).statuses], [null, { [BEN]: MEETING }]);
+});
+
+test('status: a chat that is not in the list opens without one', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = statusWorld(); w.messages['19:older@t'] = [msg('m1', 'b', '2026-10-01T09:00:00Z', 'hello')];
+  const h = start(w, fileToken('Presence.Read.All')); ui.resolveSidebar(); await settle(60);
+  const tab = await openTab(h, '19:older@t');
+  assert.deepStrictEqual([tab.webview.posted.filter((m) => m.type === 'init').at(-1)].map((m) => [m.status, m.members]), [[null, []]]);
+  assert.deepStrictEqual(tab.webview.posted.filter((m) => m.type === 'messages').at(-1).messages.map((m) => m.id), ['m1']);
+});
+
+test('status: Allow keeps mail and the calendar, and mail\'s own step keeps it', async () => {
+  ui.focused = true;
+  const w = statusWorld(); const services = fakeServices(); const h = start(w, { method: 'deviceCode', services }); const view = ui.resolveSidebar(); await settle();
+  const svc = services.offered.microsoftSignIn; const want = svc.wantMail();
+  await svc.signIn(); await settle();
+  assert.deepStrictEqual([await svc.allowMail(), await h.api.calendar.allow()], ['allowed', 'allowed']); await settle();
+  view.webview._receive({ type: 'allowStatus' }); await settle(60);
+  const scope = codes(h).at(-1).scope;
+  assert.ok(/\/Mail\./.test(scope) && /\/Calendars\.Read /.test(scope) && /Presence\.Read\.All$/.test(scope), scope);
+  want.dispose();
+  const s2 = fakeServices(); const h2 = start(statusWorld(), { method: 'deviceCode', services: s2 }); const view2 = ui.resolveSidebar(); await settle();
+  const svc2 = s2.offered.microsoftSignIn; await svc2.signIn(); await settle();
+  view2.webview._receive({ type: 'allowStatus' }); await settle(60);
+  const want2 = svc2.wantMail(); assert.strictEqual(await svc2.allowMail(), 'allowed');
+  assert.ok(/\/Mail\..*Presence\.Read\.All$/.test(codes(h2).at(-1).scope), codes(h2).at(-1).scope);
+  want2.dispose();
+});
+
+test('status: a company\'s own app is offered nothing, and has what its token says', async () => {
+  ui.focused = true;
+  const w = statusWorld(); w.loginToken = JWT({ appid: '0a1b2d3e-4f5a-4b6c-8d7e-9f0a1b2d3e4f', oid: 'me', tid: 'tid', scp: 'Chat.ReadWrite Presence.Read.All' });
+  start(w, { method: 'deviceCode', clientId: '0a1b2d3e-4f5a-4b6c-8d7e-9f0a1b2d3e4f' }); const view = ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signIn'](); await settle(60);
+  assert.strictEqual(lastState(view).statusOffer, null);
+  assert.deepStrictEqual(lastState(view).statuses, { [BEN]: MEETING });
+});
+
+test('status: allowed once and refused later, it holds back neither the calendar nor mail', async () => {
+  ui.focused = true;
+  const w = statusWorld(); const services = fakeServices(); const h = start(w, { method: 'deviceCode', services }); const view = ui.resolveSidebar(); await settle();
+  const svc = services.offered.microsoftSignIn; const want = svc.wantMail();
+  await svc.signIn(); await settle();
+  view.webview._receive({ type: 'allowStatus' }); await settle(60);
+  assert.strictEqual(lastState(view).statusOffer, null);
+  const refusal = () => { w.loginAnswers = [{ status: 400, body: { error: 'expired_token' } }]; };
+  refusal();
+  assert.strictEqual(await h.api.calendar.allow(), 'failed'); await settle();
+  assert.strictEqual(await h.api.calendar.allow(), 'allowed', 'the next try goes without it'); await settle();
+  assert.ok(!/Presence/.test(codes(h).at(-1).scope));
+  assert.strictEqual(lastState(view).statusOffer, 'ask', 'and it is offered again');
+  // the channels' step likewise
+  view.webview._receive({ type: 'allowStatus' }); await settle(60);
+  refusal(); await ui.commands['chirp.enableChannels'](); await settle();
+  assert.strictEqual(lastState(view).channels, 'failed');
+  await ui.commands['chirp.enableChannels'](); await settle();
+  assert.strictEqual(lastState(view).channels, 'enabled'); assert.ok(!/Presence/.test(codes(h).at(-1).scope));
+  assert.strictEqual(lastState(view).statusOffer, 'ask');
+  want.dispose();
+});
+
+test('status: his own Cancel does not forget that he allowed it', async () => {
+  ui.focused = true;
+  const w = statusWorld(); const h = start(w, { method: 'deviceCode', services: fakeServices(), sleep: () => new Promise((r) => setTimeout(r, 5)) }); const view = ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signIn'](); await settle();
+  view.webview._receive({ type: 'allowStatus' }); await settle(60);
+  w.loginAnswers = { shift: () => ({ body: { error: 'authorization_pending' } }) };
+  const step = h.api.calendar.allow(); await settle(); await ui.commands['chirp.cancelSignIn']();
+  assert.strictEqual(await step, 'cancelled');
+  ui.commands['chirp.enableChannels'](); await settle(); assert.strictEqual(lastState(view).signIn.stage, 'code');
+  await ui.commands['chirp.cancelSignIn'](); await settle();
+  assert.deepStrictEqual([lastState(view).signIn, lastState(view).channels], [null, 'off']); w.loginAnswers = [];
+  assert.strictEqual(await h.api.calendar.allow(), 'allowed');
+  assert.ok(/Presence/.test(codes(h).at(-1).scope));
+});
+
+test('status: a lost sign-in takes it from an open chat\'s header too', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = statusWorld(); const h = start(w, fileToken('Presence.Read.All')); const view = ui.resolveSidebar(); await settle(60);
+  const tab = await openTab(h, '19:ben@t');
+  const said = ui.out.length; fs.unlinkSync(path.join(h.dir, 'token.json'));
+  await comeForward();
+  assert.strictEqual(lastState(view).account || null, null, 'signed out');
+  assert.deepStrictEqual(ui.out.slice(said).filter((l) => /SignInNeeded|sign.?in/i.test(l)), [], 'the chat list says it, not the log');
+  assert.deepStrictEqual(lastState(view).statuses, {});
+  assert.strictEqual(tab.webview.posted.filter((m) => m.type === 'header').at(-1).status, null);
+});
+
+test('status: a group\'s tab with the sidebar out of sight asks nothing', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(statusWorld(), fileToken('Presence.Read.All')); const view = ui.resolveSidebar(); await settle(60);
+  await openTab(h, PLAT); view.visible = false; const n = presences(h).length;
+  ui.setFocus(false); ui.setFocus(true); await settle();
+  assert.strictEqual(presences(h).length, n);
+});
+
+test('status: of several tabs, the one whose person changed hears it, and one still loading does not', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = statusWorld(); const h = start(w, fileToken('Presence.Read.All')); const view = ui.resolveSidebar(); await settle(60);
+  const of = (tab, type) => tab.webview.posted.filter((m) => m.type === type);
+  const ben = await openTab(h, '19:ben@t'); ben.webview._receive({ type: 'dirty', on: true });
+  const mia = await openTab(h, '19:mia@t'); mia.webview._receive({ type: 'dirty', on: true });
+  assert.ok(!ben.disposed, 'both are open');
+  w.mia = { availability: 'Away', activity: 'Away' };
+  view._setVisible(false); view._setVisible(true); await settle();
+  assert.deepStrictEqual(of(mia, 'header').at(-1).status, { kind: 'away', text: 'Away' });
+  assert.deepStrictEqual(of(mia, 'header').at(-1).people, of(mia, 'init').at(-1).people, 'and nothing else of it changed');
+  assert.strictEqual(of(ben, 'header').length, 0);
+  // a tab whose messages are not read yet says it with them, not before
+  ben.dispose(); let go; const held = new Promise((r) => { go = r; }), fail = w.fail;
+  w.fail = (path, init) => (path.startsWith('/me/chats/19:ben@t/messages') || path.startsWith('/chats/19:ben@t/messages') ? held.then(() => undefined) : fail(path, init));
+  const late = await openTab(h, '19:ben@t');
+  w.presence = { availability: 'Available', activity: 'Available' };
+  view._setVisible(false); view._setVisible(true); await settle();
+  assert.deepStrictEqual([of(late, 'init').length, of(late, 'header').length], [0, 0]);
+  go(); await settle();
+  assert.deepStrictEqual(of(late, 'init').at(-1).status, { kind: 'available', text: 'Available' });
+});
+
+test('status: with the sidebar out of sight, any tab in sight that shows a person keeps it asked; one behind another does not', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(statusWorld(), fileToken('Presence.Read.All')); const view = ui.resolveSidebar(); await settle(60);
+  const group = await openTab(h, PLAT); group.webview._receive({ type: 'dirty', on: true });
+  const ben = await openTab(h, '19:ben@t'); view.visible = false; assert.ok(!group.disposed, 'both are open');
+  const asks = async () => { const n = presences(h).length; ui.setFocus(false); ui.setFocus(true); await settle(); return presences(h).length - n; };
+  assert.strictEqual(await asks(), 1, 'the second tab shows Ben');
+  ben._setView(false, false);
+  assert.strictEqual(await asks(), 0);
+});
+
+test('status: remembered, it is asked for again at a sign-in, in one step, and only when it is not there', async () => {
+  ui.focused = true;
+  const wanted = async (...keys) => { const m = memento(); for (const k of ['chirp.presenceWanted', ...keys]) await m.update(k, true); return m; };
+  const signIn = async (o) => {
+    const w = statusWorld(); const h = start(w, { method: 'deviceCode', ...o }); const view = ui.resolveSidebar(); await settle();
+    await ui.commands['chirp.signIn'](); await settle(60);
+    return { h, scopes: codes(h).map((c) => c.scope), shown: lastState(view).statuses, offer: lastState(view).statusOffer };
+  };
+  const one = await signIn({ memento: await wanted() });
+  assert.deepStrictEqual(one.scopes.map((s) => /Presence/.test(s)), [false, true]);
+  assert.deepStrictEqual([one.shown, one.offer], [{ [BEN]: MEETING }, null]);
+  // the channels' step brought it: no third
+  const both = await signIn({ memento: await wanted('chirp.channelsWanted') });
+  assert.deepStrictEqual([both.scopes.map((s) => /Presence/.test(s)), both.shown], [[false, true], { [BEN]: MEETING }]);
+  try {
+    ui.config['teams.status.show'] = false;
+    const off = await signIn({ memento: await wanted() });
+    await ui.commands['chirp.allowStatus'](); await settle();
+    assert.deepStrictEqual([codes(off.h).map((c) => /Presence/.test(c.scope)), off.offer], [[false], null], 'the setting off: not asked, nor offered');
+  } finally { delete ui.config['teams.status.show']; }
+});
+
+test('status: a company\'s own app is asked for nothing more, whatever was allowed before, and a token without it goes straight to the calendars', async () => {
+  ui.focused = true;
+  const APP = '0a1b2d3e-4f5a-4b6c-8d7e-9f0a1b2d3e4f', remembered = memento(); await remembered.update('chirp.presenceWanted', true);
+  const w = statusWorld(); w.loginToken = JWT({ appid: APP, oid: 'me', tid: 'tid', scp: 'Chat.ReadWrite Calendars.Read' });
+  const h = start(w, { method: 'deviceCode', clientId: APP, memento: remembered }); const view = ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signIn'](); await settle(60);
+  assert.strictEqual(codes(h).length, 1);
+  assert.deepStrictEqual([presences(h).length, lastState(view).statuses, lastState(view).statusOffer], [0, { [BEN]: BUSY }, null]);
+  await ui.commands['chirp.allowStatus'](); await settle();
+  assert.strictEqual(codes(h).length, 1, 'nor by the command');
+  // a token that can't be read doesn't say
+  const w2 = statusWorld(); w2.loginToken = 'opaque';
+  const h2 = start(w2, { method: 'deviceCode', clientId: APP }); const view2 = ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signIn'](); await settle(60);
+  assert.deepStrictEqual([presences(h2).length, lastState(view2).statuses], [0, { [BEN]: BUSY }]);
+});
+
+test('status: what is remembered outlives a step with no network and one that did not ask for it', async () => {
+  ui.focused = true;
+  try {
+    const w = statusWorld(); const h = start(w, { method: 'deviceCode' }); const view = ui.resolveSidebar(); await settle();
+    const kept = () => h.context.globalState.get('chirp.presenceWanted');
+    await ui.commands['chirp.signIn'](); await settle();
+    view.webview._receive({ type: 'allowStatus' }); await settle(60);
+    assert.strictEqual(kept(), true);
+    w.noLogin = true; assert.strictEqual(await h.api.calendar.allow(), 'failed'); w.noLogin = false;
+    assert.strictEqual(kept(), true, 'no network');
+    ui.setConfig('teams.status.show', false); await settle();
+    w.loginAnswers = [{ status: 400, body: { error: 'access_denied' } }];
+    assert.strictEqual(await h.api.calendar.allow(), 'failed');
+    assert.strictEqual(kept(), true, 'the setting off: the step went without it');
+  } finally { delete ui.config['teams.status.show']; }
+});
+
+test('status: the editor\'s sign-in, declined on Microsoft\'s page, forgets it; with the setting off its quiet check goes without', async () => {
+  ui.focused = true;
+  const PRESENCE = 'Presence.Read.All', session = { accessToken: MY_TOKEN, account: { label: 'sean' } };
+  const granted = async () => { const m = memento(); await m.update('chirp.editorAuth.presence', true); await m.update('chirp.presenceWanted', true); return m; };
+  const quiet = () => ui.sessions.filter((c) => c.options && c.options.silent).map((c) => c.scopes.includes(PRESENCE));
+  try {
+    ui.sessions.length = 0;
+    ui.session = (scopes, options) => { if (options.createIfNone) throw new Error('User did not consent to login.'); return session; };
+    const m = await granted(); const h = start(statusWorld(), { method: 'editor', memento: m }); ui.resolveSidebar(); await settle(60);
+    assert.ok(quiet().length && quiet().every(Boolean), 'held, so the quiet check carries it');
+    assert.strictEqual(await h.api.calendar.allow(), 'failed');
+    assert.strictEqual(m.get('chirp.presenceWanted'), undefined);
+    // the grant taken back, and the setting off: Teams stays signed in, asking none
+    ui.sessions.length = 0; ui.session = (scopes) => (scopes.includes(PRESENCE) ? undefined : session);
+    ui.config['teams.status.show'] = false;
+    start(statusWorld(), { method: 'editor', memento: await granted() }); const view = ui.resolveSidebar(); await settle(60);
+    assert.deepStrictEqual(lastState(view).account, { username: 'sean@example.com', method: 'editor' });
+    assert.ok(quiet().length && !quiet().some(Boolean));
+  } finally { delete ui.config['teams.status.show']; ui.session = () => undefined; }
+});
+
+test('status: a lost sign-in or Sign Out takes the offer away, and the next sign-in offers it afresh', async () => {
+  ui.focused = true;
+  for (const how of ['Sign Out', 'lost']) {
+    const w = statusWorld(); const h = start(w, { method: 'deviceCode' }); const view = ui.resolveSidebar(); await settle();
+    await ui.commands['chirp.signIn'](); await settle();
+    w.loginAnswers = [{ status: 400, body: { error: 'access_denied' } }];
+    view.webview._receive({ type: 'allowStatus' }); await settle(60);
+    assert.strictEqual(lastState(view).statusOffer, 'refused', how);
+    if (how === 'lost') { await h.secrets.delete('chirp.deviceCode.tokens'); await h.api.refresh(); } else await ui.commands['chirp.signOut']();
+    await settle();
+    assert.strictEqual(lastState(view).statusOffer, null, how);
+    await ui.commands['chirp.signIn'](); await settle(60);
+    assert.strictEqual(lastState(view).statusOffer, 'ask', how);
+  }
+});
+
+test('status: another account sees nothing of what the last one read, and the same people are asked about again at once', async () => {
+  ui.focused = true;
+  const w = statusWorld(); const h = start(w, fileToken('Calendars.Read')); const view = ui.resolveSidebar(); await settle(60);
+  assert.deepStrictEqual([schedules(h).length, lastState(view).statuses], [1, { [BEN]: BUSY }]);
+  const fail = w.fail; w.view = '0'.repeat(24);
+  w.fail = (path, init) => (path === '/me' ? new Response(JSON.stringify({ id: 'u-other', displayName: 'Lee Park' }), { status: 200, headers: { 'content-type': 'application/json' } }) : fail(path, init));
+  for (const c of w.chats) c.members[0] = mem('u-other', 'Lee Park');
+  await ui.commands['chirp.signIn'](); await settle(60); await h.api.refresh(); await settle(60);   // his chats, at their next poll
+  assert.strictEqual(h.api.state.me.id, 'u-other');
+  assert.deepStrictEqual([schedules(h).length, lastState(view).statuses], [2, {}]);
+});
+
+test('status: a sign-in lost and back shows it again at once', async () => {
+  ui.focused = true;
+  const w = statusWorld(); const h = start(w, { method: 'deviceCode', clientId: '0a1b2d3e-4f5a-4b6c-8d7e-9f0a1b2d3e4f' });
+  w.loginToken = JWT({ appid: '0a1b2d3e-4f5a-4b6c-8d7e-9f0a1b2d3e4f', oid: 'me', tid: 'tid', scp: 'Presence.Read.All' });
+  const view = ui.resolveSidebar(); await settle(); await ui.commands['chirp.signIn'](); await settle(60);
+  assert.deepStrictEqual(lastState(view).statuses, { [BEN]: MEETING });
+  await h.secrets.delete('chirp.deviceCode.tokens'); await h.api.refresh(); await settle();
+  assert.deepStrictEqual(lastState(view).statuses, {});
+  await ui.commands['chirp.signIn'](); await settle(60);
+  assert.deepStrictEqual(lastState(view).statuses, { [BEN]: MEETING });
 });

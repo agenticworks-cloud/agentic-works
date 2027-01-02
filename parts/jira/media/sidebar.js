@@ -17,6 +17,12 @@
   const el = (tag, cls, text) => { const e = d.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const post = (m) => vscode.postMessage(m);
 
+  // The button that opens the Claude chat of a row's ticket or page, after the row's title (rowChat.js, note 224): it
+  // opens no tab, and nothing counts as seen or cleared by it. `list` is where the row is, as one ticket can be in two.
+  const rowChat = window.rowChat({ d, post, rows: '.row, .crumbs' });
+  const ticketChat = (list, { key, summary }) => rowChat.button("Open this ticket's Claude chat", `${list}:${key}`, { key, summary });
+  const pageChat = (row, page) => rowChat.button("Open this page's Claude chat", row, page);
+
   // the top line, the same on both sides: Jira | Confluence, while Confluence is on, then the account
   const account = el('div', 'account'); account.hidden = true;
   const topLine = el('div', 'top-line'); topLine.hidden = true; topLine.append(account);
@@ -297,8 +303,8 @@
   const OWNERS = ['me', 'other', 'none'];
 
   // A ticket's row: its columns, from the row's start, with nothing before them (Sean, 2026-12-18: "use the space the
-  // best"), in the tree and in Jira's results alike.
-  function rowFor(n, parentTitle) {
+  // best"), in the tree, in Jira's results and in a folder (`list`) alike.
+  function rowFor(n, parentTitle, list = 'tree') {
     const ev = (state.events || {})[n.key] || {};
     const row = el('div', 'row');
     row.classList.add(n.mine ? 'mine' : 'other');
@@ -309,6 +315,8 @@
     row.dataset.key = n.key; row.setAttribute('role', 'treeitem'); row.setAttribute('title', tooltip(n));
     for (const c of columnList()) row.append(el('span', 'col-' + c + (c === 'assignee' && n.mine ? ' me' : '') + (c === 'key' ? ' owner-' + (OWNERS.includes(n.owner) ? n.owner : 'none') : ''), cellText(n, c, parentTitle)));
     if (ev.newEpic) row.append(el('span', 'newmark', 'new'));
+    const chat = ticketChat(list, n), title = row.querySelector('.col-summary');
+    if (title) title.after(chat); else row.append(chat);
     return row;
   }
 
@@ -362,7 +370,7 @@
       const here = el('span', 'here', n.key); here.setAttribute('aria-current', 'location'); here.title = tooltip(n);
       const name = btn('name'); name.dataset.open = n.key; name.title = here.title;
       name.append(el('span', 'title', i ? stripLabel(n.summary, path[i - 1].summary) : String(n.summary)));
-      const own = el('span', 'ticket'); own.append(here, name); r.append(own);
+      const own = el('span', 'ticket'); own.append(here, name, ticketChat('path', n)); r.append(own);
     });
     return r;
   }
@@ -375,7 +383,7 @@
 
   // an open folder's rows: its tickets, then More, or why there are none
   function folderRows(name, f) {
-    const rows = f.items.map((i) => rowFor(i));
+    const rows = f.items.map((i) => rowFor(i, undefined, name));
     if (f.loading) rows.push(quiet('Loading…'));
     else if (f.more) rows.push(moreRow(name, 0));
     else if (!rows.length) rows.push(quiet(f.failed ? 'Couldn\'t load, retrying' : 'Nothing here'));
@@ -433,7 +441,7 @@
       }
       const asKey = searchBox.value.trim().toUpperCase();
       if (KEY_RE.test(asKey) && !allKeys(state.groups.flatMap((g) => g.nodes), new Set()).has(asKey.toLowerCase())) {
-        const r = el('div', 'row open-key', `Open ${asKey}`); r.dataset.open = asKey; rows.unshift(r);
+        const r = el('div', 'row open-key', `Open ${asKey}`); r.dataset.open = asKey; r.append(ticketChat('open', { key: asKey })); rows.unshift(r);
       }
     }
     const found = jiraSearch.found;
@@ -489,6 +497,7 @@
   window.addEventListener('blur', release);
   window.addEventListener('message', (e) => {
     const m = e.data || {};
+    if (rowChat.heard(m)) return;
     if (m.type === 'state') { if (pressed) held = m; else { held = null; state = m; paint(); } }
     else if (m.type === 'searchResults') jiraSearch.answer(m);
     else if (m.type === 'confSearchResults') confSearch.answer(m);
@@ -566,10 +575,12 @@
     while (p && t.length < 50) { t.unshift(String(p.title)); p = citems()[p.parentId]; }
     return t;
   }
-  function pageRow(cls, id, title, extra, tip) {
+  // `space` is the key of a listed page's space; a row of the tree shows none, and only a page there has a chat
+  function pageRow(cls, id, title, space, tip, chat = true) {
     const r = el('div', 'row ' + cls); r.dataset.id = id; r.setAttribute('role', 'treeitem'); r.setAttribute('title', tip);
     r.append(el('span', 'twisty', ''), el('span', 'col-title', String(title)));
-    if (extra !== undefined) r.append(el('span', 'col-space', String(extra)));
+    if (chat) r.append(pageChat(`${cls.split(' ')[0]}:${id}`, { id, title, space }));
+    if (space !== undefined) r.append(el('span', 'col-space', String(space)));
     return r;
   }
   const moreRow = (key, depth) => { const r = el('div', 'row more depth' + Math.min(depth, 2), 'More'); r.dataset.more = key; return r; };
@@ -584,7 +595,7 @@
     for (const id of ids || []) {
       const it = citems()[id];
       if (!it || (q && !cHas(it, q))) continue;
-      const r = pageRow('page depth' + Math.min(depth, 2), it.id, it.title, undefined, [...pathOf(it), String(it.title)].join(' › ') + (it.kind && it.kind !== 'page' ? '\n' + it.kind : ''));
+      const r = pageRow('page depth' + Math.min(depth, 2), it.id, it.title, undefined, [...pathOf(it), String(it.title)].join(' › ') + (it.kind && it.kind !== 'page' ? '\n' + it.kind : ''), it.kind === 'page');
       r.dataset.kind = String(it.kind || '');
       const open = expandable(it) && ((!!q && kidsOf(it).some((k) => cHas(k, q))) || confOpen(it));
       if (expandable(it)) { const tw = r.querySelector('.twisty'); setTwisty(tw, true, open); tw.dataset.toggle = it.id; }
@@ -616,7 +627,10 @@
       for (const m of mentions) {
         const r = el('div', 'row mention pulse'); r.dataset.mention = m.id;
         r.setAttribute('title', [String(m.title), 'Mentioned by ' + String(m.byName || 'someone'), when(m.at)].filter(Boolean).join('\n'));
-        r.append(el('span', 'twisty', ''), el('span', 'col-title', String(m.title)), el('span', 'col-by', String(m.byName || '')));
+        r.append(el('span', 'twisty', ''), el('span', 'col-title', String(m.title)));
+        // the page's own title: a comment's is "Re: " and its page's; a blog post opens in the browser, and has no chat
+        if (m.pageId && !m.blog) r.append(pageChat('mention:' + m.id, { id: m.pageId, title: m.id === m.pageId ? String(m.title) : String(m.title).replace(/^Re: /, '') }));
+        r.append(el('span', 'col-by', String(m.byName || '')));
         rows.push(r);
       }
     }
@@ -707,8 +721,8 @@
       face.append(img);
     }
     const body = el('div', 'body'); const line = el('div', 'line');
-    if (r.kind === 'conf') line.append(el('span', 'name', r.title || ''));
-    else { line.append(el('span', 'needs-id', r.id || ''), el('span', 'name', r.title || '')); }
+    if (r.kind === 'conf') line.append(el('span', 'name', r.title || ''), pageChat('needs:' + r.id, { id: r.id, title: r.title }));
+    else { line.append(el('span', 'needs-id', r.id || ''), el('span', 'name', r.title || ''), ticketChat('needs', { key: r.id, summary: r.title })); }
     if (r.kind === 'conf') { const pg = el('span', 'page-mark', '\u{1F4C4}'); pg.setAttribute('aria-label', 'Confluence page'); pg.title = 'Confluence page'; line.append(pg); }
     const clear = el('button', 'clear', '\u2713'); clear.type = 'button'; clear.title = 'Clear: done, or not for me'; clear.setAttribute('aria-label', 'Clear');
     line.append(clear);
@@ -787,9 +801,9 @@
     renderNeeds();
     if (d.body.firstElementChild !== needsHead || needsHead.nextElementSibling !== needsList) d.body.prepend(needsHead, needsList);   // first, above the switch, whichever side
     if (keepKey !== null) {   // the rows were rebuilt: focus goes to the same row (or its Clear), else the heading
-      const row = [...needsList.querySelectorAll('.needs-row')].find((r) => r.dataset.needs === keepKey);
-      const target = row ? (keepClear ? row.querySelector('.clear') : row) : needsHead;
+      const row = [...needsList.querySelectorAll('.needs-row')].find((r) => r.dataset.needs === keepKey), target = row || needsHead;
       if (!target.hidden) target.focus();
+      if (row && keepClear) row.querySelector('.clear').focus();   // hidden until its row has it
     } else if (headHad && d.activeElement !== needsHead) needsHead.focus();
   }
 
@@ -867,9 +881,9 @@
     return r;
   }
   const jiraRecent = recentList({ box: searchBox, ask: 'recent', source: 'Jira', open: (it) => ({ type: 'open', key: it.key }),
-    row: (it, now) => [el('span', 'col-key', String(it.key)), el('span', 'col-summary', String(it.summary || '')), el('span', 'col-ago', agoText(it.at, now))] });
+    row: (it, now) => [el('span', 'col-key', String(it.key)), el('span', 'col-summary', String(it.summary || '')), ticketChat('recent', it), el('span', 'col-ago', agoText(it.at, now))] });
   const confRecent = recentList({ box: confSearchBox, ask: 'confRecent', source: 'Confluence', open: (it) => ({ type: 'openPage', id: it.id }),
-    row: (it, now) => [el('span', 'col-title', String(it.title || '')), el('span', 'col-ago', agoText(it.at, now))] });
+    row: (it, now) => [el('span', 'col-title', String(it.title || '')), pageChat('recent:' + it.id, { id: it.id, title: it.title, space: it.spaceKey }), el('span', 'col-ago', agoText(it.at, now))] });
   window.addEventListener('message', (e) => {
     const m = e.data || {};
     if (m.type === 'recentResults') jiraRecent.answer(m);

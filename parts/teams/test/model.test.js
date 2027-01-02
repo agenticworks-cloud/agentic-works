@@ -176,3 +176,14 @@ test('unwritten: nobody wrote and nobody called', () => {
   assert.strictEqual(M.unwritten([ev('#microsoft.graph.callEndedEventMessageDetail')]), false, 'a call');
   assert.strictEqual(M.unwritten([ev('#microsoft.graph.callStartedEventMessageDetail')]), false);
 });
+
+test('personOf: the other person of a chat of two, with his address and company; nobody for a group or a meeting', () => {
+  const { personOf } = require('../src/model');
+  const m = (userId, o) => ({ userId, displayName: userId, ...o });
+  const two = { chatType: 'oneOnOne', members: [m('me', { email: 'me@example.com' }), m('ben', { email: 'ben@example.com', tenantId: 't' })] };
+  assert.deepStrictEqual(personOf(two, 'me'), { id: 'ben', mail: 'ben@example.com', tenantId: 't' });
+  assert.deepStrictEqual(personOf({ chatType: 'oneOnOne', members: [m('me'), m('ben')] }, 'me'), { id: 'ben', mail: null, tenantId: null });
+  assert.strictEqual(personOf({ chatType: 'group', members: [m('me'), m('ben'), m('mia')] }, 'me'), null);
+  assert.strictEqual(personOf({ chatType: 'meeting', members: [m('me'), m('ben')] }, 'me'), null);
+  assert.strictEqual(personOf({ chatType: 'oneOnOne', members: [m('me')] }, 'me'), null);
+});

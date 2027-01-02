@@ -1,15 +1,15 @@
 ---
 name: agentic-works-needs-you
-description: Save, change, show, switch off or on, or drop the user's own rule for Needs you, which says what in Teams and Email matters to them and what doesn't. Use when the user says what should or shouldn't need them from now on ("lunch invites never need me", "file shares from Kim matter to me", "stop putting all-hands mail in Needs you"), asks to see, change, switch off or on, or drop that rule, or wants to switch off what fills Needs you or Not for you. Not for "what needs me?", which agentic-works-items answers.
+description: Save, change, show, switch off or on, or drop the user's own rule for Needs you, which says what in Teams and Email matters to them and what doesn't. Use when the user says what should or shouldn't need them from now on ("lunch invites never need me", "file shares from Kim matter to me", "stop putting all-hands mail in Needs you"), asks to see, change, switch off or on, or drop that rule, or wants to switch off what fills Needs you or what takes rows out of it. Not for "what needs me?", which agentic-works-items answers.
 ---
 
 # The user's own rule for Needs you
 
 Needs you is a folder in Agentic Works' Teams and Email sidebars, for the messages that wait for the user. Code decides
-what comes in. A small model then reads a row's newest messages, writes its TL;DR, and moves a row that asks nothing of
-the user to Not for you, a closed list under it. The user can say in words what matters to them and what doesn't, and
-the model goes by it, over the company's rule if there is one. It never sees this chat and has no tools: all it gets is
-the text you save, beside the messages.
+what comes in. A small model then reads a row's newest messages, writes its TL;DR, and takes out a row that asks nothing
+of the user: the message stays in its chat, its channel or the Inbox. The user can say in words what matters to them and
+what doesn't, and the model goes by it, over the company's rule if there is one. It never sees this chat and has no
+tools: all it gets is the text you save, beside the messages.
 
 The rule is one file for every tab and window, `~/.config/agentic-works/needs-you/rule.md`. Read it first, if it is
 there: a change keeps what it doesn't change.
@@ -38,8 +38,8 @@ Write the whole file, making its folder if it isn't there:
   meaning, and say so.
 
 Then tell the user in one line what the rule is now; that it is on again, the older lines too, if it was switched off;
-and that it goes for messages from now on. When they ask why a row hasn't moved: one that is in Needs you or Not for you
-already stays as it was judged until its next message.
+and that it goes for messages from now on. When they ask why a row is still there, or hasn't come back: it stays as it
+was judged until its next message.
 
 ## Switch the rule off, or on
 
@@ -58,11 +58,11 @@ Then tell the user in one line that the rule is off, or on again, for messages f
 ## What a rule in words can't do
 
 The model sees only what the code lets in, so no line of the rule brings a message into Needs you. Nor does a line
-switch a rule of the code's off: in Teams and Email, the model would still read each of its messages, and at most move
-the row to Not for you. When the user asks for one of these, write no line for it, and say what does it:
+switch a rule of the code's off: in Teams and Email, the model would still read each of its messages, and at most take
+the row out. When the user asks for one of these, write no line for it, and say what does it:
 
-- **One of the code's own rules, all of it, off or on:** these are lines in the Rules tab of Agentic Development, each
-  with a switch.
+- **One of the code's own rules, all of it, off or on:** these are lines in the Rules tab of the AI Agents side bar,
+  each with a switch.
   - *Needs you in Teams:* One-to-one chats; @mentions of you in group chats; Every new message in group chats; @mentions
     of you in channels.
   - *Needs you in Email:* Email to you from a person.
@@ -78,12 +78,15 @@ the row to Not for you. When the user asks for one of these, write no line for i
   off, for every group chat. For a channel's, nothing does.
 - **An email they are only on CC of, or one from a list or an automated sender** (a file's share notice often is):
   **Needs me** on its row in the Inbox, then **Add rule**. It lets in that email and each new one from the same address
-  with that subject, and none of those goes to Not for you. **Remove rule** on the row's "your rule", or the command
+  with that subject, and the model takes none of those out. **Remove rule** on the row's "your rule", or the command
   **Email: Needs You Rules**, takes it off.
+- **A message the model took out, which the user wants back:** for an email, the same **Needs me** and **Add rule**. For
+  a Teams message nothing does; it is in its chat or channel. Offer a rule in words that keeps the next ones like it in,
+  and save it once they say yes.
 - **Jira, Confluence and Repos:** no model sorts their Needs you, so there are only the switches.
-- **Switching the model off:** two more lines of the Rules tab, for the user to click too. *What asks nothing goes to
-  Not for you* (the setting `agents.needsYouFilter.enabled`) stops it moving rows there, and *A TL;DR on each row*
-  (`agents.needsYouTldr.enabled`) stops its TL;DRs too.
+- **Switching the model off:** two more lines of the Rules tab, for the user to click too. With *What asks nothing
+  leaves Needs you* (the setting `agents.needsYouFilter.enabled`) off, it takes no row out, and with *A TL;DR on each
+  row* (`agents.needsYouTldr.enabled`) off, it writes no TL;DRs either.
 
 The company's rule is in its company file, not here. Where the two disagree, the user's own wins. The user can switch
 the company's off, on its line in the Rules tab.
@@ -91,8 +94,8 @@ the company's off, on its line in the Rules tab.
 ## Show the rule
 
 Say its lines, and that the rule is switched off when `<!-- off -->` is ahead of them, so the model gets none of them.
-With no file, or only a comment in it, the user has no rule of their own. The Rules tab of Agentic Development shows it
-too, and the company's, each with its switch.
+With no file, or only a comment in it, the user has no rule of their own. The Rules tab of the AI Agents side bar shows
+it too, and the company's, each with its switch.
 
 ## Drop the rule
 

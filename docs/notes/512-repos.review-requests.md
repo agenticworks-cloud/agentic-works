@@ -51,8 +51,8 @@ REPOS                                  [⟳]
   though GitHub's updated time need not move.
 - A clear whose PR is in no list is kept for 24 hours, as the PRs tab keeps a hide: GitHub's search leaves an open PR
   out of a round at times.
-- **Each of the two kinds can be switched off** *(Sean, 2026-12-27, to my proposal)*, in the Rules tab of Agentic
-  Development or in Settings: `pullRequests.needsYou.reviews` for the requests by name, `pullRequests.needsYou.yours`
+- **Each of the two kinds can be switched off** *(Sean, 2026-12-27, to my proposal)*, in the Rules tab of the AI Agents
+  side bar or in Settings: `pullRequests.needsYou.reviews` for the requests by name, `pullRequests.needsYou.yours`
   for his own. Each is on by default ([note 613](613-needs-you.rule-switches.md)).
   - Off, its PRs leave Needs you and the cat's badge, and nothing else: they stay in Review requests, or in the PRs tab
     and its badge. Nothing is cleared, and the readings go on, so what still waits is back at once when it is on again.
@@ -65,11 +65,16 @@ REPOS                                  [⟳]
   (`gannet.badge`), as Email's and Jira's are. His own PRs count on the PRs tab as well.
 - A click opens the PR's page in its repo's tab ([520](520-repo-tab.panel.md)), as a click in the PRs tab does *(Sean)*;
   when the tab can't show it, the PR on GitHub.
+- **The PR's Claude chat** opens from its row too, since 2027-01-01: on the row's hover, always on a touch screen, an
+  icon after the title, left of the ✓ ([note 224](224-tab.open-chat.md#from-a-row-of-a-side-bar)) *(my call: Sean asked
+  for it on "each chat, channel, email, jirticket, etc")*. It is the chat the PR's page opens, and a new one starts in
+  the repo's first copy here, as from there. For another person's PR no chat is looked for; while one is looked for, the
+  line under the row says so. The PR's page doesn't open, and the row stays.
 - **On hover** a row says when the PR was opened and when it was last updated, each with its date, its time and how long
   ago *(Sean, 2026-12-28: all but the first "are all old, can we show the date time on hovering over each PR?")*. Its
   age was only at the end of its second line, which a narrow side bar cuts off. Built on branch `pr-dates`, from local
   main at `adbacba62`, merged locally into main in `b8f062ac` and included in 1.1.61.
-- ↑ and ↓ move from line to line, Enter and Space do what a click does, and Tab reaches a row's ✓.
+- ↑ and ↓ move from line to line, Enter and Space do what a click does, and Tab reaches a row's icon and its ✓.
 - ⟳ reads these again too.
 
 ## How it is made
@@ -101,10 +106,12 @@ rounds and the rate limit already)*.
 - With the PRs part off, or no account in `gh`, neither folder shows and the cat has no count *(Sean, for the part
   off)*.
 - `parts/repos/src/waiting.js` keeps the last answer for a page drawn again, and `media/waiting.js` draws it.
+- A row's icon goes the way of the button on the PR's page, through `kestrel.openPullChat`. The PRs part may never have
+  read a PR that is only in these lists, so the row's title and whether the PR is his go along.
 
 ## Known limits
 
 - Every comment moves GitHub's updated time, so a bot's brings a cleared row back.
 - The time on a row is the PR's last update: GitHub's search doesn't say when the review was asked.
 - A PR reviewed on GitHub leaves up to a minute later, or later still if GitHub's search is behind.
-- The model that moves what asks nothing of him to *Not for you* ([610](610-needs-you.rules.md)) doesn't judge these.
+- The model that takes out what asks nothing of him ([610](610-needs-you.rules.md)) doesn't judge these.

@@ -30,8 +30,8 @@ test('what the heading and the empty line say', () => {
   assert.strictEqual(offSaid([]), null);
   assert.deepStrictEqual(offSaid(['reviews asked of you']), {
     line: '1 rule off', empty: 'Nothing needs you. Switched off: reviews asked of you.',
-    hover: 'Switched off: reviews asked of you.\nIts switch is in the Rules tab of Agentic Development, or in Settings.' });
+    hover: 'Switched off: reviews asked of you.\nIts switch is in the Rules tab of the AI Agents side bar, or in Settings.' });
   assert.deepStrictEqual(offSaid(['a', 'b']), {
     line: '2 rules off', empty: 'Nothing needs you. Switched off: a, b.',
-    hover: 'Switched off: a, b.\nTheir switches are in the Rules tab of Agentic Development, or in Settings.' });
+    hover: 'Switched off: a, b.\nTheir switches are in the Rules tab of the AI Agents side bar, or in Settings.' });
 });

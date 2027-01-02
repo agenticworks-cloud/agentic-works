@@ -4,7 +4,8 @@
 // workspace's own box is in its tab, under Delete Recursively… (note 710). One box at a time. It says at once what
 // Delete would do, then fills in as git answers about each repo, a few at a time (deleting.js); Delete is there once
 // every repo has answered or had its time, and wants the folder's name typed when something in it is at stake. This
-// side decides; the page draws what it is sent (media/deletebox.js, deleteBoxHtml).
+// side decides; the page draws what it is sent (media/deletebox.js, deleteBoxHtml). A row's other question, Add to
+// Window's, is asked in the same box (ask).
 const fs = require('fs');
 const path = require('path');
 const D = require('./deleting.js');
@@ -22,6 +23,7 @@ function createDeleteBox({ run, post, remove, tidy = async () => {}, gone = () =
   let box = null, tokens = 0;
 
   const view = (b) => {
+    if (b.state === 'asks') return { token: b.token, at: b.at, state: b.state, rows: true, title: b.title, lines: b.lines, yes: b.yes };
     if (b.state === 'refused') return { token: b.token, at: b.at, state: b.state, error: b.error, ...(b.rows ? { rows: true } : {}) };
     const rows = b.rows ? { rows: true } : {};
     if (b.state === 'report') return { token: b.token, at: null, state: b.state, ...rows, many: true, count: b.paths.length, went: b.went.length, forGood: !!b.remote, failed: b.failed };
@@ -81,10 +83,20 @@ function createDeleteBox({ run, post, remove, tidy = async () => {}, gone = () =
     D.checkRepos(dirs, run, { limit, lateMs, signal: b.stop.signal, worktreeOf: (d) => who.get(d) || null, onEach: (r) => { if (live()) { b.repos.push(r); send(); } } }).catch(() => {});
   }
 
-  /** Delete, from the page: only for the box open, once it is ready and the name, when asked, is typed. */
+  /** Another question, under the row `at`: `title` and `lines` as they are, and a button `yes`, which runs `does` once. */
+  function ask({ at, title, lines, yes, does }) {
+    drop();
+    box = { token: ++tokens, at, state: 'asks', title, lines, yes, does };
+    send();
+  }
+
+  /** Delete, from the page: only for the box open, once it is ready and the name, when asked, is typed; or the button of
+   *  another question (ask), the box closed first. */
   async function go(token, typed) {
     const b = box;
-    if (!b || b.token !== token || b.state !== 'checking') return;
+    if (!b || b.token !== token) return;
+    if (b.state === 'asks') { drop(); send(); await b.does(); return; }
+    if (b.state !== 'checking') return;
     const m = view(b);
     if (!m.ready || (m.name && typed !== m.name)) return;   // the box says what it waits for
     b.state = 'deleting';
@@ -127,7 +139,7 @@ function createDeleteBox({ run, post, remove, tidy = async () => {}, gone = () =
   /** The page drawn again (its view hidden and shown): the box open, if one is. */
   function resend() { if (box) send(); }
 
-  return { open, go, cancel, resend };
+  return { open, ask, go, cancel, resend };
 }
 
 module.exports = { createDeleteBox };

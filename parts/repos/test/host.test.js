@@ -46,9 +46,9 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       return { status: ok ? 200 : 401, ok, headers: { get: () => null }, text: async () => '', json: async () => (ok ? [] : { message: 'Bad credentials' }) };
     };
     const ext = require('../src/extension.js');
-    // never this machine's own /git: a test that wants extra directories passes them
-    const activateWith = ext.activateWith;
-    ext.activateWith = (c, o = {}) => activateWith(c, { extraDirectories: [], ...o });
+    // never this machine's own /git: a test that wants extra directories passes them; and short waits after a folder joins
+    const activateWith = ext.activateWith, joinWaits = { look: 20, no: 0, record: 50, trust: 50 };
+    ext.activateWith = (c, o = {}) => activateWith(c, { extraDirectories: [], joinWaits, ...o });
     const context = { globalState: makeMemento(), subscriptions: [], globalStorageUri: Uri.file(path.join(tmp, 'store')), extensionPath: path.join(__dirname, '..') };
     await ext.activateWith(context, { run, fetch, home });
     const rec = vscode._rec;
@@ -103,28 +103,28 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
 
     // the git asker goes with the extension (note 510)
     assert.ok(context.subscriptions.includes(ext._state().sidebar.git));
-    // Check out: cloned into the folder, pushes as the account, appended to the workspace, no new window; git is asked
-    // about a checkout holding the new copy (note 510)
+    // Check out: cloned into the folder, pushes as the account, and the window, which has no workspace, left as it is
+    // (Sean, 2026-12-31: "why do i have it? i killed it earlier", of the unnamed workspace that VS Code makes for a folder
+    // added there), nothing said; git is asked about a checkout holding the new copy (note 510). A window on a workspace
+    // gets the folder by itself: joiningHost.test.js
     const sidebar0 = ext._state().sidebar, gitAfter = sidebar0.gitAfter.bind(sidebar0), touched = [];
     sidebar0.gitAfter = (paths) => { touched.push(paths); return gitAfter(paths); };
+    const nSaid = rec.messages.length;
     await vscode.commands.executeCommand('gannet.checkout', node);
     delete sidebar0.gitAfter;
     const target = path.join(folder, 'perch');
     assert.deepStrictEqual(touched, [[target]]);
     assert.ok(fs.existsSync(path.join(target, 'a.txt')));
     assert.ok(rec.progress.some((p) => p.cancellable === true && p.location === vscode.ProgressLocation.Notification));
-    assert.deepStrictEqual(rec.folderUpdates.at(-1), { start: 1, del: 0, adds: [{ uri: Uri.file(target) }] });
+    assert.deepStrictEqual([rec.folderUpdates, rec.messages.slice(nSaid)], [[], []]);
     assert.ok(!rec.executed.some((e) => e.id === 'vscode.openFolder'), 'no new window');
     assert.ok(sh('git config --local --get-all credential.https://github.com.helper', target).includes('gh auth token --hostname github.com --user seanahn'));
     assert.deepStrictEqual(context.globalState.get('gannet.recent').seanahn, ['seanahn/perch']);
 
-    // Check out to…: into the picked folder; VS Code refusing the folder offers Add to workspace
-    opts.refuseFolders = true;
+    // Check out to…: into the picked folder, the window left as it is too
     await vscode.commands.executeCommand('gannet.checkoutTo', { kind: 'repo', account, repo: { ...repo, fullName: 'seanahn/rookery', name: 'rookery' } });
     assert.ok(fs.existsSync(path.join(tmp, 'picked', 'rookery', 'a.txt')));
-    const refused = rec.messages.at(-1);
-    assert.ok(refused.items.includes('Add to workspace'), JSON.stringify(refused));
-    opts.refuseFolders = false;
+    assert.deepStrictEqual([rec.folderUpdates, rec.messages.slice(nSaid)], [[], []]);
     assert.deepStrictEqual(machine(context)['gannet.workspaces'], [folder], 'the old checkout folder, carried over; not the picked folder, nor the window');
 
     // a failing clone: git's line, nothing left behind
@@ -389,7 +389,7 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
     const ckout = (name) => vscode.commands.executeCommand('gannet.checkout', { kind: 'repo', account, repo: R(name) });
     const t = path.join(tmp, 'w3');
     fs.mkdirSync(t);
-    const ctx = (name, state = {}) => ({ globalState: makeMemento(state), subscriptions: [], globalStorageUri: Uri.file(path.join(t, name)), extensionPath: path.join(__dirname, '..') });
+    const ctx = (name, state = {}) => ({ globalState: makeMemento(state), workspaceState: makeMemento(), subscriptions: [], globalStorageUri: Uri.file(path.join(t, name)), extensionPath: path.join(__dirname, '..') });
     const picks = () => rec.quickPicks.length;
 
     // upgrading from 0.2.0: its list carried over, the old checkout folder added, partials cleaned there
@@ -488,6 +488,23 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       const tab = rec.panels.at(-1);
       await tab.webview._send({ type: 'ready' });
       assert.deepStrictEqual(tab.webview.posted.filter((m) => m.type === 'chatIcon').map((m) => m.icon), [SPLASH]);
+      // and so it is on the side bar's rows of PRs, whose new chats start in the repo's copy here, if there is one
+      const side = vscode._resolveView('gannet.main'), url = 'https://github.com/acme/widgets/pull/7', asked = [], copy = path.join(t, 'hI', 'widgets');
+      const far = 'https://github.com/acme/tools/pull/8';
+      sh(`git init -q "${copy}" && git -C "${copy}" remote add origin https://github.com/acme/widgets.git`, t);
+      await ext._state().local.scan(path.dirname(copy));
+      const needsYou = [{ url, repo: 'acme/widgets', number: 7, title: 't', author: null }, { url: far, repo: 'acme/tools', number: 8, title: 'u', author: 'kim' }];
+      rec.commands.set('kestrel.waiting', () => ({ signedIn: true, checked: true, notes: [], needsYou, requests: { you: [], teams: [], bots: [], more: 0 } }));
+      rec.commands.set('kestrel.openPullChat', (spec) => { asked.push(spec); return { result: 'none' }; });
+      await vscode.commands.executeCommand('gannet.waitingChanged');
+      await side._send({ type: 'ready' });
+      assert.deepStrictEqual(side._posted.filter((m) => m.type === 'claudeChatIcon').map((m) => m.icon), [SPLASH]);
+      await side._send({ type: 'claudeChat', row: `needs:${url}`, url });
+      assert.deepStrictEqual(asked.splice(0), [{ repo: 'acme/widgets', number: 7, title: 't', mine: true, dir: copy }]);
+      assert.deepStrictEqual(side._posted.at(-1), { type: 'claudeChatNote', row: `needs:${url}`, text: "Couldn't open its chat; see the Agents output." });
+      await side._send({ type: 'claudeChat', row: `needs:${far}`, url: far });
+      assert.deepStrictEqual(asked, [{ repo: 'acme/tools', number: 8, title: 'u', mine: false, dir: undefined }]);
+      rec.commands.delete('kestrel.waiting'); rec.commands.delete('kestrel.openPullChat');
       for (const d of c.subscriptions.splice(0)) d.dispose();
       assert.strictEqual(agents.listening.size, 0);
       tab.dispose();
@@ -536,7 +553,6 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       assert.deepStrictEqual(first.items.map((i) => [i.label, i.description]), [['~/github', 'will be created'], ['Choose a folder…', undefined]]);
       assert.ok(fs.existsSync(path.join(ghB, 'perch', 'a.txt')));
       assert.deepStrictEqual(st.workspaces.list(), [ghB]);
-      assert.strictEqual(rec.folderUpdates.length, ups + 1, 'added to the window');
 
       // one workspace, a new repo: no question
       before = picks();
@@ -571,15 +587,10 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       await ckout('fourth');
       assert.strictEqual(picks(), before);
       assert.ok(fs.existsSync(path.join(ghB, 'fourth')));
-
-      // the window is home (devbox): a checkout inside it is not added again
-      opts.folders = [hB];
-      const ups2 = rec.folderUpdates.length;
-      await ckout('sec');
-      assert.ok(fs.existsSync(path.join(ghB, 'sec')));
-      assert.strictEqual(rec.folderUpdates.length, ups2);
+      assert.strictEqual(rec.folderUpdates.length, ups, 'the window has the folders it had, wherever a repo went');
 
       // + adds a directory (not a repo); Remove forgets it and deletes nothing; Reveal shows it
+      opts.folders = [hB];
       const extra = path.join(hB, 'extra');
       fs.mkdirSync(extra);
       opts.openDialog = [extra];
@@ -606,8 +617,10 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       const ranR = rec.executed.length;
       await vscode.commands.executeCommand('gannet.revealWorkspace', { path: far });
       assert.strictEqual(rec.executed.length, ranR + 1, 'only the Gannet command itself ran');
+      const lists = () => sv._posted.filter((m) => m.type === 'workspaces'), nLists = lists().length;
       vscode._foldersChanged.fire({ added: [], removed: [] });
-      const panel = sv._posted.filter((m) => m.type === 'workspaces').at(-1).items;
+      const panel = lists().at(-1).items;
+      assert.strictEqual(lists().length, nLists + 1, 'the list is drawn again as the window\'s folders change');
       assert.ok(panel.every((w) => !('reveal' in w)), 'the panel has no Reveal');
       opts.remoteName = undefined;
       await st.workspaces.remove(far);
@@ -778,6 +791,93 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       assert.deepStrictEqual(done, { type: 'renamed', id: uRow.id, to: uRow.id.replace(/d:u\.txt$/, 'd:u2.txt') });
       assert.ok(fs.existsSync(path.join(inAway, 'u2.txt')) && !fs.existsSync(path.join(inAway, 'u.txt')));
 
+      // Add to Window, the one way a folder gets into the window: in the menu of a copy's row, or of a repo's that stands
+      // for one copy, and in the repo's tab. Where VS Code does more to the window than add the folder, it is asked
+      // first, in the box that Delete… asks in, under the row
+      {
+        const one = [path.join(tmp, 'ws')], row = await copyRow(inAway);
+        const UNNAMED = 'The window becomes an untitled workspace, which VS Code opens at every start until you save or discard it.';
+        const CLOSE = 'It reloads, and the chats open in it close. Open them again from Sessions.', AGAIN = 'The window reloads, so chats that are working stop.';
+        // (the rows are drawn again as the window's folders change, and the page asks for them)
+        const menu = async () => { await copyRow(inAway); await vscode.commands.executeCommand('gannet.addToWorkspace', { webviewSection: 'row', viewItem: row.contextValue, nodeId: row.id }); };
+        const ups = () => rec.folderUpdates.splice(0).map((u) => [u.start, u.del, u.adds.map((a) => a.uri.fsPath)]);
+        const windowIs = (folders, o = {}) => { opts.folders = [...folders]; opts.workspaceFile = o.file; opts.web = o.web; };
+        const question = (lines) => ({ at: row.id, state: 'asks', rows: true, title: `Add ${inAway} to this window?`, lines, yes: 'Add to Window' });
+        ups();
+        // a window of one folder, or of none, becomes a workspace, a new one, which knows none of its chats; one that is a
+        // workspace already gets its first folder, and keeps them: each loads the window again. In a browser the new one
+        // has none of its tabs, and none is opened at a start
+        for (const [folders, o, lines] of [[one, {}, [UNNAMED, CLOSE]], [[], {}, [UNNAMED, CLOSE]],
+          [one, { web: true }, ['The window becomes an untitled workspace.', 'It reloads, and all its tabs and terminals close. Open its chats again from Sessions.']], [[], { file: 'untitled' }, [AGAIN]], [[], { file: '/w/acme.code-workspace', web: true }, [AGAIN]]]) {
+          windowIs(folders, o);
+          const { token, ...asked } = await opened(menu);
+          assert.deepStrictEqual(asked, question(lines));
+          // Cancel, and the button of a box that is gone: nothing
+          await close();
+          await view._send({ type: 'deleteGo', token, name: '' });
+          assert.deepStrictEqual([box(), ups()], [null, []]);
+          // its button adds the folder after the others, once however often it is clicked
+          await opened(menu);
+          const yes = { type: 'deleteGo', token: box().token, name: '' };
+          await Promise.all([view._send(yes), view._send(yes)]);
+          assert.deepStrictEqual([box(), ups()], [null, [[folders.length, 0, [inAway]]]]);
+        }
+        // a workspace with a folder just gets one more, and nothing is asked
+        const nBoxes = boxes().length;
+        for (const file of ['untitled', '/w/acme.code-workspace']) { windowIs(one, { file }); await menu(); assert.deepStrictEqual(ups(), [[1, 0, [inAway]]]); }
+        // one of its folders already, also where its path is written otherwise, as Windows lets one do: shown in the
+        // Explorer. Inside one, it can still be a folder of the window's own
+        for (const [file, its] of [['untitled', inAway], [undefined, inAway], ['untitled', inAway + path.sep], [undefined, inAway + path.sep]]) {
+          windowIs([...one, its], { file });
+          await menu();
+          assert.deepStrictEqual([ups(), rec.executed.at(-1).id, rec.executed.at(-1).args[0].fsPath], [[], 'revealInExplorer', inAway]);
+        }
+        // (one of the same path on another file system isn't it)
+        for (const folder of [away, vscode.Uri.file(inAway).with({ scheme: 'elsewhere' })]) {
+          windowIs([folder], { file: 'untitled' });
+          await menu();
+          assert.deepStrictEqual([ups(), boxes().length], [[[1, 0, [inAway]]], nBoxes]);
+        }
+        // with no row, with one gone, and on a repo's that stands for two copies: nothing
+        const two = await perchRow(), said = rec.messages.length;
+        assert.strictEqual(two.contextValue, 'repo-multi');
+        for (const arg of [undefined, {}, { nodeId: 'gone' }, { nodeId: two.id }]) await vscode.commands.executeCommand('gannet.addToWorkspace', arg);
+        assert.deepStrictEqual([ups(), boxes().length, rec.messages.length], [[], nBoxes, said]);
+        // VS Code refusing it: said, with the button again
+        windowIs(one, { file: 'untitled' });
+        opts.refuseFolders = true;
+        let picks = 0;
+        opts.pick = (msg, items) => { picks++; opts.refuseFolders = picks < 2; return items[0]; };
+        await menu();
+        opts.pick = undefined;
+        const refused = { level: 'info', msg: `VS Code did not add ${inAway} to this window.`, items: ['Add to Window'] };
+        assert.deepStrictEqual([rec.messages.slice(-2), ups().length, opts.folders], [[refused, refused], 3, [...one, inAway]]);
+        opts.refuseFolders = true;
+        windowIs(one, { file: 'untitled' });
+        await menu();
+        assert.deepStrictEqual([rec.messages.at(-1), ups().length], [refused, 1], 'closed: not tried again');
+        opts.refuseFolders = false;
+
+        // in the repo's tab: offered for a copy that is in none of the window's folders, with what to ask first; gone
+        // once the window has it, and there again once it hasn't
+        windowIs(one);
+        assert.strictEqual(await vscode.commands.executeCommand('gannet.openRepoPanel', { repo: 'seanahn/perch', account: 'seanahn', copy: inAway }), 'shown');
+        const tab = rec.panels.at(-1);
+        const draws = () => tab.webview.posted.filter((m) => m.type === 'draw'), add = () => draws().at(-1).view.header.add;
+        await until('the tab drawn', () => draws().length > 0);
+        const ask = { title: `Add ${inAway} to this window?`, lines: [UNNAMED, CLOSE] };
+        assert.deepStrictEqual(add(), ask);
+        for (const [folders, o, want] of [[[...one, inAway], { file: 'untitled' }, undefined], [[away], {}, undefined], [one, { file: 'untitled' }, { ...ask, lines: [] }], [[], { file: 'untitled' }, { ...ask, lines: [AGAIN] }]]) {
+          windowIs(folders, o);
+          vscode._foldersChanged.fire({});
+          assert.deepStrictEqual(add(), want);
+        }
+        await tab.webview._send({ type: 'addToWindow', path: inAway });
+        assert.deepStrictEqual(ups(), [[0, 0, [inAway]]], 'the page has asked');
+        tab.dispose();
+        windowIs(one);
+      }
+
       // Delete Local Copy… on a copy that is a window folder: the page hears which row went and the box closes before
       // the window changes; the tree is drawn again before it too
       opts.folders = [inGh];
@@ -880,21 +980,16 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       assert.deepStrictEqual(nf(), []);
       assert.deepStrictEqual(rec.quickPicks.at(-1).items.map((i) => [i.label, i.description]), [['contoso', 'via seanahn'], ['contoso', 'via vsuser'], ['seanahn', undefined], ['seanahn', 'via vsuser'], ['vsuser', undefined]], 'the owner rows the sidebar shows');
 
-      // created, recorded before the window changes, added to the window
+      // created and recorded, the window left as it is, as after a checkout
       opts.quickPick = pickOwner('contoso');
-      const update = vscode.workspace.updateWorkspaceFolders;
-      let recordedFirst = null;
-      vscode.workspace.updateWorkspaceFolders = (...a) => { recordedFirst = nf().some((r) => r.path === path.join(wsN, 'newthing')); return update(...a); };
+      const ups = rec.folderUpdates.length;
       await vscode.commands.executeCommand('gannet.newFolder', { path: wsN });
-      vscode.workspace.updateWorkspaceFolders = update;
       assert.ok(fs.statSync(path.join(wsN, 'newthing')).isDirectory());
       assert.deepStrictEqual(nf(), [{ path: path.join(wsN, 'newthing'), owner: 'contoso', account: 'seanahn' }]);
-      assert.strictEqual(recordedFirst, true, 'the record is written before the folder is added to the window');
-      assert.ok(opts.folders.includes(path.join(wsN, 'newthing')), 'added to the window');
+      assert.deepStrictEqual([rec.folderUpdates.length, opts.folders], [ups, [path.join(tmp, 'ws')]]);
 
-      // adopted: no mkdir; inside a window folder: not added again
+      // adopted: no mkdir
       opts.folders = [hN];
-      const ups = rec.folderUpdates.length;
       opts.inputBox = 'old';
       opts.quickPick = pickOwner('seanahn');
       await vscode.commands.executeCommand('gannet.newFolder', { path: wsN });
@@ -994,9 +1089,18 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       assert.deepStrictEqual(nf().map((r) => path.basename(r.path)), ['old']);
       assert.ok(fs.existsSync(path.join(wsN, 'newthing')), 'the folder stays');
 
-      // Reveal and Add to Window work on its row
+      // Reveal and Add to Window work on its row, which the second asks under (its other cases: with the copies, above)
       await vscode.commands.executeCommand('gannet.revealLocal', { kind: 'newFolder', owner: 'seanahn', account: { login: 'seanahn' }, rec: nf()[0] });
       assert.strictEqual(rec.executed.at(-1).args[0].fsPath, path.join(wsN, 'old'));
+      const rowsUnder = async (parent) => {
+        await view._send(parent === null ? { type: 'ready' } : { type: 'expand', id: parent });
+        return view._posted.filter((m) => m.type === 'rows' && m.parent === parent).at(-1).rows;
+      };
+      const oldRow = (await rowsUnder((await rowsUnder(null)).find((r) => r.label === 'seanahn').id)).find((r) => r.contextValue === 'newfolder');
+      await vscode.commands.executeCommand('gannet.addToWorkspace', { webviewSection: 'row', viewItem: 'newfolder', nodeId: oldRow.id });
+      const asks = view._posted.filter((m) => m.type === 'deleteBox').at(-1).box;
+      assert.deepStrictEqual([asks.at, asks.state, asks.title], [oldRow.id, 'asks', 'Add ~/github/old to this window?']);
+      await view._send({ type: 'deleteCancel', token: asks.token });
 
       // in a remote window: inside a window folder, the Explorer; outside, no file manager to call, a message
       opts.remoteName = 'ssh-remote';
@@ -1250,6 +1354,16 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
     for (const id of ['gannet.moveNewFolder', 'gannet.forgetNewFolder', 'gannet.revealLocal', 'gannet.addToWorkspace']) {
       assert.ok(wctx.some((m) => m.command === id && /newfolder/.test(m.when)), id + ' on a new folder');
     }
+    // one command, one name: in the menu, in the repo's tab and in what Repos says of it
+    assert.strictEqual(manifest.contributes.commands.find((cm) => cm.command === 'gannet.addToWorkspace').title, 'Add to Window');
+    // a copy the window hasn't has that one; one that joined has Remove from Window in its place; the window's first
+    // folder neither (note 151)
+    assert.strictEqual(manifest.contributes.commands.find((cm) => cm.command === 'gannet.removeFromWindow').title, 'Remove from Window');
+    assert.strictEqual(manifest.contributes.menus.commandPalette.find((m) => m.command === 'gannet.removeFromWindow').when, 'false');
+    const inMenu = (id) => wctx.filter((m) => m.command === id).map((m) => [m.when, m.group]);
+    const ONE_COPY = "webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^((repo|checkout)-local|newfolder$)/";
+    assert.deepStrictEqual([inMenu('gannet.addToWorkspace'), inMenu('gannet.removeFromWindow')],
+      [[[`${ONE_COPY} && !gannetWindow`, '1_checkout@4']], [[`${ONE_COPY} && gannetWindow == 'more'`, '1_checkout@4']]]);
     for (const id of ['gannet.revealWorkspace', 'gannet.removeWorkspace']) {
       assert.ok(manifest.contributes.menus.commandPalette.some((c) => c.command === id && c.when === 'false'), id);
     }
@@ -1456,12 +1570,140 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       assert.notStrictEqual(bodyOf(back), 'reading', 'its page is drawn');
       assert.deepStrictEqual([starting, header(back).copies.length, 'pinned' in header(back)], [true, 2, false], 'with no pin yet');
       assert.deepStrictEqual(logged().slice(before), [], 'which is no fault to log');
+      assert.strictEqual(header(back).add && header(back).add.title, `Add ~/code/${path.basename(header(back).copy)} to this window?`, 'Add to Window needs no tree');
       go();
       await started;
       assert.strictEqual(header(back).pinned, true, 'and with it once the tree is there');
       back.dispose();
       for (const d of c2.subscriptions.splice(0)) d.dispose();
       await ext.deactivate();
+    }
+
+    // after the yes of Add to Window (note 510, "Add to Window") VS Code starts the extensions again, in what is another
+    // workspace to it, with nothing kept of the window before, whose tabs nobody hears. They load the window again, and
+    // the account each repo's tab reads with goes along
+    {
+      const hW = path.join(t, 'hW'), dirW = path.join(hW, 'code'), copy = path.join(dirW, 'widgets'), ws = path.join(tmp, 'ws');
+      fs.mkdirSync(dirW, { recursive: true });
+      sh(`git clone -q "${bare}" widgets && git -C widgets remote set-url origin https://github.com/acme/widgets.git`, dirW);
+      const runW = async (cmd, args) => (cmd === 'gh' && args.join(' ') === 'auth status --hostname github.com'
+        ? { code: 0, stdout: 'Logged in to github.com account lee (keyring)\n', stderr: '' } : run(cmd, args));
+      const fetchW = async () => ({ status: 200, ok: true, headers: { get: () => null }, text: async () => '', json: async () => [] });
+      const was = { folders: opts.folders, workspaceFile: opts.workspaceFile, remoteName: opts.remoteName, web: opts.web };
+      // what every window reads, and a window's own, as VS Code keeps them: read back at once, written down a moment later.
+      // One can refuse a key
+      const slowly = (kept) => {
+        const m = makeMemento(kept), down = makeMemento(kept);
+        return { ...m, written: down.get, async update(k, v) {
+          if (k === this.refuses) throw new Error('the disk is full');
+          m.update(k, v); await new Promise((r) => setTimeout(r, 5)); await down.update(k, v);
+        } };
+      };
+      const said = () => rec.outputs.at(-1).lines.filter((l) => l.includes('the disk is full')).length;
+      const globalState = slowly(), ACCOUNTS = 'gannet.repoTabs.v1', LEFT = 'gannet.added.v1';
+      /** The extensions started in a window of these folders; `use` then has its workspace's own memory and the clock. */
+      const startedIn = async (folders, o, use, kept) => {
+        Object.assign(opts, { folders: [...folders], workspaceFile: undefined, remoteName: undefined, web: undefined, refuseFolders: false, ...o });
+        const c = { ...seed(ctx('storeW'), 'gannet.workspaces', [dirW]), globalState, workspaceState: slowly(kept) };
+        const loaded = [];   // what was written down as the window was loaded again: all that its next start has
+        rec.commands.set('workbench.action.reloadWindow', () => { loaded.push([c.workspaceState.written(ACCOUNTS), globalState.written(LEFT)]); });
+        await ext.activateWith(c, { run: runW, fetch: fetchW, home: hW, now: () => o.at || 1000000 });
+        try { return await use({ c, loaded }); } finally {
+          rec.commands.delete('workbench.action.reloadWindow');
+          for (const d of c.subscriptions.splice(0)) d.dispose();
+          await ext.deactivate();
+        }
+      };
+      /** The yes in the tab of acme/widgets; the folders the window has after it. */
+      const yes = (folders, o = {}) => startedIn(folders, o, async ({ c, loaded }) => {
+        assert.strictEqual(await vscode.commands.executeCommand('gannet.openRepoPanel', { repo: 'acme/widgets', account: 'lee', copy }), 'shown');
+        await rec.panels.at(-1).webview._send({ type: 'addToWindow', path: copy });
+        assert.deepStrictEqual([opts.folders.at(-1), c.workspaceState.get(ACCOUNTS), loaded], [copy, { 'acme/widgets': 'lee' }, []]);
+        return [...opts.folders];
+      });
+      /** The accounts the window's tabs have, and for each time it was loaded again what its next start has. */
+      const seen = ({ c, loaded }) => [c.workspaceState.get(ACCOUNTS), loaded];
+      const LEE = { 'acme/widgets': 'lee' }, KIM = { 'acme/widgets': 'kim' };
+      // what the next start needs is written down before VS Code is asked for the folder: it may end the extensions at once
+      {
+        const update = vscode.workspace.updateWorkspaceFolders, before = [];
+        vscode.workspace.updateWorkspaceFolders = (...a) => { before.push(globalState.written(LEFT)); return update(...a); };
+        try { await yes([ws]); } finally { vscode.workspace.updateWorkspaceFolders = update; }
+        assert.deepStrictEqual(before, [{ folders: [ws, copy].map((p) => String(Uri.file(p))), accounts: LEE }]);
+      }
+      // on the desktop, from a window of one folder and from one of none: loaded again, once, with the accounts
+      for (const from of [[ws], []]) {
+        const both = await yes(from);
+        assert.deepStrictEqual([both, globalState.written(LEFT).accounts], [[...from, copy], LEE]);
+        assert.deepStrictEqual(await startedIn(both, { workspaceFile: 'untitled' }, seen), [LEE, [[LEE, undefined]]]);
+        assert.deepStrictEqual(await startedIn(both, { workspaceFile: 'untitled' }, seen), [undefined, []], 'and never again');
+      }
+      // the tabs of ours that stood in that window have no page, as after any start of the extensions alone: new ones
+      // take their place then (note 520, "After the extensions restart"), but none in a window that is loaded again
+      {
+        const stands = (viewType, label, viewColumn) => ({ viewColumn, isActive: viewColumn === 1, tabs: [{ label, isActive: true, input: { viewType: `mainThreadWebview-${viewType}` } }] });
+        const made = async ({ loaded }) => {
+          const before = rec.panels.length;
+          await new Promise((r) => setTimeout(r, 1100));
+          return [loaded.length, rec.panels.slice(before).map((p) => p.title)];
+        };
+        const starts = async (o, kept) => {
+          vscode.window.tabGroups.all = [stands('gannet.repo', 'widgets', 1), stands('gannet.permissions', '~/code', 2)];
+          try { return await startedIn([ws, copy], { workspaceFile: 'untitled', ...o }, made, kept); } finally { vscode.window.tabGroups.all = []; }
+        };
+        const SSH = { remoteName: 'ssh-remote' }, KEPT = { [ACCOUNTS]: LEE }, NEW = [0, ['widgets', '~/code']];
+        await yes([ws]);
+        assert.deepStrictEqual([await starts(), await starts({}, KEPT)], [[1, []], NEW]);
+        // nor is it loaded again over SSH, where VS Code has done so, nor when what was left can't be taken away
+        await yes([ws], SSH);
+        assert.deepStrictEqual(await starts(SSH), NEW);
+        await yes([ws]);
+        globalState.refuses = LEFT;
+        assert.deepStrictEqual(await starts({}, KEPT), NEW);
+        globalState.refuses = null;
+      }
+      // over SSH VS Code has loaded it by itself: only the accounts are taken. In a browser it has opened the new workspace
+      // with no tabs: nothing is, and none is left for another window
+      for (const [o, want] of [[{ remoteName: 'ssh-remote' }, [LEE, []]], [{ web: true, remoteName: 'localhost:8800' }, [undefined, []]]]) {
+        const both = await yes([ws], o);
+        assert.deepStrictEqual(await startedIn(both, { ...o, workspaceFile: 'untitled' }, seen), want);
+        assert.strictEqual(globalState.get(LEFT), undefined);
+      }
+      // the first folder of a workspace: the same one goes on, and what it kept is its own
+      {
+        const one = await yes([], { workspaceFile: '/w/acme.code-workspace' });
+        assert.deepStrictEqual(await startedIn(one, { workspaceFile: '/w/acme.code-workspace' }, seen, { [ACCOUNTS]: KIM }), [KIM, [[KIM, undefined]]]);
+      }
+      // another window that starts meanwhile, of other folders: nothing. This one however late: VS Code may have asked first
+      // whether the new folder is trusted, and starts no extensions in a window that it doesn't trust until it does
+      const both = await yes([ws]);
+      for (const folders of [[ws], [copy, ws], [ws, copy, tmp]]) assert.deepStrictEqual(await startedIn(folders, { workspaceFile: 'untitled' }, seen), [undefined, []]);
+      assert.deepStrictEqual(await startedIn(both, { workspaceFile: 'untitled', at: 1000000 + 30 * 24 * 3600 * 1000 }, seen), [LEE, [[LEE, undefined]]]);
+      // VS Code didn't add the folder: nothing is left of that yes. What another window has left stays
+      const refused = (folders, o) => startedIn(folders, { ...o, refuseFolders: true }, async () => {
+        await vscode.commands.executeCommand('gannet.openRepoPanel', { repo: 'acme/widgets', account: 'lee', copy });
+        await rec.panels.at(-1).webview._send({ type: 'addToWindow', path: copy });
+        assert.deepStrictEqual([opts.folders, rec.messages.at(-1).msg], [folders, `VS Code did not add ${copy} to this window.`]);
+        return !!globalState.written(LEFT);
+      });
+      await yes([ws]);
+      assert.deepStrictEqual([await refused([tmp], { workspaceFile: 'untitled' }), await refused([ws])], [true, false]);
+      // what can't be written is logged, and the folder is added all the same. What can't be taken away again loads nothing:
+      // the window would be loaded again and again
+      globalState.refuses = LEFT;
+      await yes([ws]);
+      assert.strictEqual(said(), 1);
+      globalState.refuses = null;
+      const again = await yes([ws]);
+      globalState.refuses = LEFT;
+      assert.deepStrictEqual(await startedIn(again, { workspaceFile: 'untitled' }, seen), [undefined, []]);
+      assert.strictEqual(said(), 1);
+      globalState.refuses = null;
+      // a folder that is just added to a workspace: nothing is left for a start
+      await globalState.update(LEFT, undefined);
+      await yes([ws], { workspaceFile: 'untitled' });
+      assert.deepStrictEqual(await startedIn([ws, copy], { workspaceFile: 'untitled' }, seen), [undefined, []]);
+      Object.assign(opts, was);
     }
 
     // the ↓ that pulls (note 510, "The arrow that pulls"): a copy's row and its repo's tab say the same of it, from one

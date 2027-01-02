@@ -509,14 +509,13 @@ test('wipe removes claims/', () => {
   s.dispose();
 });
 
-// ---- the verdict and Needs me (note 610)
+// ---- the verdict, and held, which Needs me wrote until 2026-12-31 (note 610)
 const V = { asks: false, kind: 'newsletter', for: '2026-12-01T10:00:00Z', at: '2026-12-01T10:01:00Z' };
 
 test('a check\'s put keeps the stored verdict and held', () => {
   const s = createStore({ dir: tmp(), now: clock().now, watch: fakeWatch().watch });
-  s.put(rec('a'));
+  s.put(rec('a', { held: '2026-12-01T10:00:00Z' }));
   assert.strictEqual(s.putTldr('a', TLDR, V), true);
-  assert.strictEqual(s.hold('a'), true);
   s.put(rec('a', { subject: 'Acme order a again' }));
   const r = s.emails()[0];
   assert.deepStrictEqual(r.verdict, V);
@@ -555,19 +554,6 @@ test('putTldr with a verdict stores both; without, no verdict', () => {
   assert.deepStrictEqual(by.get('a').verdict, V);
   assert.deepStrictEqual(by.get('a').tldr, TLDR);
   assert.ok(!('verdict' in by.get('b')));
-  s.dispose();
-});
-
-test('hold writes only a counting record', () => {
-  const s = createStore({ dir: tmp(), now: clock().now, watch: fakeWatch().watch });
-  s.put(rec('a')); s.put(rec('b'));
-  s.clear('conv-b');
-  assert.strictEqual(s.hold('b'), false);
-  assert.strictEqual(s.hold('missing'), false);
-  assert.strictEqual(s.hold('a'), true);
-  const by = new Map(s.emails().map((r) => [r.id, r]));
-  assert.strictEqual(by.get('a').held, '2026-12-01T10:00:00Z');
-  assert.ok(!('held' in by.get('b')));
   s.dispose();
 });
 

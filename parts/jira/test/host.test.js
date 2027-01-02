@@ -3717,6 +3717,84 @@ test('every ticket tab and page tab is told the icon a new chat would open with 
   assert.strictEqual(agents.listening.size, 0, 'followed no more once the part has stopped');
 });
 
+// ---- a row's button for the Claude chat of its ticket or page (note 224, "From a row of a side bar")
+/** The Agents part stood in for: the specs its command is sent. `answer`: what it says of each. */
+function chats(t, answer = () => ({ result: 'opened' })) {
+  const specs = [];
+  t.after(() => { delete ui.commands['perch.openItemChat']; });
+  ui.commands['perch.openItemChat'] = (spec) => { specs.push(spec); return answer(spec); };
+  return specs;
+}
+/** A click on a row's button, with what the row shows. */
+const askRow = async (h, row, item) => { h.view.webview._receive({ type: 'claudeChat', row, ...item }); await settle(); };
+
+test("a row's button opens the chat of its ticket or page as their tabs do, with no tab: nothing is seen, and it still needs him (note 224)", async (t) => {
+  const specs = chats(t), h = start({ confluence: true, stored: { 'jay.space': 'DEMO' }, world: { ...needsWorld(), ...WIKI_PAGE } }); await settle(80);
+  await askRow(h, `needs:${NEEDS_KEY}`, { key: NEEDS_KEY, summary: 'Rotate the deploy keys' });
+  assert.strictEqual(lastState(h.view).conf.items['1001'].title, 'Overview', "the space's home page, by Confluence's word for it");
+  await askRow(h, 'page:1001', { id: '1001', title: 'Overview' });
+  assert.deepStrictEqual([ui.panels.length, needsOf(h).rows.map((r) => r.id), seenAt(h, NEEDS_KEY)], [0, [NEEDS_KEY], null]);
+  const ticket = await openTicketTab(h, NEEDS_KEY);
+  await ui.commands['jay.openPage'](PAGE_URL); const page = ui.panels.at(-1); page.webview._receive({ type: 'ready' }); await settle(150);
+  for (const tab of [ticket, page]) { tab.webview._receive({ type: 'openChat' }); await settle(); }
+  assert.deepStrictEqual(specs.map((s) => s.key), [`jira:${NEEDS_KEY}`, 'confluence:1001', `jira:${NEEDS_KEY}`, 'confluence:1001']);
+  assert.deepStrictEqual(specs.slice(0, 2), specs.slice(2), "the tabs' buttons, in the same words");
+});
+
+test("the chat of a page that isn't in the tree goes by its row's title and its space's name, and with Confluence off by its title (note 224)", async (t) => {
+  const specs = chats(t), ops = { id: '2002', key: 'OPS', name: 'Operations', type: 'global' };
+  const about = { key: 'confluence:77', name: 'Plan', about: 'This chat is about the Confluence page Plan (page id 77).' };
+  const h = start({ confluence: true, world: { spaces: [DEMO_SPACE, ops] } }); await settle(80);
+  await askRow(h, 'recent:77', { id: '77', title: 'Plan', space: 'OPS' });
+  const off = start(); await settle();
+  await askRow(off, 'needs:77', { id: '77', title: 'Plan' });
+  assert.deepStrictEqual(specs, [{ ...about, tooltip: 'Plan · Operations' }, { ...about, tooltip: 'Plan' }]);
+});
+
+test("a secret in a row's words is hidden from its chat (note 224)", async (t) => {
+  const key = ['AKIA', 'IOSFODNN7', 'EXAMPLE'].join(''), specs = chats(t), h = start(); await settle();
+  await askRow(h, 'tree:DEMO-2', { key: 'DEMO-2', summary: `Change ${key}` });
+  await askRow(h, 'recent:77', { id: '77', title: `About ${key}` });
+  assert.deepStrictEqual(specs.map((s) => s.key), ['jira:DEMO-2', 'confluence:77']);
+  assert.ok(!JSON.stringify(specs).includes(key));
+});
+
+test('what a click on that button has to say goes under its row (note 224)', async (t) => {
+  let answer = { result: 'elsewhere', window: 'acme' };
+  chats(t, () => answer);
+  const h = start(); await settle();
+  const said = () => h.view.webview.posted.filter((m) => m.type === 'claudeChatNote');
+  await askRow(h, 'tree:DEMO-2', { key: 'DEMO-2', summary: 'Build it' });
+  assert.deepStrictEqual(said(), [{ type: 'claudeChatNote', row: 'tree:DEMO-2', text: 'Its chat is open in the acme window.' }]);
+  answer = { result: 'opened' };
+  await askRow(h, 'tree:DEMO-2', { key: 'DEMO-2', summary: 'Build it' });
+  assert.strictEqual(said().length, 1, 'it opened here: nothing to say');
+});
+
+test('a click on that button that names no ticket or page, or no row, opens no chat (note 224)', async (t) => {
+  const specs = chats(t, () => ({ result: 'none' })), h = start({ confluence: true }); await settle(80);
+  for (const item of [{}, { key: 'DEMO' }, { key: 'demo-2' }, { key: 7 }, { id: 'overview' }, { id: '' }, { id: null }]) await askRow(h, 'tree:DEMO-2', item);
+  for (const item of [{ key: 'DEMO-2' }, { id: '1001' }]) await askRow(h, undefined, item);
+  assert.deepStrictEqual([specs, h.view.webview.posted.filter((m) => m.type === 'claudeChatNote')], [[], []]);
+});
+
+test("the side bar is told the icon of its rows' button as its page is ready, each new one, and that the Agents part has gone (note 224)", async () => {
+  const registry = new Services({ log: assert.fail }), h = start({ services: registry.forPart('jira') }); await settle();
+  const told = () => h.view.webview.posted.filter((m) => m.type === 'claudeChatIcon').map(({ on, icon }) => [on, icon]);
+  const ready = () => h.view.webview._receive({ type: 'ready' });
+  ready();
+  assert.deepStrictEqual(told(), [], 'no Agents part: no row has a button');
+  const agents = offering(SPLASH);
+  registry.offer('agents', 'newChatIcon', agents.value);
+  agents.change(CUBE);
+  ready();   // the page loaded again
+  registry.withdraw('agents');
+  assert.deepStrictEqual(told(), [[true, SPLASH], [true, CUBE], [true, CUBE], [false, null]]);
+  registry.offer('agents', 'newChatIcon', agents.value);
+  ext.deactivate(); unregister(h.context); running.length = 0;
+  assert.strictEqual(agents.listening.size, 0, 'followed no more once the part has stopped');
+});
+
 test('the tree: pages with no children show as leaves once the tree has loaded, and after a branch expands', async () => {
   const h = start({ confluence: true, world: { childPages: {
     1001: [{ id: '1101', type: 'page', title: 'Has kids' }, { id: '1102', type: 'page', title: 'Leaf' }],

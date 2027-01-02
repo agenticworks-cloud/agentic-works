@@ -7,8 +7,10 @@ needs you folders for email chat, they have programmatic rule and llm rules righ
 confluence? let's document all the code-based rules. then, think about model-based filters". Its last part,
 *A model after the rules*, is the design of a model that moves what asks nothing of him out of Needs you's count,
 worked out with him the same day, and built on works3 the same day, merged locally into main in `de77fd98` and
-included in 1.1.50 ([What was built](#built)). The build relaxes no rule, but a model's verdict now moves rows to a
-fold, and each part counts its rows: *Only code decides* and *How much passes* say how the code was before it.
+included in 1.1.50 ([What was built](#built)). The build relaxes no rule, but a model's verdict now takes rows out of
+Needs you, until 2026-12-31 to a folded list under it, *Not for you*
+([No folded list any more](#no-folded-list-any-more-2026-12-31)), and each part counts its rows: *Only code decides* and
+*How much passes* say how the code was before it.
 
 The designs are [note 320](320-email.design.md) (Email), [note 620](620-needs-you.teams.md) (Teams) and
 [note 621](621-needs-you.jira.md) (Jira and Confluence). This note says what their code does today, and where it
@@ -39,8 +41,9 @@ before reading the notes. Their main points were then checked against the code b
 - **A newer message, mention, comment or assignment brings a row back** after an answer or a clear.
 - **The first start looks back 7 days.** That start point is kept, and doesn't move until Sign Out or another account
   empties the records.
-- **The badge counts the rows,** and only them: since 1.1.50 not those in *Not for you* (below). On the Teams icon, a
-  due meeting's reminder adds to it ([note 313](313-teams.calendar.md#reminders-designed-2026-12-18)).
+- **The badge counts the rows,** and only them: since 1.1.50 not those that the model is sure ask nothing of him
+  (below). On the Teams icon, a due meeting's reminder adds to it
+  ([note 313](313-teams.calendar.md#reminders-designed-2026-12-18)).
 - **No setting changes a window or an interval, or what a rule lets in,** but Teams' mentions only and Confluence's own
   switch (`jira.confluence.enabled`). Each rule has a switch too, which takes its rows out of Needs you
   ([note 613](613-needs-you.rule-switches.md)), but for those he made with Needs me
@@ -365,6 +368,66 @@ has a paragraph on it: [Teams](../../parts/teams/README.md#what-chirp-writes-to-
 [Email](../../parts/email/README.md#what-it-does), [Jira](../../parts/jira/README.md#needs-you) and
 [Agents](../../parts/agents/README.md#the-composer). What he decided is marked as his; the rest says whose call it is.
 
+### No folded list any more (2026-12-31)
+
+Sean, of the Teams sidebar: "notcfor you folder on teams sidebar, remove it". Then: "from email sidebar as well".
+
+So *Not for you*, the folded line at the foot of Needs you, is gone from both, with its Clear all and its rows' Needs
+me. What the model is sure asks nothing of him leaves Needs you and the badge as before, and is where it was anyway: in
+Teams on its chat's own line, bold with its number until he has read it, or with its @ on the channel's line; in Email
+in the Inbox, in the same side bar. The rest is my call, for him to check.
+
+- **A message that is let go is as if it hadn't come.** The list was also where an earlier ask waited, when a later FYI
+  took the whole row there: without the list it would be gone from sight. So the row is then again what it was for
+  before, with that message's own words and time, and leaves only when nothing is left.
+  - *In Teams* a rule of his own words did so already ([note 612](612-needs-you.in-your-own-words.md)). Now the model's
+    sure no does too, where it takes a row out before he has read it: on an @mention, and in a one-to-one on a plain
+    thanks.
+  - *In Email* the thread's row is the newest email that counts and isn't let go.
+- **What no run had judged gets a run of its own** once it has the row again, such as an ask that came in one check with
+  the FYI after it. In doubt it stays.
+- **An ask that has the row again is judged once more,** by a run that reads the later message with it: "Ben did it" may
+  have settled it. Then it goes by itself, and an ask from before it, whose place it had taken, has the row. In a
+  one-to-one he has read it by then, so any sure no takes it out. Not after one that a rule of his own words let go, nor
+  in a channel after one in another thread: those say nothing of it.
+- **The way back from a wrong no.** In Email: **Needs me** on the email's row in the Inbox, then **Add rule**
+  ([note 611](611-needs-you.your-own-rule.md)), as its thread isn't in Needs you any more. In Teams there is none: the
+  message is in its chat, and a rule in words is for the next ones.
+- **Who wants every row** switches off *What asks nothing leaves Needs you* in the Rules tab
+  ([note 613](613-needs-you.rule-switches.md)). It is the same setting, `agents.needsYouFilter.enabled`, under a new
+  name there.
+- **The lists an agent reads** have Needs you's rows alone. The items skill answers "what needs me?" from them, and
+  reads a conversation that isn't listed before it says that it needs nothing.
+- **Nothing else changes:** what a run is asked, its verdict, the pace and the cap; what reading does in Teams; and the
+  counts, but that Needs me is no longer there to be counted. A row he brought back in an older build (`held`) still
+  stays up until he answers or clears it.
+
+**Not chosen:**
+
+- *A row that stays with the FYI's words* while an earlier ask waits. It keeps the ask in sight without saying what it
+  is, and a later verdict could still lose it.
+- *Only what was judged to ask something has the row again.* An ask that came in the same check as a later FYI, as
+  overnight, was never judged, and would be gone.
+- *One verdict on all that waits,* in place of one on each message. It would take one run where a thread of FYIs takes
+  several (*Known limits*), but what the run is asked would change, which needs trials with the model.
+
+**Where it is:**
+
+- Teams' `needsYou.js`: `letsGo` (which no lets its message go), `beforeOf` (what a record keeps of before), `rowRecord`
+  (the row it then has), `beneath` (what no record has yet of before), `judgedShort` (an ask to judge once more), and
+  `isOut`. Its `needsCheck.js`: `tldrWanted`.
+- Email's `list.js`: `rowsOf`, `letGo`, `laterOf` and `wantsRun`. Its `thread.js`: `_counting`, for the thread's tab.
+- `ahead.js`, the same file in both: `listText`.
+- The Agents part's `itemLines.js`: `toJudge`, how much of an email thread a run reads. Its `ruleLines.js` and
+  `needsRule.js`: what the Rules tab says.
+
+*How it works*, *Flows* and *Known limits* say how it is now. *What Sean decided*, *The plan's calls*, *How it will be
+checked* and *What was built* stay as they were written for the first build: where they speak of the fold, its Clear all
+and its Needs me, that is gone.
+
+Built on branch `not-for-you-goes`, from local main at `43c79a81`, merged locally into main in `4f23865a` and included
+in 1.1.64.
+
 ### Why
 
 Sean's starting point: "i would think we need the code-based rules(relaxed if we want to delegate more to model one,
@@ -458,11 +521,13 @@ and opened:
 
 ### Goals
 
-- A row that asks nothing of him leaves Needs you's count, and stays in sight.
+- A row that asks nothing of him leaves Needs you's count, and stays in sight. (Since 2026-12-31 only where its message
+  is anyway: in its chat, its channel or the Inbox.)
 - No model call that note 630 doesn't make already.
 - Runs bounded however busy his chats get: for a conversation, one every 2 minutes for a message that puts its row
   there and one every 15 for talk; and 100 a day.
-- A wrong verdict costs one click, and is counted.
+- A wrong verdict costs one click, and is counted. (Since 2026-12-31 there is a click for it in Email alone, as the list
+  that had it went.)
 - Before a rule is relaxed, a count of what it would let in.
 
 ### Non-goals
@@ -472,8 +537,7 @@ and opened:
 - Learning from his Needs me clicks and clears, and rules he writes in words (these since:
   [note 612](612-needs-you.in-your-own-words.md)).
 - Any change in Outlook, Teams or Jira: the fold is Agentic Works' own, and nothing is marked read, moved or deleted.
-  (Since 2026-12-23 a chat he clears, in the fold too, is marked read in Teams:
-  [note 620](620-needs-you.teams.md#one-alert-2026-12-23).)
+  (Since 2026-12-23 a chat he clears is marked read in Teams: [note 620](620-needs-you.teams.md#one-alert-2026-12-23).)
 - A notification of any kind. Neither part notifies of a row today.
 - A change to what the TL;DR says.
 
@@ -481,13 +545,13 @@ and opened:
 
 What would make it a failure even if it works:
 
-- **He misses something that asks something of him because it sat in the fold.** Hence: unsure stays up; a verdict
+- **He misses something that asks something of him because the model took it out.** Hence: unsure stays up; a verdict
   counts only when its run read the message that put the row there; a question in a Teams one-to-one or @mention keeps
-  the row up; and what he answers from the fold is counted.
+  the row up; an ask from before a message let go has the row again; and what he answers that was out is counted.
 - **Runs that grow with how busy his chats are,** not with his rows.
 - **A fold he has to read through:** a second inbox.
-- **Other people's words steering more than their own row.** A message can at most move its own row down, and the row
-  shows a kind picked from the code's list, never the model's words.
+- **Other people's words steering more than their own row.** A message can at most take its own row out, and no row
+  shows the model's words for why.
 - **Text, names or addresses in the counts.**
 
 ### How it works
@@ -499,11 +563,12 @@ What would make it a failure even if it works:
   of his; or an answer someone waits for from him *(builder's call on the wording)*.
 - **Its answer is yes, no or unsure,** and with no, one of the kinds below. Yes and unsure keep the row up. The model
   is told to say no only when it is sure.
-- **The kinds,** the words a row in the fold shows *(my call, from what he cleared; the builder may merge or split
-  them, keeping "nothing asked of you" last)*: a file-share notice; a service notice (added to a team or group, a
-  welcome, a case update); an announcement; a newsletter; an out-of-office; a sales follow-up; a thanks or an ok; an
-  FYI; a mention in passing; nothing asked of you. Someone with a rule in words of their own that is on has one more,
-  "by your rule" ([note 612](612-needs-you.in-your-own-words.md)).
+- **The kinds** *(my call, from what he cleared; the builder may merge or split them, keeping "nothing asked of you"
+  last)*: a file-share notice; a service notice (added to a team or group, a welcome, a case update); an announcement; a
+  newsletter; an out-of-office; a sales follow-up; a thanks or an ok; an FYI; a mention in passing; nothing asked of
+  you. Someone with a rule in words of their own that is on has one more, "by your rule" ([note
+  612](612-needs-you.in-your-own-words.md)). A row in the fold showed them; since 2026-12-31 they are only in what the
+  run is asked, in the Agents output and in the counts.
 - **What the run is told, beyond note 630's** *(my call)*:
   - which message put the row there: the other person's newest in a one-to-one, the @mention, the others' newest in
     a group chat with mentions only off, or the thread's newest email that counts;
@@ -514,24 +579,35 @@ What would make it a failure even if it works:
     asked for and now has can count as waiting on him;
   - in Email, his name too, not only his address, from the `/me` Email asks already (note 630's *Known limits*).
 - **What is kept:** the verdict comes after the TL;DR's lines, on a line of its own in a fixed form, and is taken off
-  before they are cut. An answer without a readable verdict keeps its TL;DR and gives none. Of the verdict, only the
-  kind's words from the code's list are ever drawn.
+  before they are cut. An answer without a readable verdict keeps its TL;DR and gives none. Nothing of the verdict is
+  drawn.
 - **A verdict counts only when its run read the message that put the row there.** A busy chat's @mention can fall
   outside the newest 50 messages, or the 8,000 characters (note 630's *Known limits*). A run whose messages, as cut to
   fit, leave it out isn't asked for a verdict *(my call, after the builder check)*: its TL;DR is kept, and the row
-  stays up.
+  stays up. In Email, since 2026-12-31, a thread whose later emails would leave it out is read only as far as the email
+  to judge.
 
-#### Which rows go to the fold
+#### Which rows leave Needs you
 
-- **A row is in the fold** while the newest verdict on the message that put it there is no, and he hasn't said Needs
-  me for that message. In a one-to-one only a plain thanks or ok folds (next). An email a rule of his own let in never
-  is ([note 611](611-needs-you.your-own-rule.md)).
+- **A message is let go** when the newest verdict on it is no, and it is then as if it hadn't come. The row is out of
+  Needs you when nothing from before it is left (below). In a one-to-one only a plain thanks or ok goes so (next). An
+  email a rule of his own let in never does ([note 611](611-needs-you.your-own-rule.md)).
 - **A one-to-one stays in Needs you, with the badge, until he has read it** *(Sean, 2026-12-24)*, whatever kind of no
   its verdict gives, but for a thanks or an ok: whoever writes there writes to him alone. An FYI, a file or "nothing
-  asked of you" no longer folds. A thanks folds only when it is all there is to read *(my call)*: not while another
-  message of theirs since his last is unread, nor with a link, a picture or a file in it. The run judges the newest
-  message alone, so a link sent just before "thanks!" would go to the fold with it
+  asked of you" no longer goes at once. A thanks goes only when it is all there is to read *(my call)*: not while
+  another message of theirs since his last is unread, nor with a link, a picture or a file in it. The run judges the
+  newest message alone, so a link sent just before "thanks!" would go with it
   ([note 620](620-needs-you.teams.md#one-to-ones-and-what-counts-as-read-2026-12-24)).
+- **What the row was for before has it again** *(my call, 2026-12-31)*, with its own words, time and TL;DR: the newest
+  message from before it that isn't let go or over. That is one judged a yes or unsure, or not judged, which then gets a
+  run of its own. In a one-to-one it can also be one he hasn't read, whatever its verdict, after a no by his own rule.
+- **An ask that has it again is judged once more** *(my call, 2026-12-31)*, when its own run hadn't read the newest
+  message let go after it; in a channel only when that one is in its thread. A no lets it go in its turn; a yes or an
+  unsure leaves it where it is.
+- **Where a sure no lets nothing go, in Teams,** the row stays with the newest message's words while an earlier one that
+  asks him something, or holds a question, is neither answered nor cleared. So it is in a one-to-one, for any no but a
+  plain thanks; in a group chat with mentions only off, whose newest message stands for all before it; and with a
+  verdict that a build before 2026-12-31 kept.
 - **A newer message that puts the row there is judged afresh,** and the row is in Needs you until its verdict comes:
   a newer message from the other person in a one-to-one, a newer @mention, a newer message of the others in a group
   chat with mentions only off, or a newer email of the thread that counts.
@@ -540,60 +616,45 @@ What would make it a failure even if it works:
 - **A question keeps a Teams row up** *(my call, from his one-to-ones)*, whatever the verdict: in a one-to-one, a
   question mark outside a link in a message of theirs since his last; for an @mention, in that message. Email has no
   such rule: sales follow-ups ask questions too.
-- **A no by a rule of his own words goes past those two,** the one-to-one's and the question's. The message is then as
-  if it hadn't come: the row is again what it was for before, while that waits for him
-  ([note 612](612-needs-you.in-your-own-words.md), *"By your rule"*). One by the company's rule goes past neither.
-- **The switch, the TL;DR's switch or the Agents part off:** no fold, and every row in Needs you, as today. The
+- **A no by a rule of his own words goes past those two,** the one-to-one's and the question's, and lets go a group
+  chat's newest message as well ([note 612](612-needs-you.in-your-own-words.md), *"By your rule"*). One by the company's
+  rule does none of that.
+- **The switch, the TL;DR's switch or the Agents part off:** every row in Needs you, as before there was a model. The
   verdicts kept count again once they're on.
 - **No Claude sign-in, a failed run, or the day's runs used:** a row the model can't judge stays in Needs you, and the
-  verdicts already made stand, so the fold depends only on the switches and the verdicts. This is my reading of the
+  verdicts already made stand, so what is out depends only on the switches and the verdicts. This is my reading of the
   proposal he approved, which the builder check asked about: it said that when the model can't run ("no Claude
   sign-in, a failed run, the switch off"), every row stays in Needs you. A failed run can only keep up the row it was
   for, so I read the sign-in the same way; only the switches bring every row back. (On a machine with no Claude at
   all, Codex makes the run: [note 631](631-needs-you.on-codex.md).)
 - **Rows already there when this ships** have a TL;DR but no verdict. They are judged at their next newer message
   *(my call: no run for a verdict alone)*.
-- **Once he has read it, a Teams row leaves both groups** when its verdict is no or unsure *(Sean, 2026-12-23)*, so
-  unsure keeps a row up only until he has read it. A question still keeps the row, as do Needs me, having no verdict
-  yet, and an earlier message that asked him something and that he hasn't answered or cleared
+- **Once he has read it, a Teams row leaves** when its verdict is no or unsure *(Sean, 2026-12-23)*, so unsure keeps a
+  row up only until he has read it. A question still keeps the row, as do having no verdict yet, and an earlier message
+  that asked him something and that he hasn't answered or cleared
   ([note 620](620-needs-you.teams.md#one-alert-2026-12-23)). Email's rows don't leave so: Email uses no read state.
 
-#### Needs me
+#### What shows
 
-- **On a row in the fold:** it goes back up in every window, for the message that put it there. It is written to the
-  record as a clear is, and counted.
-- **A newer message that puts the row there** is judged afresh, as any is. Talk after the @mention that keeps a group
-  chat's or a channel's row doesn't undo Needs me *(my reading of his "a newer message on it is judged afresh": in a
-  one-to-one every newer message of the other person's puts the row there, and in Email every newer email that
-  counts)*.
-- **Rows in Needs you have no Needs me.** Clear says a row isn't his, as Teams' Clear says on hover: "done, or not for
-  me".
-
-#### The fold
-
-- **Teams' Needs you and Email's get it alike:** the line at the bottom, with its count, closed at first. Its rows are
-  newest first, each with its name and subject, or its chat's name, then " · " and the kind in place of the preview;
-  Needs me and Clear on each; a click opens it, as a row in Needs you does *(builder's call how, and whether it stays
-  open across a reload)*.
-- **Clear all clears each of its rows** as Clear does, with no question *(my call)*: they are the rows judged not for
-  him, and a newer message brings one back.
-- **Clear all and Needs me act only on what was shown** *(my call, after the builder check)*. Each carries the message
-  its row was shown for. A row whose message has changed since, such as one a newer message has just brought up, is
-  left alone. In Email, a thread's clear stops at that email (the store's `through`). *(Since 2026-12-23 a single Clear
-  in Teams carries it too, and covers what the row showed, not the newer message:
-  [note 620](620-needs-you.teams.md#one-alert-2026-12-23). Since 2026-12-26 a single Clear in Email does so as well:
-  [note 613](613-needs-you.rule-switches.md#what-a-switch-does).)*
-- **The badge counts Needs you's rows only.**
-- **The lists** (`needs-you.teams`, `needs-you.email`) end with a *Not for you* part: each row's name, ids and kind.
-  The items skill answers "what needs me?" from Needs you, and says how many are in the fold and of what kinds
-  *(my call)*. The copies are unchanged.
+- **Needs you's rows, its count, the badge and the lists** (`needs-you.teams`, `needs-you.email`) are without the rows
+  that are out. Nothing says how many those are. The items skill answers "what needs me?" from the lists.
+- **A row may be for an earlier message,** with a newer one let go. In Email its ✓ clears as far as the email it shows,
+  and the newer one stays as it was judged; Clear in the thread's own tab, where he has all of it before him, goes as
+  far as the newest email that counts. That tab offers Clear only while the thread is in Needs you. In Teams a chat's ✓
+  covers what its line in Chats showed, the newer message too; a channel's, the message it shows and those before it.
+- **The TL;DR of a row that is out** is made all the same, in the run that judged it, for the conversation's Ask and its
+  copy.
+- **Until 2026-12-31** such rows were in a fold at the foot of Needs you, "Not for you — model's guess", closed at
+  first, with their own count, the kind in place of the preview, **Needs me** on each, which put it back up for good,
+  and **Clear all**.
 
 #### The switch
 
-A setting of the Agents part beside `agents.needsYouTldr.enabled`, on at first: "Move what asks nothing of you to Not
-for you" *(builder's call on its key and words)*. Off, the run isn't asked for a verdict and there is no fold; the
-TL;DR's runs keep the day's cap and the pace below. It rides on the TL;DR's run: with the TL;DR's switch off, nothing
-runs, so nothing is judged *(my call)*.
+A setting of the Agents part beside `agents.needsYouTldr.enabled`, on at first: `agents.needsYouFilter.enabled`, "Take
+what asks nothing of you out of Needs you" *(builder's call on its key and words; until 2026-12-31 "Move what asks
+nothing of you to Not for you")*. Off, the run isn't asked for a verdict and every row stays; the TL;DR's runs keep the
+day's cap and the pace below. It rides on the TL;DR's run: with the TL;DR's switch off, nothing runs, so nothing is
+judged *(my call)*.
 
 #### The day's runs
 
@@ -604,7 +665,7 @@ runs, so nothing is judged *(my call)*.
   the builder check: the calls he wants kept down are the runs)*. Today's TL;DRs have no cap.
 - **Talk spends less** *(my call, after the builder check)*. In Teams, a run for a message that puts a row there goes
   at most once every 2 minutes for a conversation, as now. A run for any other newer message, such as a group chat's
-  talk after the @mention that keeps its row, goes at most once every 15 minutes, in Needs you or in the fold. So one
+  talk after the @mention that keeps its row, goes at most once every 15 minutes, in Needs you or out of it. So one
   busy chat kept up by an @mention spends at most 4 runs an hour on talk, not 30, and its TL;DR may be up to 15
   minutes behind. Note 630's 2 minutes for both was my call there. Email has no talk: its runs are for an email that
   counts.
@@ -617,9 +678,12 @@ runs, so nothing is judged *(my call)*.
 
 - **Each part keeps numbers by day,** in its folder under `~/.config/agentic-works/`, for 90 days *(my call)*:
   - Email and Teams, for each rule (Teams: one-to-one, group @mention, channel @mention, group new message): rows let
-    in; judged and kept up; moved down, by kind; moved back with Needs me; cleared, answered and, in Teams since
-    2026-12-23, left once read, from each group; and left unjudged, by why (the cap, a failed run, the message not
-    read, an answer with no readable verdict);
+    in; judged and kept up; taken out, by kind; moved back with Needs me, until 2026-12-31; cleared, answered and, in
+    Teams since 2026-12-23, left once read, each by whether the row was out by then; and left unjudged, by why (the cap,
+    a failed run, the message not read, an answer with no readable verdict). A message let go while the row is an
+    earlier one's counts as neither kept up nor taken out: the verdicts counted are those of the rows. So a thread of
+    six FYIs, each judged in turn, counts six let in and one taken out. An ask judged once more and then let go counts
+    as both; where that run gives no verdict, nothing is counted;
   - Email, for the rules he makes ([note 611](611-needs-you.your-own-rule.md)): rows a rule let in, and matches
     Microsoft didn't confirm (`email.toYou.rule.in`, `email.toYou.rule.unconfirmed`), with no verdict of theirs;
   - Jira and Confluence, for each rule: rows let in, cleared and answered;
@@ -649,7 +713,7 @@ show it, this item goes, and the model's "a file-share notice" handles them.
 
 ### Flows
 
-1. A message from Kim Lee lands a one-to-one in Needs you, and the run moves it to the fold. Email's is the same, with
+1. A message from Kim Lee lands a one-to-one in Needs you, and the run takes it out again. Email's is the same, with
    the thread's emails, its records and the Email part in place of Teams, and no question rule. "The day's file" is
    the day's runs, which every window shares (*The day's runs*); "the part's counts" are *The counts*.
 
@@ -677,36 +741,42 @@ show it, this item goes, and the model's "a file-share notice" handles them.
          |                     |                   |                     |<.. TL;DR, then verdict .........|
          |<.. TL;DR; no: a thanks or an ok ..............................|                                 |
          |-- into the record ->|                   |                     |                                 |
-         | [every window: the row moves to Not for you, out of the badge; the part's counts: moved down]   |
+         | [every window: the row leaves Needs you and the badge; the part's counts: taken out]            |
          | [yes, unsure, a question of Kim's, Kim's message not read, a failed run: it stays in Needs you] |
          |                     |                   |                     |                                 |
 ```
 
-2. Needs me on that row.
+2. An FYI after an ask, in one thread of Email: the row goes back to the ask.
 
 ```
-   Sean          Teams (a window)                  records folder                 other windows
-     |                   |                                |                             |
-     |-- Needs me ------>|                                |                             |
-     |                   |-- held, for Kim's message ---->|                             |
-     |                   |---+ the row back in            |                             |
-     |                   |   | Needs you; counted         |                             |
-     |                   |<--+                            |                             |
-     |                   |                                |-- the folder changes ------>|
-     |                   |                                |                             |---+ the row back in Needs you
-     |                   |                                |                             |<--+
-     | [a newer message from Kim: judged afresh, as in flow 1]                          |
-     | [Clear, or his answer: out of either group, as today]                            |
-     |                   |                                |                             |
+ Email (a window)                 records folder                 Agents part
+         |                              |                              |
+         | [the thread's row is Ana's "Can you sign the lease?", judged a yes]
+         |                              |                              |
+         |-- her "FYI: closed Friday" ->|                              |
+         | [every window: the row is the FYI's, until it is judged]    |
+         |-- perch.makeItemLines, judge the FYI ---------------------->|
+         |<.. TL;DR; no: an FYI .......................................|
+         |-- into the FYI's record ---->|                              |
+         | [every window: the row is the ask's again, with its own words, time and TL;DR]
+         | [two minutes or more after that run]                        |
+         |-- perch.makeItemLines, judge the ask, the FYI read too ---->|
+         |<.. TL;DR; yes ..............................................|
+         |-- into the ask's record ---->|                              |
+         | [the row stays until he answers or clears it]               |
+         | [no, as after "Ben has signed it": the thread is out]       |
+         |                              |                              |
 ```
+
+   Two @mentions of him in a group chat in Teams, or in one thread of a channel, go the same way.
 
 ### Known limits
 
 What this design leaves as it is, each for round two or later:
 
 - **An edited message isn't judged again.** A message whose run went never runs again (`decide` in `ahead.js`), and
-  the polls don't see edits: a chat is read again only at a newer message. So an FYI in the fold that is edited to ask
-  something stays there, as an edit changes no row today *(my call, after the builder check)*.
+  the polls don't see edits: a chat is read again only at a newer message. So an FYI that was taken out and is edited to
+  ask something stays out, as an edit changes no row today *(my call, after the builder check)*.
 - **A row whose @mention a run can't read stays up, unjudged,** until a newer @mention: in a busy chat, the mention
   can be older than the newest 50 messages or the 8,000 characters. The fix note 630's *Known limits* proposes, the
   mention pinned into what a run reads, would let these be judged too.
@@ -716,13 +786,50 @@ What this design leaves as it is, each for round two or later:
 - **The badge counts a new row until its verdict comes** (*No delay*). After a first start, with many rows to judge
   one at a time, that can be minutes.
 
+Since 2026-12-31, with the folded list gone:
+
+- **A wrong no is in no list.** Its message is in its chat, its channel or the Inbox, and he finds it there or not at
+  all.
+- **Several that came in one check are judged one by one,** two minutes or more apart, each while it has the row: a
+  thread of six short FYIs is in Needs you for ten minutes and takes 6 of the day's 100 runs, where one run took it out
+  before.
+- **An FYI after an ask that still waits takes two runs,** its own and the ask's second look: an ask and then five FYIs
+  took 11 when tried, where it was 6 before. In a one-to-one only a plain thanks does.
+- **For some minutes after the update, Email's badge goes up:** a thread that was in the folded list has a row again
+  until the emails before its newest are judged, where no run had. Twelve such threads of three emails took 24 runs in
+  four minutes when tried. In Teams such a row stays out, unless an ask from before it waits that its record knows, as
+  one that was judged or has a question mark: then it is back, with the newest message's words.
+- **In Teams, an earlier @mention under more than 8,000 characters,** or under more than 50 messages, can't be judged:
+  once the later one is let go, its row stays until he answers or clears it. So does an email that is longer than that
+  by itself.
+- **What he has read can come back for a moment.** A link that no run had judged yet, and a thanks right after it: as
+  the thanks is let go, the link has the row, though he has read it, until its own run two minutes later. In doubt it
+  counts as an ask.
+- **In a channel, an answer to the later of two asks ends the earlier one's row too,** though that is in another thread;
+  so does the later one's deletion, when no message after it was let go. That is as before, and the earlier one keeps
+  its @ on the channel's line until he opens the channel.
+- **In a channel, a message that settles an ask may go unseen.** The ask is judged once more only while that message is
+  the newest one let go. When an FYI in another thread comes before that run, as in the same check, the ask stays up
+  until he answers or clears it.
+- **An @mention that was let go keeps its @ on the channel's line** until he opens the channel, once another mention has
+  come after it, also if he answers it in its thread in Teams.
+- **With a group chat's @mentions off and every new message on,** an ask from before a message that was let go has no
+  row: that chat's row is its newest message, and there is no older one to go back to.
+- **In Email, one that is let go still counts** until he answers the thread, it leaves the Inbox, or Clear in the
+  thread's tab takes it. So the switch turned off later brings them all back; `in` counts such a thread each day; and
+  when Microsoft's link for reading the Inbox expires, the next read may go back to the oldest of them.
+- **A row whose TL;DR was made while the switch was off** isn't judged once it is on again, as its run was made: it
+  stays until the conversation's next message, or until he is done with it.
+- **A window not reloaded since the update** still draws the folded list, and still writes "# Not for you" into the list
+  an agent reads, until it is.
+
 ### Round two
 
 From the counts, and Sean's say:
 
 - whichever relaxation is worth its runs;
 - Jira and Confluence: runs of their own, for a TL;DR and a verdict;
-- learning from his Needs me clicks and clears.
+- learning from his clears.
 
 ### Constraints
 
@@ -786,8 +893,9 @@ Made while planning the build (2026-12-18), each my call, for Sean to check. A c
 - **Runs for a message that puts a row there go before runs for talk,** each newest first, so the cap is spent on them
   first.
 - **Clear all and Needs me** act on a row only while its message is the one shown, and Clear all only while the row is
-  still in the fold. A single Clear works as now. *(Until 2026-12-23 in Teams, and until 2026-12-26 in Email: see*
-  Clear all and Needs me act only on what was shown*, above.)*
+  still in the fold. A single Clear works as now. *(Until 2026-12-23 in Teams, and until 2026-12-26 in Email:
+  notes [620](620-needs-you.teams.md#one-alert-2026-12-23) and
+  [613](613-needs-you.rule-switches.md#what-a-switch-does).)*
 - **The fold's line** shows Clear all only while open. Teams keeps the fold open across a reload, as its Today; Email
   for the page's life, as its Needs you.
 - **The counts:** one file per thing counted, `days/<day>/<name>/<the key's sha1>`, made only if absent, so windows
@@ -801,7 +909,8 @@ Made while planning the build (2026-12-18), each my call, for Sean to check. A c
   waiting on a verdict while the ready check says the day's runs are used.
 - **The day's runs** are counted at each start of `claude`, Haiku's fallback included, in the Agents part's own
   `counts/`. The hour the cap was reached is kept, and the output says so once a day in each window.
-- **The switch:** `agents.needsYouFilter.enabled`, "Move what asks nothing of you to Not for you".
+- **The switch:** `agents.needsYouFilter.enabled`, "Move what asks nothing of you to Not for you" *(since 2026-12-31
+  "Take what asks nothing of you out of Needs you")*.
 - **Email's CC read:** at the first check that works each day, in whichever window makes it, from where the last
   read began, 24 hours back at most; its emails counted by id, and their threads by conversation id. A failed read
   waits for the next day.
@@ -933,7 +1042,8 @@ to do.
   `host`; Jira's `needsYou` and `needsCheck`. None calls Graph, Jira or a model: a stand-in for `claude` records what
   it was asked.
 
-**What a list's reader sees.** Each list's Needs you entries are as before. While the filter is on and a row is in
+**What a list's reader sees** *(until 2026-12-31; since then Needs you's entries alone)*. Each list's Needs you entries
+are as before. While the filter is on and a row is in
 the fold, the list then has a blank line and `# Not for you: <n>, judged by a small model to ask nothing of you; Needs
 me in the sidebar brings one back.`, then each such row, newest first, as `## <name>`, `  ids: <ids>` and
 `  not for you: <the kind's words>`: in Teams the chat's or channel's name, and `chat id …` or `team id …, channel id
@@ -951,8 +1061,9 @@ you, "Nothing needs you." comes before it. With a row there by his own rule in w
 - Email: `email.toYou.<event>`, by the email's id; since 1.1.54 `email.toYou.rule.in` and
   `email.toYou.rule.unconfirmed`, for the rules he makes; and `email.cc.email` and `email.cc.thread`, by the email's
   id and its conversation's. `cc-read.json`, beside them, is where the last CC read began.
-- The events: `in`, once for each day a row is drawn; `up` and `down.<kind>`, once for each verdict, on the day it was
-  made (Ruling 14); `back`; `cleared.up` and `cleared.fold`; `answered.up` and `answered.fold`; in Teams since
+- The events: `in`, once for each day a row is there, one that is out of Needs you too; `up` and `down.<kind>`, once for
+  each verdict, on the day it was made (Ruling 14); `back`, until 2026-12-31; `cleared.up` and `cleared.fold`;
+  `answered.up` and `answered.fold`, `fold` being one that was out; in Teams since
   2026-12-23 `read.up` and `read.fold`, a row that left because he had read it
   ([note 620](620-needs-you.teams.md#one-alert-2026-12-23); never for `groupNew`, whose rows always left so);
   `unjudged.cap`, `unjudged.failed`, `unjudged.notRead` and `unjudged.noVerdict`. The kinds' ids, in order: `fileShare`,
@@ -1091,6 +1202,7 @@ root's `ahead`, `counts`, `manifest`, `noCompanyNames`, `noOldName`, `privateNam
 - **His first name is the first word of his Teams display name:** a name written surname first gives the surname.
 - **The first name isn't Unicode-normalised,** so a name with a decomposed accent can be missed by the first-name
   count.
-- **With mentions only off, a folded group @mention stays the row's message** (Ruling 16), so later talk in that chat
-  isn't judged on its own until the mention is cleared or answered: a later ask without an @ stays folded until then.
+- **With mentions only off, a group @mention that was taken out stays the row's message** (Ruling 16), so later talk in
+  that chat isn't judged on its own until the mention is read, cleared or answered: a later ask without an @ has no row
+  until then.
 - **The cap fails open when the counts folder can't be written:** a run then goes uncounted.

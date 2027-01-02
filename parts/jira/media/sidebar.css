@@ -102,6 +102,10 @@ button.signin { margin: 8px; }
 .crumbs .name:hover { background: var(--vscode-list-hoverBackground); }
 .crumbs .name:focus-visible { outline-offset: -1px; }
 .crumbs .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--vscode-font-size); }
+/* the button of that ticket's Claude chat (rowChat.css, note 224): past the end of its title's background, while the
+   pointer is on the ticket or the focus in it */
+.crumbs .rowchat { margin-left: 8px; }
+.rowchat-on .crumbs .ticket:hover .rowchat, .rowchat-on .crumbs .ticket:focus-within .rowchat { display: inline-flex; }
 /* a match in search, after the path to it. Its own cells are one box, which goes under the path whole where it would
    get less than 240 px beside it; there it is 2 px nearer to its path, and the row starts 2 px lower, so a path isn't
    taken for the row above's. On one line the two cancel out. */
@@ -196,5 +200,8 @@ button.signin { margin: 8px; }
 .needs-row .clear { flex: none; visibility: hidden; padding: 0 6px; background: none; border: 0; cursor: pointer; color: var(--vscode-descriptionForeground); }
 .needs-row:hover .clear, .needs-row:focus-within .clear, .needs-row .clear:focus { visibility: visible; }
 /* a finger can't hover (Sean, 2026-12-13, on a tablet), and the tap that focuses a row opens its ticket or page, which
-   takes the focus: on a screen that can't hover, Clear is always there */
-@media (hover: none) { .needs-row .clear { visibility: visible; } }
+   takes the focus: on a screen that can't hover, Clear is always there, and so is the path row's button */
+@media (hover: none) {
+  .needs-row .clear { visibility: visible; }
+  .rowchat-on .crumbs .ticket .rowchat { display: inline-flex; margin: -6px 0 -6px 8px; padding: 4px 6px; }
+}

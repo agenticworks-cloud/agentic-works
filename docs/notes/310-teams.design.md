@@ -40,7 +40,8 @@ the agent knows the open conversation").
 ### Non-goals (first version)
 
 - Calls, meetings, presence, the calendar, files tabs, and app tabs.
-  (The calendar came later: [note 313](313-teams.calendar.md).)
+  (The calendar came later: [note 313](313-teams.calendar.md); so did
+  presence: [note 331](331-people.status.md).)
 - Group chats started from chirp, adding people, or editing messages.
   (A 1:1 can be started; see "Starting a 1:1". Deleting messages came
   later; see "More options on a message".)
@@ -88,7 +89,7 @@ three. Until then it counted only mentions of Sean he hadn't read: chats that me
 unread, and channels that mention him and haven't been opened (Sean's change, 2026-11-18).
 Since 1.1.48 the badge also counts the meetings he is being reminded of
 ([note 313](313-teams.calendar.md#reminders-designed-2026-12-18)), and
-since 1.1.50 it leaves out the rows under Not for you
+since 1.1.50 it leaves out what a small model is sure asks nothing of him
 ([note 610](610-needs-you.rules.md)).
 Clicking it replaces the whole sidebar with chirp, the way Source Control does;
 the Explorer icon brings files back.
@@ -99,9 +100,10 @@ Top to bottom:
 2. **Today**: today's meetings, since 1.1.46
    ([note 313](313-teams.calendar.md)).
 3. **Needs you**: the chats and channels waiting on Sean, newest first,
-   which the badge counts ([note 620](620-needs-you.teams.md)). Under it,
-   since 1.1.50, **Not for you** folds those a small model is sure ask
-   nothing of him ([note 610](610-needs-you.rules.md)).
+   which the badge counts ([note 620](620-needs-you.teams.md)). Since 1.1.50
+   a small model takes out those it is sure ask nothing of him, until
+   2026-12-31 to a folded line under it, **Not for you**
+   ([note 610](610-needs-you.rules.md)).
 4. **Chats**: every chat, most recent first. Each row shows the chat's
    photo ([note 330](330-people.photos.md)) and name (its topic, or the
    other people's names when it has none). Its tooltip holds the whole
@@ -134,6 +136,12 @@ Row states:
   it instead *(builder's call)*. Since 1.1.50 someone else's reply that
   quotes one of his messages is a mention too
   ([note 620](620-needs-you.teams.md#a-reply-that-quotes-him-2026-12-20)).
+
+Since 2027-01-01 a chat's, a channel's and a Needs you row has a button
+after its name while the pointer is on the row: the icon that a new chat
+would open with. It opens the conversation's Claude chat and leaves the
+middle as it is. It marks nothing read and highlights no row
+([note 224](224-tab.open-chat.md#from-a-row-of-a-side-bar)).
 
 The highlighted row is the chat or channel itself, not a position: it
 stays on its chat when the list reorders. It also follows the editor:
@@ -1487,7 +1495,7 @@ Added since, in `src/` too, with the note on each: `auth.js`,
 `ahead.js` ([630](630-needs-you.ready-ahead.md)); `counts.js`
 ([610](610-needs-you.rules.md)); `calendar.js`, `calendarTab.js`, `invitation.js`,
 `newMeeting.js` and `reminder*.js` ([313](313-teams.calendar.md)); `faces.js`
-([330](330-people.photos.md)); `openChat.js` and `chatIcon.js`
+([330](330-people.photos.md)); `status.js` ([331](331-people.status.md)); `openChat.js` and `chatIcon.js`
 ([224](224-tab.open-chat.md)); `frontTime.js`
 ([250](250-skills.agent-instructions.md)); `jiraLinks.js`
 ([411](411-jira.links.md)); `secretCheck.js`, `secretHide.js` and

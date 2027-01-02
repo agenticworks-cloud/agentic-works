@@ -302,6 +302,8 @@ differ.
 | A sentence for the record | On the first message of a chat opened for an item ([note 224](224-tab.open-chat.md#the-sentence-naming-the-item)), and on the next message after a pull request the chat made is merged ([note 212](212-agents.features.md#commands-for-other-extensions)) | A sentence |
 | The tab's topic | On a message of six words or more, or a shorter reply to an answer, unless `agents.topic.enabled` is off | A run of its own on a small model: up to 1,500 characters each of the message and the answer before it, a few words back (since 1.1.32: [note 101](101-agentic-works.md#follow-ups-after-this-project)) |
 | A TL;DR of a chat or an email in Needs you | Before it is asked for, unless `agents.needsYouTldr.enabled` is off | A run of its own on a small model: up to 8,000 characters of messages, at most 100 runs a day on a machine. The one Ask shows goes with the next message (since 1.1.47: [note 630](630-needs-you.ready-ahead.md)) |
+| A to-do's words | Once for each that you add or change, unless `agents.todoAlerts.enabled` is off | A run of its own on a small model: up to 500 characters, at most 200 runs a day on a machine ([note 290](290-side-bar.to-do-list.md#alerts)) |
+| A to-do offered under an answer | When a turn's last answer has words of a time to come, unless `agents.todoOffers.enabled` is off | A run of its own on a small model: the last 3,000 characters of that answer, at most 100 runs a day on a machine ([note 290](290-side-bar.to-do-list.md#an-offer-under-an-answer)) |
 
 Nothing else. In particular perch adds no other instructions to a
 message, no retrieved text beyond that list of paths, and no calls but

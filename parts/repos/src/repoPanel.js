@@ -8,9 +8,10 @@
 // pulls them (behind.js; note 510). The page says what was clicked; the host acts on the PR it last drew, picks only a
 // branch it offered and changes only a copy of the repo's. After a reload VS Code hands back what the page
 // saved: the host takes the repo's name and a PR's number, a commit's hash or a copy's path from it, each checked to be
-// just that, and reads with the account it kept for the repo. Nothing else is used. A PR's or a commit's page, once
-// drawn, is written to a file for the chat (pageFiles.js; note 521, "What the chat is told"), named while its tab is
-// the one last in front, on screen and on that page; the Agents part is told whenever that changes.
+// just that, and reads with the account it kept for the repo. Nothing else is used. A tab left in the window as the
+// extensions restarted comes back in the same way, by what the host kept of it (leftTabs.js). A PR's or a commit's
+// page, once drawn, is written to a file for the chat (pageFiles.js; note 521, "What the chat is told"), named while
+// its tab is the one last in front, on screen and on that page; the Agents part is told whenever that changes.
 const crypto = require('crypto');
 const fs = require('fs');
 const nodePath = require('path');
@@ -25,6 +26,8 @@ const { pickColumn } = require('./column');   // where a repo's tab opens, and t
 const repoBranch = require('./repoBranch');
 const { NO_RULES, ASK_EVERY_MS, ASK_SOON_MS, askJira, sameRules, openThroughJira, openKey } = require('./jiraLinks');
 const { follow } = require('./chatIcon');
+const { LOOKING_MS, LOOKING, chatWords } = require('./chatWords');
+const { isOf, tabsOf, closeTabs, followLeft } = require('./leftTabs');
 
 // which links are the Jira part's (note 411), and what draws the icon on the button of a page's chat (note 224): these
 // files' source is written into the page, which gets `self.jiraLinks` and `self.chatIcon`
@@ -33,14 +36,13 @@ const ICON_SOURCE = fs.readFileSync(nodePath.join(__dirname, 'chatIcon.js'), 'ut
 
 const VIEW_TYPE = 'gannet.repo';
 const KEY = 'gannet.repoTabs.v1';   // { [repo in lower case]: account }, for the tabs that come back after a reload
+const PAGES = 'gannet.repoPages.v1';   // { [repo in lower case]: what its tab shows (savedOf) }, for one left in the window
 const REPO = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;   // as the PRs part checks them
 const ACCOUNT = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
 const MAX_NUMBER = 2147483647;
 const FRESH_MS = 60 * 1000;   // ← PRs reads the list again when the last reading is older than this, and so does a tab what it shows
 const SETTLE_MS = 10 * 1000;   // ← how soon a tab reads again what is about to change (settleNext)
 const SETTLE_TRIES = 3;        // ← how many times running; then it is read by the minute
-const LOOKING_MS = 500;        // ← how long an Ask goes unanswered before its page says the chat is being looked for
-const LOOKING = 'Looking for its chat…';
 const LIST = Object.freeze({ kind: 'list' });
 const COMMITS = Object.freeze({ kind: 'commits' });
 const PERMISSIONS = Object.freeze({ kind: 'permissions' });
@@ -95,9 +97,36 @@ function errorOf(e) {
 }
 
 /**
+ * All a tab needs to come back on what it shows: the repo, and a PR's number, a commit's hash or another list's name,
+ * with the copy whose switches or search it shows. Its page saves it for after a reload, and the host keeps it for a
+ * tab left in the window.
+ */
+function savedOf({ header: { repo, copy }, want: { kind, number, sha } }) {
+  if (kind === 'pull') return { repo, number };
+  if (kind === 'commit') return { repo, sha };
+  if (kind === 'list') return { repo };
+  return { repo, view: kind, ...(copy && kind !== 'commits' ? { copy } : {}) };
+}
+
+/** What savedOf gave, each thing in it checked to be just that: { repo, want, copy }, or null for anything else. */
+function savedIn(saved) {
+  const s = saved && typeof saved === 'object' ? saved : {};
+  const { repo, number, sha, view, copy } = s;
+  const given = [number, sha, view].filter((x) => x !== undefined).length;
+  const odd = Object.keys(s).some((k) => !['repo', 'number', 'sha', 'view', 'copy'].includes(k));
+  // a copy's path only with Permissions or Search, which keep their copy across a reload (note 710, "After a reload");
+  // PRs and Commits start on the first copy
+  if (!isRepo(repo) || odd || given > 1 || (number !== undefined && !isNumber(number)) || (sha !== undefined && !isSha(sha))
+    || (view !== undefined && view !== 'commits' && view !== 'permissions' && view !== 'search') || (copy !== undefined && ((view !== 'permissions' && view !== 'search') || typeof copy !== 'string'))) return null;
+  const want = number !== undefined ? { kind: 'pull', number } : sha !== undefined ? { kind: 'commit', sha } : view === 'commits' ? COMMITS
+    : view === 'permissions' ? PERMISSIONS : view === 'search' ? SEARCH : LIST;
+  return { repo, want, copy };
+}
+
+/**
  * @param o.vscode          the vscode module
  * @param o.extensionUri    the Repos part's folder, for media/
- * @param o.workspaceState  where the account each tab reads with is kept, for after a reload
+ * @param o.workspaceState  where the account each tab reads with is kept, for after a reload, and what each shows
  * @param o.local           the checkouts (createLocalRepos), for the header's place and the copy chooser
  * @param o.clientFor       login → the Repos part's GitHub client (github.js): the repo's branches, read for the tab
  * @param o.branches        the branch kept for each repo (createBranchStore): { get(repo), set(repo, branch) }
@@ -108,8 +137,10 @@ function errorOf(e) {
  *                          openCentral }; without it, no Permissions
  * @param o.rowActions      what a copy's row in the sidebar does for it, which the tab does in its place: {
  *                          pinned(login, repo, path), whether the copy is in Recent, undefined for a repo with no row
- *                          under the account; pin(login, repo, path, on); checkOut(login, repo) }; without it, neither
- *                          the pin nor Check Out Another Copy
+ *                          under the account; pin(login, repo, path, on); checkOut(login, repo); adding(path), for a
+ *                          copy the window hasn't, what Add to Window asks first ({ title, lines }, with no lines
+ *                          nothing), else null; addToWindow(path) }; without it, neither the pin nor Check Out Another
+ *                          Copy nor Add to Window
  * @param o.behind          how far each copy is behind GitHub, and the pull that gets the rest (createBehind; note 510,
  *                          "The arrow that pulls"), for the ↓ in the header; without it, none
  * @param o.services        the part's context's, for the icon of the button that opens a chat (chatIcon.js); without
@@ -121,8 +152,9 @@ function errorOf(e) {
  * @param o.pollMs          how often the tabs in view are looked at, to read again what has gone stale
  * @param o.settleMs        how soon what is about to change is read again (settleNext)
  * @param o.lookingMs       how long an Ask goes unanswered before its page says the chat is being looked for
+ * @param o.reloading       whether the window is about to be loaded again (addedFolder.js): its tabs come back then
  */
-function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientFor, branches, pages = null, lists = null, switches = null, rowActions = null, behind = null, services, now = Date.now, isFocused = () => !!(vscode.window.state && vscode.window.state.focused), restoreWaitMs = 10000, pollMs = FRESH_MS, settleMs = SETTLE_MS, lookingMs = LOOKING_MS, holder = holderFor(undefined), copiesOpen = null, log = () => {} }) {
+function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientFor, branches, pages = null, lists = null, switches = null, rowActions = null, behind = null, services, now = Date.now, isFocused = () => !!(vscode.window.state && vscode.window.state.focused), restoreWaitMs = 10000, pollMs = FRESH_MS, settleMs = SETTLE_MS, lookingMs = LOOKING_MS, reloading = false, holder = holderFor(undefined), copiesOpen = null, log = () => {} }) {
   const media = vscode.Uri.joinPath(extensionUri, 'media');
   const icon = { light: vscode.Uri.joinPath(media, 'cat-light.svg'), dark: vscode.Uri.joinPath(media, 'cat-dark.svg') };
   const step = Math.min(1000, Math.max(1, Math.floor(restoreWaitMs / 10)));   // a try a second through the 10 s wait
@@ -155,19 +187,15 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
   // what a tab shows when it shows neither a page nor the switches: PRs, or Commits with the PRs part off
   const prsOrCommits = () => (prsOn() ? LIST : COMMITS);
 
-  const kept = () => { const v = workspaceState && workspaceState.get(KEY); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; };
-  const save = (all) => { if (workspaceState) Promise.resolve(workspaceState.update(KEY, Object.keys(all).length ? all : undefined)).catch(() => {}); };
-  const keep = (key, account) => save({ ...kept(), [key]: account });
-  const forget = (key) => {
-    const all = { ...kept() };
-    if (!Object.prototype.hasOwnProperty.call(all, key)) return;
-    delete all[key];
-    save(all);
-  };
-  const keptAccount = (key) => { const a = kept()[key]; return isAccount(a) ? a : null; };
+  // what is kept of the repos' tabs: under KEY the account of each, under PAGES what it shows
+  const kept = (k) => { const v = workspaceState && workspaceState.get(k); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; };
+  const save = (k, all) => { if (workspaceState) Promise.resolve(workspaceState.update(k, Object.keys(all).length ? all : undefined)).catch(() => {}); };
+  const keep = (k, key, what) => save(k, { ...kept(k), [key]: what });
+  const forget = (key) => { for (const k of [KEY, PAGES]) { const { [key]: its, ...others } = kept(k); if (its !== undefined) save(k, others); } };
+  const keptAccount = (key) => { const a = kept(KEY)[key]; return isAccount(a) ? a : null; };
 
   // the repos with a tab here, open or kept for after a reload, in lower case
-  const withTabs = () => [...new Set([...Object.keys(kept()), ...tabs.keys()])];
+  const withTabs = () => [...new Set([...[KEY, PAGES].flatMap((k) => Object.keys(kept(k))), ...tabs.keys()])];
   /**
    * The tab's name: the repo's name alone (Sean, 2026-11-29: "show just the repo name"), or with its owner while
    * another repo of that name has a tab here, a fork and its own say, as VS Code names two files of the same name.
@@ -177,12 +205,14 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     return withTabs().some((k) => k !== key && nameOf(k) === nameOf(key)) ? repo : nameOf(repo);
   }
   const retitle = () => { for (const tab of tabs.values()) if (!tab.disposed) tab.panel.title = titleOf(tab.repo); };
-  /** The repo, in lower case, a tab of ours is named for: by its owner and name, or by its name when one repo here has it. */
+  /** The repo, in lower case, a tab of ours is named for: by its owner and name, or by its name when one repo here has
+   *  it, or one alone whose tab isn't named by its owner too: a tab with no page here keeps the name it had. */
   function keyOfTitle(label) {
     if (typeof label !== 'string') return null;
     const l = label.toLowerCase();
     if (l.includes('/')) return l;   // as tabs were named before
-    const found = withTabs().filter((k) => nameOf(k) === l);
+    const labels = tabsOf(vscode, VIEW_TYPE).map(({ tab }) => String(tab.label).toLowerCase());
+    const found = withTabs().filter((k) => nameOf(k) === l && !labels.includes(k));
     return found.length === 1 ? found[0] : null;
   }
 
@@ -237,14 +267,16 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
   }
 
   /** The header: the chosen copy's path and branch, as the tree's checkout line shows them, or only on GitHub; whether
-   *  that copy is in Recent, when its row can say (pinnedOf); and how far behind GitHub it is, when it is (behindOf). */
+   *  that copy is in Recent, when its row can say (pinnedOf); how far behind GitHub it is, when it is (behindOf); and
+   *  what Add to Window asks first of it, when the window hasn't it (note 510). */
   function headerOf(tab) {
     const copies = copiesOf(tab.repo);
     const copy = chosenCopy(tab, copies);
     const branch = copy ? branchOf(copy) : '';
     const pinned = pinnedOf(tab, copy), b = behindOf(copy, branch);
+    const add = rowActions && copy ? trace(() => rowActions.adding(copy)) : null;
     return { repo: tab.repo, place: copy ? [copy, branch].filter(Boolean).join(' · ') : 'only on GitHub', copies, copy,
-      ...(pinned === undefined ? {} : { pinned }), ...(b ? { behind: b } : {}) };
+      ...(pinned === undefined ? {} : { pinned }), ...(b ? { behind: b } : {}), ...(add ? { add } : {}) };
   }
 
   /** The page for the chat: the file of the tab last in front, while it is open, on screen and on a page with its file. */
@@ -302,7 +334,9 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     const links = !shown ? null : shown === 'permissions' || shown === 'search' ? { shown, permissions: true, search: true }
       : { shown, branch: tab.branch || tab.keptBranch, choices: tab.choices, ...(offered(tab) ? { permissions: true, search: true } : {}) };
     tab.view = { header: headerOf(tab), links, want, body };
-    try { Promise.resolve(tab.panel.webview.postMessage({ type: 'draw', view: tab.view })).catch(() => {}); } catch (_) { /* closing */ }
+    const saved = savedOf(tab.view);
+    if (JSON.stringify(saved) !== JSON.stringify(kept(PAGES)[tab.key])) keep(PAGES, tab.key, saved);
+    try { Promise.resolve(tab.panel.webview.postMessage({ type: 'draw', view: tab.view, saved })).catch(() => {}); } catch (_) { /* closing */ }
     tab.note = '';   // a page drawn has nothing beside its chat's button, but that its chat is still looked for
     if (tab.asking && tab.asking.slow && sameWant(tab.asking.want, want)) chatNote(tab, LOOKING);
     tell();
@@ -687,14 +721,6 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     tab.note = text;
     try { Promise.resolve(tab.panel.webview.postMessage({ type: 'chatNote', text })).catch(() => {}); } catch (_) { /* closing */ }
   }
-  /** What came of an Ask that the screen doesn't show: where its chat is, or that it was in front already; else ''. */
-  function chatWords(r) {
-    const where = typeof r.window === 'string' && r.window ? `the ${r.window} window` : 'another window';   // as the other parts say it
-    if (r.result === 'none') return "Couldn't open its chat; see the Agents output.";
-    if (r.result === 'elsewhere') return `Its chat is open in ${where}.`;
-    if (r.result === 'pending') return `Its chat is being opened in ${where}.`;
-    return typeof r.inFront === 'string' ? `Its chat is "${r.inFront}", already in front.` : '';
-  }
   /**
    * Ask: the chat of the PR or commit on screen, opened by another part's command (`id`, `spec`). An answer slow to come
    * (the first search for the chat that made a PR reads every chat of a month) has the page say so until it does, also
@@ -836,6 +862,10 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
         case 'checkout':
           if (pinnedOf(tab, chosenCopy(tab)) !== undefined) await rowActions.checkOut(tab.account, tab.repo);
           return;
+        // the copy whose page was clicked, the page having asked first
+        case 'addToWindow':
+          if (rowActions && copiesOf(tab.repo).includes(m.path)) await rowActions.addToWindow(m.path);
+          return;
         // a switch, of the copy whose page was clicked: one of the repo's, by its path as it is
         case 'set':
           if (typeof m.row === 'string' && typeof m.value === 'boolean' && switchable(tab, m.path)) await change(tab, m.path, () => switches.set(m.path, m.row, m.value));
@@ -862,7 +892,8 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     } catch (_) { /* a message never breaks the tab */ }
   }
 
-  // the page: the switches' code, shared with a workspace's tab (note 710), then the tab's own, each with its styles
+  // the page: the switches' code, shared with a workspace's tab (note 710), that of the box it asks in, shared with the
+  // Repos view (note 510), then the tab's own, each with its styles
   function htmlFor(webview) {
     const nonce = crypto.randomBytes(16).toString('base64').replace(/[^A-Za-z0-9]/g, '');
     const file = (f) => webview.asWebviewUri(vscode.Uri.joinPath(media, f));
@@ -874,13 +905,15 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="stylesheet" href="${file('switches.css')}">
+<link rel="stylesheet" href="${file('deletebox.css')}">
 <link rel="stylesheet" href="${file('repo.css')}">
 </head>
-<body><script nonce="${nonce}">${LINKS_SOURCE}</script><script nonce="${nonce}">${ICON_SOURCE}</script><script nonce="${nonce}" src="${file('switches.js')}"></script><script nonce="${nonce}" src="${file('repo.js')}"></script></body>
+<body><script nonce="${nonce}">${LINKS_SOURCE}</script><script nonce="${nonce}">${ICON_SOURCE}</script><script nonce="${nonce}" src="${file('switches.js')}"></script><script nonce="${nonce}" src="${file('deletebox.js')}"></script><script nonce="${nonce}" src="${file('repo.js')}"></script></body>
 </html>`;
   }
 
-  function attach(panel, repo, account) {
+  /** The panel becomes the repo's tab. `active`: whether it is the active one; VS Code says so at first of any made. */
+  function attach(panel, repo, account, active = !!panel.active) {
     const tab = {
       key: repo.toLowerCase(), repo, account, panel, view: null, want: LIST, seq: 0, list: null, commits: null, acting: null, disposed: false,
       reading: 0, readAt: null, settles: 0, settleTimer: null, settleDue: false,
@@ -898,10 +931,10 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       // once, focus or not
       picked: null,
       last: null,       // { path, want }: the file last written for what it wants, so that a page back after a failed read is no new one
-      wasActive: !!panel.active,
+      wasActive: active,
     };
     tabs.set(tab.key, tab);
-    if (panel.active) { front = tab; tell(); }
+    if (active) { front = tab; tell(); }
     retitle();
     panel.iconPath = icon;
     panel.webview.options = { enableScripts: true, localResourceRoots: [media] };
@@ -941,18 +974,11 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     }));
   };
 
-  /** A repo's tab in the tab groups: VS Code puts a prefix in front of the view type. */
-  const ours = (t) => !!(t && t.input && typeof t.input.viewType === 'string' && t.input.viewType.endsWith(VIEW_TYPE));
+  /** The repo's tabs in the editor, by title, while it has no page here: VS Code brought them back after a reload but
+   *  has not shown them, or they were left as the extensions restarted. */
+  const unshown = (key) => tabsOf(vscode, VIEW_TYPE).filter(({ tab }) => keyOfTitle(tab.label) === key);
 
-  /** The repo's tabs VS Code brought back after a reload but has not shown: they have no page yet. By title, with their group. */
-  function unshown(key) {
-    const tg = vscode.window.tabGroups;
-    const found = [];
-    for (const g of (tg && tg.all) || []) {
-      for (const t of g.tabs || []) if (ours(t) && keyOfTitle(t.label) === key) found.push({ tab: t, column: g.viewColumn });
-    }
-    return found;
-  }
+  const newPanel = (repo, where) => vscode.window.createWebviewPanel(VIEW_TYPE, titleOf(repo), where, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [media] });
 
   /**
    * Opens the repo's tab, or shows it; `number` shows that PR, `view: 'permissions'` the switches (note 710, "The
@@ -975,7 +1001,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       // another account: kept, GitHub read again with it, and the branch settled again with it at the next reading of
       // PRs or Commits (Permissions reads none)
       const changed = account !== null && tab.account !== account;
-      if (changed) { tab.account = account; tab.list = tab.commits = null; tab.settled = false; keep(key, account); }
+      if (changed) { tab.account = account; tab.list = tab.commits = null; tab.settled = false; keep(KEY, key, account); }
       const moved = takeCopy(tab, spec.copy);
       if (want) { tab.picked = want; read(tab, want); }
       else if (permissions) read(tab, search ? SEARCH : PERMISSIONS);   // off a PR's or a commit's page too
@@ -987,18 +1013,14 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     }
     const old = unshown(key);
     const column = old.length ? old[0].column : pickColumn(groups());
-    const panel = vscode.window.createWebviewPanel(VIEW_TYPE, titleOf(spec.repo), column === 'beside' ? vscode.ViewColumn.Beside : column,
-      { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [media] });
-    if (account) keep(key, account);
+    const panel = newPanel(spec.repo, column === 'beside' ? vscode.ViewColumn.Beside : column);
+    if (account) keep(KEY, key, account);
     const made = attach(panel, spec.repo, account);
     takeCopy(made, spec.copy);
     if (want) made.picked = want;
     look(made);
     read(made, want || (search ? SEARCH : permissions ? PERMISSIONS : prsOrCommits()), { settle: true });
-    // the new tab has a page by now, so the old one's closing keeps the account
-    if (old.length && typeof vscode.window.tabGroups.close === 'function') {
-      try { await vscode.window.tabGroups.close(old.map((o) => o.tab), true); } catch (_) { /* clicked, it closes itself */ }
-    }
+    await closeTabs(vscode, old);   // the new tab has a page by now, so the old one's closing keeps the account
     return 'shown';
   }
 
@@ -1014,24 +1036,35 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     return open({ repo: c.repo, ...(account ? { account } : {}), copy: c.path, view: 'permissions' });
   }
 
+  /** The panel becomes the repo's tab again, on what it showed (`was`, from savedIn), read with the account kept. */
+  function restore(panel, was, active) {
+    const tab = attach(panel, was.repo, keptAccount(was.repo.toLowerCase()), active);
+    takeCopy(tab, was.copy);   // while it is still one of the repo's copies; else the chooser starts on the first
+    look(tab);
+    read(tab, was.want, { waitMs: restoreWaitMs, settle: true });
+  }
+
   const registration = vscode.window.registerWebviewPanelSerializer(VIEW_TYPE, {
     async deserializeWebviewPanel(panel, saved) {
-      const s = saved && typeof saved === 'object' ? saved : {};
-      const { repo, number, sha, view, copy } = s;
-      const given = [number, sha, view].filter((x) => x !== undefined).length;
-      const odd = Object.keys(s).some((k) => !['repo', 'number', 'sha', 'view', 'copy'].includes(k));
-      // a copy's path only with Permissions, the one view that keeps its copy across a reload (note 710, "After a
-      // reload"); PRs and Commits start on the first copy
-      if (stopped || !isRepo(repo) || odd || given > 1 || (number !== undefined && !isNumber(number)) || (sha !== undefined && !isSha(sha))
-        || (view !== undefined && view !== 'commits' && view !== 'permissions' && view !== 'search') || (copy !== undefined && ((view !== 'permissions' && view !== 'search') || typeof copy !== 'string'))
-        || tabs.has(repo.toLowerCase())) { panel.dispose(); return; }
-      const tab = attach(panel, repo, keptAccount(repo.toLowerCase()));
-      takeCopy(tab, copy);   // while it is still one of the repo's copies; else the chooser starts on the first
-      const first = number !== undefined ? { kind: 'pull', number } : sha !== undefined ? { kind: 'commit', sha } : view === 'commits' ? COMMITS
-        : view === 'permissions' ? PERMISSIONS : view === 'search' ? SEARCH : LIST;
-      look(tab);
-      read(tab, first, { waitMs: restoreWaitMs, settle: true });
+      const was = savedIn(saved);
+      if (stopped || !was || tabs.has(was.repo.toLowerCase())) panel.dispose(); else restore(panel, was);
     },
+  });
+
+  /**
+   * A tab left in the window as the extensions restarted: a new one takes its place, on what it showed. Of an earlier
+   * version's only the account was kept: with its title that tells the repo, and it comes back on PRs. Only that one
+   * tab closes: nothing may be known here of another with its name.
+   */
+  function bringBack(key, old) {
+    const { tab: { label }, column, active } = old;
+    const was = savedIn(kept(PAGES)[key]) || { repo: label.includes('/') ? label : key.slice(0, key.indexOf('/') + 1) + label, want: prsOrCommits() };
+    restore(newPanel(was.repo, { viewColumn: column, preserveFocus: true }), was, active);
+    closeTabs(vscode, [old]);
+  }
+  const left = reloading ? null : followLeft({
+    vscode, viewType: VIEW_TYPE, back: bringBack,
+    of: (label) => { const key = keyOfTitle(label); return withTabs().includes(key) && !tabs.has(key) ? key : null; },
   });
 
   // A tab VS Code brings back after a reload has no page until it is shown, so no dispose of its own tells of its
@@ -1042,8 +1075,8 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     if (stopped) return;
     let forgot = false;
     for (const t of (ev && Array.isArray(ev.closed) && ev.closed) || []) {
-      const key = ours(t) ? keyOfTitle(t.label) : null;
-      if (key && !tabs.has(key) && Object.prototype.hasOwnProperty.call(kept(), key)) { forget(key); forgot = true; }
+      const key = isOf(t, VIEW_TYPE) ? keyOfTitle(t.label) : null;
+      if (key && !tabs.has(key) && withTabs().includes(key)) { forget(key); forgot = true; }
     }
     if (forgot) retitle();
   }) : null;
@@ -1124,6 +1157,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       chatIcon.dispose();
       for (const tab of tabs.values()) clearTimeout(tab.settleTimer);
       registration.dispose();
+      if (left) left.dispose();
       if (watch) watch.dispose();
       if (windowWatch) windowWatch.dispose();
       if (switchWatch) switchWatch.dispose();
@@ -1132,4 +1166,4 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
   };
 }
 
-module.exports = { createRepoPanels, pickColumn, VIEW_TYPE };
+module.exports = { createRepoPanels, pickColumn, VIEW_TYPE, TABS_KEY: KEY };

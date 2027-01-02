@@ -56,7 +56,7 @@ the newest installer is also how Agentic Works is updated.
 | Flag | |
 |---|---|
 | `--dry-run` | print each command instead of running it |
-| `--skip <step>` | leave a step out (repeatable): `vscode path launcher standalone extension companions claude skillpacks git github homebrew settings icons open` |
+| `--skip <step>` | leave a step out (repeatable): `vscode path launcher standalone extension companions claude git skillpacks github homebrew settings icons open` |
 | `--yes` | answer yes to uninstalling the standalone four (needed with no terminal) |
 | `--no-open` | don't open VS Code at the end |
 | `--codebase-search` | turn codebase search on in Claude and Codex tabs (off otherwise; the Get started page offers it) |
@@ -71,7 +71,7 @@ where VS Code runs. Not Windows, and not a server reached over Remote-SSH. The d
 
 ## Switching parts on and off
 
-Open **Settings → Agentic Works** (the gear on the Agentic Development view, or **Agentic Works: Settings** in the
+Open **Settings → Agentic Works** (the gear on the AI Agents view, or **Agentic Works: Settings** in the
 Command Palette). The first section holds one switch per part, all on by default:
 
 | Part | Switch |
@@ -99,15 +99,15 @@ files, and without it those tools need a new sign-in. Uninstall then deletes the
 The copies of your repositories' skills and commands that Claude chats are given, and the answers kept of their MCP
 servers, are in `~/.cache/agentic-works/repos/`, and what was found out about their skills for Cursor is in
 `~/.config/agentic-works/cursor-skills.json`. Uninstalling leaves both; you can delete them. It leaves your to-do list
-too, `~/.config/agentic-works/todo/list.json`.
+too, in `~/.config/agentic-works/todo/`.
 A part that fails to start is reported once and left off; the others keep working. Each part's own settings
 follow in a section of their own, under the part's name: `agents.*`, `teams.*`, `email.*`, `jira.*`, `pullRequests.*`
 and `repos.*`, and its commands are listed as **Agents: …**, **Teams: …**, **Email: …**, **Jira: …**,
 **Pull Requests: …** and **Repos: …**.
 
 **Needs you**, the list of what waits on you in a part's side bar, has switches of its own. The **Rules** tab of the AI
-sidebar has one for each of Agentic Works' rules that put something in that list in Teams, Email, Jira, Confluence and
-Repos, and one for each rule the AI goes by ([note 613](docs/notes/613-needs-you.rule-switches.md)).
+Agents side bar has one for each of Agentic Works' rules that put something in that list in Teams, Email, Jira,
+Confluence and Repos, and one for each rule the AI goes by ([note 613](docs/notes/613-needs-you.rule-switches.md)).
 
 **Chats of your other windows.** A chat runs in the VS Code window that its tab is in. Another window on the same
 machine, such as VS Code on the web opened on your tablet, lists it, says whether it waits for you, and shows and drives
@@ -171,7 +171,7 @@ It shows a row for each connection of the parts that are on (Claude, GitHub, you
 Codex), in Get started's order. A row says how that connection is now, why when it isn't connected, what it stopped
 when it is lost, and what its Sign In does, and has its sign-in controls in place. **Check all** asks every service
 now, and the top line says when the page last checked. The Teams, Jira and Confluence, Pull Requests and Repos views
-link to it with **All connections…** while their connection is lost; the title bar of Agentic Development always
+link to it with **All connections…** while their connection is lost; the title bar of the AI Agents view always
 has a **Connections** button (the plug) that opens it at the Claude row. More GitHub accounts, a personal one say, are
 added there too: **＋ Add a GitHub account…**, or **＋ Add Account…** on the GITHUB line in Repos. Repos and the PRs tab
 then have both, `gh` and git keep using the first, and **Remove** takes an added one away again. The page's design:
@@ -192,6 +192,12 @@ files. Required keys are marked **required**.
 
 - `name` (**required**): the company's name.
 - `title` (optional): a non-empty string; the Get started page reads "Get started with <title>" (default Agentic Works).
+- `folder` (optional): the folder your people open VS Code on, such as `~/work`: an absolute path, or one from `~/`.
+  Agentic Works then keeps their window on a workspace file in it, `~/work/.agents/work.code-workspace`: a window on a
+  file takes repositories from anywhere, and a window on a folder doesn't. A window on the folder goes over to the file
+  by itself as VS Code starts, with its tabs ([note 151](docs/notes/151-window.one-for-every-repository.md)). What a
+  command of your own that opens the folder has to do is [below](#a-command-that-opens-the-companys-folder). A bad
+  value is dropped with a note, as `jira`'s is.
 - `steps` (optional): `email`, `signIn`, `gateway` and `tools`, each an optional non-empty string. The first three name
   that step of the Get started page (defaults Your email, Sign in to <`signIn`'s name>, Connect Claude). `tools` names
   the tools' row on the Connections page (default Connect your tools): on Get started each tool has its own step, named
@@ -316,15 +322,15 @@ files. Required keys are marked **required**.
   after Agentic Works' own question to the small model that names the topic; where they disagree, the company's wins.
   A person can give a tab its own rule by telling the tab, and Agentic Works' `agentic-works-topic` skill saves it.
   The tab's rule comes after the company's and wins over it, and so do its `words`. A person can leave the company's
-  rule out with the setting `agents.topic.companyRule`. The Rules tab of Agentic Development lists the rules for the tab
-  in front, each with a switch. A bad value is dropped with a note, as `jira`'s is.
+  rule out with the setting `agents.topic.companyRule`. The Rules tab of the AI Agents side bar lists the rules for the
+  tab in front, each with a switch. A bad value is dropped with a note, as `jira`'s is.
 - `needsYou` (optional): what in Teams and Email matters to the company's people and what doesn't, in words. Its
   `rule` is text of 1 to 1,000 characters, such as `"All-hands mail never needs a reply."`, and the small model that
-  writes Needs you's TL;DRs, and moves what asks nothing to Not for you, goes by it. It brings in nothing that Needs you
-  leaves out, and in Teams a question, and a one-to-one you haven't read, stay up whatever it says. A person can have a
+  writes Needs you's TL;DRs, and takes out what asks nothing, goes by it. It brings in nothing that Needs you
+  leaves out, and in Teams a question, and a one-to-one you haven't read, stay whatever it says. A person can have a
   rule of their own by telling any tab, and Agentic Works' `agentic-works-needs-you` skill saves it: it comes after the
   company's and wins over it. A person can leave the company's rule out with the setting
-  `agents.needsYouTldr.companyRule`. The Rules tab of Agentic Development lists both, each with a switch. A bad
+  `agents.needsYouTldr.companyRule`. The Rules tab of the AI Agents side bar lists both, each with a switch. A bad
   value is dropped with a note, as `jira`'s is.
   Its design: [note 612](docs/notes/612-needs-you.in-your-own-words.md).
 - `mcpServers` (optional): a list of servers with distinct ids, each `{ id, name, about, register, connect }`.
@@ -383,8 +389,8 @@ files. Required keys are marked **required**.
   `~/.config/agentic-works/skills.json`. It replaces or removes only a copy still as it left it: one the user edited, or a
   folder of that name it never wrote, is left alone, with a line in the Agentic Works output channel. A skill dropped from
   the file is removed at the next start. A source holding a link isn't used. An entry with `"default": false` is off
-  until the user turns it on: the Perch sidebar's Skills tab lists the company's skills with a switch on each, so a user
-  can turn any of them, on by default or not, on or off. The choices are kept in
+  until the user turns it on: the Skills tab of the AI Agents side bar lists the company's skills with a switch on each,
+  so a user can turn any of them, on by default or not, on or off. The choices are kept in
   `~/.config/agentic-works/skill-choices.json` and applied at once.
 - `hooks` (optional): the company's own Claude Code hooks, each `{ "id", "event", "matcher", "source", "timeout" }`.
   `id` is named as a skill's is, and appears once; `event` is a Claude Code hook event (`PreToolUse`, `PostToolUse`,
@@ -414,7 +420,8 @@ files. Required keys are marked **required**.
 
   Agentic Works' own skills (its `skills/` folder, today `agentic-works-items`, `agentic-works-needs-you`
   ([note 612](docs/notes/612-needs-you.in-your-own-words.md)), `agentic-works-search`
-  ([note 242](docs/notes/242-search.everywhere.md)) and `agentic-works-topic`) are copied the same way at every start,
+  ([note 242](docs/notes/242-search.everywhere.md)), `agentic-works-todo`
+  ([note 290](docs/notes/290-side-bar.to-do-list.md)) and `agentic-works-topic`) are copied the same way at every start,
   with a company file or without one, and recorded in `~/.config/agentic-works/own-skills-2.json` (begun as a copy of
   an older version's `own-skills.json`). A copy you edited, or a folder of that name Agentic Works never wrote, is left
   alone.
@@ -524,6 +531,21 @@ newer version. To go back, republish the old setup as the next version.
 
 A company installer runs Agentic Works' installer (`agentic-works-install.sh`) with `--no-open` and **never** `--yes`, which would
 answer the standalone-four uninstall for the user. It refuses a machine it wasn't meant for rather than migrating it.
+
+### A command that opens the company's folder
+
+With `folder` in the company file, a command of your own that opens that folder (`~/work`, say):
+
+- opens `~/work/.agents/work.code-workspace` when that is there, else the folder. One that still names the folder works
+  too: its window goes over to the file, or closes itself when the file's window is open already. Each takes two or
+  three seconds.
+- writes the file as well when it makes the folder for the first time, so that a new computer starts on it:
+  `{ "folders": [{ "path": ".." }] }`. The folder itself has to come first in it, or the file is left alone. It is in
+  `.agents`, as Codex lets no chat write there. Agentic Works' installer opens it too, in place of the folder given with
+  `--folder`.
+- counts `.agents` as its own, when nothing but the file is in it, where it looks at what is in the folder, before it
+  trusts it for instance.
+- takes a window on the file for the one on the folder, where it looks for that. VS Code calls it "work (Workspace)".
 
 ## Build and install
 

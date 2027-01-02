@@ -36,6 +36,23 @@ test('a host is told the icon as the Agents part starts, changes it and starts a
   assert.deepStrictEqual([told.length, b.listening.size, chat.icon()], [4, 0, null]);
 });
 
+test('a side bar, in sight as long as its window, hears of that part going too, and can ask whether it is there', () => {
+  const services = new Services({ log: assert.fail }), told = [];
+  const chat = follow(services.forPart('teams'), (icon) => told.push(icon), () => told.push('gone'));
+  assert.strictEqual(chat.there(), false);
+  const a = offering(null);
+  services.offer('agents', 'newChatIcon', a.value);
+  assert.deepStrictEqual([chat.there(), told], [true, [null]], 'there, with no icon to show');
+  a.change(CUBE);
+  services.withdraw('agents');
+  assert.deepStrictEqual([chat.there(), told], [false, [null, CUBE, 'gone']]);
+  services.offer('agents', 'newChatIcon', offering(SPLASH).value);
+  assert.deepStrictEqual([chat.there(), told.slice(3)], [true, [SPLASH]]);
+  chat.dispose(); services.withdraw('agents');
+  assert.deepStrictEqual([chat.there(), told.length], [false, 4]);
+  assert.strictEqual(follow(undefined, assert.fail, assert.fail).there(), false, 'without services');
+});
+
 test('an Agents part that was there first is followed from the start; without services there is never an icon', () => {
   const services = new Services({ log: assert.fail }), a = offering(SPLASH), told = [];
   services.offer('agents', 'newChatIcon', a.value);
@@ -100,9 +117,9 @@ for (const [page, [footer, ...sheets]] of Object.entries(PAGES)) {
   });
 }
 
-test('each part whose pages have the button has the same file, byte for byte, and it can be written into a page', () => {
+test('each part whose pages or side bar have the button has the same file, byte for byte, and it can be written into a page', () => {
   const own = fs.readFileSync(path.join(ROOT, 'src', 'chatIcon.js'), 'utf8');
-  for (const part of ['teams', 'email', 'jira', 'repos']) {
+  for (const part of ['teams', 'email', 'jira', 'repos', 'pull-requests']) {
     assert.ok(fs.readFileSync(path.join(ROOT, 'parts', part, 'src', 'chatIcon.js'), 'utf8') === own, `${part}'s copy`);
   }
   assert.ok(!own.includes('</script'));

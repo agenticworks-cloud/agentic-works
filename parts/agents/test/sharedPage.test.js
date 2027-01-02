@@ -112,16 +112,19 @@ function looksSo(P, sel, looks) {
 (async () => {
   // ---- as its script is there it says which page it is: that can be late, when another has its place already. A page
   // of the chat's own has no such name
-  for (const [shared, ready] of [[SHARED, { type: 'ready', key: 'k1' }], [null, { type: 'ready' }]]) { const P = page({ shared, bare: true }); assert.deepStrictEqual(P.out, [ready]); P.w.close(); }
+  const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  for (const [shared, ready] of [[SHARED, { type: 'ready', zone, key: 'k1' }], [null, { type: 'ready', zone }]]) { const P = page({ shared, bare: true }); assert.deepStrictEqual(P.out, [ready]); P.w.close(); }
 
-  // ---- the line that says where the chat runs, in a tab of another window alone
+  // ---- the band that says it is a remote session, and where the chat runs, in a tab of another window alone. It has
+  // the colours of VS Code's own sign of a remote window; a theme of high contrast gives that no ground, and there the
+  // line under the band is what parts it from the transcript
   {
-    const P = page(), $runs = P.$('#runs'); assert.ok($runs, 'there is a line');
-    assert.deepStrictEqual([$runs.textContent, $runs.title, $runs.nextElementSibling.id, P.shown($runs)], ['Runs in works (desktop)', 'This chat runs in works (desktop). Closing this tab leaves it running.', 'panes', true]);
-    looksSo(P, '#runs', { flex: '0 0 auto', padding: '3px 12px', fontSize: '11px', color: 'var(--vscode-descriptionForeground)', borderBottom: '1px solid var(--vscode-panel-border)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' });
+    const P = page(), $runs = P.$('#runs'); assert.ok($runs, 'there is a band');
+    assert.deepStrictEqual([$runs.textContent, $runs.title, $runs.nextElementSibling.id, P.shown($runs)], ['Remote session · runs in works (desktop)', 'This chat runs in works (desktop). Closing this tab leaves it running.', 'panes', true]);
+    looksSo(P, '#runs', { flex: '0 0 auto', padding: '3px 12px', fontSize: '11px', color: 'var(--vscode-statusBarItem-remoteForeground)', background: 'var(--vscode-statusBarItem-remoteBackground)', borderBottom: '1px solid var(--vscode-panel-border)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' });
     P.w.close();
     const odd = page({ shared: { window: 'a <b>"works" & co</b> (SSH: x)', key: 'k1' } }), $odd = odd.$('#runs');
-    assert.deepStrictEqual([$odd.textContent, $odd.title, $odd.children.length], ['Runs in a <b>"works" & co</b> (SSH: x)', 'This chat runs in a <b>"works" & co</b> (SSH: x). Closing this tab leaves it running.', 0]);
+    assert.deepStrictEqual([$odd.textContent, $odd.title, $odd.children.length], ['Remote session · runs in a <b>"works" & co</b> (SSH: x)', 'This chat runs in a <b>"works" & co</b> (SSH: x). Closing this tab leaves it running.', 0]);
     odd.w.close();
     const own = page({ shared: null }); assert.deepStrictEqual([own.$('#runs'), own.$('#strip')], [null, null]); own.w.close();
   }

@@ -56,8 +56,9 @@ const checkoutLine = (c) => [c.path, branchOf(c.path), c.login && `pushes as ${c
 const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();   // GitHub names ignore case
 
 class GannetTree {
-  constructor({ vscode, accounts, clientFor, recent, local, cache, workspaces, home, hiddenOwners = () => [], hiddenAccounts = () => [], newFolders = null, onAccounts = () => {}, onProblem = () => {}, countOf = null }) {
+  constructor({ vscode, accounts, clientFor, recent, local, cache, workspaces, home, hiddenOwners = () => [], hiddenAccounts = () => [], newFolders = null, onAccounts = () => {}, onProblem = () => {}, countOf = null, windowPlace = () => '' }) {
     this.countOf = countOf;   // a workspace's repo: (dir) => how many files git last said are changed, or null
+    this.windowPlace = windowPlace;   // (dir) => what it is to the window (joining.js's placeOf), for the row's menu
     this.onAccounts = onAccounts;   // the accounts as the last read listed them, after each read of the owners
     this.onProblem = onProblem;     // an account's error was shown, or went
     this.problems = new Map();      // login -> { state, reason } of the account's last error (note 110); not cleared by a redraw
@@ -564,7 +565,7 @@ class GannetTree {
         // that opens the branch drop-down (read from .git/HEAD as the row is drawn: no git runs, so nothing waits);
         // several say how many
         it.description = [repo.archived && 'archived', copies.length > 1 && `${copies.length} copies`].filter(Boolean).join(' · ') || undefined;
-        if (copies.length === 1) it.branch = headLabelOf(copies[0].path) || undefined;
+        if (copies.length === 1) { it.branch = headLabelOf(copies[0].path) || undefined; it.windowPlace = this.windowPlace(copies[0].path); }
         it.contextValue = !copies.length ? 'repo-remote' : copies.length > 1 ? 'repo-multi' : copies[0].login ? 'repo-local' : 'repo-local-foreign';
         it.tooltip = !copies.length ? 'Only on GitHub' : copies.map(checkoutLine).join('\n');   // Sean: the row already names the repo
         it.iconPath = copies.length ? new vs.ThemeIcon('github-alt', new vs.ThemeColor('charts.green')) : new vs.ThemeIcon('github-alt');
@@ -575,6 +576,7 @@ class GannetTree {
         const it = new vs.TreeItem(path.basename(rec.path), S.Collapsed);
         it.description = pending ? `${pending}, not on GitHub yet` : `not on GitHub yet · ${labelOf(rec.path, this.workspaces ? this.workspaces.list() : [], this.home)}`;
         it.contextValue = 'newfolder';
+        it.windowPlace = this.windowPlace(rec.path);
         it.tooltip = checkoutLine({ path: rec.path });
         it.iconPath = new vs.ThemeIcon('github-alt', new vs.ThemeColor('descriptionForeground'));
         return it;
@@ -583,6 +585,7 @@ class GannetTree {
         const c = node.checkout;
         const it = new vs.TreeItem(tilde(c.path, this.home), S.Collapsed);
         it.contextValue = c.login ? 'checkout-local' : 'checkout-local-foreign';
+        it.windowPlace = this.windowPlace(c.path);
         it.tooltip = checkoutLine(c);
         it.resourceUri = vs.Uri.file(c.path);
         it.iconPath = vs.ThemeIcon.Folder;

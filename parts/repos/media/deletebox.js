@@ -1,7 +1,8 @@
 // The Delete… box (note 510): drawn under the row it is about in the Repos view (media/page.js), and under Delete
-// Recursively… in a workspace's tab (media/permissions.js, note 710), which is where a workspace's own is. The host
-// decides what it says (src/deleteBox.js); this draws what it is sent, everything escaped. Under Node (tests) it
-// exports its parts; in a page, `window.GannetDeleteBox`.
+// Recursively… in a workspace's tab (media/permissions.js, note 710), which is where a workspace's own is. Add to Window
+// asks in it too, under the row, or under its button in a repo's tab (media/repo.js). The host decides what it says
+// (src/deleteBox.js); this draws what it is sent, everything escaped. Under Node (tests) it exports its parts; in a
+// page, `window.GannetDeleteBox`.
 (function () {
   'use strict';
 
@@ -12,19 +13,23 @@
 
   const NAME_ROWS = 10;   // the names listed in the box over several rows at first
   const BOX_ROWS = 5;   // the repos listed under a heading of the Delete… box at first; "N more" opens the rest
-  /** Whether the Delete… box's Delete is on: checking done, every repo answered or out of time, the name typed where asked. */
-  const canDelete = (box, typed) => !!box && box.state === 'checking' && !!box.ready && (!box.name || typed === box.name);
+  /** Whether the Delete… box's Delete is on: checking done, every repo answered or out of time, the name typed where asked.
+   *  Another question's own button always is. */
+  const canDelete = (box, typed) => !!box && (box.state === 'asks' || (box.state === 'checking' && !!box.ready && (!box.name || typed === box.name)));
   /**
    * The Delete… box, under the line it is about (Sean, 2026-12-02: "it takes forever to generate the list on what's not
    * pushed, then it shows this giant ugly confirmation dialog"): what Delete does and what is in it, the repos with work
    * on no remote and those git couldn't answer for (BOX_ROWS of each, then how many more), how far the check has got,
    * the name to type when something is at stake, Delete and Cancel; after Delete, that it is under way, or what went
-   * wrong. `box`: as the host sends it (deleteBox.js); `typed`: the name typed so far; `more`: the lists opened in full;
-   * `indent`: px, under its line's icon, or null for none (a workspace's tab, whose CSP allows no inline style).
+   * wrong. Another question ('asks') has its words, its own button and Cancel. `box`: as the host sends it (deleteBox.js);
+   * `typed`: the name typed so far; `more`: the lists opened in full; `indent`: px, under its line's icon, or null for
+   * none (a workspace's or a repo's tab, whose CSP allows no inline style).
    */
   function deleteBoxHtml(box, { typed = '', more = {}, indent = 38 } = {}) {
     const head = `<div class="delbox" data-token="${esc(box.token)}" tabindex="-1"${indent == null ? '' : ` style="margin-left: ${indent}px"`}>`;
     const close = '<div class="dbtns"><button class="dbtn" data-del="cancel">Close</button></div></div>';
+    const choice = (yes) => `<div class="dbtns"><button class="dbtn primary" data-del="go"${canDelete(box, typed) ? '' : ' disabled'}>${esc(yes)}</button>`
+      + '<button class="dbtn" data-del="cancel">Cancel</button></div></div>';
     if (box.state === 'refused') return head + `<div class="hint error">${esc(box.error)}</div>` + close;
     if (box.state === 'report') {
       const failed = box.failed || [];
@@ -34,6 +39,7 @@
     }
     let h = head + `<div class="dtitle">${esc(box.title)}</div>` + (box.lines || []).map((l) => `<div class="dline">${esc(l)}</div>`).join('')
       + (box.facts ? `<div class="dfacts">${esc(box.facts)}</div>` : '');
+    if (box.state === 'asks') return h + choice(box.yes);
     if (box.state === 'deleting') {
       const what = box.many ? (box.forGood ? `Deleting ${esc(box.doing)} of ${esc(box.count)}…` : `Moving ${esc(box.doing)} of ${esc(box.count)} to the Trash…`)
         : (box.forGood ? 'Deleting…' : 'Moving to the Trash…');
@@ -59,8 +65,19 @@
       h += `<div class="dask">Type <span class="dkey">${esc(box.name)}</span> to delete ${it}:</div>`
         + `<input class="delname" type="text" spellcheck="false" value="${esc(typed)}" aria-label="Type ${esc(box.name)} to delete ${it}">`;
     }
-    return h + `<div class="dbtns"><button class="dbtn primary" data-del="go"${canDelete(box, typed) ? '' : ' disabled'}>Delete</button>`
-      + '<button class="dbtn" data-del="cancel">Cancel</button></div></div>';
+    return h + choice('Delete');
+  }
+
+  /**
+   * A click that closes the box brings what is under it up to the mouse, and the rest of a double click isn't for that:
+   * it is kept from the page `d`. Returns what the page calls when a click has answered the box.
+   */
+  function oneClick(d) {
+    let answered = false;
+    const rest = (e) => { if (answered && e.detail > 1) { e.stopPropagation(); e.preventDefault(); } else answered = false; };
+    d.addEventListener('mousedown', rest, true);
+    d.addEventListener('click', rest, true);
+    return () => { answered = true; };
   }
 
   /**
@@ -76,7 +93,7 @@
       + (del && del.box ? deleteBoxHtml(del.box, { typed: del.typed, more: del.more, indent: null }) : '') + '</div>';
   }
 
-  const api = { esc, LOADING, NAME_ROWS, BOX_ROWS, canDelete, deleteBoxHtml, sectionHtml };
+  const api = { esc, LOADING, NAME_ROWS, BOX_ROWS, canDelete, deleteBoxHtml, oneClick, sectionHtml };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.GannetDeleteBox = api;
 })();

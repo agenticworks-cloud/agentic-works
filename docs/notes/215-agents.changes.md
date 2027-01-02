@@ -5,10 +5,13 @@ Code takes back, built on `fix/dropped-card`, cut from 1.1.27 and released in 1.
 worktree, built on `fix/relocated-session`, cut from 1.1.28 and released in 1.1.29; and a session named with a tab's
 IDE context, built on `fix/rename-ide-context`, cut from 1.1.29 and released in 1.1.30. One came on 2026-12-18: a stop
 for each task in the background, built on `stop-background-task`, cut from local main at `122a22d0`, merged in
-`2d49212a` and included in 1.1.47. Perch is the Agents part, `parts/agents`. Its design is in notes
-[210](210-agents.purpose.md) to [213](213-agents.quality-and-open-work.md), and the changes made to it before this date
-are in note [101](101-agentic-works.md), *Follow-ups*. This note holds the changes made since: what was asked, what was
-built and why, what was measured, and what is still open. Gannet's are in note [511](511-repos.changes.md).
+`2d49212a` and included in 1.1.47. One came on 2026-12-31: a Sessions list that keeps up by itself, built on
+`sessions-list`, cut from local main at `faacfc536`, merged in `22d056b6` and included in 1.1.64.
+
+Perch is the Agents part, `parts/agents`. Its design is in notes [210](210-agents.purpose.md) to
+[213](213-agents.quality-and-open-work.md), and the changes made to it before this date are in note
+[101](101-agentic-works.md), *Follow-ups*. This note holds the changes made since: what was asked, what was built and
+why, what was measured, and what is still open. Gannet's are in note [511](511-repos.changes.md).
 
 | Change | Asked *(Sean, 2026-11-28)* | Where, under `parts/agents` |
 | --- | --- | --- |
@@ -22,6 +25,7 @@ built and why, what was measured, and what is still open. Gannet's are in note [
 | [Each task in the background can be stopped on its own](#one-task) | 2026-12-18: "do we have no way to stop background work?" | `stopTask` in `src/claudeAgent.js` and `src/extension.js`, `taskList` in `src/webview.js` |
 | [A file named in a message is a link](220-tab.ui.md#files-named) (in note 220; works10, merged locally into main in `472a15b2` and included in 1.1.58) | 2026-12-25: "a referece to a file like /tmp/aw-space-folder.png, can we make it clickable" | `src/fileLinks.js`, `findFiles` in `src/extension.js` |
 | [What comes into a chat is measured, and its end scrolled to, once a frame](211-agents.architecture.md#one-thread) (in note 211, works8) | 2026-12-30: "i clicked the ask button, it came back empty with no composer" | `pin`, `goToEnd` and `toEnd` in `src/webview.js` |
+| [The Sessions list keeps up by itself](#sessions-list) | 2026-12-31: not asked; found while a new folder's first steps were tried, and built on his "yes" | `sendSessions`, `readSessions`, `sessionsNow`, `listNew` and `listTheirs` in `src/extension.js`, `sessionsChanged` and `sessionsAgain` in `src/webview.js` |
 
 A **card** is a prompt Claude Code waits on: a permission request (Allow, Always, Deny) or a question (its choices,
 or Skip). A "no" is Deny or Skip. The first change is about Claude tabs only: a Codex tab has no card that its turn
@@ -373,6 +377,67 @@ how long it has run and a Stop of its own: Claude Code's `stop_task` for that on
 Stopping… until Claude Code lists it no more, and one Claude Code doesn't stop is said in a warning, in its words.
 Perch still doesn't declare `perTaskStopAffordance`, so Stop does what the table above says.
 
+<a id="sessions-list"></a>
+
+## The Sessions list keeps up by itself
+
+Not asked: found while the first steps in a new folder were tried in a browser window, and built on his "yes" *(Sean,
+2026-12-31)* to "the list would refresh when a new chat's first answer ends and when a chat's tab closes". It does so as
+that answer begins (below).
+
+**What was wrong.** The side bar's list was read as the side bar came into view, on ↻, and after what was done in the
+list itself. Nothing told it of anything else. So a chat just started wasn't in it, and a folder's first one left "No
+past sessions in this folder." there with that chat open beside it. The row of a closed tab went on saying "open".
+
+**What was built.** Whatever changes a session's record, or which tab has it, asks for the list (`sendSessions` in
+`src/extension.js`):
+
+| What happens | What the list shows then |
+| --- | --- |
+| A new chat's first answer begins, as the first after a `/clear` does, or its first turn ends with none (`listNew`) | Its row, at the top |
+| A chat that began in another window on the same desktop ends its turn (`listTheirs`; [note 225](225-tab.other-windows.md#same-desktop)) | Its row, in place of the one it had in that window's group |
+| A tab on a session opens | "open" in its row |
+| A tab closes | A plain row at once. It is read again as Claude Code's process has ended, which writes the record once more on its way out |
+| A session gets a name, in its tab, in VS Code's box or from Claude Code itself, or is deleted in that box *(builder's call: the same fault)* | That name, or no row |
+
+- **As its first answer begins, not as it ends** *(builder's call)*. An answer can take many minutes, and a new folder's
+  list would say "No past sessions in this folder." all that time. The agent has its record by then, or in a moment.
+  Claude Code says that it begins to answer (`responded`); Codex's first thought, command or words say it.
+- **When it is read.** 50 ms after the last of several asks; 250 ms where a new chat is looked for. Claude Code writes
+  what was said only 100 ms later, and a quick answer begins before that: read after 50 ms, a chat whose answer took
+  four seconds was in the list only at its end. Where the whole list is read meanwhile (`sendPast`), the asks are
+  dropped, but not a new chat's. Of two readings under way the one that began later counts. For a side bar out of sight
+  nothing is read, as it gets the whole list when it is shown again.
+- **Not as each turn ends** *(builder's call)*. Reading 128 sessions took 160 ms, and Codex's records hold the window up
+  meanwhile. So a later turn in a chat that the list has moves nothing: the ages and the order are those of the last
+  reading, as before.
+- **A chat that never comes into this list** is looked for ever more seldom *(builder's call)*: as its agent says
+  something for the 1st, 2nd, 4th, 8th … time in that conversation. That is one of another folder, unless it is Claude
+  Code's in a worktree of the same repository. A chat of another window on the desktop is looked for in the same way,
+  by how often something has changed in those windows, or a minute has gone by, since its turn ended.
+- **What he does there meanwhile is kept.** The page gets the sessions alone (`sessions`, in
+  [note 211](211-agents.architecture.md#the-page-protocol)) and draws them in the rows that stand there
+  (`sessionsAgain` in `src/webview.js`; what waits and the other windows' chats come that way too): his search, a
+  copy's name half typed, the keyboard, a click on its way. Scrolled down, the rows in sight stay where they are; at
+  the very top a new one shows *(builder's call)*.
+
+**Measured.** 2026-12-31, Claude Code 2.1.351 itself in the tabs, with a stand-in for Anthropic's API, in VS Code
+1.148.0, in 1.151.1, and in 1.151.1 in a browser.
+
+| What | What came |
+| --- | --- |
+| A folder's first chat, whose answer took four seconds (three times) | Its row 386 to 429 ms after its turn began, 3.8 s before the answer ended |
+| A new chat's row after an answer that came in one moment, or a first turn that was stopped (24) | 214 to 284 ms after that |
+| A closed tab's row (nine) | Without "open", and with the name its record has by then, 113 to 300 ms after the close |
+| The list scrolled down among sixty older sessions as a new one came above | Each of the 22 to 27 rows in sight stayed where it was |
+| The mouse button held on a row as the list changed, and let go after | That row's session opened |
+| A search, and a copy's name half typed, as the list changed | Both stayed, with the keyboard, and what was typed next went on there |
+| The same steps before the change | No row came, neither while a chat was open nor once it was closed |
+| The same with the change, but all rows drawn anew each time | The rows in sight moved, that click opened nothing, and the copy's box was gone |
+
+**Tests.** `test/sessionsList.test.js`: the window and the page of its side bar are the real ones, in one process; the
+agents and their records are stand-ins.
+
 <a id="open"></a>
 
 ## Still open
@@ -391,6 +456,9 @@ Perch still doesn't declare `perTaskStopAffordance`, so Stop does what the table
 | **A PDF link** | Only a `.png` is tested. What a PDF opens in depends on what the window has for PDFs |
 | **A session that moved into a worktree is not in its folder's list of past sessions** | The list is the folder's records and its repository's worktrees', as the Agent SDK gives it, and as Claude Code's own list has it. The session [above](#moved) is listed from the repository's folder only (2026-12-01). An open tab on it is not affected |
 | **A restarted tab on a moved session has not run in a VS Code window** | The lookup ran against the real Agent SDK and Claude Code's real records, from the folder a tab asks from, but not through a reloaded window |
+| **The Sessions list of another window on the same folder isn't told of a new record** | The chat is in that window's list at once, in the group of the window that has it open ([note 225](225-tab.other-windows.md)). Between two windows on one desktop a row of its own comes as its turn ends. Where one of the two is in a browser or over SSH, it comes with the next reading there (2026-12-31) |
+| **A chat is in the Sessions list only as its first answer begins** | Some seconds after its message: until then, only its tab shows it. Claude Code's record could be listed a little before that, but nothing tells of it (2026-12-31) |
+| **The Sessions list has not been seen beside a real Codex in a VS Code window** | Its chats are tested with a stand-in (2026-12-31) |
 | **A command going as typed has not run in a VS Code window** | The send is tested against a stand-in for VS Code. The command list, the title read and the name given again ran against the real Claude Code ([above](#renamed)) |
 | **The session on the remote machine still has the block for its name** | Until a release with this (1.1.30 or later) runs there. Then its tab gives the record its name at the tab's next turn, or when the list is shown. Renaming the tab, even to the same name, does it now |
 
@@ -417,6 +485,9 @@ Perch still doesn't declare `perTaskStopAffordance`, so Stop does what the table
   marked; the line's words, its colour and the working icon blind to the dock; the line not drawn again as a
   permission, or a question, closes; a card taken back left as it is; and a restart telling the page nothing, settling
   only its first card or none, or telling the page only.
+- 2026-12-31, for [the Sessions list](#sessions-list): `npm run -s check` in `parts/agents`, and every test file of the
+  repository as `make test` runs them, pass (6,264 passed, the five gaps known before as todo, one skipped). The new
+  tests failed first, and 97 simple breaks were each caught. What was seen in VS Code windows is under its *Measured*.
 
 ## Where the rest is
 

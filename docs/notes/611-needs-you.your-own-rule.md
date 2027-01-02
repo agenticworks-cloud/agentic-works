@@ -44,8 +44,8 @@ He said "looks good" to two proposals, and answered three questions, on 2026-12-
   for word, with no time, rate or station in it, so a match of the whole subject takes in each of them.
 - **A rule takes in the email it is made from, and each new one** *(Sean, to my proposal)*, not the older ones like it.
 - **He never answers these:** Clear takes one out, once the car is moved *(Sean, to my proposal)*.
-- **The model never moves a rule's row to Not for you** *(Sean, to my proposal)*. Its TL;DR may call it a service
-  notice; his rule wins.
+- **The model never moves a rule's row to Not for you** *(Sean, to my proposal)*, nor, since that list went on
+  2026-12-31, takes it out of Needs you. Its TL;DR may call it a service notice; his rule wins.
 - **It is made, seen and taken off in the sidebar** *(Sean, to my proposal: "we will also have ui changes for user to
   add to needs you folder, for future mails, right?", then "looks good" to the steps and mockups below)*.
 - **What a match skips** *(Sean, to my proposal)*: the To check and the automated-sender check. The rest stay: in the
@@ -56,8 +56,8 @@ He said "looks good" to two proposals, and answered three questions, on 2026-12-
 
 The three steps, with the made-up example.
 
-**1. Add it, from the email's row in the Inbox.** Hovering a row that isn't in Needs you shows **Needs me**, as a Not
-for you row does. A click says what the rule will match before it is made:
+**1. Add it, from the email's row in the Inbox.** Hovering a row that isn't in Needs you shows **Needs me**. A click
+says what the rule will match before it is made:
 
 ```
  (AC)  Acme Charge                                        11:51
@@ -133,10 +133,11 @@ What would make it a failure even if it works:
 ### Adding one *(my calls, but where marked)*
 
 - **Needs me shows** on a row's hover when the Inbox is the folder shown, the email isn't his or a draft, and its thread
-  isn't in Needs you or Not for you, whose rows have their own buttons. So it shows on an email that the switch of
-  [note 613](613-needs-you.rule-switches.md) keeps out, and Add rule brings that one in. In a search's results too, on
-  the emails that are in the Inbox: see [In a search](#in-a-search). On a screen that can't hover, it shows as Clear
-  does (note 320).
+  isn't in Needs you, whose rows have a button of their own. So it shows on an email that the switch of
+  [note 613](613-needs-you.rule-switches.md) keeps out, and, since 2026-12-31, on one that the model took out
+  ([note 610](610-needs-you.rules.md#no-folded-list-any-more-2026-12-31)): Add rule brings either in. In a search's
+  results too, on the emails that are in the Inbox: see [In a search](#in-a-search). On a screen that can't hover, it
+  shows as Clear does (note 320).
 - **A click** opens the line under the row's subject, as in the mockup. Cancel closes it *(builder's call: Escape and
   a click elsewhere too)*.
 - **Add rule sends the email's id, and only that.** The extension reads the email from Microsoft, in one call: its
@@ -204,7 +205,7 @@ What would make it a failure even if it works:
   subject; a click on it shows them with **Remove rule** (*Settled while planning*).
 - **On a screen that can't hover,** a tap on "your rule" shows the rule and Remove rule, as a tap shows Clear *(my
   call: the root test that every button shown on hover can be reached by a tap)*.
-- **Never in the fold.** The TL;DR (note 630) still runs, and its verdict is kept but not acted on.
+- **Never taken out by the model.** The TL;DR (note 630) still runs, and its verdict is kept but not acted on.
 - **Clear** works as on any row: it goes as far as the row, and a newer email on its thread that a rule lets in brings
   it back.
 - **It stays with "email to you from a person" switched off** *([note 613](613-needs-you.rule-switches.md))*, which
@@ -311,8 +312,8 @@ check with the plan.
   be read.
 - **The same rule added again** rewrites its file, with the new start.
 - **The record:** `rule`, the rule's key, and `unconfirmed`, when Microsoft didn't confirm the sender. A record with
-  `rule` never goes to the fold, even once its rule is removed, and its verdict isn't counted: the counts' down and up
-  are the model's moves.
+  `rule` is never let go by its verdict, even once its rule is removed, and the verdict isn't counted: the counts' down
+  and up are the model's moves.
 - **The counts:** `email.toYou.rule.in` and `email.toYou.rule.unconfirmed`, counted as the rows are drawn, once a day
   for each email, as `email.toYou.in` is, not at the check.
 - **The match:** an email must arrive after the rule's start, not at it. The rules are read once a check and asked
@@ -328,7 +329,7 @@ check with the plan.
   row, and Add rule makes nothing. A 404 on the read: the email is gone, and nothing is made.
 - **A rule's start with no check yet:** Add rule's own time, less the same 5 minutes.
 - **How the page learns that a row can have a rule:** the extension says so for each Inbox row, Focused and Other,
-  from the threads Needs you and Not for you hold.
+  from the threads that are in Needs you.
 - **"your rule":** its tooltip shows the rule; a click or a tap on it opens a line under the subject with the rule
   and **Remove rule**, as Needs me opens Add rule's line, since a tooltip can't hold a button. This changes step 3's
   "Hovering "your rule" shows what it matches, with **Remove rule**".
@@ -368,12 +369,12 @@ check with the plan.
     doesn't confirm; a soft pass doesn't;
   - the page: Needs me only on Inbox rows that aren't his, a draft or in Needs you; the line; Add rule and Cancel;
     "your rule", "sender not confirmed", and Remove rule, by hover and by a tap where nothing hovers;
-  - the fold: a rule's row never goes there;
+  - the model's no: a rule's row never leaves by it;
   - the rules kept through Sign Out, not used under another account, two windows adding at once, and a rule's file
     that can't be read;
   - the counts;
   - simple breaks: with the address match, the subject match, the rule's start, the mark, the first line's rule or
-    the fold's exception dropped, a test fails.
+    the exception from the model's no dropped, a test fails.
 - **A live read,** with Sean's yes, read only: one real notice's headers, for Exchange's verdict. This note says only
   which line and value, with no name or address.
 - **Live,** by Sean: Needs me on a notice in the Inbox, then Add rule; it shows in Needs you with "your rule"; the next

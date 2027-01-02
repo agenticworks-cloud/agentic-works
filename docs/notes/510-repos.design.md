@@ -30,7 +30,9 @@ steps today. *(guess)*
 - A folder's contents are fetched from GitHub only when it is expanded, while the repo is only on GitHub. *(Sean)*
 - Files of a repo not checked out open read-only. *(Sean)*
 - Check out into one default folder, or into any location you pick. *(Sean)*
-- A checked-out repo is added to the current workspace; no new window opens. *(Sean)*
+- A checked-out repo is added to the current workspace; no new window opens. *(Sean)* *(Since 2026-12-31 only when you
+  ask for it: [Add to Window](#add-to-window-2026-12-31). Since 2027-01-01 by itself again, in a window on a workspace:
+  [note 151](151-window.one-for-every-repository.md#joins).)*
 
 ### Non-goals
 
@@ -129,7 +131,8 @@ GANNET                                   [+ account] [⟳]
 - Expanding a checked-out repo lists the files **on disk** instead, editable like any local file. *(guess Sean
   did not correct)*
 - Actions on a repo node: **Check out**, **Check out to…**, **Open on GitHub**. A checked-out repo instead has
-  **Reveal in Explorer** and **Add to workspace** (if it was removed from it). *(builder's call)*
+  **Reveal in Explorer** and **Add to workspace** (if it was removed from it). *(builder's call)* *(The second is
+  **Add to Window** now, and in the repo's tab too: [Add to Window](#add-to-window-2026-12-31).)*
 
 ### A file, before checkout
 
@@ -342,15 +345,16 @@ GANNET
   since Gannet finds checkouts by their `origin`. *(Sean chose no prompt)*
 - **Check out to…** still picks any folder for one checkout, without adding it to the list. *(builder's call)*
 - Every copy pushes as the account it was checked out from. *(Sean, from 0.1.0)*
-- After cloning, the folder is added to the open window, unless it already sits inside one of the window's
-  folders (devbox, where the window is `~/`). *(as 0.2.0)* No window is ever opened.
+- After cloning, a window on a workspace gets the folder, unless it sits inside one of its folders already
+  ([note 151](151-window.one-for-every-repository.md#joins)). Any other window is left as it is:
+  [Add to Window](#add-to-window-2026-12-31). No window is ever opened. *(Until 2026-12-31 the folder was added to the
+  open window, whichever that was.)*
 - A checkout cut off by an extension restart is resumed by the next start of the same window's extension host,
   as in 0.2.0. The pending record names the target folder once it is chosen; if that folder already holds the
-  clone when the job resumes (the restart came after the rename), the job only finishes setting it up and adding
-  it, and never clones a copy. *(builder's call, from the builder check)*
+  clone when the job resumes (the restart came after the rename), the job only finishes setting it up, and never
+  clones a copy. *(builder's call, from the builder check)*
 - Unchanged from 0.1.0: the token is fetched before git runs (stop with the signed-out error if there is none),
-  one clone at a time, progress with **Cancel**, and if VS Code refuses the folder a note offers **Add to
-  workspace**.
+  one clone at a time, and progress with **Cancel**.
 
 ```
  User            Tree               Workspaces list       git / Disk              This window
@@ -364,11 +368,11 @@ GANNET
   |                |-- pending {repo, account, target} in machine.json  |                       |
   |                |-- token; clone into a partial folder (queue, progress, Cancel), rename ->|    |
   |                | [fails / Cancel]  partial removed, git's error shown              |
-  |                |-- push as the account; remember this checkout  |                       |
-  |                |-- add to window, unless inside one of its folders --------------------->|
-  |                | [refused]  note with Add to workspace;  then clear pending                 |
-  |                | [restart after the rename]  resume finds the clone at target: set up + add, no new clone |
+  |                |-- push as the account; remember this checkout; clear pending                |
+  |                | [restart after the rename]  resume finds the clone at target: set up, no new clone |
   |<-- green Octocat, "~/ · /git" ---------|                    |                        |
+  |                |       [a window on a workspace]  the folder joins it (note 151) ------>|
+  |-- [a window on a folder]  Add to Window, if you want it in the Explorer --------------->|
 ```
 
 ## One sidebar, drawn as a webview (0.4.0)
@@ -535,7 +539,8 @@ GITHUB                               [+ account] [⟳]
   tree: Check out, Check out to…, Reveal, Add to window, Push as, Open on GitHub, Hide account. VS Code's default
   Cut/Copy/Paste entries are left out. *(builder's call: native menus, so commands and their conditions are
   unchanged)* *(2026-12-13: and Remove from List on a workspace's line, Add to Recent or Remove from Recent on a row
-  with a pin: "Buttons a finger can reach", above)*
+  with a pin: "Buttons a finger can reach", above)* *(2027-01-01: Remove from Window in place of Add to Window on a copy
+  that is one of the window's folders: [note 151](151-window.one-for-every-repository.md#out))*
 - **Keyboard:** the list takes focus; Up/Down move, Right expands or goes to the first child, Left collapses or goes
   to the parent, Enter or Space does what a click does. The context-menu key is not supported (a webview cannot
   open VS Code's menu itself). *(builder's call)*
@@ -634,12 +639,12 @@ GITHUB                               [+ account] [⟳]
       each folder's `.git/config` and runs nothing in it, as the scan for clones does. *(builder's calls)*
   - The owner is picked from the owner rows the sidebar shows now, labelled as they are (`contoso  via contoso-sean`);
     hidden accounts and owners are not offered. Escape at either question creates nothing. *(builder's call)*
-  - The new folder is added to this window, as a checkout is, unless it already sits inside one of the window's
-    folders (devbox's `~`). No new window opens. *(builder's call; Sean did not object)*
+  - The folder joins a window on a workspace, as a checkout does, and any other window is left as it is ([note
+    151](151-window.one-for-every-repository.md#joins)). No new one opens.
 - **Gannet touches nothing in the folder:** no `git init`, no remote, no GitHub repo. It keeps its own record,
   per machine like the workspace list: the folder's path, and the owner row it was put under (the owner and the
-  account it is reached through, as `contoso via contoso-sean` is one row and `contoso via seanahn` another). The record is
-  written before the folder is added to the window, since adding a folder can restart the extension. *(Sean chose this: "since we do not even know if the local repo will ever be pushed to remote")*
+  account it is reached through, as `contoso via contoso-sean` is one row and `contoso via seanahn` another). *(Sean
+  chose this: "since we do not even know if the local repo will ever be pushed to remote")*
 - **The row:** first under its owner, before the recent repos. Label: the folder name. Description: `not on
   GitHub yet · <workspace>`. Tooltip: the folder's path, and its branch if it is a git repo. Icon: the cat, dimmed
   (the description colour). It expands to the folder's files on disk, as a checkout does. The record keeps its
@@ -701,8 +706,7 @@ GITHUB                               [+ account] [⟳]
    |                        |   exists? adopt; file/GitHub clone/recorded: refused
    |                        |-- owner list in place (the owner rows) |  Escape: nothing
    |                        |-- mkdir <ws>/<name> (unless adopted) ->|
-   |                        |-- record {path, owner, account} ->|  (before the window changes)
-   |                        |-- add to window (unless inside one; refused: the checkout's note)
+   |                        |-- record {path, owner, account} ->|
    |<- reset; rows ---------|  (owner shows the new row first)  |
    |-- drag row onto owner row, or right-click Move to Owner… -> quick pick
    |   move(id, ownerRowId) |-- record.{owner, account} = target row ->|
@@ -919,7 +923,9 @@ Calls made while building it *(builder's calls)*:
 - Still one box at a time. The extension's box is drawn where it was opened: in the sidebar for a row, in the
   workspace's tab for a workspace (`w:<path>`); the place it leaves is told it closed. A row's Delete… with the tab's
   box open moves the box to the sidebar, and the tab's Delete Recursively… moves it back. The sidebar's New Folder
-  and rename boxes and the tab's box, being in different places, leave each other open.
+  and rename boxes and the tab's box, being in different places, leave each other open. *(Since 2026-12-31 Add to Window
+  asks in this one box too, from a row's menu. What it asks in a repo's tab is that page's own, and closes no other
+  box.)*
 - Closing the tab closes its box and stops its check; a delete under way goes on, and a failure is shown when the
   tab is opened again.
 - The tab is told whether its workspace can be deleted and whether a delete is for good; the extension checks again,
@@ -1658,18 +1664,21 @@ the partial folders removed on start; the setting is retired, and a folder alrea
   (the window's process; an older version's was `.gannet-partial-<pid>`) and is renamed when it succeeds. On start
   Gannet removes the partial folders in the checkout folder whose window is gone, never one another window is still
   filling. *(builder's call)*
-- A checkout is kept in `machine.json` (with the process of the window doing it) until it is in its workspace, so one cut off by an extension restart is
-  started again on the next start. *(builder's call, after review)*
+- A checkout is kept in `machine.json` (with the process of the window doing it) until it is done, so one cut off by an
+  extension restart is started again on the next start. *(builder's call, after review)*
 - After a successful clone, the folder is appended to the current workspace with
   `vscode.workspace.updateWorkspaceFolders`; no new window. *(Sean)* Note: adding a second folder to a
   single-folder window turns it into an untitled multi-root workspace, and VS Code restarts extensions when
-  that happens; Gannet must cope with being restarted right after a checkout.
+  that happens; Gannet must cope with being restarted right after a checkout. *(Until 2026-12-31: VS Code also opens
+  that workspace at every start from then on, so the folder is added only when you ask for it:
+  [Add to Window](#add-to-window-2026-12-31).)*
 - Where each repo was checked out is remembered (`machine.json`, per machine; 0.1.0's entries in global state
   are carried over once, and those not on this machine's disk dropped). On start Gannet also recognises
   clones already sitting in the default folder by their `origin` URL, so repos cloned by hand show as local.
   A remembered folder that no longer exists **on disk** is forgotten (not one that is merely missing from the
   workspace, since right after a restart the workspace may not list it yet). If `updateWorkspaceFolders`
-  refuses, the repo stays checked out and remembered, and a note offers **Add to workspace**.
+  refuses, the repo stays checked out and remembered, and a note offers **Add to workspace**. *(Until 2026-12-31, as
+  above.)*
 
 ## Errors
 
@@ -1867,7 +1876,7 @@ Expanding a folder of a repo that is only on GitHub, and opening a file:
   |<-- read-only editor (or the error in its place) --------------------------------------|
 ```
 
-Checking out, with the failures that matter most, as 0.2.0 did it (0.3.0's is under [Checking out](#checking-out)):
+Checking out, with the failures that matter most, as 0.2.0 did it (as it is now: [Checking out](#checking-out)):
 
 ```
  User          Tree view          Accounts          git              Disk             Workspace
@@ -2168,3 +2177,109 @@ name from `~/.ssh/config`, the usual way to give each of two GitHub accounts its
 - A name given in git's settings instead (`url.<address>.insteadOf`) isn't known.
 - The Agents part's code search and repo skills take two copies of one repo for two repos when one has the name and the
   other doesn't.
+
+## Add to Window (2026-12-31)
+
+*Built 2026-12-31 (branch `second-window`).*
+Merged locally into main in `2a3de2f0` and included in 1.1.64. *(Since 2027-01-01 a checkout joins a window on
+a workspace by itself, and a company's window is on one: [note 151](151-window.one-for-every-repository.md).
+What is said here of a window on a folder still holds.)*
+
+A checkout was added to the window it was made in, as [first designed](#goals). In a window of one folder VS Code does
+more than add it. It makes the window an "Untitled (Workspace)" and restarts its extensions: chats that are working
+there stop, and the extensions' tabs stand there and no longer answer. From then on it opens that workspace at every
+start, beside the window you asked for, with the same tabs in both. Sean came upon one hours after the checkout that had
+made it: "i have another vscode running?", then "why do i have it? i killed it earlier". Offered that a checkout leaves
+the window as it is, and that the repo gets a button to add it to the window when you want that: "yes".
+
+```
+ the repo's tab, while the window hasn't the copy
+  acme/widgets                   [unpin]  [check out]  ⟳  Add to Window  Open on GitHub ↗
+  /git/widgets · main
+
+ clicked, in a window of one folder
+  acme/widgets                   [unpin]  [check out]  ⟳  Add to Window  Open on GitHub ↗
+  /git/widgets · main
+            Add /git/widgets to this window?
+            The window becomes an untitled workspace, which VS Code opens at every
+            start until you save or discard it.
+            It reloads, and the chats open in it close. Open them again from Sessions.
+                                                          [Add to Window]  [Cancel]
+```
+
+- **Repos adds no folder to a window on a folder by itself** *(Sean)*, whichever way a repo is checked out, nor when a
+  checkout that was cut off goes on after a restart. **Create New Local Repo Folder…** did the same to the window, and
+  doesn't any more either *(my call)*. The new copy shows in the sidebar, and no message comes *(my call)*.
+- **Where the button is** *(my calls)*: in the header of the repo's tab, on every page, for the chosen copy while it is
+  in none of the window's folders; and in the right-click menu of a row that stands for one copy, or for a folder not on
+  GitHub yet. It isn't on the row, where buttons hid the branch: "One button on a checked-out repo's row", above. It has
+  the one name everywhere, where the menu said **Add to Workspace**.
+- **It asks first where VS Code does more than add the folder** *(my call)*, and says what that is:
+  - **A window of one folder, or of none:** both lines of the picture. In a browser: "The window becomes an untitled
+    workspace.", as only the app opens one by itself, and "It reloads, and all its tabs and terminals close. Open its
+    chats again from Sessions."
+  - **A workspace with no folder in it:** "The window reloads, so chats that are working stop."
+  - **A workspace with a folder,** saved or untitled: nothing is asked, and the folder is added at once, after the
+    others. VS Code may have its question about trust. After a No there the folder goes out again ([note
+    151](151-window.one-for-every-repository.md#trust)).
+- **After the yes the window loads itself again** *(my call)*, and is back 2 to 4 seconds later. On the desktop VS Code
+  itself only restarts the extensions. Their tabs stay, heard by nobody: a click in the repo's tab did nothing, and a
+  message sent in a chat came back to its box. Loaded again, the repo's tab is on the page it was on, and the Teams,
+  Email and Jira tabs are as they were, with what was typed in them. Files, terminals and the programs running in them
+  stay throughout. Over SSH and in a browser VS Code loads the window again by itself.
+- **The chats' tabs close then,** since the extensions know nothing of them in the new workspace. The chats are in
+  Sessions, and the folder's own window has their tabs again at its next start. The accounts that the repos' tabs read
+  with do go along: they are written where every window reads, with the folders that the window is to have, and the
+  first window of those folders to start takes them, however late.
+- **Where VS Code doesn't trust the folder yet,** it asks that by itself after the yes: "Do you trust the authors of the
+  files in this folder?" A checkout brought that question as well while it added the folder. After **Yes** all goes on
+  as above, also where the question stood for long. After **No** the folder is there, and the window is in VS Code's
+  Restricted Mode, with Agentic Works off: its tabs stand unheard, and the Agents view has **Trust This Folder…**.
+  Once you trust it there the window loads itself again, and its tabs are back.
+- **The box** is the one that Delete… asks in, under the row, or in the tab under its buttons. It goes with either of
+  its buttons and with Escape. In the sidebar it goes too as another row is selected. In the tab it does with another
+  copy or another page, and once there is nothing left to ask; a ⟳ leaves it *(my calls)*.
+- **The second click of a double click goes nowhere** *(my call)*. As the box closes, what was under it comes up under
+  the mouse: a row's button, or a pull request's line. So it is for Delete…'s box in the sidebar as well.
+- **The window has the folder already** *(my calls)*: one of its own folders is shown in the Explorer instead. *(Since
+  2027-01-01 neither the tab nor the menu offers it for one.)* A copy inside one of them, in a window on `~` say, has no
+  button in its tab, and the menu still adds it as a folder of its own.
+- **When VS Code refuses,** a message says so, with **Add to Window** again.
+
+`addAsks` in `src/extension.js` works out what there is to ask. `src/joining.js` adds the folder where that is nothing.
+The sidebar's box is the host's (`ask` in `src/deleteBox.js`). In the tab the page asks by itself, with what the host
+sent in the header (`add`). `src/addedFolder.js` hands the accounts over and loads the window again.
+
+**What VS Code does with an untitled workspace,** read in the code of 1.148 and 1.151:
+
+- It is a workspace of its own to VS Code, also when a window becomes one. The extensions find nothing there of what
+  they kept in `workspaceState`. In the app the window's tabs and terminals go on in it. In a browser it begins with
+  none.
+- At every start the app opens each one it still keeps, beside what it was asked to open, over SSH too. In a browser
+  none is opened by itself.
+- It lets go of one when it is saved as a file, or when its window is closed and **Don't Save** is chosen. On Linux and
+  Windows it doesn't ask when that was the last window, and keeps it; so it does when VS Code is quit or killed.
+
+**How it was checked.** With made-up repos and real clicks and keys, in the app (1.148) and in a browser (1.151's
+server): a checkout leaves the window as it was; the box in the tab and under the row, by the mouse and the keyboard;
+then the yes, and what is left of a file, a Teams chat with half a sentence typed, an email, a ticket, the repo's tab, a
+program in a terminal and two chats. In the app also the windows at the next start: one after a checkout, two after the
+yes, as the box says. And there, with VS Code's trust on, its question answered with Yes, at once and after 70 seconds,
+and with No, the folder trusted a minute later. The box was drawn at widths from 170 to 760 px. Over SSH it is read in
+VS Code's code, not seen.
+
+**Known limits:**
+
+- A chat doesn't come along into the untitled workspace by itself. It would then be open in two windows at the next
+  start, in the workspace and in the folder's own.
+- After VS Code's own **Add Folder to Workspace…** a repo's tab and the chats still stand there unheard on the desktop,
+  until **Developer: Reload Window**. The tabs of Teams, Email and Jira, and a workspace's, come back by themselves once
+  they are in front (note 520, [After the extensions restart](520-repo-tab.panel.md#restarted)).
+- The untitled workspaces that checkouts made before stay until they are closed that way. Repos doesn't look for them.
+- What a yes wrote for the window stays when that window never starts, as when it is closed with VS Code's question
+  open. The next window with just those folders is then loaded once more as it starts.
+- VS Code's Explorer, search and Source Control show the window's folders alone, so not a copy that isn't added. Nor is
+  it among the folders that a Codex chat may write in by itself. Such a chat can still ask Codex to leave its sandbox
+  for it, and Codex's own automatic review may say yes: it did twice on 2026-12-29, for a file in a copy that wasn't in
+  the window. Repos' own sidebar shows its files with git's colours and searches it, and a chat opened from a pull
+  request still works in the repo's copy.

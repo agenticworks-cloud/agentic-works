@@ -229,7 +229,7 @@ function activate(context, deps = {}) {
   }
   const eventsRef = { seen: (k) => { if (s.events) s.events.seen(k); }, save: () => { if (s.events) { s.events.save(); render(); } } };
 
-  const sidebar = new Sidebar(context.extensionUri);
+  const sidebar = new Sidebar(context.extensionUri, context.services);
   sidebar.setBadge(0);   // the webview view carries no badge: Needs you's is the hidden view's (note 621)
   // Needs you (note 621): what waits on him, in a folder of records every window shares. Its badge is a hidden, always
   // empty tree view's, so it shows from the window's start, before the sidebar is ever opened; VS Code adds up the
@@ -917,6 +917,14 @@ function activate(context, deps = {}) {
 
   sidebar.onMessage((m) => {
     if (m.type === 'needsOpen') { openNeeds(m.key); return; }
+    // the button on a ticket's or page's row that opens its Claude chat, as its tab's does (note 224); `row` is the
+    // row's own name in the page
+    if (m.type === 'claudeChat') {
+      if (typeof m.row !== 'string') return;
+      const spec = KEY_RE.test(m.key) ? openChat.ticketSpec(m, { hide: hideShort }) : /^\d+$/.test(m.id) ? conf.chatSpec(m) : null;
+      if (spec) sidebar.sayUnder(m.row, openChat.open(vscode, spec));
+      return;
+    }
     if (m.type === 'needsClear') {
       // with the time its row showed: what came in since isn't covered (needsCheck.js, clear)
       if (typeof m.key === 'string' && /^(jira|conf):/.test(m.key) && typeof m.at === 'string' && Date.parse(m.at)) needs.clear(m.key, m.at);
@@ -1006,7 +1014,7 @@ function activate(context, deps = {}) {
     // a window closing: the tabs stay, VS Code disposes the panels itself, and the serializer restores them after a reload.
     // Switched off with the window open (Agentic Works): they close, and are kept to open again when jay is switched on.
     if (switchingOff) { tickets.switchOff(); conf.switchOff(); mirror.dropCurrent(); } else { tickets.windowClosing(); conf.windowClosing(); }
-    tickets.dispose(); atlassian.dispose(); conf.dispose();
+    tickets.dispose(); atlassian.dispose(); conf.dispose(); sidebar.dispose();
     needs.dispose(); needsStore.dispose();
   }
 

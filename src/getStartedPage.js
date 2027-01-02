@@ -421,9 +421,6 @@ function getStartedHtml({ nonce, cspSource }) {
 ${STEP_PAGE_CSS}  .gitLine:empty, .codeNote:empty { margin: 0; }
   label.pack { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: baseline; margin: 8px 0; cursor: pointer; }
   label.pack .packLine { grid-column: 2; }
-  /* a narrow window has no column: each open step has its own details, under its controls */
-  .step .details { display: none; margin: 12px 0 2px; padding: 4px 12px; overflow-wrap: anywhere; }
-  @media (max-width: 760px) { #details { display: none; } .step .details { display: block; } }
 </style></head>
 <body>
   <h1>Get started</h1>

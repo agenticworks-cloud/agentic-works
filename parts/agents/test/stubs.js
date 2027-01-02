@@ -50,6 +50,7 @@ const CATALOGS = {
 };
 const CODEX_LIMITS = (a, b) => [{ kind: 'session', label: '5h', name: '5h session', percent: a, resetsAt: new Date(Date.now() + 2 * 3600000 + 60000).toISOString(), model: null }, { kind: 'weekly_all', label: 'wk', name: 'Weekly', percent: b, resetsAt: new Date(Date.now() + 150 * 3600000).toISOString(), model: null }];
 const flush = () => new Promise((r) => setImmediate(r));   // lets the async catalog load settle
+const { setTimeout: realWait } = global;   // whatever clock a test puts in its place
 const realMeter = origLoad.call(Module, require.resolve('../src/meter.js'), module, false);
 const realClaudeAgent = origLoad.call(Module, require.resolve('../src/claudeAgent.js'), module, false);
 const realCodexAgent = origLoad.call(Module, require.resolve('../src/codexAgent.js'), module, false);
@@ -412,7 +413,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
     computeCostStats: () => { if (box.cost instanceof Error) throw box.cost; return box.cost; },
     promptCacheMinutes: (backend) => (box.cacheMinutes || ((backend || (box.bedrock ? 'api' : 'subscription')) === 'subscription' ? 60 : 5)),
   };
-  const ui = { traces: [], statusMessages: [], pendingInputs: [], quickPicks: [], bars: [], warnings: [], infos: [], errors: [], buttons: [], terminals: [], executed: [], contexts: [], answers: [], dialogs: [], picked: undefined, editor: undefined, progress: [], details: [], panels: [], serializers: {}, listeners: { config: [], extensions: [], editor: [], tabs: [], groups: [], closeTerminal: [], folders: [], windowState: [] }, folderConfig: {}, visible: undefined, inputs: [], asked: [], lists: [], opened: [], waiting: [], closedTabs: [], columns: [], group: null, groups: null, version: undefined, editorSettings: {}, configUpdates: [], failConfigUpdate: null, addedGroups: [], untitled: [], shown: [], executedWith: [], commandAnswers: commandAnswers || null, forwarded: [], external: [], copied: [], providers: {}, remote };
+  const ui = { treeViews: {}, traces: [], statusMessages: [], pendingInputs: [], quickPicks: [], bars: [], warnings: [], infos: [], errors: [], buttons: [], terminals: [], executed: [], contexts: [], answers: [], dialogs: [], picked: undefined, editor: undefined, progress: [], details: [], panels: [], serializers: {}, decorators: [], listeners: { config: [], extensions: [], editor: [], tabs: [], groups: [], closeTerminal: [], folders: [], windowState: [] }, folderConfig: {}, visible: undefined, inputs: [], asked: [], lists: [], opened: [], waiting: [], closedTabs: [], columns: [], group: null, groups: null, version: undefined, editorSettings: {}, configUpdates: [], failConfigUpdate: null, addedGroups: [], untitled: [], shown: [], executedWith: [], commandAnswers: commandAnswers || null, forwarded: [], external: [], copied: [], providers: {}, remote };
   for (const [k, v] of Object.entries(folderConfig || {})) ui.folderConfig[k] = Object.assign({}, v);   // a folder's own settings, from before activation
   // a list with a search box: the test chooses a row, or presses the button on one
   const makeList = () => {
@@ -488,6 +489,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
       createOutputChannel: (name) => ({ name, appendLine: (l) => ui.traces.push(l), dispose() {} }),
       setStatusBarMessage: (text, ms) => { ui.statusMessages.push([text, ms]); return { dispose() {} }; },
       registerWebviewViewProvider: (id, p) => { registered[id] = p; return { dispose() {} }; },
+      createTreeView: (id, options) => { const v = { id, options, badge: undefined, disposed: false, dispose() { this.disposed = true; } }; ui.treeViews[id] = v; return v; },
       showInformationMessage: say(ui.infos), showWarningMessage: say(ui.warnings), showErrorMessage: say(ui.errors),
       // what was offered is kept in ui.quickPicks; a list that takes several gives back every item the pick matches
       showQuickPick: async (items, o) => { const list = await items; ui.quickPicks.push({ items: list, options: o || {} }); if (!picks.length) return undefined; const p = picks.shift(); return o && o.canPickMany ? list.filter(p) : list.find(p); },
@@ -506,6 +508,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
       showOpenDialog: async (o) => { ui.dialogs.push(o); return ui.picked; },
       createWebviewPanel: (viewType, title, show, options) => makePanel(viewType, title, show, options),
       registerWebviewPanelSerializer: (viewType, z) => { ui.serializers[viewType] = z; return { dispose() {} }; },
+      registerFileDecorationProvider: (p) => { ui.decorators.push(p); return { dispose() { ui.decorators.splice(ui.decorators.indexOf(p), 1); } }; },
       get activeTextEditor() { return ui.editor; },
       get visibleTextEditors() { return ui.visible !== undefined ? ui.visible : (ui.editor ? [ui.editor] : []); },
       onDidChangeActiveTextEditor: (f) => { ui.listeners.editor.push(f); return { dispose() {} }; },
@@ -631,10 +634,15 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
   const context = { subscriptions: [], workspaceState: memento, globalState, secrets, extensionUri: { path: '/ext/fennets.perch' }, globalStorageUri: { fsPath: storageDir() }, ...contextFields };
   const perch = ext.activate(context);
   // the Sessions list is read from disk, which no number of ticks waits for: `listed` waits until each one asked for was
-  // sent, or left for a later one, and so are those that its own reading asks for
-  const lists = new Set(), { sendPast } = perch;
-  perch.sendPast = (...a) => { const p = sendPast.apply(perch, a), done = () => lists.delete(p); lists.add(p); p.then(done, done); return p; };
-  const listed = async () => { do { await flush(); await flush(); await Promise.all(lists); await flush(); await flush(); } while (lists.size); };
+  // sent, or left for a later one, and so are those that its own reading asks for, and the one that the window has put
+  // off for a moment (sendSessions). Where the test's clock stands, that moment never comes: it is waited for a while only
+  const lists = new Set();
+  for (const name of ['sendPast', 'tellSessions']) {
+    const send = perch[name];
+    perch[name] = (...a) => { const p = send.apply(perch, a), done = () => lists.delete(p); lists.add(p); p.then(done, done); return p; };
+  }
+  const soon = async () => { for (let i = 0; i < 60 && perch.timers && perch.sessionsSoon; i++) await new Promise((r) => { realWait(r, 5); }); };
+  const listed = async () => { do { await flush(); await flush(); await soon(); await Promise.all(lists); await flush(); await flush(); } while (lists.size); };
   if (ownSwitches) delete process.env.CODEINDEX_SWITCHES;
   // Agentic Works Audio is brought in a while after the window starts (note 260): that it was asked for is kept, and
   // its timer cleared, so no test is reached by it. A test that wants it calls perch.voice.bringIn

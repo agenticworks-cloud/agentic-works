@@ -226,8 +226,10 @@ nothing is hidden)*:
 - **Copies written before this change are deleted once**, at the first start of the version that hides, and the open
   tabs' copies are written again *(my call)*. They hold unhidden text.
 
-An Ask chat whose item's tab has closed has no copy to read. It says so, and offers to read the item through a
-connected MCP server with the ids its first sentence names (the accepted path), or asks the user to open the item.
+An Ask chat whose item's tab has closed has no copy to read, or only that of the last item looked at, as it was then. So
+it reads the item itself, through a connected MCP server or `gh`, with the ids its first sentence names; without one it
+goes by that last copy, if it is its item's, and says when it was looked at, or asks the user to open the item
+([note 250](250-skills.agent-instructions.md#ask-on-rows)). Until 2027-01-01 it offered to read the item, and waited.
 
 <a id="records"></a>
 
@@ -558,8 +560,8 @@ its rulings are kept here; one that building changed says so.
   tab's header may show the hidden form of a chat's name until the lists load (its title is `Teams`, since 1.1.40).
 - **Other places a part keeps text people wrote,** looked for while planning: the Email part's pending replies, the
   user's own reply kept to compare with the mail sent. Left as they are; a follow-up.
-- **The items skill** also says what to do when a copy is gone: say so, and offer to read the item through a connected
-  MCP server, or ask the user to open it again.
+- **The items skill** also says what to do when a copy is gone: read the item at once through a connected MCP server or
+  `gh`. Until 2027-01-01 it had the agent say so and offer that, or ask the user to open the item again.
 - **The windows' servers run whatever the check's switch says;** only looking for the values depends on it.
 - **In the Agents part,** `agentCommand.js` finds the agent's shell and its command; `secretWindows.js` finds the
   sockets and asks the windows, and is copied beside the terminal program; `secretServer.js` keeps the key and the

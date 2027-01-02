@@ -31,6 +31,10 @@ select.copy { max-width: 100%; text-overflow: ellipsis; }
 /* the ↓ that pulls (note 510), after the branch */
 .place .link { text-align: left; }
 .place .link svg { vertical-align: -3px; }
+/* what Add to Window asks first (note 510), under the buttons and at the right as they are: the box is the Repos view's
+   (deletebox.css), no wider than is good to read */
+.asks { flex: 1 0 100%; display: flex; justify-content: flex-end; }
+.asks .delbox { max-width: 34em; margin: 0; box-sizing: border-box; }
 /* why it could not, a box as the sidebar's: across the header, so that it is in sight wherever
    the tab is scrolled to, and in a short tab it scrolls itself */
 .pullbox { flex: 1 0 100%; box-sizing: border-box; max-height: 50vh; overflow-y: auto; padding: 4px 8px; line-height: 1.4; overflow-wrap: anywhere;

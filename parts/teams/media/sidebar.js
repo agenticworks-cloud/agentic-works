@@ -32,21 +32,15 @@
   const needsTwisty = el('span', 'twisty'), needsLine = el('span', 'needs-line'), needsOff = el('span', 'needs-off');
   needsHead.append(needsTwisty, d.createTextNode('Needs you'), needsLine, needsOff);
   const needsList = el('div', 'list needs'); needsList.setAttribute('role', 'listbox'); needsList.hidden = true;
-  // Not for you (note 610): the rows a model is sure ask nothing of him, folded after the Needs you list. Its name says
-  // the model put them there, so it reads as the model's call to check.
-  const FOLD_NAME = 'Not for you — model\'s guess';
-  const foldHead = el('div', 'section fold-head'); foldHead.setAttribute('role', 'button'); foldHead.tabIndex = 0; foldHead.hidden = true;
-  const foldTwisty = el('span', 'twisty'), foldLine = el('span', 'needs-line'), foldClearAll = el('button', 'link clear-all', 'Clear all');
-  foldHead.append(foldTwisty, d.createTextNode(FOLD_NAME), foldLine);
-  const foldList = el('div', 'list fold-list'); foldList.setAttribute('role', 'listbox'); foldList.hidden = true;
   const chatsHead = el('div', 'section', 'Chats');
+  const statusOffer = el('div', 'status-offer'); statusOffer.hidden = true;   // people's status, for Microsoft's yes (note 331)
   const chats = el('div', 'list chats'); chats.setAttribute('role', 'listbox');
   const teamsHead = el('div', 'section', 'Teams and Channels');
   const teams = el('div', 'list teams'); teams.setAttribute('role', 'listbox');
   const account = el('div', 'account'); account.hidden = true;
   const signin = el('div', 'signin'); signin.hidden = true;
   const channelsNote = el('div', 'channels-note'); channelsNote.hidden = true;
-  d.body.append(filter, account, status, signin, todayHead, todayList, needsHead, needsList, foldHead, foldList, chatsHead, chats, teamsHead, channelsNote, teams);
+  d.body.append(filter, account, status, signin, todayHead, todayList, needsHead, needsList, chatsHead, statusOffer, chats, teamsHead, channelsNote, teams);
   const button = (label, type, cls) => { const b = el('button', cls || '', label); b.addEventListener('click', () => vscode.postMessage({ type })); return b; };
   const local = (label, fn, cls) => { const b = el('button', cls || '', label); b.addEventListener('click', fn); return b; };
   // the signed-out page: the sign-in (or its wait, or its code), then the company-app section, built once so what is
@@ -174,9 +168,30 @@
 
   /** A row's picture beside its lines: one photo (a person's, or a meeting's calendar), or a group chat's two, overlapping
    * in the same space (note 330, *Group chats*). */
+  /** Over Chats, while Microsoft hasn't been asked for people's status: Allow, or Not now, which puts the line away. */
+  let offerDrawn = null;
+  function renderStatusOffer() {
+    const o = (state.account && state.statusOffer) || null;
+    if (o === offerDrawn) return;   // drawn again, its button would lose the keyboard at each poll
+    offerDrawn = o; statusOffer.hidden = !o;
+    if (!o) { statusOffer.replaceChildren(); return; }
+    if (o === 'asking') { statusOffer.replaceChildren(el('div', null, 'Waiting for Microsoft…')); return; }
+    const refused = o === 'refused';
+    statusOffer.replaceChildren(el('div', null, refused ? "Status wasn't allowed. Your company may have to approve it." : "See who's available, busy or away."),
+      button(refused ? 'Try again' : 'Allow', 'allowStatus', refused ? undefined : 'primary'), button('Not now', 'hideStatusOffer', 'link'));
+  }
+  /** A photo with its person's status on it, as Teams draws it: a dot, its words on hover and for a screen reader. */
+  function withStatus(img, id) {
+    const s = id && state.statuses && state.statuses[id];
+    if (!s) return img;
+    const box = el('span', 'with-status'), dot = el('span', `status-dot ${s.kind}`);
+    dot.setAttribute('role', 'img'); dot.setAttribute('aria-label', s.text); box.title = s.text;
+    box.append(img, dot);
+    return box;
+  }
   function face(row, r) {
     const img = (src, cls) => { const i = el('img', cls); i.setAttribute('alt', ''); i.setAttribute('src', src); return i; };
-    if (r.faceSrc) row.append(img(r.faceSrc, 'avatar'));
+    if (r.faceSrc) row.append(withStatus(img(r.faceSrc, 'avatar'), r.face));
     else if (r.faceSrcs && r.faceSrcs.length) {
       const pair = el('span', 'avatar pair');
       for (const src of r.faceSrcs.slice(0, 2)) pair.append(img(src));
@@ -185,6 +200,13 @@
     row.classList.add('face');
   }
 
+  // the button of a conversation's Claude chat, after its row's name (rowChat.js, note 224): it opens no tab, and marks
+  // nothing read
+  const rowChat = window.rowChat({ d, post: (m) => vscode.postMessage(m) });
+  function chatButton(row, name) {
+    const ref = JSON.parse(row.dataset.ref);
+    return rowChat.button(`Open this ${ref.kind === 'channel' ? 'channel' : 'conversation'}'s Claude chat`, keyOf(row), { ref, name });
+  }
   /** The number on a chat's line, 3 or "20+": a click on it marks the chat read, up to the newest message it counts, and opens nothing. */
   function countButton(r) {
     const b = el('button', 'count', String(r.unreadCount));
@@ -200,7 +222,7 @@
     if (r.tooltip) row.title = r.tooltip;   // the whole last message on hover; an attribute, so plain text
     const line = el('div', 'line');
     if (r.mention) line.append(el('span', 'at', '@'));
-    line.append(el('span', 'name', r.name));
+    line.append(el('span', 'name', r.name), chatButton(row, r.name));
     if (r.unread && r.unreadCount != null) line.append(countButton(r));
     const body = el('div', 'body');
     body.append(line);
@@ -211,7 +233,7 @@
     return row;
   }
 
-  /** A Needs you row: like a chat's, with a Clear button, and never the pulse. */
+  /** A Needs you row: like a chat's, with a Clear button in the number's place, and never the pulse. */
   function needsRow(r) {
     const row = el('div', 'row needs-row'); row.setAttribute('role', 'option');
     row.dataset.needs = r.key;
@@ -220,13 +242,8 @@
     if (r.tooltip) row.title = r.tooltip;
     const line = el('div', 'line');
     if (r.mention) line.append(el('span', 'at', '@'));
-    line.append(el('span', 'name', r.name));
-    if (r.fold) {
-      const me = el('button', 'needs-me', 'Needs me'); me.title = 'Needs me: back to Needs you';
-      line.append(me);
-    }
     const clear = el('button', 'clear', '✓'); clear.title = 'Clear: done, or not for me'; clear.setAttribute('aria-label', 'Clear');
-    line.append(clear);
+    line.append(el('span', 'name', r.name), chatButton(row, r.name), clear);
     const body = el('div', 'body');
     body.append(line);
     if (r.preview) body.append(preview(r.preview));
@@ -237,8 +254,7 @@
   }
 
   /** Whether a row needs him, whatever the filter: with none there is nothing to fold, and the heading is a plain line
-   *  with no arrow, its words under it (Sean, 2026-12-27). Not for you's rows don't count (Sean, 2026-12-28): their line
-   *  shows under the plain one, and folds by itself. */
+   *  with no arrow, its words under it (Sean, 2026-12-27). */
   const needsAny = () => ((state.needs && state.needs.rows) || []).length > 0;
   function renderNeeds() {
     const n = state.needs, any = needsAny();
@@ -253,11 +269,11 @@
     const off = show ? n.off : null;   // what is said of the rules switched off
     needsOff.hidden = !off; needsOff.textContent = off ? off.line : ''; needsOff.title = off ? off.hover : '';
     needsHead.classList.toggle('short', !!off);   // only then is the heading cut to one line (sidebar.css)
-    if (!show) { needsList.replaceChildren(); renderFold(false); return; }
+    if (!show) { needsList.replaceChildren(); return; }
     const words = n.noGroups ? '' : n.mentionsOnly ? 'mentions only' : 'every new message';
     needsLine.textContent = [n.count > 0 ? n.count : '', words].filter(Boolean).join(' · ');
     needsLine.title = off ? needsLine.textContent : '';   // cut, they are whole on hover
-    if (closed) { needsList.replaceChildren(); renderFold(false); return; }
+    if (closed) { needsList.replaceChildren(); return; }
     const rows = (n.rows || []).filter((r) => matches(r.name)).map(needsRow);
     if (!rows.length) {
       const says = n.checked && !filter.value.trim() ? off : null;   // the empty line names what is off
@@ -266,23 +282,7 @@
       rows.push(empty);
     }
     needsList.replaceChildren(...rows);
-    renderFold(true);
   }
-  /** Not for you: after the Needs you list, while it is open and has rows; closed at first, and kept across a reload. */
-  function renderFold(open) {
-    const all = (state.needs && state.needs.folded) || [];
-    const show = open && all.length > 0, foldOpen = !!saved.foldOpen;
-    foldHead.hidden = !show;
-    foldList.hidden = !show || !foldOpen;
-    foldHead.setAttribute('aria-expanded', String(foldOpen));
-    foldTwisty.textContent = foldOpen ? '⌄' : '›';
-    foldLine.textContent = String(all.length);
-    foldClearAll.remove();
-    if (!show || !foldOpen) { foldList.replaceChildren(); return; }
-    foldHead.append(foldClearAll);
-    foldList.replaceChildren(...all.filter((r) => matches(r.name)).map(needsRow));
-  }
-  function toggleFold() { saved.foldOpen = !saved.foldOpen; vscode.setState(saved); render(); }
   function toggleNeeds() { if (!needsAny()) return; saved.needsClosed = !saved.needsClosed; vscode.setState(saved); render(); }
 
   // ---- Today: what's past, going on and next is worked out here from the clock, and again each minute
@@ -397,7 +397,7 @@
     status.hidden = !state.status;
     status.className = 'status' + (state.status ? ' ' + state.status.kind : '');
     status.textContent = state.status ? state.status.text : '';
-    renderToday(); renderNeeds();
+    renderToday(); renderNeeds(); renderStatusOffer();
     chats.replaceChildren(...state.chats.filter((r) => matches(r.name)).map(chatRow));
     teams.replaceChildren(...renderTeams());
     // never just blank: loading on a first run (nothing cached yet), then a plain empty state
@@ -449,7 +449,7 @@
         row.dataset.ref = JSON.stringify({ kind: 'channel', teamId: t.id, id: c.id });
         const line = el('div', 'line');
         if (c.mention) line.append(el('span', 'at', '@'));
-        line.append(el('span', 'name', c.name));
+        line.append(el('span', 'name', c.name), chatButton(row, c.name));
         row.append(line);
         out.push(row);
       }
@@ -481,19 +481,12 @@
   d.addEventListener('click', (e) => {
     if (e.target.closest && e.target.closest('button.today-calendar')) { vscode.postMessage({ type: 'openCalendar' }); return; }
     if (e.target.closest && e.target.closest('.today-head')) { toggleToday(); return; }
-    if (e.target.closest && e.target.closest('button.clear-all')) {
-      const rows = [...foldList.querySelectorAll('.row')].map((r) => ({ key: r.dataset.needs, at: r.dataset.at }));
-      if (rows.length) vscode.postMessage({ type: 'clearAll', rows });
-      return;
-    }
-    if (e.target.closest && e.target.closest('.fold-head')) { toggleFold(); return; }
     if (e.target.closest && e.target.closest('.needs-head')) { toggleNeeds(); return; }
     const row = e.target.closest && e.target.closest('.row');
     if (!row) return;
     if (e.target.closest('button.seen')) { vscode.postMessage({ type: 'seeTimeOff', id: row.dataset.timeOff }); return; }
     if (e.target.closest('button.bell')) return;   // bell.js's own
     if (e.target.closest('button.join')) { vscode.postMessage({ type: 'joinMeeting', id: row.dataset.meeting }); return; }
-    if (e.target.closest('button.needs-me')) { vscode.postMessage({ type: 'needsMe', key: row.dataset.needs, at: row.dataset.at }); return; }
     if (e.target.closest('button.clear')) { vscode.postMessage({ type: 'clear', key: row.dataset.needs, at: row.dataset.at }); return; }
     const count = e.target.closest('button.count');
     // it goes, and a double click's second would open the chat
@@ -509,7 +502,6 @@
     }
     // the headings take Enter and Space themselves
     if (e.target === needsHead) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleNeeds(); } return; }
-    if (e.target === foldHead) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleFold(); } return; }
     if (e.target === todayHead) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleToday(); } return; }
     // Enter on a button (a chat's number, Clear, Join, Enable channels) is its click, and opens no selected row
     if (e.key === 'Enter' && e.target.tagName === 'BUTTON') return;
@@ -517,7 +509,11 @@
     if (e.key === 'Escape' && e.target === filter) { filter.value = ''; render(); return; }
     if (e.key === '/' && e.target !== filter) { e.preventDefault(); filter.focus(); return; }
     const at = selectedIndex();
-    const go = (i) => { if (rows[i]) { selectedKey = keyOf(rows[i]); mark(); scroll(); } };
+    const go = (i) => {
+      const on = d.activeElement;
+      if (on && on.closest('.row')) on.blur();   // a row's button: from now on Enter is for the row selected
+      if (rows[i]) { selectedKey = keyOf(rows[i]); mark(); scroll(); }
+    };
     if (e.key === 'ArrowDown') { e.preventDefault(); go(Math.min(rows.length - 1, at + 1)); return; }
     if (e.key === 'ArrowUp') { e.preventDefault(); go(Math.max(0, at - 1)); return; }
     if (e.key === 'Enter' && at >= 0) { e.preventDefault(); activate(rows[at]); }
@@ -540,6 +536,7 @@
   window.addEventListener('blur', release);
   window.addEventListener('message', (e) => {
     const m = e.data || {};
+    if (rowChat.heard(m)) return;
     if (m.type === 'state') { if (holding) held = m; else { held = null; applyState(m); } }
     else if (m.type === 'focusFilter') filter.focus();
     else if (m.type === 'openAppForm') openForm();

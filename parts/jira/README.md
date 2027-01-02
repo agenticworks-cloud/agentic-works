@@ -124,6 +124,12 @@ jay works with Jira Cloud only. There are three ways to sign in:
 The tree is cached, so it shows at once when the window opens, then
 refreshes in the background.
 
+In Agentic Works, a ticket's or a page's row has an icon after its title
+when you hover it, always on a touch screen: it opens the item's Claude
+chat, as the icon at the foot of its tab does, without the tab. Nothing
+is sent, and the row stays in Needs you. A blog post, a folder and a
+whiteboard have none ([note 224](../../docs/notes/224-tab.open-chat.md)).
+
 ## Confluence
 
 jay also shows Confluence, with the same sign-in. A `Jira | Confluence`
@@ -301,8 +307,8 @@ in another lit in Mentions.
 The first start looks back 7 days. Confluence rows follow
 `jira.confluence.enabled`.
 
-Each kind of row can be switched off, in the Rules tab of Agentic
-Development or in Settings (search for `needsYou`): mentions of you,
+Each kind of row can be switched off, in the Rules tab of the AI Agents
+side bar or in Settings (search for `needsYou`): mentions of you,
 tickets assigned to you, comments on your tickets, tickets you reported,
 and on the Confluence side mentions of you and comments on your pages. A
 switch only filters what Needs you shows. The checks and the records go on, so

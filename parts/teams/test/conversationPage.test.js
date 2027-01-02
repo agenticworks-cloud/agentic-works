@@ -1568,3 +1568,18 @@ test('with no image the row above a box is hidden and takes no room: a flex box 
   assert.deepStrictEqual([...p.d.querySelectorAll('.pasted')].map((row) => row.hidden), [true, true]);
   assert.match(CSS, /^\.pasted\[hidden\] \{ display: none; \}$/m);
 });
+
+// ---- people's status (note 331)
+test('a chat of two has the other\'s status beside its name, and the header follows it', () => {
+  const p = page(), line = () => p.d.querySelector('.header .person-status');
+  assert.strictEqual(line().hidden, true, 'none before the page is told');
+  p.send({ ...INIT, title: 'Ben Doe', status: { kind: 'away', text: 'Be right back' } });
+  assert.strictEqual(line().hidden, false); assert.strictEqual(line().textContent, 'Be right back');
+  assert.ok(line().querySelector('.status-dot.away'));
+  const header = { type: 'header', title: 'Ben Doe', members: [], people: [] };
+  p.send({ ...header, status: { kind: 'available', text: 'Available' } });
+  assert.strictEqual(line().textContent, 'Available'); assert.ok(line().querySelector('.status-dot.available')); assert.strictEqual(line().querySelector('.away'), null);
+  p.send({ ...header, status: null }); assert.strictEqual(line().hidden, true);
+  p.send(INIT); assert.strictEqual(line().hidden, true, 'none for a group');
+  assert.ok(/\.person-status\[hidden\]\s*\{[^}]*display:\s*none/.test(CSS), 'a flex box with hidden set stays laid out');
+});

@@ -458,6 +458,17 @@ const S = vscode.TreeItemCollapsibleState;
       const top = async () => t.getChildren(await ownerNode('acme', t));
       const named = (list, name) => list.find((n) => n.repo && n.repo.name === name);
       const show = (n) => [t.getTreeItem(n).label, t.copiesOf(n).map((c) => path.basename(c.path)).join(',')];
+      // a row that stands for one copy, or for a folder not on GitHub yet, says what that is to the window (note 151); no
+      // other row does
+      {
+        const asked = [], places = make({ windowPlace: (p) => { asked.push(path.basename(p)); return 'more'; } });
+        const placed = (n) => places.getTreeItem(n).windowPlace, repo = R('acme/widgets'), acc = { login: 'lee' };
+        const copies = (...names) => { places.copiesOf = () => names.map((n) => ({ path: path.join(tmp, n), login: 'lee' })); return { kind: 'repo', account: acc, repo }; };
+        assert.strictEqual(placed(copies('one')), 'more');
+        assert.strictEqual(placed({ kind: 'checkout', account: acc, repo, checkout: { path: path.join(tmp, 'two') } }), 'more');
+        assert.strictEqual(placed({ kind: 'newFolder', rec: { path: path.join(tmp, 'three') } }), 'more');
+        assert.deepStrictEqual([placed(copies()), placed(copies('four', 'five')), asked], [undefined, undefined, ['one', 'two', 'three']]);
+      }
       const labelsOf = (list) => list.map((n) => t.getTreeItem(n).label);
       await t.fullList('x');
       await rec.touch('x', 'acme/server');

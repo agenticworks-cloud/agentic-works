@@ -6,12 +6,14 @@
 
 const Topic = require('./topic');
 const NeedsRule = require('./needsRule');
+const TodoTime = require('./todoTime');
+const TodoOffer = require('./todoOffer');
 
 const TEAMS = 'agenticWorks.teams.enabled', EMAIL = 'agenticWorks.email.enabled', JIRA = 'agenticWorks.jira.enabled';
 const CONFLUENCE = 'jira.confluence.enabled', REPOS = 'agenticWorks.repos.enabled', PRS = 'agenticWorks.pullRequests.enabled';
-// until when, where two lines or more have the same
-const CHAT = 'You answer or clear it; with Not for you on, also once you have read it and it asks nothing of you.';
-const MAIL = 'You answer or clear it, or it leaves the Inbox.', PAGE = 'You comment on the page, or clear it.';
+// until when, where two lines or more say the same; and what the filter (note 610) adds to that, while it is on
+const MAIL = 'You answer or clear it, or it leaves the Inbox', PAGE = 'You comment on the page, or clear it.';
+const ON = `; with "${NeedsRule.FILTER_NAME}" on, also`, NOTHING = `${ON} when it asks nothing of you.`;
 
 const under = (heading, needs, lines) => lines.map((l) => ({ heading, needs, ...l }));
 
@@ -29,22 +31,29 @@ const LINES = [
     { id: 'topic.tab', name: '', setting: '', says: "This tab's own rule for its topics.", hangsOn: 'topic' },
     { id: 'topic.company', name: '', setting: 'agents.topic.companyRule', says: "The company's rule for each tab's topics.", hangsOn: 'topic' },
   ]),
+  ...under('To-dos', [], [   // the list at the top of the side bar (note 290)
+    { id: 'todo.alerts', name: 'Alerts for to-dos that say when', setting: TodoTime.SETTING,
+      says: 'Set an alert for each to-do that says when, such as "check PR 12 in 1 day".\nOff, no to-do is read and there is no bell.' },
+    { id: 'todo.offers', name: 'Offers a to-do under an answer', setting: TodoOffer.SETTING, hangsOn: 'todo.alerts',
+      says: 'Offer a to-do under an answer that leaves you something to do later, such as "check again in a day".\nOff, no answer is read for this.' },
+  ]),
   ...under('Needs you in Teams', [TEAMS], [
-    { id: 'teams.oneToOne', name: 'One-to-one chats', setting: 'teams.needsYou.oneToOne', letsIn: 'The other person wrote last.', until: CHAT },
+    { id: 'teams.oneToOne', name: 'One-to-one chats', setting: 'teams.needsYou.oneToOne', letsIn: 'The other person wrote last.',
+      until: `You answer or clear it${ON} once you have read it and it asks nothing of you.` },
     { id: 'teams.groupMentions', name: '@mentions of you in group chats', setting: 'teams.needsYou.groupMentions',
-      letsIn: 'Someone @mentions you, or quotes a message of yours.', until: CHAT },
+      letsIn: 'Someone @mentions you, or quotes a message of yours.', until: `You answer or clear it${NOTHING}` },
     { id: 'teams.everyMessage', name: 'Every new message in group chats', setting: 'teams.needsYou.mentionsOnly', flip: true,
-      letsIn: 'Anyone writes.', until: 'You read, answer or clear it.' },
+      letsIn: 'Anyone writes.', until: `You read, answer or clear it${NOTHING}` },
     { id: 'teams.channelMentions', name: '@mentions of you in channels', setting: 'teams.needsYou.channelMentions',
       letsIn: 'Someone @mentions you, or quotes a message of yours.',
-      until: 'You reply in its thread, post in the channel or clear it; with Not for you on, also once you have read it and it asks nothing of you.',
+      until: `You reply in its thread, post in the channel or clear it${NOTHING}`,
       also: 'Channels must be on in Teams as well.' },
   ]),
   ...under('Needs you in Email', [EMAIL, TEAMS], [   // Email signs in through Teams
     { id: 'email.toYou', name: 'Email to you from a person', setting: 'email.needsYou.toYou',
-      letsIn: 'You are in To, and a person sent it: not a list, an invite or a no-reply address.', until: MAIL },
+      letsIn: 'You are in To, and a person sent it: not a list, an invite or a no-reply address.', until: MAIL + NOTHING },
     { id: 'email.picked', name: 'Emails like ones you picked', setting: '', whose: 'yours',
-      letsIn: 'The same sender and subject as an email you added a rule from.', until: MAIL, also: 'A click lists them, to take one off.' },
+      letsIn: 'The same sender and subject as an email you added a rule from.', until: `${MAIL}.`, also: 'A click lists them, to take one off.' },
   ]),
   ...under('Needs you in Jira', [JIRA], [
     { id: 'jira.mentions', name: 'Mentions of you', setting: 'jira.needsYou.mentions',
@@ -73,8 +82,9 @@ const LINES = [
   ...under('Then, in Teams and Email', [TEAMS], [
     { id: 'tldr', name: 'A TL;DR on each row', setting: NeedsRule.TLDR_SETTING,
       says: 'Make a TL;DR of each chat and email in Needs you before you ask.\nOff, nothing is read or run for it.' },
-    { id: 'notForYou', name: 'What asks nothing goes to Not for you', setting: NeedsRule.FILTER_SETTING, hangsOn: 'tldr',
-      says: 'Move what asks nothing of you to Not for you.\nOff, nothing is judged and every row stays in Needs you.' },
+    // (its id is from Not for you, the list such rows were in until 2026-12-31: note 610)
+    { id: 'notForYou', name: NeedsRule.FILTER_NAME, setting: NeedsRule.FILTER_SETTING, hangsOn: 'tldr',
+      says: 'Take what asks nothing of you out of Needs you: it stays in your chats, channels and Inbox.\nOff, nothing is judged and every row stays in Needs you.' },
     { id: 'words.own', name: '', setting: '', says: 'Your own rule for Needs you.', hangsOn: 'tldr' },
     { id: 'words.company', name: '', setting: 'agents.needsYouTldr.companyRule', says: "The company's rule for Needs you.", hangsOn: 'tldr' },
   ]),
@@ -162,7 +172,7 @@ function codeRule(address) {
   const setting = l.flip ? `. It comes switched off. Its setting, \`${l.setting}\`, is the other way round: on there is off here.` : `, and its setting is \`${l.setting}\`.`;
   return `# ${l.name}\n\n${l.heading}: one of the rules that code goes by, not a model.\n\n`
     + `- **Lets in:** ${l.letsIn}\n- **Until:** ${l.until}\n\n${l.also ? l.also + '\n\n' : ''}`
-    + `Its switch is in the Rules tab of Agentic Development${setting} Switched off, it puts nothing in Needs you. `
+    + `Its switch is in the Rules tab of the AI Agents side bar${setting} Switched off, it puts nothing in Needs you. `
     + 'Nothing is marked read or cleared, and what still waits for you is back once it is on again.\n';
 }
 

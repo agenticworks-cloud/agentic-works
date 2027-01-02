@@ -2,7 +2,8 @@
 // The site's pages (site/, which agenticworks.cloud serves): every picture and every link to a file of the site's own
 // leads to one that is there, and each picture says in words what it shows. The pages are written by hand and nothing
 // builds them, so a name mistyped or a picture left out fails here and not in front of a reader. So does a link to the
-// malware scan of another release than the one the site installs (note 921).
+// malware scan of another release than the one the site installs (note 921), and a button laid over the install command
+// (note 930).
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -35,6 +36,12 @@ test("the page's link to VirusTotal is for the release that the site's installer
   const links = tagsOf('index.html', 'a').map((t) => new URL(t.href, `https://${HOST}/`))
     .filter((url) => url.host.endsWith('virustotal.com')).map((url) => url.href);
   assert.deepStrictEqual(links, [`https://www.virustotal.com/gui/file/${sha}`]);
+});
+
+test('on the front page nothing lies over the install command', () => {
+  // The Copy button did, and hid the command's end on a phone.
+  const [, style] = fs.readFileSync(path.join(site, 'index.html'), 'utf8').match(/<style>([\s\S]*?)<\/style>/);
+  assert.doesNotMatch(style, /position\s*:\s*(absolute|fixed|sticky)/);
 });
 
 test('each picture says in words what it shows', () => {

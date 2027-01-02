@@ -6,10 +6,12 @@
 // permissions panel?"), whose box is the Repos view's (src/deleteBox.js). media/permissions.js draws it. The page says
 // which switch was clicked and what it should become; the Agents part checks it. A copy has no tab of its own: its
 // path opens its repo's tab on Permissions (src/repoPanel.js). After a reload VS Code hands back what the page saved,
-// its { path }: the tab comes back only for a workspace that is still listed. Nothing here ever makes the Agents part
-// wait: this side only answers commands and asks one.
+// its { path }: the tab comes back only for a workspace that is still listed. So does one left in the window as the
+// extensions restarted, by its name (leftTabs.js). Nothing here ever makes the Agents part wait: this side only answers
+// commands and asks one.
 const crypto = require('crypto');
 const { pickColumn } = require('./repoPanel');
+const { tabsOf, closeTabs, followLeft } = require('./leftTabs');
 
 const VIEW_TYPE = 'gannet.permissions';
 const AGENTS_SWITCH = 'agenticWorks.agents.enabled';
@@ -23,8 +25,9 @@ const NO_DELETE = { can: () => false, open() {}, go() {}, cancel() {}, closed() 
  * @param o.deleting  a workspace's Delete: can(path), whether its tab has one (not home, nor what holds it); open(path),
  *                    the box for it; go(token, name) and cancel(token), the box's buttons; closed(path), its tab gone;
  *                    resend(), the box open, drawn again where it is
+ * @param o.reloading whether the window is about to be loaded again (addedFolder.js): its tabs come back then
  */
-function createPermissionsPanels({ vscode, media, switches, openCopy, deleting }) {
+function createPermissionsPanels({ vscode, media, switches, openCopy, deleting, reloading = false }) {
   const tabs = new Map();   // path → its tab
   const del = { ...NO_DELETE, ...(deleting || {}) };
   let stopped = false;
@@ -104,6 +107,14 @@ function createPermissionsPanels({ vscode, media, switches, openCopy, deleting }
     }));
   };
 
+  /** A new tab for the workspace, in the place of its tabs in the editor: it has no page here yet, so VS Code brought
+   *  them back after a reload but has not shown them, or they were left as the extensions restarted. */
+  function newTab(path, old, where) {
+    attach(vscode.window.createWebviewPanel(VIEW_TYPE, switches.labelOf(path), where, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [media] }), path);
+    return closeTabs(vscode, old);
+  }
+  const unshown = (path) => tabsOf(vscode, VIEW_TYPE).filter(({ tab }) => tab.label === switches.labelOf(path));
+
   /** Opens the workspace's tab, or shows it; a remembered copy's path opens its repo's tab (openCopy's answer).
    *  'shown', or undefined for a spec that is neither a listed workspace nor a remembered copy. */
   async function open(spec) {
@@ -115,10 +126,9 @@ function createPermissionsPanels({ vscode, media, switches, openCopy, deleting }
     }
     const tab = tabs.get(path);
     if (tab) { tab.panel.reveal(); return 'shown'; }
-    const column = pickColumn(groups());
-    const panel = vscode.window.createWebviewPanel(VIEW_TYPE, switches.labelOf(path), column === 'beside' ? vscode.ViewColumn.Beside : column,
-      { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [media] });
-    attach(panel, path);
+    const old = unshown(path);
+    const column = old.length ? old[0].column : pickColumn(groups());
+    await newTab(path, old, column === 'beside' ? vscode.ViewColumn.Beside : column);
     return 'shown';
   }
 
@@ -128,6 +138,12 @@ function createPermissionsPanels({ vscode, media, switches, openCopy, deleting }
       if (stopped || !switches.isListed(path) || tabs.has(path)) { panel.dispose(); return; }
       attach(panel, path);
     },
+  });
+
+  // a tab left in the window as the extensions restarted comes back
+  const left = reloading ? null : followLeft({
+    vscode, viewType: VIEW_TYPE, back: (path, { column }) => newTab(path, unshown(path), { viewColumn: column, preserveFocus: true }),
+    of: (label) => { const path = switches.listedAs(label); return tabs.has(path) ? null : path; },
   });
 
   // the Agents part switched on or off: each tab says again what it holds
@@ -142,7 +158,7 @@ function createPermissionsPanels({ vscode, media, switches, openCopy, deleting }
     postBox(path, box) { const tab = tabs.get(path); if (tab) post(tab, { type: 'deleteBox', box }); },
     /** The workspace's folder went: its tab closes. */
     close(path) { const tab = tabs.get(path); if (tab) tab.panel.dispose(); },
-    dispose() { stopped = true; registration.dispose(); if (switchWatch) switchWatch.dispose(); },
+    dispose() { stopped = true; registration.dispose(); if (left) left.dispose(); if (switchWatch) switchWatch.dispose(); },
   };
 }
 

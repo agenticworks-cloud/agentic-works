@@ -163,6 +163,31 @@ process.on('exit', (code) => { if (code === 0 && !finished) { console.error('DEL
     await going;
     assert.strictEqual(last(), null);
 
+    // another question of a row, asked in the same box (Add to Window's; note 510): the host's words, and a button that
+    // runs what it was asked with, once, the box closed first. It takes the place of the box before it, as another bin's
+    // does; Cancel runs nothing; a page drawn again gets it again
+    const did = [], asks = (name) => ({ at: `n:${name}`, title: `Add ${name}?`, lines: ['One.', 'Two.'], yes: 'Add', does: async () => { did.push([name, last()]); } });
+    stopped.length = 0;
+    box.open({ path: path.join(ws, 'slow'), at: 'n:slow' });
+    const was = last();
+    n = posted.length;
+    box.ask(asks('a'));
+    const first1 = last();
+    assert.deepStrictEqual([posted.slice(n), stopped], [[{ token: was.token + 1, at: 'n:a', state: 'asks', rows: true, title: 'Add a?', lines: ['One.', 'Two.'], yes: 'Add' }], ['slow']]);
+    await box.go(was.token, '');
+    box.cancel(was.token);
+    assert.strictEqual(last(), first1, 'a click on the box before it: nothing');
+    box.resend();
+    assert.deepStrictEqual([posted.length, last()], [n + 2, first1]);
+    box.cancel(first1.token);
+    await box.go(first1.token, '');
+    assert.deepStrictEqual([did, last()], [[], null]);
+    box.ask(asks('a')); box.ask(asks('b'));
+    const { token } = last(), nRemoved = removed.length;
+    n = posted.length;
+    await Promise.all([box.go(token, ''), box.go(token, '')]);
+    assert.deepStrictEqual([did, posted.slice(n), removed.length], [[['b', null]], [null], nRemoved]);
+
     // a repo and its worktree (Sean, 2026-12-02): the repo's branches are counted once, on its own line; a worktree
     // alone is clean, as deleting it leaves its branch in the repo
     const pair = path.join(home, 'pair'), m = path.join(pair, 'm'), w = path.join(pair, 'w');

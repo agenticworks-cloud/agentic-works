@@ -69,6 +69,10 @@ const { RULES: SECRET_RULES } = require('./secretCheck');   // a rule's name for
 const { startSecretValues, askText: secretAskText } = require('./secretServer');   // the values the copies hid, and their ask (note 721)
 const Topic = require('./topic');
 const TodoList = require('./todoList');   // the to-do list at the top of the side bar (note 290)
+const TodoTime = require('./todoTime');   // when a to-do says to alert
+const TodoOffer = require('./todoOffer');   // what an answer leaves the user to do later
+const { createTodos } = require('./todoHost');   // what the side bar is told of it, and its alerts
+const { createChatOffer } = require('./chatOffer');   // and the one that is offered under a chat's answer
 const PrSessions = require('./prSessions');
 const MergeNotes = require('./mergeNotes');   // the merges kept for the chats that made their PRs, till a message goes there (note 212)
 const { trimConfig, keptBySession, sizeText, tidyDaily } = require('./trimTranscripts');   // big old transcripts trimmed (note 280)
@@ -110,7 +114,7 @@ const { createChatClaims } = require('./chatClaims');   // and which of them all
 const { LastRead } = require('./lastRead');             // and whether another has written in it since a tab here read it
 const { SHOW, TOO, agrees, heldNote } = require('./openHere');  // what a chat says where that is another one, and its button
 const { closeFirst } = require('./windowGroups');   // why a session that another one has open isn't deleted here
-const { SHARED_TYPE } = require('./sharedTabs');   // the webview panel type of a tab here on one of those chats
+const { SHARED_TYPE, tabLook } = require('./sharedTabs');   // the panel type of a tab here on one of those chats, and its colour
 const { howOpen, linkDir, windowSaid } = require('./windowLink');
 const { isCount, isText } = require('./fits');
 const { createStays } = require('./stay');   // in which chat's tab the user is, whose box the keyboard is for
@@ -128,6 +132,7 @@ const LEEWAY = {
 };
 const MODES = { claude: Object.keys(LEEWAY.claude), codex: Object.keys(LEEWAY.codex) };
 const CLEARS = new Set(['clear', 'reset', 'new']);   // the names that Claude Code runs its /clear by, as its command list has them
+const ANSWERING = new Set(['responded', 'thinking', 'tool_use', 'text']);   // what an agent says as it answers: Claude Code first that it began to (`responded`), Codex one of the others
 // '' means "leave it to the agent's default". These lists are only the fallback used until the
 // agent's own model catalog has loaded; after that, each model supplies its own effort levels.
 const EFFORTS = {
@@ -564,6 +569,10 @@ const LINES_TIMEOUT_MS = 60000;   // a Needs you conversation's TL;DR (note 630)
 const RUNS_CAP = 100;   // Needs you's runs a day, every window's together, from local midnight (note 610): none past it
 const RUNS_USED = `the day's ${RUNS_CAP} runs are used`;   // past RUNS_CAP: a run's none, and itemLinesReady's why
 const SKILL_CHECKS_CAP = 100;   // checks of repos' skills for Cursor a day, counted apart from Needs you's runs (note 253)
+const TODO_READS_CAP = 200;   // and readings of to-dos for a time, apart from both (note 290): one that waits a day long for a connection starts some 27 in each window
+const TODO_READS_USED = `the day's ${TODO_READS_CAP} readings of to-dos are used`;
+const TODO_OFFERS_CAP = 100;   // and of chats' answers, for a to-do to offer
+const TODO_OFFERS_USED = `the day's ${TODO_OFFERS_CAP} readings of answers are used`;
 const CODEX_CHECKS_KEY = 'agents.codexChecks';   // globalState: each codex program's check (note 631), the last few
 const CODEX_CHECKS_KEPT = 20;
 const CODEX_VERSION_MS = 10000;   // `codex --version`, for a check's key: stopped after this, the version then unknown
@@ -579,6 +588,8 @@ const REPOS_SWEEP_MS = 30000;      // after a window's start, the copies that no
  * an object: runHeadless makes the argument of it, as its process starts.
  */
 function headlessSettingsArgs(settings) { return ['--settings', Object.assign({ disableAllHooks: true }, settings || {})]; }
+/** How long the answer of a small model that is asked in the background is waited for. */
+function linesTimeout() { return Number(process.env.PERCH_LINES_TIMEOUT_MS) || LINES_TIMEOUT_MS; }
 /**
  * The secret check program's folder (note 720), where a tab keeps its session's mark (Sends) beside the program's own, so a
  * session resumed in a terminal keeps it. Undefined when it can't be told (no home folder): the tab then marks nothing.
@@ -609,6 +620,9 @@ async function writeSetting(key, value) {
   const here = key.startsWith('agents.') && c.inspect(k).workspaceValue !== undefined;
   await c.update(k, value, here ? T.Workspace : T.Global);
 }
+// Agentic Works' own rules that the small models go by, each as the document of its address that a click there opens
+const OWN_RULES = new Map([[Topic.DEFAULT_RULE, Topic.defaultRule], [NeedsRule.DEFAULT_RULE, NeedsRule.defaultRule],
+  [TodoTime.RULE, TodoTime.ruleDoc], [TodoOffer.RULE, TodoOffer.ruleDoc]]);
 // the sections of the settings those lines read: each one's own, and what says whether its part is on
 const RULE_SECTIONS = [...new Set(RuleLines.LINES.flatMap((l) => [l.setting, ...l.needs]).filter(Boolean).map((key) => key.slice(0, key.lastIndexOf('.'))))];
 /**
@@ -627,6 +641,16 @@ function tldrOn() { return cfg('needsYouTldr.enabled') !== false; }
  * runs are capped all the same.
  */
 function filterOn() { return cfg('needsYouFilter.enabled') !== false; }
+/**
+ * Whether to-dos are read for a time, and alert then (agents.todoAlerts.enabled, on unless set to false; note 290). Off,
+ * none is read, and there is no bell, pulse or number; the alerts that are set stay so, for when it is on again.
+ */
+function todoAlertsOn() { return cfg('todoAlerts.enabled') !== false; }
+/**
+ * Whether what an answer leaves the user to do later is offered as a to-do (agents.todoOffers.enabled, on unless set to
+ * false; note 290). Off while to-dos don't alert: its alert is what such a to-do is for.
+ */
+function todoOffersOn() { return cfg('todoOffers.enabled') !== false && todoAlertsOn(); }
 /**
  * What is kept of a TL;DR run's answer (note 630): hidden, cut, hidden again, fitted. Hidden whole first, so no key is
  * cut in two before the rules see it; cut to its first two lines, their markdown taken out until none is left; each
@@ -936,9 +960,15 @@ class Session {
     // topic ("NEW", "NEW: SAME", as an earlier version kept) as none (Topic.kept).
     this.topic = typeof topic === 'string' ? Topic.kept(topic) : '';
     this.topicAsks = 0;
+    // the to-do that is offered under the agent's last answer (note 290), until the user's next message. Not saved
+    const offerLine = () => `to-do of tab ${this.id.slice(0, 8)} "${this.title}"`;
+    this.offer = createChatOffer({ isOn: () => todoOffersOn() && !this.disposed, ask: (question) => this.view.askAboutOffer(this, question, offerLine()),
+      add: (todo) => this.view.todos.add(todo), changed: () => this.view.sendTabs(), log: (l) => this.view.trace(`${offerLine()}: ${l}`), now: () => this.view.now(), zone: () => this.view.zone });
     this.claimFile = '';
     this.reconcile();
     this.agentSessionId = resume || null;
+    this.newTo = ''; this.newAsks = 0;   // the conversation last looked for as the Sessions list hadn't it, and how often (listNew)
+    this.naming = 0;                 // names given to this chat that are still on their way to its record (saveName)
     // the vendors this tab has been on, in order, each with its agent's session (note 222); the last is the current one.
     // A tab that has never switched has one. A Claude period whose session went on in a copy (note 230) keeps the
     // sessions it is a copy of, oldest first (copyOf): the tab is found by them too (owner, publishOpen). Each keeps the
@@ -1757,6 +1787,7 @@ class Session {
       queueMicrotask(() => { if (agent.ended && this.packStarting === agent) this.packFailed(ev.text); else if (this.agent === agent) this.post(ev); });
       return;
     }
+    if (ANSWERING.has(ev.kind)) this.view.listNew(this);   // its agent has a record of the chat by then, or in a moment
     switch (ev.kind) {
       case 'status':
         this.lastStatus = ev.text;
@@ -1779,7 +1810,7 @@ class Session {
           }
           this.queueBack();
         }
-        const stopped = this.stopping;
+        const stopped = this.stopping, isOver = !ev.busy && this.busy;
         this.stopping = false;
         if (ev.busy && !this.busy) this.needsRuleWas = NeedsRule.linesNow();   // looked at again as the work ends (needsRuleSaid)
         if (!ev.busy && this.kind === 'codex' && this.busy) { const t = setTimeout(() => this.view.meter.refreshCodex(), 400); if (t.unref) t.unref(); }   // Codex has just recorded its limits
@@ -1790,7 +1821,7 @@ class Session {
         if (ev.busy) this.packStarting = null;      // a turn began: the process a switch started is up
         else this.packSending = null;               // a turn that ended with no result told nothing: told again with the next message
         // a turn's end, which marks its tab in another window alone (note 225)
-        if (!ev.busy && this.busy) { this.doneAt = this.view.now(); this.view.guests.mark(this); }
+        if (isOver) { this.doneAt = this.view.now(); this.view.guests.mark(this); }
         this.busy = !!ev.busy; if (!this.busy) this.collab.clear();   // a turn's sub-agents end with its process
         // no message waits for its answer any more. Saved, as a /clear that was still on its way has come to nothing: the
         // mode that he picked behind it is for the conversation that the chat is on (chatPicks.js)
@@ -1806,6 +1837,7 @@ class Session {
         if (!this.busy && this.itemKey && !this.agentSessionId && this.claimFile) { ItemChats.release(this.claimFile); this.claimFile = ''; }
         if (!this.busy) this.refreshProgress(true);        // Build's task count, as the turn leaves the ledger
         if (!this.busy) this.view.syncTitle(this);         // and a tab the user has not named takes the title its agent's record has by now
+        if (!this.busy) this.view.listNew(this);           // a turn stopped, or failed, before any answer
         // the turn over: a move to another profile picked during it (setProfile), a restart asked for otherwise (the note
         // to give once restarted: codebase search's), a refusal of another account's session, and a Codex thread its
         // provider refused, made by one restart, each said; a refusal is then answered (copyRefused, crossRefused). A copy
@@ -1826,6 +1858,7 @@ class Session {
           this.takePack();
         }
         if (!this.busy && this.kind === 'claude') this.queuedClaudeSends = new WeakMap();
+        if (isOver) this.offer.ended(this.turnAnswer());   // in the background
         return;
       // Codex: the provider the turn ran on can't read the thread's reasoning (CodexAgent, handOffOnCross): acted on as
       // the turn ends (crossRefused). The thread was made on the other one, not on the profile its stretch was marked with
@@ -2251,8 +2284,8 @@ class Session {
     const prog = program(this.kind);
     if (prog.from === 'none') this.post({ kind: 'error', text: MISSING[this.kind] });
     // the tab's own topic rule, a file its agent writes when asked to (skills/agentic-works-topic): its folder is made
-    // for it, with the one of the user's rule for Needs you (skills/agentic-works-needs-you), and both are named to a
-    // Codex tab as folders it may write in
+    // for it, with the one of the user's rule for Needs you (skills/agentic-works-needs-you) and the one for new to-dos
+    // (skills/agentic-works-todo), and all three are named to a Codex tab as folders it may write in
     const topicRule = Topic.ruleFile(this.id) || undefined;
     try { this.view.watchRules(); } catch (_) { /* the agent says so if it cannot write there */ }
     // the skill pack it runs with (note 251): the chat's own, or none where its program and profile lack it, which is said
@@ -2354,7 +2387,7 @@ class Session {
         search: search || undefined,
         companyServer: companyServer || undefined,
         cwd: this.workdir(), emit, resume, topicRule,
-        additionalDirectories: [...additionalCwds(), Topic.ruleDir(), NeedsRule.ruleDir()],
+        additionalDirectories: [...additionalCwds(), Topic.ruleDir(), NeedsRule.ruleDir(), TodoList.newDir()],
         sandboxMode: this.mode,
         approvalPolicy: cfg('codex.approvalPolicy'),
         model: this.model || undefined,
@@ -2585,7 +2618,7 @@ class Session {
       if (composed.chips.length) this.queuedClaudeSends.set(line, { text, chips: composed.chips, ...byOf(composed) });
       const message = { qid, composed };
       this.onward.changes((queue) => [...queue, message]);
-      this.onward.typed(message);
+      this.onward.typed(message); this.offer.clear();
       return;
     }
     // a tab on a way whose profile could not be made (the list can't be read or written): made now, which the tab takes;
@@ -2653,7 +2686,7 @@ class Session {
       if (!this.profileOf()) { this.profileGone(by); hold(); return; }
     }
     if (!this.busy) this.markPeriod();
-    this.askTopic(text);
+    this.askTopic(text); this.offer.clear();
     // before the message is put together: a conversation that went to a process now ended goes ahead of this one again
     this.ensureAgent(by);
     const composed = this.compose(text, images, picked, listed, origin);
@@ -3669,6 +3702,23 @@ class Session {
     for (let i = this.history.length - 1; i >= 0; i--) if (this.history[i].kind === 'text') return this.history[i].text || '';
     return '';
   }
+  /**
+   * What the agent said last in the turn that is just over, the last one of several with no pause between them; '' where
+   * that was stopped or failed, or said nothing. A sub-agent's words are none of its own, and a result that came without
+   * a turn (claudeAgent.js, `unasked`) is no turn's end.
+   */
+  turnAnswer() {
+    let isEnded = false;
+    for (let i = this.history.length - 1; i >= 0; i--) {
+      const h = this.history[i];
+      if (h.kind === 'user') break;
+      if (h.kind === 'text' && !h.sub) return isEnded ? h.text || '' : '';
+      if (h.kind !== 'result' || h.unasked) continue;
+      if (isEnded || !h.ok) break;   // the end of the turn before, or a turn that failed
+      isEnded = true;
+    }
+    return '';
+  }
 
   /**
    * A skill pack picked on the chat's card (note 251, A switch in a chat): the default for new chats at once, and the
@@ -3877,7 +3927,7 @@ class Session {
     // (profileProblem); null for none. With none it can run on, the pill says why (missing)
     const p = this.profileOf(), problem = p ? this.view.profileProblem(p) : null;
     const profile = p ? { id: p.id, name: p.name, vendor: p.vendor, way: p.way, company: !!p.company, warn: problem.warn, why: problem.why } : null;
-    const { mode, shownMode } = this;
+    const { mode, shownMode } = this, offer = this.offer.view();
     return {
       id: this.id, kind: this.kind, title: this.title, tip: this.tip, topic: topicsOn() ? this.topic : '', busy: this.busy, busySince: this.busy ? this.busySince || 0 : 0, attention, started: !!this.agent,
       profile, icon: this.view.iconOf(this), missing: p ? null : this.profileMissing(),
@@ -3905,6 +3955,7 @@ class Session {
       compacting: this.compacting || 0,    // since when Claude compacts its context, in a turn or between turns; 0 while it does not
       ide: this.ide,
       chips: chips.map((c) => ({ id: c.id, name: require('path').basename(c.path) || c.path, path: c.path, dir: c.dir })),   // the path, for the chip's tooltip
+      ...(offer && { offer }),         // the to-do that is offered under the last answer, { text, due? } (chatOffer.js)
       context: this.kind === 'claude' ? this.context : null,
       // the workflow phase, for the footer's pill (note 252); in Build, with its task count when its ledger is found (Claude)
       phase: this.phase ? Object.assign({ phase: this.phase.phase, skill: this.phase.skill }, this.phase.phase === 'Build' && this.progress ? { progress: this.progress } : {}) : null,
@@ -4046,6 +4097,7 @@ class PerchView {
     // joined by the setting (syncOthers)
     this.others = createOtherWindows(this, { vscode, dir: linkDir(), version: ownVersion(), state: context.workspaceState, now: () => this.now(), inFront: ideContext, remotes: remoteAuthorities, log: (l) => this.trace(l) });
     this.others.onGroups(() => this.sendWindows());
+    this.theirAsks = new Map();      // a conversation in another window -> how often it was looked for in the Sessions list (listTheirs)
     this.codexOffers = new Set();    // where a Codex login is offered now, by that `ui` (codexLogin)
     this.drawing = { pair: null, tabs: new Set() };   // the working icon's copy every drawing tab shows, and those tabs (panelIcon)
     this.knotDrawing = { pair: null, tabs: new Set() };   // the same for Codex tabs drawing the Codex extension's knot
@@ -4129,6 +4181,14 @@ class PerchView {
     this.newChatIcon = createNewChatIcon({ files: (groups) => this.newChatIconFiles(groups), log: (l) => this.trace(l) });
     this.rulesWatch = new Map();          // the folders of rules a tab's agent writes, each with its watch (watchRules)
     this.rulesTimers = new Map();         // and by the folder, what is told a moment after a change in it
+    // the to-do list (note 290). How many of its alerts ring is the number on the side bar's icon: the badge of a hidden
+    // view that is always empty, so that it is there before the side bar was ever opened
+    this.badgeView = vscode.window.createTreeView('perch.badge', { treeDataProvider: { getChildren: () => [], getTreeItem: (e) => e } });
+    this.zone = null;                    // the user's time zone, as a page of this window last said, null until one has: this may run on a machine in another
+    this.todos = createTodos({ dir: TodoList.todoDir(), isOn: todoAlertsOn, zone: () => this.zone, ask: (question) => this.askAboutTodo(question), now: () => this.now(), log: (l) => this.trace(l),
+      tell: (m) => { if (this.sidebar.view && this.sidebar.ready) this.sidebar.view.webview.postMessage(m); },
+      badge: (n) => { this.badgeView.badge = n ? { value: n, tooltip: n === 1 ? '1 to-do alert' : `${n} to-do alerts` } : undefined; },
+      copy: (text) => vscode.env.clipboard.writeText(text), warn: (text) => vscode.window.showErrorMessage(`Perch: ${text}`) });
     this.onGatewaySaved = new Set();      // (gw, { from }) => void: told after each save of the gateway form, with the file read back; from: 'panel' or 'page'
     this.onGatewayResolved = new Set();   // (baseUrl) => void: told the address a tab's start found answering, of a company's gateway
     this.root = (context.extensionUri && (context.extensionUri.fsPath || context.extensionUri.path)) || context.extensionPath || require('path').join(__dirname, '..');
@@ -6355,8 +6415,17 @@ class PerchView {
   claimItem(key, at) {
     return ItemChats.heldIn(this.oldRecordsDir('claims'), key, {}) || ItemChats.claim(this.claimsDir(), key, at);
   }
-  /** What Open chat calls this window: its workspace's name, else its folder's. */
-  windowName() { return vscode.workspace.name || require('path').basename(cwd()); }
+  /**
+   * What Open chat calls this window: its workspace's name, else its folder's. VS Code's own name of a saved workspace is
+   * its file's with a word more, "works (Workspace)", in the user's language, and over SSH the computer's, "[SSH: box]":
+   * here it is the file's alone, with the computer's (note 151).
+   */
+  windowName() {
+    const path = require('path'), { name, workspaceFile: file } = vscode.workspace;
+    if (!file || file.scheme === 'untitled') return name || path.basename(cwd());
+    const computer = / \[[^[\]]+\]$/.exec(name);
+    return path.posix.basename(file.path, '.code-workspace') + (computer ? computer[0] : '');
+  }
   /** This window as the user's other windows are told of it (note 225): that name, and how it is open. */
   get me() { return { window: this.windowName(), how: howOpen({ uiKind: vscode.env.uiKind, UIKind: vscode.UIKind, remoteName: vscode.env.remoteName }) }; }
   /** Whether this window and the user's others show each other's chats (note 225). */
@@ -6816,15 +6885,15 @@ class PerchView {
    * no hooks, no session kept, in a folder of its own, the prompt on stdin, where no other user of the machine can read
    * it. Where the profile won't serve Haiku (Topic.modelMissing), it goes once more with no --model, the model a new
    * tab with none chosen runs, and so do its later ones, and its tabs' topics ask their own models (topicNoHaiku); that
-   * is said once, as `who` and `what`. `count` is called just before each start; `isOn` says whether what asked still
-   * stands, `again` whether the second run may go. Resolves as runHeadless does; null where the second may not.
+   * is said once, as `who` and `what`. A run beside a chat (runBeside) goes on the chat's `model` then, as its topic
+   * does, and has no `what`. `count` is called just before each start; `isOn` says whether what asked still stands,
+   * `again` whether the second run may go. Resolves as runHeadless does; null where the second may not.
    */
   async runOnHaiku(run, prompt, dir, { who, what, count, isOn = () => true, again }) {
-    const ms = Number(process.env.PERCH_LINES_TIMEOUT_MS) || LINES_TIMEOUT_MS;
     const go = (haiku) => {
-      count();
-      return this.runHeadless(run.exe, ['-p', ...(haiku ? ['--model', 'haiku'] : []), '--max-turns', '1', '--tools', '', '--strict-mcp-config', '--no-session-persistence', ...run.settings],
-        dir, ms, run.env, run.profile, { input: prompt });
+      const model = haiku ? 'haiku' : run.model; count();
+      return this.runHeadless(run.exe, ['-p', ...(model ? ['--model', model] : []), '--max-turns', '1', '--tools', '', '--strict-mcp-config', '--no-session-persistence', ...run.settings],
+        dir, linesTimeout(), run.env, run.profile, { input: prompt });
     };
     const noHaiku = this.topicNoHaiku || (this.topicNoHaiku = new Set()), onHaiku = !noHaiku.has(run.profile);
     const ended = await go(onHaiku);
@@ -6832,38 +6901,97 @@ class PerchView {
     if (!missing) return ended;
     if (!noHaiku.has(run.profile)) {
       noHaiku.add(run.profile);
-      this.trace(`${who}: no Haiku on its profile: ${missing}; ${what} go on its default model, and its tabs ask their own models, until the window reloads`);
+      this.trace(`${who}: no Haiku on its profile: ${missing}; ${what ? `${what} go on its default model, and its tabs ask their own models,` : 'its tabs ask their own models'} until the window reloads`);
     }
     return again() ? go(false) : null;
+  }
+
+  /**
+   * The same on a machine with no Claude (note 631): `codex exec -` with no tool at all (backgroundCodex), the prompt on
+   * stdin. Before its first run on a program and model, that program is checked (codexChecked), not counted; one that
+   * fails is no answer, "no Claude on <host>; this Codex (<version>) <why>, so it isn't used". Where Codex says the small
+   * model isn't served (Topic.codexModelMissing), it goes once more with no -m, Codex's default, and that profile's later
+   * ones too, until the window reloads (codexNoSmall). `on`: the model it ran on, as the output says it. Codex echoes the
+   * prompt and its answer on stderr: only its own lines are given back (codexDiagnostics), never those.
+   */
+  async runOnCodex(run, prompt, dir, { who, what, count, isOn = () => true, again }) {
+    const go = async (model) => {
+      const why = await this.codexChecked(run, model);
+      if (why) return { ok: false, out: '', stderr: '', why: this.noClaude(why) };
+      if (!isOn()) return { ok: false, out: '', stderr: '', why: 'switched off' };
+      count();
+      const ended = await this.runHeadless(run.exe, run.args(model), dir, linesTimeout(), run.env, run.profile, { input: prompt });
+      return Object.assign({}, ended, { stderr: codexDiagnostics(ended.stderr, { prompt, answer: ended.out }).join('\n'), on: `Codex (${model || "Codex's default model"})` });
+    };
+    const noSmall = this.codexNoSmall || (this.codexNoSmall = new Set()), model = this.codexRunModel(run);
+    const ended = await go(model);
+    const missing = run.small && model && !ended.ok && isOn() ? Topic.codexModelMissing(ended.stderr) : '';
+    if (!missing) return ended;
+    if (!noSmall.has(run.profile)) {
+      noSmall.add(run.profile);
+      this.trace(`${who}: Codex won't serve ${model} on ${run.name || "the machine's login"}: ${missing}; ${what} go on Codex's default model until the window reloads`);
+    }
+    return again() ? go('') : null;   // another model, another check
+  }
+  /**
+   * The same beside chat `s`, on the chat's own program, account and address, as its topic is asked for (nameTopic): what
+   * was said in the chat goes to nobody that it wasn't said to. A Codex chat's is its topic's run, the prompt on stdin.
+   */
+  async runBeside(s, prompt, dir, o) {
+    const profile = s.profile || '';
+    if (s.kind === 'claude') {
+      const { exe, env, settings } = s.headlessClaude();
+      return exe ? this.runOnHaiku({ exe, env, settings: headlessSettingsArgs(settings), profile, model: s.processModel() }, prompt, dir, o) : { why: MISSING.claude };
+    }
+    const run = s.headlessCodex(); if (run.cannot) return { why: run.cannot };
+    o.count();
+    return this.runHeadless(run.exe, run.args('-'), dir, linesTimeout(), run.env, profile, { input: prompt });
+  }
+
+  /**
+   * One question to a small model in the background, run as a TL;DR is, but whatever agents.needsYouTldr.enabled says.
+   * The secrets of the prompt are hidden before it goes, and those of the answer. Each start is one of the day's runs
+   * called `name`, of which there are at most `cap`; past that, `used` is why there is no answer. Where `isOn()` says no
+   * by the time that the small model was refused, the prompt doesn't go a second time (runOnHaiku, which `who` and
+   * `what` are for too). Never throws. `onCodex`: on a machine with no Claude, Codex is asked. `beside`: the chat that
+   * it is about, whose own account is asked (runBeside).
+   * @returns {Promise<{ ok: boolean, out: string, why: string }>}
+   */
+  async askSmall(prompt, { name, cap, used, who, what, isOn, onCodex = false, beside }) {
+    const failed = (why) => ({ ok: false, out: '', why });
+    try {
+      const counts = this.runCounts(), isLeft = () => counts.total(name) < cap;
+      if (!isLeft()) return failed(used);
+      const byClaude = !onCodex || this.machineHasClaude(), run = beside ? {} : byClaude ? this.backgroundClaude() : this.backgroundCodex();
+      if (run.why) return failed(byClaude ? run.why : this.noClaude(run.why));
+      const o = { who, what, count: () => counts.add(name), isOn, again: isLeft }, text = hideText(prompt), dir = tldrDir();
+      const ended = await (beside ? this.runBeside(beside, text, dir, o) : byClaude ? this.runOnHaiku(run, text, dir, o) : this.runOnCodex(run, text, dir, o));
+      if (!ended) return failed(used);
+      return ended.ok ? { ok: true, out: hideText(ended.out), why: '' } : failed(ended.why);
+    } catch (e) {
+      return failed(thrownText(e));
+    }
   }
 
   /** Whether the day has a check of a repo's skill for Cursor left (note 253). */
   skillChecksLeft() { return this.runCounts().total('cursorSkills') < SKILL_CHECKS_CAP; }
 
   /**
-   * Claude's answer about a repo's skill for Cursor (note 253; cursorSkills.js, createChecks), run as a TL;DR is, but
-   * whatever agents.needsYouTldr.enabled says, and never on Codex: with no Claude there is no chat that could use the
-   * skill, and backgroundClaude says why. The secrets of the prompt are hidden before it goes, and those of the answer.
-   * Each start is one of the day's checks. Where `isStill()` says no by the time that Haiku was refused, as when the
-   * skill's repo was switched off meanwhile, the prompt doesn't go a second time. Never throws.
-   * @returns {Promise<{ ok: boolean, out: string, why: string }>}
+   * Claude's answer about a repo's skill for Cursor (note 253; cursorSkills.js, createChecks). Never Codex's: with no
+   * Claude there is no chat that could use the skill, and backgroundClaude says why. `isStill()` says no once the
+   * skill's repo was switched off.
    */
-  async askAboutSkill(prompt, isStill = () => true) {
-    const failed = (why) => ({ ok: false, out: '', why });
-    try {
-      if (!this.skillChecksLeft()) return failed(CHECKS_USED);
-      const run = this.backgroundClaude();
-      if (run.why) return failed(run.why);
-      const counts = this.runCounts();
-      const ended = await this.runOnHaiku(run, hideText(prompt), tldrDir(), {
-        who: "Cursor's skills", what: 'their checks', count: () => counts.add('cursorSkills'),
-        isOn: isStill, again: () => this.skillChecksLeft(),
-      });
-      if (!ended) return failed(CHECKS_USED);
-      return ended.ok ? { ok: true, out: hideText(ended.out), why: '' } : failed(ended.why);
-    } catch (e) {
-      return failed(thrownText(e));
-    }
+  askAboutSkill(prompt, isStill = () => true) {
+    return this.askSmall(prompt, { name: 'cursorSkills', cap: SKILL_CHECKS_CAP, used: CHECKS_USED, who: "Cursor's skills", what: 'their checks', isOn: isStill });
+  }
+
+  /** What a small model says about a to-do's words (note 290; todoTime.js). */
+  askAboutTodo(prompt) {
+    return this.askSmall(prompt, { name: 'todoReads', cap: TODO_READS_CAP, used: TODO_READS_USED, who: 'The to-do list', what: 'its readings', isOn: todoAlertsOn, onCodex: true });
+  }
+  /** And about the answer that ended a turn of chat `s` (note 290; todoOffer.js), `who` naming the chat in the output. */
+  askAboutOffer(s, prompt, who) {
+    return this.askSmall(prompt, { name: 'todoOffers', cap: TODO_OFFERS_CAP, used: TODO_OFFERS_USED, who, what: '', isOn: () => todoOffersOn() && !s.disposed, beside: s });
   }
 
   /**
@@ -6877,12 +7005,13 @@ class PerchView {
    * output says how many lines came from how many messages, or why none: never a message's text or a line's. Never
    * throws: what is thrown, the request read included, is a none.
    *
-   * Not for you (note 610): with `judge` true, agents.needsYouFilter.enabled on (filterOn) and the message that put the
-   * row there (its `reason`) read whole (ItemLines.reasonRead), the run also says whether that message asks something
-   * of him: the answer's verdict lines, taken out before the lines are kept, give `verdict`, { asks: true, false
-   * or null (unsure), kind: a kind's id or null } (ItemLines.verdictOf). Asked but not judged, `unjudged` says why:
-   * 'not read', that message not read whole, and nothing more asked of the run; 'no verdict', none that could be read,
-   * or lines that disagree.
+   * The filter (note 610): with `judge` true, agents.needsYouFilter.enabled on (filterOn) and the message that put the
+   * row there (its `reason`) read whole (ItemLines.reasonRead; an email thread is read only as far as that one where the
+   * later ones leave it no room: ItemLines.toJudge), the run also says whether that message asks something of him: the
+   * answer's verdict lines, taken out before the lines are kept, give `verdict`, { asks: true, false or null (unsure),
+   * kind: a kind's id or null } (ItemLines.verdictOf). Asked but not judged, `unjudged` says why: 'not read', that
+   * message not read whole, and nothing more asked of the run; 'no verdict', none that could be read, or lines that
+   * disagree.
    * Not asked (`judge` not true, or the switch off), neither. The output's line ends with the verdict and its kind's
    * id, or why unjudged: never a kind's words. Each start of claude, Haiku's fallback too, is one of the day's runs
    * (runCounts), counted just before it as runs.<part>.<trigger> (`part` teams or email, else other; `trigger` talk,
@@ -6891,13 +7020,11 @@ class PerchView {
    * By rules in words too (note 612): the company's and his own (needsYouRules), read again for each run, go with what
    * it is asked, for the lines and the verdict. A no "by your rule" counts as a verdict only while he has one of his own.
    *
-   * On Codex (note 631): a machine with no Claude (machineHasClaude) runs the same prompt, on stdin, through `codex exec`
-   * with no tool at all (backgroundCodex), on the catalog's small model at low effort, and reads its answer as Claude's.
-   * Before its first run on a program and model, that program is checked (codexChecked), not counted; one that fails
-   * is a none, "no Claude on <host>; this Codex (<version>) <why>, so it isn't used". Each start is counted as runs.<part>.<trigger>.codex, against the same cap. Where Codex says the small model isn't
-   * served (Topic.codexModelMissing), the run goes once more with no -m, Codex's default, counted, and that profile's
-   * later runs too, until the window reloads (codexNoSmall). The output's line says "on Codex (<model>)". A machine with
-   * Claude never runs Codex, whatever its Claude's state. Every answer says which ran it: `by`, 'claude' or 'codex'.
+   * On Codex (note 631): a machine with no Claude (machineHasClaude) runs the same prompt through `codex exec`
+   * (backgroundCodex), on the catalog's small model at low effort, and reads its answer as Claude's (runOnCodex). Each
+   * start is counted as runs.<part>.<trigger>.codex, against the same cap. The output's line says "on Codex (<model>)".
+   * A machine with Claude never runs Codex, whatever its Claude's state. Every answer says which ran it: `by`, 'claude'
+   * or 'codex'.
    * @returns {Promise<{ lines: string[], count: number, unit: string, to: string, at: string, verdict?: object, unjudged?: string, by: 'claude'|'codex' } | { none: string }>}
    */
   async makeItemLines(spec) {
@@ -6913,57 +7040,26 @@ class PerchView {
       if (typeof k === 'string') key = k;
       if (!tldrOn()) return none('switched off');   // nothing read or run
       if (!key || !Array.isArray(messages) || (unit !== 'message' && unit !== 'email')) return none('a request it could not read');
-      const read = ItemLines.within(messages);
+      const asked = verdictWanted === true && filterOn();   // a verdict asked for (note 610)
+      const read = asked && unit === 'email' ? ItemLines.toJudge(messages) : ItemLines.within(messages);
       if (!read.count) return none('no messages');
       if (this.runsUsed()) return none(RUNS_USED);   // nothing made ready or run
       const by = this.machineHasClaude() ? 'claude' : 'codex';   // the machine's, never the run's (note 631)
       const run = by === 'claude' ? this.backgroundClaude() : this.backgroundCodex();
       if (run.why) return none(by === 'claude' ? run.why : this.noClaude(run.why));
       const dir = tldrDir();   // once a run can go
-      // a verdict asked for (note 610), and judged only when the message that put the row there was read whole
-      const asked = verdictWanted === true && filterOn(), judged = asked && ItemLines.reasonRead(read.kept);
+      const judged = asked && ItemLines.reasonRead(read.kept);   // only when the message that put the row there was read whole
       const rules = this.needsYouRules();   // as they are now
       const prompt = ItemLines.prompt({ name, me, unit, kind, messages: read.kept, last }, randomBytes(6).toString('hex'), { judge: judged, rules });
       const counts = this.runCounts();
       const runName = `runs.${part === 'teams' || part === 'email' ? part : 'other'}.${trigger === 'talk' ? 'talk' : 'reason'}`;
-      let ended, on = '';
-      if (by === 'claude') {
-        // on Haiku, or where its profile won't serve that, on its default model (runOnHaiku); the prompt, which holds
-        // other people's messages, on stdin; each start counted as one of the day's runs, the fallback too
-        ended = await this.runOnHaiku(run, prompt, dir, {
-          who: `TL;DR of ${key}`, what: 'its TL;DRs', count: () => counts.add(runName), isOn: tldrOn, again: () => !this.runsUsed(),
-        });
-        if (!ended) return none(RUNS_USED);
-      } else {
-        const ms = Number(process.env.PERCH_LINES_TIMEOUT_MS) || LINES_TIMEOUT_MS;
-        // the same prompt on stdin, `codex exec -` with no tool at all; counted apart, against the same cap
-        const go = (model) => {
-          counts.add(runName + '.codex');
-          return this.runHeadless(run.exe, run.args(model), dir, ms, run.env, run.profile, { input: prompt });
-        };
-        const noSmall = this.codexNoSmall || (this.codexNoSmall = new Set());
-        // codex echoes the prompt, other people's messages, and its answer on stderr: only its own lines are read or
-        // said (codexDiagnostics), never those
-        const own = (e) => codexDiagnostics(e.stderr, { prompt, answer: e.out }).join('\n');
-        // its program checked first, for this model, once (codexChecked): a fail is a none, nothing run or counted
-        const checked = async (m) => { const why = await this.codexChecked(run, m); return why ? none(this.noClaude(why)) : !tldrOn() ? none('switched off') : null; };
-        let model = this.codexRunModel(run);
-        const first = await checked(model); if (first) return first;
-        ended = await go(model);
-        const missing = run.small && model && !ended.ok && tldrOn() ? Topic.codexModelMissing(own(ended)) : '';
-        if (missing) {   // the small model not served there: Codex's default, for this run and the profile's later ones
-          if (!noSmall.has(run.profile)) {
-            noSmall.add(run.profile);
-            this.trace(`TL;DR of ${key}: Codex won't serve ${model} on ${run.name || "the machine's login"}: ${missing}; its TL;DRs go on Codex's default model until the window reloads`);
-          }
-          if (this.runsUsed()) return none(RUNS_USED);   // the fallback is one of the day's runs too
-          model = '';
-          const again = await checked(model); if (again) return again;   // another model, another check
-          ended = await go(model);
-        }
-        ended = Object.assign({}, ended, { stderr: own(ended) });
-        on = `; on Codex (${model || "Codex's default model"})`;
-      }
+      // on a small model, or where its profile won't serve that, on its default one (runOnHaiku, runOnCodex); the prompt,
+      // which holds other people's messages, on stdin; each start counted as one of the day's runs, the fallback too, and
+      // Codex's apart, against the same cap
+      const o = { who: `TL;DR of ${key}`, what: 'its TL;DRs', count: () => counts.add(by === 'claude' ? runName : runName + '.codex'), isOn: tldrOn, again: () => !this.runsUsed() };
+      const ended = await (by === 'claude' ? this.runOnHaiku(run, prompt, dir, o) : this.runOnCodex(run, prompt, dir, o));
+      if (!ended) return none(RUNS_USED);
+      const on = ended.on ? `; on ${ended.on}` : '';
       if (!tldrOn()) return none('switched off');   // switched off while it was out: its answer isn't taken
       if (!ended.ok) return none(ended.why, ended.stderr);
       const lines = tldrLines(judged ? ItemLines.withoutVerdict(ended.out) : ended.out);   // a verdict line never one
@@ -9613,11 +9709,14 @@ class PerchView {
     if (s && !guest) { this.lastFocus = s.id; this.others.tabs.ownUsed(msg.type); if (s.kind === 'claude') this.lastClaude = s.id; }   // the tab used last, for perch.addToChat: anything done in a tab's page here; the Claude tab used last, for This tab
     switch (msg.type) {
       case 'ready': {
+        if (!guest) this.zone = typeof msg.zone === 'string' ? msg.zone : '';   // a day that an answer names is one where he is
         const shows = guest ? guest.sid : from, mine = this.sessions.filter(from ? (x) => x.id === shows : (x) => x.location === 'sidebar'), own = this.panels.get(from);
         if (own) own.stay.ready();
         if (mine.some((x) => x.focusBox && !x.prefill) && this.waitsForFocus(from)) return;
         if (own) own.held = false;
-        if (from) { const e = this.entryOf(from); if (!e) return; e.ready = true; } else { this.sidebar.ready = true; this.sendTodo(); this.sendPast(); }
+        if (from) { const e = this.entryOf(from); if (!e) return; e.ready = true; } else this.sidebar.ready = true;
+        if (!guest) this.sendTodo();     // and what agents left for the list comes onto it, now that it is known where he is
+        if (!from) this.sendPast();
         this.sendTabs();                 // no tabs are created for you: a fresh workspace starts empty
         const to = this.pageOf(from);
         to.postMessage(this.meterMessage(this.meter.state(), this.meter.codexState()));
@@ -9772,7 +9871,7 @@ class PerchView {
       case 'close': this.closeSession(msg.sid); return;
       case 'rename': if (s) this.renameTab(s.id, ui); return;
       case 'setTopic': if (s && typeof msg.topic === 'string') this.putTopic(s, msg.topic); return;   // typed where the topic shows
-      case 'open': this.openTarget(msg.target, msg.listed === true, ui); return;
+      case 'open': this.openTarget(msg.target, msg.listed === true, ui, s); return;
       case 'findFiles': if (s && Array.isArray(msg.paths)) this.findFiles(s, msg.paths, from); return;
       case 'copy': ui.copy({ text: String(msg.text || '') }); return;
       case 'openPage': case 'openTicket': case 'openExternal': this.openLink(msg, ui); return;
@@ -9824,7 +9923,13 @@ class PerchView {
       case 'repoServer': if (typeof msg.id === 'string' && typeof msg.name === 'string' && typeof msg.on === 'boolean') this.repos.switchServer(msg.id, msg.name, msg.on); return;
       case 'catalogChoice': this.chooseCatalog(msg.id, msg.on); return;
       case 'trimChoice': this.chooseTrim(msg.on); return;
-      case 'todo': if (!from) this.askedTodo(msg); return;   // the side bar's own (note 290)
+      case 'todo': if (!from) this.todos.asked(msg); return;   // the side bar's own (note 290)
+      // the to-do that is offered under the chat's last answer (note 290), by its words: on the list, or closed
+      case 'offer':
+        if (!s) return;
+        try { if (msg.do === 'add') s.offer.take(msg.text, typeof msg.zone === 'string' ? msg.zone : this.zone); else if (msg.do === 'drop') s.offer.drop(msg.text); }
+        catch (e) { ui.message({ level: 'error', text: `Perch: the to-do "${msg.text}" could not be saved: ${thrownText(e)}` }); }
+        return;
       // a line of the Rules tab, by its id alone: what it writes, opens or runs is the host's to know (note 613)
       case 'ruleSwitch': this.switchRule(msg.id, msg.on); return;
       case 'ruleOpen': this.openRule(msg.id); return;
@@ -9949,6 +10054,7 @@ class PerchView {
       : { kind, ...(own ? { title: own, titled: true, named: true, unsaved: true } : { title: `${vendor} ${++this.counters[kind]}` }), mode, location: location || this.where(), profile, wayWanted, dir, pack, alone });
     const i = after ? this.sessions.findIndex((t) => t.id === after) : -1;
     if (i >= 0) this.sessions.splice(i + 1, 0, s); else this.sessions.push(s);
+    if (resume) this.sendSessions();   // its row says "open"
     if (!quiet) this.others.tabs.ownUsed();   // it comes to the front
     if (kind === 'codex') this.companyServer();   // its tools asked for when due, before a message (note 823)
     this.raw(this.secretMessage());   // the pages hear the new tab's own secret check (its folder's setting)
@@ -10051,7 +10157,8 @@ class PerchView {
     if (gen !== e.recentGen || !this.hasPage(e)) return;   // asked again since, or its tab closed
     const list = res.sessions.filter((p) => !this.owner(p.kind, p.id)).slice(0, RECENT), seenThere = this.seenThere();
     e.recent = new Map(list.map((p) => [p.kind + ':' + p.id, seenThere(p)]));
-    e.panel.webview.postMessage(this.withWindows({ type: 'recent', rows: [...e.recent].map(([key, p]) => ({ key, kind: p.kind, title: p.title, when: ago(p.updatedAt), elsewhere: p.elsewhere })), failed: res.failed || [] }));
+    e.panel.webview.postMessage(this.withWindows({ type: 'recent', rows: [...e.recent].map(([key, p]) => ({ key, kind: p.kind, title: p.title, when: ago(p.updatedAt), elsewhere: p.elsewhere })), failed: res.failed || [] },
+      this.others.groups(new Set(res.sessions.map((p) => p.kind + ':' + p.id)))));   // all of them: All sessions… is a click away
   }
 
   /**
@@ -10065,7 +10172,7 @@ class PerchView {
     if (gen !== e.allGen || !this.hasPage(e)) return;
     const key = (p) => p.kind + ':' + p.id;
     e.all = new Map(res.list.map((x) => [key(x.past), x.past]));
-    e.panel.webview.postMessage(this.withWindows({ type: 'allSessions', rows: res.list.map((x) => ({ key: key(x.past), kind: x.past.kind, title: x.past.title, how: x.how, when: x.when, open: x.open, tab: !!this.tabOn(x.past), elsewhere: x.past.elsewhere })), failed: res.failed || [] }));
+    e.panel.webview.postMessage(this.withWindows({ type: 'allSessions', rows: res.list.map((x) => ({ key: key(x.past), kind: x.past.kind, title: x.past.title, how: x.how, when: x.when, open: x.open, tab: !!this.tabOn(x.past), elsewhere: x.past.elsewhere })), failed: res.failed || [] }, this.others.groups(e.all)));
   }
   /** Whether the page with entry `e` is there still, an editor tab's or another window's. */
   hasPage(e) { return [...this.panels.values(), ...this.guests.all()].includes(e); }
@@ -10116,8 +10223,12 @@ class PerchView {
     this.sendTabs();
     this.sendRules();   // the tab in front now, its rule
     this.sendRepos();   // and its lists
+    // its row is a plain one at once, and has the last that its process wrote, which it does as it ends
+    if (s.conversations().length) { this.sendSessions(); gone.then(() => this.sendSessions()); }
   }
 
+  /** Where a relative path in what chat `s` says is looked for, in this order: its own folder, then the window's. */
+  fileRoots(s) { return [...new Set([...(s ? [s.workdir()] : []), ...this.windowFolders(), cwd()])]; }
   /**
    * Which of the paths named in a tab's messages are files here, told to the page that asked: it links those (note 220).
    * A relative one is looked for in the tab's folder, then in the window's. A network share is not looked at: that would
@@ -10125,7 +10236,7 @@ class PerchView {
    */
   async findFiles(s, paths, from) {
     const path = require('path'), { stat } = require('fs').promises, home = require('os').homedir();
-    const roots = [...new Set([s.workdir(), ...(vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath), cwd()])], files = {};
+    const roots = this.fileRoots(s), files = {};
     await Promise.all(paths.map(async (p) => {
       if (typeof p !== 'string' || !p || /^[\\/]{2}/.test(p)) return;
       const full = /^~[\\/]/.test(p) ? path.join(home, p.slice(2)) : p;
@@ -10154,11 +10265,12 @@ class PerchView {
     return true;
   }
   /**
-   * A link in an answer that names a file, as `path`, `path#L12`, `path#L12-L20`, or `path:12`. It is looked for in every
-   * workspace folder here, and opens in the window of the click (`ui`), beside the chats there. `listed`: a row of the
-   * side bar's lists, whose Markdown opens rendered (listedMarkdown.js).
+   * A link in an answer that names a file, as `path`, `path#L12`, `path#L12-L20`, or `path:12`. A relative one is looked
+   * for in the folder of the chat `s` that says it, if one does, then in the window's, as findFiles does. It opens in the
+   * window of the click (`ui`), beside the chats there. `listed`: a row of the side bar's lists, whose Markdown opens
+   * rendered (listedMarkdown.js).
    */
-  async openTarget(target, listed = false, ui = this.here) {
+  async openTarget(target, listed = false, ui = this.here, s = null) {
     const fs = require('fs'), path = require('path');
     const own = this.ownRule(target);   // one of Agentic Works' own, from the Rules tab: the extension's document in this window, its text in another
     if (own) { await ui.showText({ text: own, language: 'markdown' }, { at: target }); return; }
@@ -10170,13 +10282,12 @@ class PerchView {
     let file = m[1]; try { file = decodeURIComponent(file); } catch (_) { /* it is not encoded */ }
     if (!file) return;
     const from = Number(m[2] || m[4]) || 0, to = Math.max(from, Number(m[3]) || 0);
-    const roots = [...new Set([...(vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath), cwd()])];
-    const hit = (path.isAbsolute(file) ? [file] : roots.map((r) => path.join(r, file))).find((p) => { try { return fs.statSync(p).isFile(); } catch (_) { return false; } });
+    const hit = (path.isAbsolute(file) ? [file] : this.fileRoots(s).map((r) => path.join(r, file))).find((p) => { try { return fs.statSync(p).isFile(); } catch (_) { return false; } });
     if (!hit) { ui.message({ level: 'warn', text: `Perch: ${file} is not a file in this workspace.` }); return; }
     await ui.showFile({ file: hit, from, to, listed });
   }
   /** The text of Agentic Works' own rule at that address, as the document that activate provides; '' for any other. */
-  ownRule(address) { return RuleLines.codeRule(address) || (address === NeedsRule.DEFAULT_RULE ? NeedsRule.defaultRule() : address === Topic.DEFAULT_RULE ? Topic.defaultRule() : ''); }
+  ownRule(address) { const doc = OWN_RULES.get(address); return doc ? doc() : RuleLines.codeRule(address); }
   /** Where a file opens in this window: beside the chats, not among them, in the first group that has none. */
   besideChats() {
     const other = ((vscode.window.tabGroups && vscode.window.tabGroups.all) || []).find((g) => !(g.tabs || []).some(isChatTab));
@@ -10230,10 +10341,11 @@ class PerchView {
   async writeName(s, r) {
     const agent = s.agent;
     if (agent && typeof agent.rename === 'function' && r.kind === s.kind && r.id === s.agentSessionId) {
-      try { if (await agent.rename(s.title)) return; }
+      try { if (await agent.rename(s.title)) { this.sendSessions(); return; } }
       catch (e) { this.trace(`tab "${s.title}": its process did not take the name (${(e && e.message) || e}), so it is written to the record`); }
     }
     await s.lastRead.writes(r.kind, r.id, () => renameSession(r.kind, r.id, s.title, { dir: s.workdir() }));
+    this.sendSessions();
   }
   /** Give an open tab the title of its record, unless the name is the user's. @returns {boolean} whether it changed */
   adoptTitle(s, t) {
@@ -10242,7 +10354,7 @@ class PerchView {
     if (t.named) s.named = true;     // the record's name is one a user gave it
     if (t.title === s.title) return false;
     s.title = t.title; s.titled = true;
-    this.sendTabs(); this.persist();
+    this.sendTabs(); this.persist(); this.sendSessions();
     return true;
   }
 
@@ -10258,10 +10370,12 @@ class PerchView {
     // a tab that has been on both vendors has a record with each, and its name is written to every one (note 222)
     const records = []; for (const p of s.periods) if (p.resume && !records.some((r) => r.kind === p.kind && r.id === p.resume)) records.push({ kind: p.kind, id: p.resume });
     if (!records.some((r) => r.kind === s.kind && r.id === s.agentSessionId)) records.push({ kind: s.kind, id: s.agentSessionId });
+    s.naming++;   // its process may take a while to take it
     for (const r of records) {
       try { await this.writeName(s, r); }
       catch (e) { ui.message({ level: 'warn', text: `Perch: this tab keeps its name, but ${r.kind === 'claude' ? 'Claude Code' : 'Codex'}'s record of the session could not be given it. ${e.message}` }); }
     }
+    s.naming--;
   }
 
   askName(current, ui = this.here) {
@@ -10367,6 +10481,7 @@ class PerchView {
     if (there && !there.before) return { name, error: this.others.rename(there, name) ? '' : closeFirst(there.said) };
     try { await renameSession(past.kind, past.id, name, { dir: cwd() }); }
     catch (e) { return { name, error: `the session could not be renamed. ${e.message}` }; }
+    this.sendSessions();
     return { name, error: '' };
   }
 
@@ -10406,6 +10521,7 @@ class PerchView {
     if (open) this.closeSession(open.id);
     try { await deleteSession(past.kind, past.id, { dir: cwd(), codex }); }
     catch (e) { return `the session could not be deleted. ${e.message}`; }
+    this.sendSessions();
     return '';
   }
 
@@ -10440,7 +10556,7 @@ class PerchView {
   }
 
   /** `msg`, which tells a page of this folder's sessions, with the groups of the user's other windows, if any. */
-  withWindows(msg, windows = this.others.groups()) { return windows.length ? { ...msg, windows } : msg; }
+  withWindows(msg, windows) { return windows.length ? { ...msg, windows } : msg; }
   /**
    * How a list shows a session of this folder that no tab here has: with `elsewhere`, the name of the other window that
    * has it open, and the name of its tab there (OtherWindows.openThere, read once for the list); else as it is.
@@ -10487,7 +10603,7 @@ class PerchView {
     const rename = { iconPath: new vscode.ThemeIcon('edit'), tooltip: 'Rename session' }, del = { iconPath: new vscode.ThemeIcon('trash'), tooltip: 'Delete session' };
     // shown whatever is typed
     const fresh = (withNew ? this.freshKinds() : []).map((k) => ({ label: `$(add) New ${k.tab}`, fresh: k.kind, gateway: k.gateway, alwaysShow: true }));
-    const theirs = this.others.groups().flatMap((g) => [{ label: g.head, kind: vscode.QuickPickItemKind.Separator }, ...(g.note ? [{ label: g.note, note: true }] : []),
+    const theirs = this.others.groups(new Set(list.map(({ past }) => past.kind + ':' + past.id))).flatMap((g) => [{ label: g.head, kind: vscode.QuickPickItemKind.Separator }, ...(g.note ? [{ label: g.note, note: true }] : []),
       ...g.rows.map((x) => ({ label: x.title || '(untitled)', description: x.word, iconPath: this.stillIcon(x.kind), there: { pid: g.pid, sid: x.sid } }))]);
     if (theirs.length) theirs.push({ label: '', kind: vscode.QuickPickItemKind.Separator });   // and a line above this folder's own
     qp.items = fresh.concat(theirs, list.map(({ past, how, when, open }) => (
@@ -10558,13 +10674,14 @@ class PerchView {
    * Makes the two folders of rules a tab's agent writes when asked to, and follows them for the Rules tab: the tabs' topic
    * rules (Topic.ruleDir, skills/agentic-works-topic), and the user's own rule for Needs you (NeedsRule.ruleDir,
    * skills/agentic-works-needs-you), which a tab of any window may write. And the to-do list's, for the side bar: any
-   * window may change it (note 290). At the start, and again as a tab's agent starts (ensureAgent). A folder is watched,
-   * as an editor's save may replace a file; the watches never keep the process running.
+   * window may change it (note 290); and the one in it that an agent leaves a new to-do in (TodoList.newDir,
+   * skills/agentic-works-todo), which comes onto the list. At the start, and again as a tab's agent starts (ensureAgent).
+   * A folder is watched, as an editor's save may replace a file; the watches never keep the process running.
    */
   watchRules() {
-    const fs = require('fs'), rules = () => this.sendRules();
+    const fs = require('fs'), rules = () => this.sendRules(), todo = () => this.sendTodo();
     for (const [dir, ours, tell] of [[Topic.ruleDir(), Topic.ruleId, rules], [NeedsRule.ruleDir(), (name) => name === NeedsRule.RULE_NAME, rules],
-      [TodoList.todoDir(), (name) => name === TodoList.NAME, () => this.sendTodo()]]) {
+      [TodoList.todoDir(), (name) => name === TodoList.NAME, todo], [TodoList.newDir(), TodoList.isNew, todo]]) {
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
       if (this.rulesWatch.has(dir)) continue;
       const w = fs.watch(dir, { persistent: false }, (_event, name) => {
@@ -10576,32 +10693,11 @@ class PerchView {
     }
   }
 
-  /** The to-do list as its file has it now, told to the side bar alone (note 290); `more`: how what it asked went (askedTodo). */
-  sendTodo(more = {}) {
-    if (!this.sidebar.view || !this.sidebar.ready) return;
-    let items = [], error = '';
-    try { items = TodoList.read(TodoList.todoDir()); } catch (e) { error = `The to-do list could not be read. ${e.message}`; }
-    this.sidebar.view.webview.postMessage({ type: 'todo', items, error, ...more });
-  }
-  /** What the side bar asks of the to-do list: a change of it, or one's words on the clipboard, which marks it as copied. */
-  async askedTodo(msg) {
-    const dir = TodoList.todoDir(), more = {}, typed = typeof msg.text === 'string' ? msg.text : '';
-    let failed = typed ? `the to-do "${typed}" could not be saved` : 'the to-do list could not be changed';
-    try {
-      if (msg.do === 'edit' && !TodoList.read(dir).some((x) => x.id === msg.id)) throw new Error('it was removed in another window');
-      if (msg.do === 'copy') {
-        const one = TodoList.read(dir).find((x) => x.id === msg.id);
-        if (one) {
-          failed = 'the to-do could not be copied'; await vscode.env.clipboard.writeText(one.text); more.copied = one.id;
-          failed = 'the to-do was copied, but could not be marked as copied'; TodoList.change(dir, { do: 'copied', id: one.id });
-        }
-      } else TodoList.change(dir, msg);
-    } catch (e) {
-      vscode.window.showErrorMessage(`Perch: ${failed}: ${String((e && e.message) || e)}`);
-      more.failed = true; if (typed) more.back = typed;
-    }
-    this.sendTodo(more);
-  }
+  /**
+   * The to-do list as its file has it now, with what agents left for it, told to the side bar alone, and what rings to
+   * its icon (note 290; todoHost.js).
+   */
+  sendTodo() { this.todos.show(); }
 
   /**
    * What the Sessions list says of a session whose open tab waits for an account (note 232), by its row's key: the tabs
@@ -10635,14 +10731,15 @@ class PerchView {
       there[key] = open.get(key);
       if (there[key].title !== undefined) p.title = there[key].title;
     }
-    return { windows: this.others.groups(), there };
+    return { windows: this.others.groups(this.pastByKey), there };
   }
   /**
-   * That told to the sidebar as a chat of theirs changes, and each minute (publishOpen), with no list read: not where
+   * That told to the sidebar as a chat of theirs changes, and each minute (publishOpen), by the list as it is: not where
    * its page was told so last, nor before its first list, which has it.
    */
   sendWindows() {
     if (!this.sidebar.ready || !this.windowsTold) return;
+    this.listTheirs();
     const now = this.windowsNow(), told = JSON.stringify(now);
     if (told === this.windowsTold) return;
     this.windowsTold = told;
@@ -10754,16 +10851,10 @@ class PerchView {
     if (!this.sidebar.view || !this.sidebar.ready) return;
     const gen = this.pastGen = (this.pastGen || 0) + 1, { dir, chat } = this.chatInFront();
     this.listsFor = dir;
+    if (!this.sessionsSoon?.late) this.sessionsSoon = null;   // the sessions are read here: no need for what was asked for just now (sendSessions)
     this.repos.scan();   // beside the rest, and not waited for: what it finds is told by itself (sendRepos)
-    let res; try { res = await listSessions({ dir: cwd(), limit: 200 }); } catch (_) { res = { sessions: [], failed: ['claude', 'codex'] }; }
-    const kept = await keptBySession(claudeProjectsDir());   // what was trimmed off each Claude session (note 280)
+    await this.readSessions();
     if (gen !== this.pastGen || !this.sidebar.view) return;
-    this.pastByKey = new Map();
-    const sessions = res.sessions.map((p) => {
-      const key = p.kind + ':' + p.id, open = this.owner(p.kind, p.id);
-      this.pastByKey.set(key, p);
-      return { key, kind: p.kind, title: open && open.unsaved ? open.title : p.title, when: ago(p.updatedAt), open: !!open, file: p.file || '', size: sizeText(p.size, kept.get(p.id)) };
-    });
     // the explorer's other tabs: what Claude Code (and Codex, for skills and MCP) load there, read from their files
     const E = require('./explorer'), list = (f) => { try { return f({ dir }) || []; } catch (_) { return []; } };
     // the company's skills first, each with its switch (listCompanySkills), then the rest, each with who has it (allSkills)
@@ -10794,10 +10885,75 @@ class PerchView {
     this.reposTold = JSON.stringify(repos);
     if (turn !== this.reposTurn) this.sendRepos();   // a later answer may be told already: that one again, after this
     const tab = this.context.globalState.get(EXPLORER_TAB_KEY) || 'sessions';
-    const waits = this.waitsNow(); this.waitsTold = JSON.stringify(waits);
-    const now = this.windowsNow(); this.windowsTold = JSON.stringify(now);
-    for (const x of sessions) Object.assign(x, now.there[x.key]);
-    this.sidebar.view.webview.postMessage(this.withWindows({ type: 'past', tab, skills, rules: this.rulesNow(), mcp, agents, commands, sessions, waits, failed: res.failed || [], trim: trimConfig(cfg), keep: this.keepNow(), repos }, now.windows));
+    this.sidebar.view.webview.postMessage({ type: 'past', tab, skills, rules: this.rulesNow(), mcp, agents, commands, ...this.sessionsNow(), trim: trimConfig(cfg), keep: this.keepNow(), repos });
+  }
+  /**
+   * The past sessions, read from the agents' records: what the Sessions list goes by from then on (sessionsNow), unless a
+   * reading that began later has been taken meanwhile. With each, what it says of its size, and of what was trimmed off
+   * it (note 280).
+   */
+  async readSessions() {
+    const turn = this.sessionsTurn = (this.sessionsTurn || 0) + 1;
+    let res; try { res = await listSessions({ dir: cwd(), limit: 200 }); } catch (_) { res = { sessions: [], failed: ['claude', 'codex'] }; }
+    const kept = await keptBySession(claudeProjectsDir());
+    if (turn < (this.sessionsTaken || 0)) return;
+    this.sessionsTaken = turn; this.pastFailed = res.failed;
+    this.pastByKey = new Map(res.sessions.map((p) => [`${p.kind}:${p.id}`, { ...p, sizeSaid: sizeText(p.size, kept.get(p.id)) }]));
+  }
+  /**
+   * What the Sessions list shows, by those records: a row for each, with its tab here, if one has it, and with what waits
+   * (waitsNow) and the other windows (windowsNow) add. Made as it is sent, so that all of it is as it is then. A tab's
+   * own name counts until its record has it.
+   */
+  sessionsNow() {
+    const now = this.windowsNow(), waits = this.waitsNow();   // windowsNow first: a session gets the name that its chat has there
+    this.windowsTold = JSON.stringify(now); this.waitsTold = JSON.stringify(waits);
+    const sessions = [...this.pastByKey].map(([key, p]) => {
+      const open = this.owner(p.kind, p.id), own = open && (open.unsaved || open.naming);
+      return { key, kind: p.kind, title: own ? open.title : p.title, when: ago(p.updatedAt), open: !!open, file: p.file || '', size: p.sizeSaid, ...now.there[key] };
+    });
+    return this.withWindows({ sessions, waits, failed: this.pastFailed }, now.windows);
+  }
+  /**
+   * The Sessions list read again and told by itself: wherever a session's record changes, or which tab has it. A new chat
+   * is being answered (listNew), a tab on a session opened or closed, a session named or deleted. Not as each turn ends:
+   * two hundred records take a tenth of a second and more. Several calls are one reading, a moment after the last, and
+   * none where the whole list is read meanwhile (sendPast). A `late` one waits longer, and is read all the same: Claude
+   * Code writes what was said only a tenth of a second later, and the answer can begin before that.
+   * Nothing is read for a sidebar that isn't in view: it has the whole list as it comes back (resolveWebviewView).
+   */
+  sendSessions(late = !!this.sessionsSoon?.late) {
+    const soon = this.sessionsSoon = { late };
+    this.later(late ? 250 : 50, () => { if (soon === this.sessionsSoon) { this.sessionsSoon = null; this.tellSessions(); } });
+  }
+  async tellSessions() {
+    const inView = () => this.sidebar.ready && this.sidebar.view.visible !== false;
+    if (!inView()) return;
+    await this.readSessions();
+    if (inView()) this.sidebar.view.webview.postMessage({ type: 'sessions', ...this.sessionsNow() });
+  }
+  /**
+   * A tab's agent answers, or its turn is over: the list is read where it hasn't the conversation yet, as in a new chat,
+   * and after a /clear. One that it never has, such as another folder's, is looked for ever more seldom: the 1st, 2nd,
+   * 4th, 8th … time.
+   */
+  listNew(s) {
+    const { agentSessionId: id } = s;
+    if (!id || this.pastByKey?.has(`${s.kind}:${id}`)) return;
+    if (s.newTo !== id) { s.newTo = id; s.newAsks = 0; }
+    if (!(++s.newAsks & (s.newAsks - 1))) this.sendSessions(true);
+  }
+  /**
+   * A chat at rest in another window on this desktop is in that window's group only as the list hasn't it, and it may
+   * have begun since that was read: it is looked for as one of this window's own is (listNew), each time that one of
+   * those windows tells of something, or a minute has passed.
+   */
+  listTheirs() {
+    for (const key of this.others.unlisted(this.pastByKey)) {
+      const asks = (this.theirAsks.get(key) || 0) + 1;
+      this.theirAsks.set(key, asks);
+      if (!(asks & (asks - 1))) this.sendSessions(true);
+    }
   }
 
   /**
@@ -11111,6 +11267,7 @@ class PerchView {
     this.profileGroups.dispose();    // nor their labels, and which accounts are out
     for (const w of this.rulesWatch.values()) w.close();   // nor the rules a tab's agent writes, nor the to-do list
     this.rulesWatch.clear(); for (const t of this.rulesTimers.values()) clearTimeout(t);
+    this.todos.close(); this.badgeView.dispose();
     this.budget.dispose();           // a reading or a sign-in going is stopped, with its timers
     if (this.windowWatch) this.windowWatch.dispose();
     this.voice.dispose();
@@ -11145,6 +11302,7 @@ function activate(context) {
   try { perch.watchIconPicks(); } catch (e) { perch.trace(`profiles: the icons' file is not followed: ${(e && e.message) || e}`); }
   // the Rules tab follows the rules tabs' agents write; Agentic Works' own are read-only documents of the extension's scheme
   try { perch.watchRules(); } catch (e) { perch.trace(`rules: their folders are not followed: ${(e && e.message) || e}`); }
+  perch.sendTodo();   // its alerts ring, and have their number on the icon, before the side bar was ever opened
   context.subscriptions.push(vscode.workspace.registerTextDocumentContentProvider(Topic.RULE_SCHEME,
     { provideTextDocumentContent: (uri) => perch.ownRule(String(uri)) || Topic.defaultRule() }));
   // terminal claude's gateway address follows the company address that answers: at a tab's start, and once now
@@ -11169,6 +11327,7 @@ function activate(context) {
     vscode.window.registerWebviewViewProvider('perch.main', toldSideBar(context, 'perch.main', perch), { webviewOptions: { retainContextWhenHidden: true } }),
     vscode.window.registerWebviewPanelSerializer(PANEL_TYPE, perch),
     vscode.window.registerWebviewPanelSerializer(SHARED_TYPE, { deserializeWebviewPanel: async (panel, state) => perch.others.tabs.restore(panel, state, (title) => tabName(title) === tabName(panel.title)) }),
+    vscode.window.registerFileDecorationProvider(tabLook(vscode)),
     vscode.commands.registerCommand('perch.new', thereOr('new', () => perch.pickNew())),
     vscode.commands.registerCommand('perch.newInSidebar', () => perch.pickNewInSidebar()),
     vscode.commands.registerCommand('perch.open', () => perch.open()),
@@ -11289,7 +11448,7 @@ function activate(context) {
     vscode.commands.registerCommand('perch.removeSecretExceptions', () => perch.removeSecretExceptions()),
     vscode.commands.registerCommand('perch.secretCheck.offForFolder', thereOr('secretCheckOff', () => perch.secretFolder(false))),
     vscode.commands.registerCommand('perch.secretCheck.onForFolder', thereOr('secretCheckOn', () => perch.secretFolder(true))),
-    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('agents.codebaseIndex')) perch.searchChanged(); if (e.affectsConfiguration('agents.secretCheck')) perch.secretChanged(); if (e.affectsConfiguration('agents.topic')) perch.topicChanged(); else if (RULE_SECTIONS.some((k) => e.affectsConfiguration(k))) perch.sendRules(); if (e.affectsConfiguration('agents.trimTranscripts')) perch.sendTrim(); if (e.affectsConfiguration('agenticWorks.agents')) perch.syncTabButtons(); if (e.affectsConfiguration('agents.otherWindows')) perch.syncOthers(); }),
+    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('agents.codebaseIndex')) perch.searchChanged(); if (e.affectsConfiguration('agents.secretCheck')) perch.secretChanged(); if (e.affectsConfiguration('agents.topic')) perch.topicChanged(); else if (RULE_SECTIONS.some((k) => e.affectsConfiguration(k))) perch.sendRules(); if (e.affectsConfiguration('agents.trimTranscripts')) perch.sendTrim(); if (e.affectsConfiguration('agenticWorks.agents')) perch.syncTabButtons(); if (e.affectsConfiguration('agents.otherWindows')) perch.syncOthers(); if (e.affectsConfiguration('agents.todoAlerts')) perch.sendTodo(); if (['agents.todoAlerts', 'agents.todoOffers'].some((k) => e.affectsConfiguration(k))) perch.sendTabs(); }),
     ...(vscode.workspace.onDidChangeWorkspaceFolders ? [vscode.workspace.onDidChangeWorkspaceFolders(() => { perch.searchChanged(); perch.secretChanged(); })] : []),   // a folder added or removed: the search covers it, or not, from each tab's next process; a tab's secret check may now be its folder's
     { dispose: () => perch.dispose() },
   );

@@ -4,6 +4,7 @@ const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const path = require('path');
 const { JSDOM } = require('jsdom');
 
+const ROW_CHAT = fs.readFileSync(path.join(__dirname, '..', 'media', 'rowChat.js'), 'utf8');
 const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'list.js'), 'utf8');
 const CSS = fs.readFileSync(path.join(__dirname, '..', 'media', 'list.css'), 'utf8');
 
@@ -15,7 +16,7 @@ function page({ css = false, width } = {}) {
   w.acquireVsCodeApi = () => ({ postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))), getState: () => saved, setState: (s) => { saved = s; } });
   w.addEventListener('error', (e) => errors.push(String(e.error)));
   if (width) w.innerWidth = width;
-  w.eval(SCRIPT);
+  w.eval(ROW_CHAT); w.eval(SCRIPT);
   const send = (data) => w.dispatchEvent(new w.MessageEvent('message', { data }));
   return { w, d: w.document, posted, send, errors };
 }
@@ -110,16 +111,6 @@ test('Needs you with none is a plain line: no click, key or arrow, its words und
   assert.deepStrictEqual(is(), PLAIN, 'folded by him: its words show all the same');
   p.send(state({ needs: { count: 1, line: '1', rows: [needsRows[0]], note: null } }));
   assert.deepStrictEqual([is().slice(0, 5), shown(p, p.d.querySelector('.needs .row'))], [['button', 0, 'false', '▸', 'pointer'], false]);
-  // Not for you's rows alone are nothing to fold (Sean, 2026-12-28: "didn't we say that Needs you folder clicking will be
-  // disabled if there's nothing?"): their line shows, though he had folded Needs you, and opens with its own arrow
-  p.send(state({ needs: { ...NONE, folded: [row({ id: 'f1' })] } }));
-  assert.deepStrictEqual([is(), shown(p, foldHead(p))], [PLAIN, true]);
-  click(p.w, head); key('Enter'); key(' ');
-  assert.deepStrictEqual([is(), shown(p, foldHead(p))], [PLAIN, true], 'a click or a key does nothing');
-  click(p.w, foldHead(p));
-  assert.deepStrictEqual([is(), foldHead(p).getAttribute('aria-expanded'), shown(p, foldOf(p).querySelector('.row'))], [PLAIN, 'true', true]);
-  p.send(state({ needs: { count: 1, line: '1', rows: [needsRows[0]], note: null, folded: [row({ id: 'f1' })] } }));
-  assert.deepStrictEqual([is().slice(0, 4), shown(p, foldHead(p))], [['button', 0, 'false', '▸'], false], 'his fold is back with the next email');
   assert.deepStrictEqual(p.errors, []);
 });
 
@@ -407,90 +398,22 @@ test('a row with a tip has it as its title; one without has none', () => {
   assert.ok(!rows[1].hasAttribute('title'));
 });
 
-// ---- Not for you (note 610): the threads a model is sure ask nothing of him, folded at the bottom of Needs you, each
-// with its kind in its preview's place, Needs me beside its Clear, and Clear all on the line while it is open
-const foldRows = [
-  row({ id: 'f1', name: 'Kim Lee', subject: 'Acme weekly', preview: 'a newsletter', clearable: true, fold: true, kind: 'newsletter', emailId: 'e1' }),
-  row({ id: 'f2', name: 'Ben Carter', subject: 'Office closed Friday', preview: 'an announcement', clearable: true, fold: true, kind: 'announcement', emailId: 'e2' }),
-];
-const withFold = (o) => state({ needs: Object.assign({ count: 1, line: '1 · Last checked 05:40', rows: [needsRows[0]], folded: foldRows, note: null }, o) });
-const foldOf = (p) => p.d.querySelector('.needs .fold');
-const foldHead = (p) => p.d.querySelector('.needs .fold .fold-head');
-const foldShown = (p) => [...p.d.querySelectorAll('.fold .fold-list .row')].filter((r) => shown(p, r));
-
-test("Not for you: a line after Needs you's rows with its count, closed at first; a click opens it, its rows say their kind and have Needs me before their Clear", () => {
-  const p = page({ css: true }); p.send(withFold());
-  const head = foldHead(p);
-  assert.ok(p.d.querySelector('.needs-list').compareDocumentPosition(foldOf(p)) & p.w.Node.DOCUMENT_POSITION_FOLLOWING, "after Needs you's list");
-  assert.deepStrictEqual([shown(p, head), head.getAttribute('role'), head.querySelector('.tw').textContent, head.querySelector('.ql-name').textContent,
-    head.querySelector('.ql-line').textContent, head.getAttribute('aria-expanded')], [true, 'button', '▸', 'Not for you — model\'s guess', '2', 'false']);
-  assert.strictEqual(foldOf(p).querySelector('.fold-list').getAttribute('aria-label'), 'Not for you — model\'s guess', 'its list goes by the same name');
-  assert.deepStrictEqual([foldShown(p).length, shown(p, head.querySelector('button.clear-all'))], [0, false], 'closed: no rows, no Clear all');
-  const before = p.posted.length;
-  click(p.w, head);
-  assert.strictEqual(p.posted.length, before, 'opening it asks the extension nothing');
-  const rows = foldShown(p);
-  assert.deepStrictEqual([head.getAttribute('aria-expanded'), head.querySelector('.tw').textContent], ['true', '▾']);
-  assert.deepStrictEqual(rows.map((r) => [r.querySelector('.name').textContent, r.querySelector('.subject').textContent, r.querySelector('.preview').textContent]),
-    [['Kim Lee', 'Acme weekly', 'a newsletter'], ['Ben Carter', 'Office closed Friday', 'an announcement']]);
-  const me = rows[0].querySelector('button.needs-me');
-  assert.deepStrictEqual([me.textContent, me.title], ['Needs me', 'Needs me: back to Needs you']);
-  assert.ok(me.compareDocumentPosition(rows[0].querySelector('button.clear')) & p.w.Node.DOCUMENT_POSITION_FOLLOWING, 'beside Clear, before it');
-  assert.ok(shown(p, head.querySelector('button.clear-all')), 'open: Clear all on its line');
-  assert.strictEqual(p.d.querySelectorAll('.needs-list .needs-me').length, 0, "Needs you's own rows have no Needs me");
-  p.send(withFold());
-  assert.strictEqual(foldShown(p).length, 2, 'open as the next state comes, for the page');
-  key(p.w, head.querySelector('button.clear-all'), 'Enter');
-  assert.strictEqual(head.getAttribute('aria-expanded'), 'true', 'Enter on Clear all folds nothing');
-  key(p.w, head, 'Enter');
-  assert.deepStrictEqual([head.getAttribute('aria-expanded'), foldShown(p).length], ['false', 0], 'Enter on its line closes it');
-  key(p.w, head, ' ');
-  assert.deepStrictEqual([head.getAttribute('aria-expanded'), foldShown(p).length], ['true', 2], 'Space opens it');
+// Sean, 2026-12-31: "from email sidebar as well", after "notcfor you folder on teams sidebar, remove it" (note 610)
+test("Needs you is its line, its note and its rows, with nothing under them, and a row of it has two buttons, its chat's and Clear", () => {
+  const p = page({ css: true });
+  p.send(state({ needs: { count: 1, line: '1 · Last checked 05:40', rows: [needsRows[0]], note: null } }));
+  const sec = p.d.querySelector('.needs');
+  assert.deepStrictEqual([...sec.children].map((e) => e.className), ['needs-head', 'note needs-note', 'list needs-list']);
+  assert.deepStrictEqual([...sec.querySelectorAll('.row button')].map((b) => b.title), ["Open this email thread's Claude chat", 'Clear: done, or not for me']);
 });
 
 // Clear is a check mark with its whole tooltip, as in the thread tab and in Teams' and Jira's Needs you (Sean,
 // 2026-12-21: "dismissing one line sometimes is x mark, other times check mark. can we unify?", then "yes" to ✓)
-test('Clear on a row of Needs you and of Not for you is a ✓: "Clear: done, or not for me"', () => {
-  const p = page({ css: true }); p.send(withFold());
-  click(p.w, foldHead(p));
-  const clears = [...p.d.querySelectorAll('.needs-list .row button.clear'), ...foldShown(p).map((r) => r.querySelector('button.clear'))];
-  assert.ok(p.d.querySelector('.needs-list .row button.clear') && foldShown(p).length, 'rows of both, each with a Clear');
-  for (const c of clears) {
-    assert.deepStrictEqual([c.textContent, c.title, c.getAttribute('aria-label')], ['✓', 'Clear: done, or not for me', 'Clear']);
-  }
-});
-
-test('Not for you: Needs me posts the thread and the email its row was shown for, Clear on its row posts clear, neither opens it; the row opens', () => {
-  const p = page(); p.send(withFold());
-  click(p.w, foldHead(p));
-  const r = p.d.querySelectorAll('.fold-list .row')[1];
-  const n = p.posted.length;
-  click(p.w, r.querySelector('button.needs-me'));
-  click(p.w, r.querySelector('button.clear'));
-  assert.deepStrictEqual(p.posted.slice(n), [{ type: 'needsMe', id: 'f2', emailId: 'e2' }, { type: 'clear', id: 'f2', emailId: 'e2' }]);
-  click(p.w, r);
-  assert.deepStrictEqual(p.posted.at(-1), { type: 'open', id: 'f2' });
-});
-
-test('Not for you: Clear all posts the rows shown, each thread with its email, and leaves the line open', () => {
-  const p = page(); p.send(withFold());
-  const head = foldHead(p);
-  click(p.w, head);
-  const n = p.posted.length;
-  click(p.w, head.querySelector('button.clear-all'));
-  assert.deepStrictEqual(p.posted.slice(n), [{ type: 'clearAll', rows: [{ id: 'f1', emailId: 'e1' }, { id: 'f2', emailId: 'e2' }] }]);
-  assert.deepStrictEqual([head.getAttribute('aria-expanded'), p.d.querySelectorAll('.fold-list .row').length], ['true', 2], 'still open');
-});
-
-test('Not for you: none folded, no line; Needs you folded, it goes with it', () => {
-  const p = page({ css: true }); p.send(state({ needs: { count: 1, line: '1', rows: [needsRows[0]], note: null } }));
-  assert.strictEqual(shown(p, foldHead(p)), false, 'a state with no fold');
-  p.send(withFold({ folded: [] }));
-  assert.strictEqual(shown(p, foldHead(p)), false, 'none folded');
-  p.send(withFold());
-  assert.strictEqual(shown(p, foldHead(p)), true);
-  click(p.w, p.d.querySelector('.needs-head'));
-  assert.strictEqual(shown(p, foldHead(p)), false, 'Needs you folded');
+test('Clear on a row of Needs you is a ✓: "Clear: done, or not for me"', () => {
+  const p = page({ css: true }); p.send(state({ needs: { count: 2, line: '2', rows: needsRows, note: null } }));
+  const clears = [...p.d.querySelectorAll('.needs-list .row button.clear')];
+  assert.strictEqual(clears.length, 2);
+  for (const c of clears) assert.deepStrictEqual([c.textContent, c.title, c.getAttribute('aria-label')], ['✓', 'Clear: done, or not for me', 'Clear']);
 });
 
 // the side bar dragged closed (note 101, 2026-12-20): the host hears when the view is at the side bar's
@@ -701,8 +624,7 @@ test('XSS: the address and the subject in the lines are text', () => {
 
 test('Needs me on an Inbox row is hidden until hover, and always there where nothing hovers', () => {
   const p = page({ css: true }); p.send(state({ rows: [inboxRow()] }));
-  const me = inList(p)[0].querySelector('button');
-  assert.ok(me.classList.contains('needs-me'));
+  const me = inList(p)[0].querySelector('button.needs-me');
   assert.strictEqual(p.w.getComputedStyle(me).visibility, 'hidden');
   // jsdom computes neither :hover nor (hover: none): the sheet's own rules say so
   const touch = [...p.d.styleSheets[0].cssRules].filter((r) => r.type === 4 && /hover:\s*none/.test(r.media.mediaText)).flatMap((m) => [...m.cssRules]);
@@ -831,12 +753,52 @@ test("a row's body is its top line, its subject line and its preview: no line be
   assert.deepStrictEqual([...inList(p)[0].querySelector('.body').childNodes].map((e) => e.className), ['line top', 'line subject-line', 'preview']);
 });
 
-test('Not for you closed draws none of its rows; open, all of them', () => {
-  const p = page(); p.send(withFold());
-  const drawn = () => p.d.querySelectorAll('.fold .fold-list .row').length;
-  assert.strictEqual(drawn(), 0);
-  click(p.w, foldHead(p));
-  assert.strictEqual(drawn(), 2);
+// ---- a row's button for its thread's Claude chat (note 224, "From a row of a side bar"; the button itself and its line:
+// test/rowChat.test.js of the root)
+/** A thread in Needs you and, by two of its emails, in the Inbox, whose third row is a draft in the same thread. */
+function withChats() {
+  const p = page();
+  const of = (emailId, o) => row({ id: 't1', emailId, name: 'Kim Lee', subject: 'Budget', ...o });
+  p.again = () => p.send(state({ needs: { count: 1, line: '1', rows: [of('e1', { clearable: true })], note: null },
+    rows: [of('e2', { needsMe: true, ruleOf: { address: 'kim@example.com', subject: 'Budget' } }), of('e1'), of('e3', { draft: true })] }));
+  p.again(); p.send({ type: 'claudeChatIcon', on: true, icon: null }); p.posted.length = 0;
+  p.buttons = () => [...p.d.querySelectorAll('.rowchat')];
+  return p;
+}
+
+test("each row has the button of its thread's Claude chat, after its subject; a draft, which opens in Outlook, has none", () => {
+  const p = withChats();
+  const parts = (rows) => rows.map((r) => [...r.querySelector('.subject-line').children].map((x) => x.className));
+  assert.deepStrictEqual([parts(inNeeds(p)), parts(inList(p))],
+    [[['subject', 'rowchat', 'clear']], [['subject', 'rowchat', 'needs-me'], ['subject', 'rowchat'], ['subject']]]);
+  assert.deepStrictEqual(p.buttons().map((b) => b.title), Array(3).fill("Open this email thread's Claude chat"));
+  assert.ok(p.d.body.classList.contains('rowchat-on'), 'the icon the host gives is its');
+});
+
+test("a click on it asks for that thread's chat, and opens no tab and clears nothing", () => {
+  const p = withChats();
+  for (const b of p.buttons()) click(p.w, b);
+  const asked = (rowKey, emailId) => ({ id: 't1', emailId, subject: 'Budget', name: 'Kim Lee', type: 'claudeChat', row: rowKey });
+  assert.deepStrictEqual(p.posted, [asked('needs:e1', 'e1'), asked('list:e2', 'e2'), asked('list:e1', 'e1')]);
+  click(p.w, inList(p)[0].querySelector('.subject'));
+  assert.deepStrictEqual(p.posted.slice(3), [{ type: 'open', id: 't1' }], 'the rest of the row opens the thread, as it did');
+});
+
+test("what there is to say of a click stands under the row clicked, not under the thread's other ones, also once the rows are drawn anew", async () => {
+  const p = withChats(), text = 'Its chat is open in the works window.';
+  const under = () => [...inNeeds(p), ...inList(p)].map(({ nextElementSibling: n }) => (n && n.className === 'rowchat-note' ? n.textContent : null));
+  p.send({ type: 'claudeChatNote', row: 'needs:e1', text });
+  assert.deepStrictEqual(under(), [text, null, null, null]);
+  p.again(); await null;
+  assert.deepStrictEqual(under(), [text, null, null, null]);
+  p.send({ type: 'claudeChatNote', row: 'list:e1', text });
+  assert.deepStrictEqual([under(), p.errors], [[null, null, text, null], []]);
+});
+
+test('drawn anew, the button with the keyboard still has it', async () => {
+  const p = withChats(); p.d.hasFocus = () => true;
+  p.buttons()[2].focus(); p.again(); await null;
+  assert.strictEqual(p.d.activeElement, p.buttons()[2]);
 });
 
 test('a state without Needs you, without its rows, or without rows draws none, and closes a line open; nothing throws', () => {

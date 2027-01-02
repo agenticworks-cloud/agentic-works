@@ -1,13 +1,14 @@
 'use strict';
-// A message that a rule of his own words lets go is as if it hadn't come (note 612): the row is again what it was for
-// before it. Conversations played through the check and its folder: polls, passes, runs, and what he does
+// A message that is let go, by a rule of his own words (note 612) or as the model is sure it asks nothing (note 610), is
+// as if it hadn't come: the row is again what it was for before it. Conversations played through the check and its
+// folder: polls, passes, runs, and what he does
 require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const { createNeedsStore } = require('../src/needsStore');
 const { createNeedsCheck } = require('../src/needsCheck');
-const { marksOf, beneath, reasonOf, mentionOver } = require('../src/needsYou');
-const { decide } = require('../src/ahead');
+const { marksOf, beneath, letsGo, reasonOf, mentionOver, pageRow, rowRecord } = require('../src/needsYou');
+const { decide, VERDICT_KINDS } = require('../src/ahead');
 
 const at = (hm) => `2026-11-17T${hm}:00Z`;
 const NAMES = { me: 'Sean Ahn', a: 'Ana Silva', b: 'Ben Doe', d: 'Dana Fox' };
@@ -21,9 +22,13 @@ function judged(text) {
   return [true, null];
 }
 
+/** Whether a message is let go once it is judged: an invite, or where each is an @mention any that asks nothing. */
+const goes = (kind, text) => judged(text)[1] === 'yourRule' || (kind !== 'oneOnOne' && judged(text)[0] === false);
+
 /**
  * One conversation, of a kind of record: 'oneOnOne', 'group' (each message an @mention of him unless it says not) or
- * 'channel' (each in a thread of its own unless it says which). `model` is judged unless a test puts another there.
+ * 'channel' (each in a thread of its own unless it says which). `model` is judged unless a test puts another there: it
+ * is asked with the message's text, and with what the run read.
  * With more `windows`, each has a check of its own on the one folder, polls by itself, and in a channel searches by
  * itself, so that one finds later what another had; what he does, he does in the first.
  */
@@ -108,12 +113,12 @@ function play(kind, { windows = 1 } = {}) {
       const his = list.find(isHis), its = list.find((m) => m.id === item.reasonId);
       const theirs = list.filter((m) => !isHis(m) && !m.deletedDateTime && (!his || m.createdDateTime > his.createdDateTime));
       if (!theirs.length) { claim.state = 'failed'; return t; }   // nothing from others after his last
-      const [asks, k] = t.model(its.body.content), whole = theirs.includes(its);
+      const [asks, k] = t.model(its.body.content, theirs), whole = theirs.includes(its), to = theirs[0].createdDateTime;
       if (whole) ran.add(its.id);
-      const verdict = whole ? Object.assign({ asks, kind: k, for: item.at, at: when }, marksOf(list, 'me', item, k)) : null;
-      const under = whole && k === 'yourRule' ? beneath(list, 'me', item, store.since()) : null;
+      const verdict = whole ? Object.assign({ asks, kind: k, for: item.at, at: when, to }, marksOf(list, 'me', item, k)) : null;
+      const under = letsGo(item.rule, verdict) ? beneath(list, 'me', item, store.since()) : null;
       late();
-      check.keepTldr(item.key, { lines: [`about ${item.reasonId}`], count: 1, unit: 'message', to: theirs[0].createdDateTime, at: when }, alive, verdict, under);
+      check.keepTldr(item.key, { lines: [`about ${item.reasonId}`], count: 1, unit: 'message', to, at: when }, alive, verdict, under);
       return drawn();
     },
     /** Time passes, with polls and runs of these windows, until none is made any more. */
@@ -128,29 +133,32 @@ function play(kind, { windows = 1 } = {}) {
       n.channelShown(key, (m) => (m.postId || m.id) === thread);
       return drawn();
     },
-    row: () => all[0].view.rows[0] || all[0].view.folded[0],
+    /** The row it has, `fold: true` for one that a sure no has taken out of Needs you: a page drawn before that came may
+     *  still have it for a click. */
+    row: () => { const [r] = all[0].view.drawn; return r && { ...pageRow(r), fold: r.fold }; },
     clears() { const { at: to, fold } = t.row(); if (!fold) cleared = to; n.clear(key, to); return drawn(); },
-    /** Clear all, in Not for you. */
-    clearsAll() { n.clearAll(all[0].view.folded.map(({ key: k, at: to }) => ({ key: k, at: to }))); return drawn(); },
     /** Whether the row that is up has something for him yet, that he hasn't answered (in a channel, in its thread or by a
-     *  post) nor cleared: its own message or an earlier one that asks, or that is an invite no run has judged; or its own,
-     *  not read yet, that a run can't tell of, or in a one-to-one any but an invite. */
+     *  post) nor cleared: its own message or an earlier one that asks, or that no run has judged of those to let go; or its
+     *  own, not read yet, that a run can't tell of, or in a one-to-one any but an invite. */
     waits() {
       const { at: its } = t.row();
       return messages.some((m) => {
-        const [asks, k] = judged(m.body.content), time = m.createdDateTime, unread = !(channel ? seen.has(m.id) : read && read >= time);
+        const [asks] = judged(m.body.content), time = m.createdDateTime, unread = !(channel ? seen.has(m.id) : read && read >= time);
         return m.from.user.id !== 'me' && time <= its && !(cleared >= time)
-          && (asks || (k === 'yourRule' ? !ran.has(m.id) : time === its && unread && (asks === null || kind === 'oneOnOne')))
+          && (asks || (goes(kind, m.body.content) ? !ran.has(m.id) : time === its && unread && (asks === null || kind === 'oneOnOne')))
           && !messages.some((x) => isHis(x) && x.createdDateTime > time && (!channel || [m.thread, x.id].includes(x.thread)));
       });
     },
     /** Whether a run has judged this message. */
     judgedOne: (id) => ran.has(id),
-    needsMe() { n.needsMe(key, all[0].view.folded[0].at); return drawn(); },
+    /** Needs me, which the row of a message let go had in the builds before 2026-12-31. */
+    needsMe() { store.put({ key, held: t.row().at }); for (const w of all) w.n.render(); return t; },
     get runs() { return runs; },
-    /** Where the conversation is, the same in every window: ['up' or 'fold', the row's text], or null. */
+    /** Where the conversation is, the same in every window: ['up', the row's text] in Needs you; ['out', the kind of the
+     *  verdict that took its row out]; or null, when it has none. */
     get now() {
-      const [its, ...others] = all.map(({ view: { rows, folded } }) => (rows.length ? ['up', rows[0].preview] : folded.length ? ['fold', folded[0].preview] : null));
+      const why = (w) => VERDICT_KINDS[rowRecord(w.n.record(key), off).verdict.kind];
+      const [its, ...others] = all.map((w) => (w.view.rows.length ? ['up', w.view.rows[0].preview] : w.view.drawn.length ? ['out', why(w)] : null));
       for (const other of others) assert.deepStrictEqual(other, its, 'the same in every window');
       return its;
     },
@@ -158,7 +166,7 @@ function play(kind, { windows = 1 } = {}) {
   };
   return t;
 }
-const FOLDED = ['fold', 'by your rule'];
+const OUT = ['out', 'by your rule'];
 /** Whether a mention still gives the channel's own line its @. */
 const called = (t, id) => !mentionOver(t.n.record(t.key), { id, time: at(id.slice(1)) });
 const KINDS = ['oneOnOne', 'group', 'channel'], CHATS = ['oneOnOne', 'group'];
@@ -221,7 +229,7 @@ test('a message no run has judged, since an invite came right after it, is taken
         t.says('d', '09:20', 'hello').settle();
         assert.deepStrictEqual(read(t, 'd09:20', '09:30'), HELLO, `${its}: and the one after that`);
         const { now } = t.answers('09:40', { thread: 'd09:20' }).settle();
-        assert.ok(!now || now[0] === 'fold', `${its}: until he answers`);
+        assert.ok(!now || now[0] === 'out', `${its}: until he answers`);
       }
       // its own run goes once it may, and then it is what that says
       const judgedToo = two().settle();
@@ -231,7 +239,7 @@ test('a message no run has judged, since an invite came right after it, is taken
     // one that no invite kept from its run is no ask, as with no rule
     const plain = play(kind).says('b', '08:00', LUNCH).settle().says('a', '09:00', 'The build is green').says('d', '09:01', 'hello').settle();
     const { now } = { now: read(plain, 'd09:01', '09:10') };
-    assert.ok(!now || now[0] === 'fold', `${kind}: replaced by another message`);
+    assert.ok(!now || now[0] === 'out', `${kind}: replaced by another message`);
   }
 });
 
@@ -243,17 +251,17 @@ test("an invite's question holds up no message that came while its run was out, 
       if (kind === 'channel') t.shows('d09:01'); else t.reads('09:01');
       t.says('b', '09:02', LUNCH).poll();
     } }).settle();
-    assert.ok(!t.now || t.now[0] === 'fold', `${kind}: ${t.now}`);
+    assert.ok(!t.now || t.now[0] === 'out', `${kind}: ${t.now}`);
   }
 });
 
-test('an invite in several messages: each is let go in its turn, and the row goes to the fold', () => {
+test('an invite in several messages: each is let go in its turn, and the row goes', () => {
   for (const kind of KINDS) {
     for (const between of [true, false]) {   // a poll after each, or one for them all
       const told = `${kind}, ${between ? 'a poll after each' : 'one poll'}`, poll = (t) => (between ? t.poll() : t);
       const t = play(kind);
       poll(poll(t.says('b', '10:00', 'Lunch today?')).says('b', '10:01', 'At 12:30?')).says('b', '10:02', 'Or lunch tomorrow?');
-      assert.deepStrictEqual([t.settle().now, t.runs], [FOLDED, 3], told);
+      assert.deepStrictEqual([t.settle().now, t.runs], [OUT, 3], told);
       // an ask under them is still there, though no poll had it
       const u = play(kind);
       poll(poll(u.says('a', '09:00', NUMBERS)).says('b', '10:01', 'Lunch today?')).says('b', '10:02', 'At 12:30?');
@@ -267,7 +275,7 @@ test('in a channel: two mentions found in one pass, in either order; the one tha
     const t = play('channel');
     t.says('a', '09:00', RELEASE).says('b', '10:00', LUNCH).poll({ order }).settle();
     assert.deepStrictEqual(t.now, up('channel', 'a', RELEASE), order[0]);
-    assert.deepStrictEqual(t.clears().now, FOLDED, `${order[0]}: cleared, and the other is only in the fold`);
+    assert.deepStrictEqual(t.clears().now, OUT, `${order[0]}: cleared, and the other has no row in Needs you`);
   }
 });
 
@@ -276,17 +284,17 @@ test("in a channel: what another window's search finds later stays what it was: 
   const invited = (t) => t.says('b', '10:00', LUNCH).poll().settle();
   for (const [told, now, t] of [
     ['two invites let go, over an ask', ask, invited(two()).says('d', '10:02', 'At 12:30?').poll().settle()],
-    ['the ask answered before the invite', FOLDED, invited(two().answers('09:10', { thread: 'a09:00' }).poll())],
-    ['the ask answered after it', FOLDED, invited(two()).answers('10:10', { thread: 'a09:00' }).poll()],
-    ['the ask behind an FYI', FOLDED, invited(two().says('d', '09:20', 'The build is green').poll().settle())],
-    ['the ask behind another, answered', FOLDED, invited(two().says('d', '09:20', RELEASE).poll().settle()).answers('10:10', { thread: 'd09:20' }).poll()],
-    ["the ask behind another, answered before that one's run", FOLDED, invited(two().says('d', '09:20', RELEASE).poll().answers('09:30', { thread: 'd09:20' }).poll())],
+    ['the ask answered before the invite', OUT, invited(two().answers('09:10', { thread: 'a09:00' }).poll())],
+    ['the ask answered after it', OUT, invited(two()).answers('10:10', { thread: 'a09:00' }).poll()],
+    ['the ask behind an FYI, let go too', ask, invited(two().says('d', '09:20', 'The build is green').poll().settle())],
+    ['the ask behind another, answered', OUT, invited(two().says('d', '09:20', RELEASE).poll().settle()).answers('10:10', { thread: 'd09:20' }).poll()],
+    ["the ask behind another, answered before that one's run", OUT, invited(two().says('d', '09:20', RELEASE).poll().answers('09:30', { thread: 'd09:20' }).poll())],
   ]) {
     const { runs } = t;
     assert.deepStrictEqual(t.now, now, told);
     assert.deepStrictEqual(t.finds({ window: 1 }).now, now, `${told}: found again`);
     assert.deepStrictEqual([t.settle([1, 0]).now, t.runs], [now, runs], `${told}: and no run more`);
-    if (now === ask) assert.deepStrictEqual(t.clears().now, FOLDED, `${told}: cleared, and only the invites are left`);
+    if (now !== OUT) assert.deepStrictEqual(t.clears().now, OUT, `${told}: cleared, and only the invites are left`);
   }
 });
 
@@ -302,7 +310,7 @@ test('in a channel: whatever he answers, reads or clears, and the search finds l
       t.says('a', '09:00', RELEASE).settle().says('d', '09:20', FYI).settle().says('b', '09:30', 'hello');
       lunch('09:40', { thread: 'b09:30' }).settle().sends('10:00', { thread: 'd09:20' }).settle().shows('b09:30');
     }],
-    ...['d09:20', null].map((thread) => [`what he writes in Teams itself, ${thread ? "in an FYI's thread" : 'as a post'}, ends the ask before that`, null, (t, lunch) => {
+    ...['d09:20', null].map((thread) => [`what he writes in Teams itself, ${thread ? "in an FYI's thread, is no" : 'as a post, is an'} answer to the ask before that`, thread ? HELLO : null, (t, lunch) => {
       t.says('a', '09:00', RELEASE).settle().says('d', '09:20', FYI).settle();
       lunch('09:30').settle().answers('10:00', { thread }).settle().says('b', '10:10', 'hello').settle().shows('b10:10');
     }]),
@@ -414,8 +422,8 @@ test('in a channel: whatever he answers, reads or clears, and the search finds l
       t.says('a', '09:00', RELEASE).answers('09:10', { thread: 'a09:00' }).says('a', '09:20', 'hello', { thread: 'a09:00' }).poll();
       lunch('09:30').settle().says('b', '09:40', 'hello').settle().shows('b09:40');
     }],
-    ...['answers', 'sends'].map((how) => [`an invite between an FYI and a message in its thread, once he has answered there (${how})`, null, (t, lunch) => {
-      t.says('a', '09:00', RELEASE).settle().says('d', '09:10', FYI).settle();
+    ...['answers', 'sends'].map((how) => [`an invite between two messages of one thread, once he has answered there (${how})`, null, (t, lunch) => {
+      t.says('a', '09:00', RELEASE).settle().says('d', '09:10', 'hello').settle();
       lunch('09:20', { text: 'Join us for lunch' }).says('d', '09:30', 'hello', { thread: 'd09:10' });
       lunch('09:40').poll()[how]('09:50', { thread: 'd09:10' });
     }]),
@@ -432,7 +440,7 @@ test('in a channel: whatever he answers, reads or clears, and the search finds l
       t.says('a', '09:00', RELEASE).lags('a09:00');
       lunch('09:10').settle().shows('b09:10').settle().has('a09:00');
     }],
-    ['or cleared it from Not for you', ASK, (t, lunch) => {
+    ['or cleared it, from a page drawn before it was let go', ASK, (t, lunch) => {
       t.says('a', '09:00', RELEASE).lags('a09:00');
       lunch('09:10').settle();
       if (t.row()) assert.strictEqual(t.clears().now, null, 'cleared');
@@ -449,10 +457,10 @@ test('in a channel: whatever he answers, reads or clears, and the search finds l
   }
 });
 
-test('in a channel: an invite he has read leaves Not for you, also over a question that waits only with the next message', () => {
+test('in a channel: an invite he has read is over, also with a question before it that waits only with the next message', () => {
   const t = play('channel');
   t.says('a', '09:00', RELEASE).lags('a09:00').says('d', '09:30', 'hello').settle().shows('d09:30').says('b', '09:40', LUNCH).settle();
-  assert.deepStrictEqual(t.has('a09:00').settle().now, FOLDED);
+  assert.deepStrictEqual(t.has('a09:00').settle().now, OUT);
   assert.strictEqual(t.shows('b09:40').settle().now, null);
   // or over one that is closed, as the pass finds only after the invite: he had posted in the channel before the one after
   // it, or written in that one's thread
@@ -460,7 +468,7 @@ test('in a channel: an invite he has read leaves Not for you, also over a questi
     const u = play('channel').says('a', '09:00', RELEASE).settle().says('d', '09:10', 'Where shall we eat?', { mention: false, id: 'root' }).answers('09:20', { thread });
     u.says('d', '09:30', 'hello', { thread: 'root' }).finds().run().says('b', '09:40', LUNCH).settle();
     assert.deepStrictEqual(u.now, up('channel', 'd', 'hello'));
-    assert.deepStrictEqual(u.shows('root').settle().now, FOLDED, `${thread}`);
+    assert.deepStrictEqual(u.shows('root').settle().now, OUT, `${thread}`);
     assert.strictEqual(u.shows('b09:40').settle().now, null, `${thread}`);
   }
 });
@@ -471,11 +479,17 @@ test('in a channel: a question found late waits with each that came after it, al
   assert.deepStrictEqual(t.now, up('channel', 'd', 'hello'));
 });
 
+test('in a channel: an ask has the row again under an invite, also once the search finds an FYI from between the two', () => {
+  const FYI = 'The build is green', its = up('channel', 'a', NUMBERS);
+  const t = play('channel').says('a', '09:00', NUMBERS).settle().says('d', '09:20', FYI).lags('d09:20').says('b', '10:00', LUNCH).settle();
+  assert.deepStrictEqual([t.now, t.has('d09:20').settle().now], [its, its]);
+});
+
 test('in a channel: a slow pass, with what he wrote in the thread before the invite, undoes nothing that he did with it since', () => {
   for (const [told, does] of [['read', (t) => t.shows('root')], ['cleared', (t) => t.clears()], ['answered', (t) => t.sends('10:20', { thread: 'root' })]]) {
     const t = play('channel').says('b', '09:00', 'Where shall we eat?', { mention: false, id: 'root' }).answers('09:10', { thread: 'root' });
     t.says('b', '10:00', LUNCH, { thread: 'root' }).poll().settle();
-    assert.deepStrictEqual(t.now, FOLDED, told);
+    assert.deepStrictEqual(t.now, OUT, told);
     does(t).n.channelAnswered(t.key, 'b10:00', at('09:10'), () => true);
     t.n.render();
     assert.strictEqual(t.now, null, told);
@@ -521,15 +535,15 @@ test("he answers from the part's own box: the ask goes at once, by a reply in it
       t.says('a', '09:00', NUMBERS).poll().run().says('b', '10:00', LUNCH).poll().settle();
       t.sends('11:00', { thread });
       // the invite, in a thread of its own, isn't answered by a reply in the other
-      assert.deepStrictEqual(t.now, thread ? FOLDED : null, `${kind}, ${thread}`);
-      assert.deepStrictEqual(t.settle().now, thread ? FOLDED : null, `${kind}, ${thread}: and stays so`);
+      assert.deepStrictEqual(t.now, thread ? OUT : null, `${kind}, ${thread}`);
+      assert.deepStrictEqual(t.settle().now, thread ? OUT : null, `${kind}, ${thread}: and stays so`);
       if (thread) assert.strictEqual(t.shows('b10:00').settle().now, null, 'the invite, read, is over: nothing waits any more');
     }
   }
   // before the invite was judged, too
   const t = play('channel');
   t.says('a', '09:00', RELEASE).poll().run().says('b', '10:00', LUNCH).poll().sends('10:10', { thread: 'a09:00' }).settle();
-  assert.deepStrictEqual(t.now, FOLDED);
+  assert.deepStrictEqual(t.now, OUT);
   assert.strictEqual(t.shows('b10:00').settle().now, null);
 });
 
@@ -538,7 +552,8 @@ test("in a chat he answers from the part's own box a message that no poll has ha
     for (const first of [NUMBERS, 'The build is green']) {
       const t = play(kind).says('a', '09:00', first).settle().says('b', '10:00', LUNCH).settle();
       t.says('d', '11:00', RELEASE).sends('11:05');
-      assert.deepStrictEqual(t.store.get(t.key).before.map((e) => e.mine), [undefined], `${kind}: the record has one answer for all in it`);
+      const { before = [] } = t.store.get(t.key);   // (an FYI that mentions him was let go itself, so it isn't kept)
+      assert.deepStrictEqual(before.map((e) => e.mine), kind === 'group' && first !== NUMBERS ? [] : [undefined], `${kind}: the record has one answer for all in it`);
       assert.deepStrictEqual([t.now, t.poll().now, t.settle().now], [null, null, null], `${kind}: ${first}`);
     }
   }
@@ -558,15 +573,15 @@ test("in a channel: a reply in one mention's thread leaves an ask in another wai
 
 test("in a channel: what he writes in the invite's thread takes the invite out, and answers no ask before it, whatever comes after", () => {
   for (const how of ['answers', 'sends']) {
-    for (const fyi of [false, true]) {   // the ask is the row's under the invite, or it was behind an FYI
+    for (const fyi of [false, true]) {   // with an FYI between the two, or none
       for (const thread of [null, 'b09:10']) {   // what comes after is in a thread of its own, or in the invite's
-        const t = play('channel'), told = `${how}${fyi ? ', behind an FYI' : ''}${thread ? ", then in the invite's thread" : ''}`;
+        const its = up('channel', 'a', NUMBERS), t = play('channel'), told = `${how}${fyi ? ', behind an FYI' : ''}${thread ? ", then in the invite's thread" : ''}`;
         t.says('a', '09:00', NUMBERS).poll().run();
         if (fyi) t.says('d', '09:05', 'The build is green').poll().settle();
         t.says('b', '09:10', LUNCH).poll().settle();
-        assert.deepStrictEqual(t.now, fyi ? FOLDED : up('channel', 'a', NUMBERS), told);
+        assert.deepStrictEqual(t.now, its, told);
         t[how]('09:30', { thread: 'b09:10' }).settle();
-        assert.deepStrictEqual(t.now, fyi ? ['fold', 'an FYI'] : up('channel', 'a', NUMBERS), told);
+        assert.deepStrictEqual(t.now, its, `${told}: the invite answered`);
         for (const hm of ['09:40', '09:50']) {
           t.says('b', hm, 'hello', { thread }).poll().settle().shows(thread || `b${hm}`).settle();
           assert.deepStrictEqual(t.now, up('channel', 'b', 'hello'), `${told}, ${hm}: read, and the ask still waits`);
@@ -609,7 +624,7 @@ test('what he had answered before the invite came, or an ask after it, though no
   for (const kind of CHATS) {
     const t = play(kind);
     t.says('a', '09:00', NUMBERS).poll().answers('09:30').says('b', '10:00', LUNCH).poll().settle();
-    assert.deepStrictEqual([t.now, t.runs], [FOLDED, 1], kind);
+    assert.deepStrictEqual([t.now, t.runs], [OUT, 1], kind);
     const u = play(kind).says('a', '09:00', NUMBERS).poll().run().says('b', '10:00', LUNCH).poll().settle();
     assert.strictEqual(u.says('d', '10:10', RELEASE).answers('10:20').poll().settle().now, null, `${kind}: after it`);
   }
@@ -634,7 +649,7 @@ test('in a channel: as an ask goes, one from before it that he has answered in T
   const ask = up('channel', 'd', RELEASE), t = two(), u = two(), v = two();
   assert.deepStrictEqual([t.now, t.answers('09:30').poll().now], [ask, null], 'both, by a post');
   assert.deepStrictEqual(u.answers('09:30', { thread: 'a09:00' }).poll().now, ask);
-  assert.deepStrictEqual(u.answers('09:40', { thread: 'd09:10' }).poll().now, FOLDED, 'each in its own thread');
+  assert.deepStrictEqual(u.answers('09:40', { thread: 'd09:10' }).poll().now, OUT, 'each in its own thread');
   assert.deepStrictEqual(v.answers('09:40', { thread: 'd09:10' }).poll().now, up('channel', 'a', NUMBERS), 'only the later one');
 });
 
@@ -647,7 +662,7 @@ test('in a channel: an ask he has answered in its own thread holds up no invite 
     assert.deepStrictEqual(t.says('a', '09:30', LUNCH).settle().now, more ? up('channel', 'b', RELEASE) : up('channel', 'd', RELEASE));
     t.sends('09:40', { thread: 'b09:00' }).sends('09:50', { thread: 'd09:20' });
     if (more) t.sends('09:55', { thread: 'b09:25' });
-    assert.deepStrictEqual(t.settle().now, FOLDED, `${more ? 'two' : 'one'} found with it`);
+    assert.deepStrictEqual(t.settle().now, OUT, `${more ? 'two' : 'one'} found with it`);
   }
 });
 
@@ -655,37 +670,36 @@ test('a question that his rule let go holds nothing up, though what came after i
   for (const kind of ['group', 'channel']) {
     const t = play(kind);
     t.says('b', '09:00', LUNCH).says('b', '09:01', 'ok, thanks!').says('b', '09:02', 'Join us for lunch').settle();
-    assert.deepStrictEqual([t.now, t.runs], [FOLDED, 3], kind);
+    assert.deepStrictEqual([t.now, t.runs], [OUT, 3], kind);
     t.says('a', '10:00', 'hello').settle();
     assert.deepStrictEqual(t.now, up(kind, 'a', 'hello'), kind);
     assert.strictEqual((kind === 'channel' ? t.shows('a10:00') : t.reads('10:10')).settle().now, null, `${kind}: read, and nothing waits`);
   }
 });
 
-test('what the row was for before goes by its own verdict: in the fold, or until he has read it', () => {
+test('what the row was for before goes by its own verdict: out, or until he has read it', () => {
   for (const kind of KINDS) {
     const read = (t, thread) => (kind === 'channel' ? t.shows(thread) : t.reads('10:30')).settle().now;
     const t = play(kind);
     t.says('a', '09:00', 'The build is green').poll().run().says('b', '10:00', LUNCH).poll().settle();
-    // an FYI folds an @mention, and is up in a one-to-one until he has read it
-    assert.deepStrictEqual(t.now, kind === 'oneOnOne' ? ['up', 'The build is green'] : FOLDED, kind);
-    // (a chat is read as a whole; in a channel the FYI, in a thread of its own, is in the fold again)
-    assert.deepStrictEqual(read(t, 'b10:00'), kind === 'channel' ? ['fold', 'an FYI'] : null, `${kind}: read`);
+    // an FYI that mentions him was let go itself; in a one-to-one it is up until he has read it
+    assert.deepStrictEqual(t.now, kind === 'oneOnOne' ? ['up', 'The build is green'] : OUT, kind);
+    assert.strictEqual(read(t, 'b10:00'), null, `${kind}: read, and nothing is left`);
     // unsure, judged as the invite came: its verdict finds it
     const u = play(kind);
     u.says('a', '09:00', 'hello').poll().run({ late: () => u.says('b', '09:01', LUNCH).poll() }).settle();
     assert.deepStrictEqual([u.now, u.runs], [up(kind, 'a', 'hello'), 2], `${kind}: no run more for it`);
     assert.strictEqual(u.tip, kind === 'channel' ? 'about a09:00' : 'about b09:01', kind);
-    assert.deepStrictEqual(read(u, 'a09:00'), kind === 'channel' ? FOLDED : null, `${kind}: unsure, and read`);
+    assert.deepStrictEqual(read(u, 'a09:00'), kind === 'channel' ? OUT : null, `${kind}: unsure, and read`);
   }
 });
 
-test('Needs me on an invite his rule had let go holds against what comes after it: a thanks, or another invite', () => {
+test('Needs me on an invite his rule had let go, as an older build has it, holds against what comes after it: a thanks, or another invite', () => {
   for (const kind of KINDS) {
     for (const next of ['ok, thanks!', 'Or lunch tomorrow?']) {
       const t = play(kind);
       t.says('b', '10:00', LUNCH, { id: 'root' }).poll().run();
-      assert.deepStrictEqual(t.now, FOLDED, kind);
+      assert.deepStrictEqual(t.now, OUT, kind);
       assert.deepStrictEqual(t.needsMe().now, up(kind, 'b', LUNCH), kind);
       t.says('b', '10:30', next, { thread: 'root' }).poll().settle();
       // a mention's thanks is judged by itself, as after Needs me on any other no
@@ -701,49 +715,39 @@ test('a Clear of the row covers the invite after it in a chat, and nothing of be
     assert.strictEqual(t.clears().now, null, kind);
     assert.strictEqual(t.settle().now, null, `${kind}: and stays so`);
     t.says('b', '11:00', 'Or lunch tomorrow?').poll().settle();
-    assert.deepStrictEqual(t.now, FOLDED, kind);
+    assert.deepStrictEqual(t.now, OUT, kind);
   }
 });
 
-test('in a channel: an FYI from before an invite is in Not for you again once he has answered or read the invite, until he is done with that one too', () => {
-  const FYI = ['fold', 'an FYI'], two = () => play('channel').says('a', '09:00', 'The build is green').settle().says('b', '10:00', LUNCH).settle();
-  /** What he may do with one of the two. */
-  const ways = (id, hm) => ({ read: (t) => t.shows(id), 'answered in Teams': (t) => t.answers(hm, { thread: id }).poll(), 'answered here': (t) => t.sends(hm, { thread: id }) });
-  for (const [first, does] of Object.entries(ways('b10:00', '10:10'))) {
-    const ends = { ...ways('a09:00', '10:20'), cleared: (t) => t.clears(), 'cleared with all': (t) => t.clearsAll() };
-    for (const [then, ended] of Object.entries(ends)) {
-      const t = two(), told = `the invite ${first}, the FYI ${then}`;
-      assert.deepStrictEqual(t.now, FOLDED, told);
-      assert.deepStrictEqual([does(t).now, t.settle().now, called(t, 'a09:00')], [FYI, FYI, true], told);
-      assert.deepStrictEqual([ended(t).now, t.settle().now, called(t, 'a09:00'), t.runs], [null, null, false, 2], told);
-    }
-  }
-  // Needs me on it is for that one; and he may be done with it before he is with the invite
-  assert.deepStrictEqual(two().shows('b10:00').needsMe().settle().now, up('channel', 'a', 'The build is green'));
-  for (const [first, does] of Object.entries(ways('a09:00', '10:10'))) {
-    const t = does(two());
-    assert.deepStrictEqual([t.now, t.shows('b10:00').now], [FOLDED, null], `the FYI ${first}`);
+test("in a channel: an FYI and an invite, each let go: what he does with the later one is for that alone, and the other has its @ on the channel's line still", () => {
+  const two = () => play('channel').says('a', '09:00', 'The build is green').settle().says('b', '10:00', LUNCH).settle();
+  const calls = (t) => ['a09:00', 'b10:00'].map((id) => called(t, id));
+  assert.deepStrictEqual([two().now, calls(two())], [OUT, [true, true]]);
+  for (const [what, does] of Object.entries({
+    read: (t) => t.shows('b10:00'), 'answered in Teams': (t) => t.answers('10:10', { thread: 'b10:00' }).poll(),
+    'answered here': (t) => t.sends('10:10', { thread: 'b10:00' }), 'cleared, from a page drawn before it was let go': (t) => t.clears(),
+  })) {
+    const t = two();
+    assert.deepStrictEqual([does(t).now, t.settle().now, calls(t), t.runs], [null, null, [true, false], 2], what);
   }
 });
 
-test("in a channel: a Clear of the invite's row is for an FYI behind it too, whose @ goes from the channel's line, and never for an ask", () => {
-  const t = play('channel').says('a', '09:00', 'The build is green').settle().says('b', '10:00', LUNCH).settle();
-  assert.deepStrictEqual([t.now, called(t, 'a09:00'), called(t, 'b10:00')], [FOLDED, true, true]);
-  assert.deepStrictEqual([t.clears().now, called(t, 'a09:00'), called(t, 'b10:00')], [null, false, false]);
-  // nor for one that is up again by the time of a click on the invite's row, as a page drawn before that has it
+test("in a channel: a Clear of the invite's row, as a page drawn before it was let go has it, is for no ask behind it", () => {
+  // nor for another that is up again by the time of the click
   for (const text of [NUMBERS, 'hello']) {
     const u = play('channel').says('a', '09:00', text).settle().says('b', '10:00', LUNCH).settle();
     u.n.clear(u.key, at('10:00'));
     assert.deepStrictEqual([u.now, called(u, 'a09:00'), called(u, 'b10:00')], [up('channel', 'a', text), true, false]);
   }
-  // nor for an ask that the FYI hid: that is in Not for you again, and the ask still waits, with what comes next too
+  // nor for an ask with an FYI between the two: it has its row, and still waits with what comes next
+  const ask = up('channel', 'a', NUMBERS), clears = (x) => { x.n.clear(x.key, at('10:00')); return x; };
   const v = play('channel').says('a', '09:00', NUMBERS).settle().says('d', '09:30', 'The build is green').settle().says('b', '10:00', LUNCH).settle();
-  assert.deepStrictEqual([v.clears().now, called(v, 'd09:30'), called(v, 'b10:00')], [['fold', 'an FYI'], true, false]);
+  assert.deepStrictEqual([v.now, clears(v).now, called(v, 'd09:30'), called(v, 'b10:00')], [ask, ask, true, false]);
   assert.deepStrictEqual(v.says('b', '10:10', 'hello').settle().shows('b10:10').settle().now, up('channel', 'b', 'hello'), 'read, and the ask still waits');
   // nor when one more came between them, which he has answered in its thread
   const w = play('channel').says('a', '09:00', NUMBERS).settle().says('d', '09:30', 'The build is green').settle();
   w.says('d', '09:40', RELEASE).says('b', '10:00', LUNCH).settle().answers('10:05', { thread: 'd09:40' }).settle();
-  assert.deepStrictEqual([w.now, w.clears().now, called(w, 'd09:30'), called(w, 'b10:00')], [FOLDED, ['fold', 'an FYI'], true, false]);
+  assert.deepStrictEqual([w.now, clears(w).now, called(w, 'd09:30'), called(w, 'b10:00')], [ask, ask, true, false]);
   assert.deepStrictEqual(w.says('b', '10:10', 'hello').settle().shows('b10:10').settle().now, up('channel', 'b', 'hello'), 'read, and the ask still waits');
 });
 
@@ -768,10 +772,10 @@ test('a message after the invite, deleted: the invite is still let go, and the r
 });
 
 test('an invite judged again, for talk after it: any sure no leaves it let go, and what else the model says is up', () => {
-  for (const [again, now] of [[[false, 'passing'], ['fold', 'a mention in passing']], [[true, null], up('group', 'b', LUNCH)], [[null, null], up('group', 'b', LUNCH)]]) {
+  for (const [again, now] of [[[false, 'passing'], ['out', 'a mention in passing']], [[true, null], up('group', 'b', LUNCH)], [[null, null], up('group', 'b', LUNCH)]]) {
     const t = play('group');
     t.says('b', '10:00', LUNCH).poll().run();
-    assert.deepStrictEqual(t.now, FOLDED);
+    assert.deepStrictEqual(t.now, OUT);
     t.model = () => again;
     t.says('d', '10:20', 'I could eat', { mention: false }).poll().settle();
     assert.deepStrictEqual([t.now, t.runs], [now, 2], `${again}`);
@@ -794,47 +798,243 @@ test('one more of theirs that came as the run read the invite is judged in its t
   for (const kind of KINDS) {
     const t = play(kind);
     t.says('b', '10:00', LUNCH, { id: 'root' }).poll().says('b', '10:01', 'Or lunch at 1?', { thread: 'root' }).run();
-    assert.deepStrictEqual(t.now, FOLDED, kind);
+    assert.deepStrictEqual(t.now, OUT, kind);
     t.poll().settle();
-    assert.deepStrictEqual([t.now, t.runs], [FOLDED, 2], kind);
+    assert.deepStrictEqual([t.now, t.runs], [OUT, 2], kind);
     t.says('b', '11:00', 'Lunch tomorrow, then?', { thread: 'root' }).poll().settle();
-    assert.deepStrictEqual([t.now, t.runs], [FOLDED, 3], `${kind}: nor those after it`);
+    assert.deepStrictEqual([t.now, t.runs], [OUT, 3], `${kind}: nor those after it`);
   }
 });
 
-test('without a rule of his own, what a record keeps of before changes nothing', () => {
+test('while nothing is let go, what a record keeps of before changes nothing', () => {
   for (const kind of KINDS) {
     const t = play(kind);
-    t.says('a', '09:00', NUMBERS).poll().run().says('b', '10:00', 'The build is green').poll().settle();
+    t.says('a', '09:00', NUMBERS).poll().run().says('b', '10:00', 'hello').poll().settle();
     const r = t.store.get(t.key), { before, ...plain } = r;
     assert.strictEqual(before.length, 1, `${kind}: kept`);
     const rules = { mentionsOnly: true, channelsOn: true };
     assert.deepStrictEqual(reasonOf(r, rules), reasonOf(plain, rules), kind);
-    assert.deepStrictEqual(t.now, kind === 'oneOnOne' ? ['up', 'The build is green'] : ['fold', 'an FYI'], `${kind}: the newest one's, as before this`);
+    assert.deepStrictEqual(t.now, up(kind, 'b', 'hello'), `${kind}: the newest one's`);
+  }
+});
+
+// ---- any sure no (note 610). Sean, 2026-12-31: Not for you, where an ask waited under a later FYI, is gone
+const GREEN_FYI = 'The build is green', FYI_OUT = ['out', 'an FYI'], MENTIONS = ['group', 'channel'];
+
+test("an ask, then an FYI that mentions him: the row is the ask's again, read or not, until he answers or clears it", () => {
+  for (const kind of MENTIONS) {
+    const two = () => play(kind).says('a', '09:00', NUMBERS).settle().says('b', '10:00', GREEN_FYI).settle();
+    const t = two(), its = up(kind, 'a', NUMBERS), read = (x) => (kind === 'channel' ? x.shows('a09:00').shows('b10:00') : x.reads('10:10')).settle().now;
+    assert.deepStrictEqual([t.now, read(t)], [its, its], `${kind}: not read, and read`);
+    assert.strictEqual((two().clears().settle().now || ['out'])[0], 'out', `${kind}: cleared`);
+    for (const how of ['answers', 'sends']) assert.strictEqual((two()[how]('10:30', { thread: 'a09:00' }).settle().now || ['out'])[0], 'out', `${kind}: he ${how}`);
+    // the ask answered before the FYI came: nothing waits
+    const done = play(kind).says('a', '09:00', NUMBERS).settle().answers('09:30', { thread: 'a09:00' }).poll().says('b', '10:00', GREEN_FYI).settle();
+    assert.deepStrictEqual([done.now, read(done)], [FYI_OUT, null], `${kind}: answered before it`);
+  }
+});
+
+test("in a one-to-one: an ask he has read, then a plain thanks: the row is the ask's again; an FYI has it till he answers", () => {
+  const ask = () => play('oneOnOne').says('a', '09:00', NUMBERS).settle().reads('09:10').settle();
+  const t = ask().says('a', '10:00', 'ok, thanks!').settle();
+  assert.deepStrictEqual([t.now, t.reads('10:10').settle().now, t.answers('10:20').settle().now], [['up', NUMBERS], ['up', NUMBERS], null]);
+  // (an FYI is no row's end before he has read it: Sean, 2026-12-24)
+  const u = ask().says('a', '10:00', GREEN_FYI).settle();
+  assert.deepStrictEqual([u.now, u.reads('10:10').settle().now, u.answers('10:20').settle().now], [['up', GREEN_FYI], ['up', GREEN_FYI], null]);
+  // nor is a thanks while there is more that he hasn't read
+  const v = play('oneOnOne').says('a', '09:00', NUMBERS).settle().says('a', '10:00', 'ok, thanks!').settle();
+  assert.deepStrictEqual(v.now, ['up', 'ok, thanks!']);
+});
+
+test('an ask and an FYI of one poll: the ask, which no run had judged, has the row and gets its own run', () => {
+  for (const kind of MENTIONS) {
+    const t = play(kind).says('a', '09:00', NUMBERS).says('b', '09:01', GREEN_FYI).poll().run();
+    assert.deepStrictEqual([t.now, t.runs], [up(kind, 'a', NUMBERS), 1], `${kind}: at once`);
+    assert.deepStrictEqual([t.settle().now, t.runs], [up(kind, 'a', NUMBERS), 2], kind);
+    // two FYIs: each is let go in its turn
+    const u = play(kind).says('a', '09:00', GREEN_FYI).says('b', '09:01', 'The numbers are attached').poll().settle();
+    assert.deepStrictEqual([u.now, u.runs], [FYI_OUT, 2], `${kind}: two FYIs`);
+  }
+});
+
+test("one the model wasn't sure of, then an FYI: the first has the row again, until he has read it", () => {
+  for (const kind of MENTIONS) {
+    const t = play(kind).says('a', '09:00', 'hello').settle().says('b', '10:00', GREEN_FYI).settle();
+    assert.deepStrictEqual(t.now, up(kind, 'a', 'hello'), kind);
+    const now = (kind === 'channel' ? t.shows('a09:00') : t.reads('10:10')).settle().now;
+    assert.deepStrictEqual(now, kind === 'channel' ? FYI_OUT : null, `${kind}: read`);
+  }
+});
+
+test("in a channel: an answer in the FYI's thread is none to the ask before it; one in the ask's own, or a post, is", () => {
+  for (const how of ['answers', 'sends']) {
+    const two = () => play('channel').says('a', '09:00', NUMBERS).settle().says('b', '10:00', GREEN_FYI).settle(), its = up('channel', 'a', NUMBERS);
+    assert.deepStrictEqual(two()[how]('10:30', { thread: 'b10:00' }).settle().now, its, `he ${how} the FYI`);
+    assert.deepStrictEqual(two()[how]('10:30', { thread: 'a09:00' }).settle().now, FYI_OUT, `he ${how} the ask`);
+    assert.strictEqual(two()[how]('10:30').settle().now, null, `he ${how} both, by a post`);
+  }
+});
+
+// An ask that what came after it settles, as the model says once it has read both
+const ASKED = 'Please approve the release', SETTLED = 'Ben approved it, so never mind', NOTHING_OUT = ['out', 'nothing asked of you'];
+const settling = (...texts) => (text, read) => (text === ASKED && read.some((m) => texts.includes(m.body.content)) ? [false, 'nothing'] : text === SETTLED ? [false, 'fyi'] : judged(text));
+
+test('an ask that the talk after it settled is let go, read or not', () => {
+  const t = play('group').says('a', '09:00', ASKED).settle();
+  t.model = settling(SETTLED);
+  assert.deepStrictEqual(t.now, up('group', 'a', ASKED));
+  assert.deepStrictEqual([t.says('b', '09:30', SETTLED, { mention: false }).settle().now, t.runs], [NOTHING_OUT, 2]);
+  assert.strictEqual(t.reads('10:00').settle().now, null, 'read');
+  // with an ask from before it: that one has the row again
+  const u = play('group').says('d', '08:00', NUMBERS).settle().says('a', '09:00', ASKED).settle();
+  u.model = settling(SETTLED);
+  assert.deepStrictEqual(u.says('b', '09:30', SETTLED, { mention: false }).settle().now, up('group', 'd', NUMBERS));
+  assert.strictEqual(u.answers('10:00').settle().now, null);
+});
+
+test('once a later message is let go, the ask that has the row again is judged once more, by a run that reads both', () => {
+  for (const kind of KINDS) {
+    const same = { thread: 'a09:00' }, its = up(kind, 'a', ASKED);
+    const two = (text, model) => {
+      const t = play(kind).says('a', '09:00', ASKED).settle();
+      if (kind === 'oneOnOne') t.reads('09:10').settle();
+      t.model = model;
+      return t.says('b', '10:00', text, same).settle();
+    };
+    for (const text of kind === 'oneOnOne' ? ['ok, thanks!'] : ['ok, thanks!', SETTLED]) {
+      const t = two(text, settling(text)), out = ['out', text === SETTLED ? 'an FYI' : 'a thanks or an ok'];   // (the newest one's)
+      assert.deepStrictEqual([t.now, t.runs], [out, 3], `${kind}, ${text}: settled`);
+      const u = two(text, settling());
+      assert.deepStrictEqual([u.now, u.runs], [its, 3], `${kind}, ${text}: not settled`);
+      assert.deepStrictEqual([u.settle().now, u.runs], [its, 3], `${kind}, ${text}: and no run more`);
+    }
+    // what a rule of his own words lets go says nothing of the ask, and costs no run
+    const v = two(LUNCH, settling());
+    assert.deepStrictEqual([v.now, v.runs], [its, 2], `${kind}: an invite`);
+  }
+  // nor, in a channel, does one in another thread
+  const w = play('channel').says('a', '09:00', ASKED).settle().says('b', '10:00', GREEN_FYI).settle();
+  assert.deepStrictEqual([w.now, w.runs], [up('channel', 'a', ASKED), 2]);
+});
+
+test('two asks in a group chat, the later one settled: the earlier, which that one had taken the place of, has the row again', () => {
+  const t = play('group').says('d', '09:00', NUMBERS).settle().says('a', '09:10', ASKED).settle();
+  t.model = settling(SETTLED);
+  assert.deepStrictEqual([t.now, t.runs], [up('group', 'a', ASKED), 2]);
+  assert.deepStrictEqual(t.says('b', '09:30', SETTLED).settle().now, up('group', 'd', NUMBERS));
+  assert.strictEqual(t.answers('10:00').settle().now, null);
+});
+
+test('two asks of one check, the later one settled: the run that lets it go finds the earlier, which then has the row', () => {
+  for (const [kind, thread] of [['group', null], ['channel', 'd09:00']]) {
+    const t = play(kind).says('d', '09:00', NUMBERS).says('a', '09:10', ASKED, { thread }).settle();
+    t.model = settling(SETTLED);
+    assert.deepStrictEqual(t.now, up(kind, 'a', ASKED), kind);
+    assert.deepStrictEqual(t.says('b', '09:30', SETTLED, { thread }).settle().now, up(kind, 'd', NUMBERS), kind);
+  }
+});
+
+// Asks that were judged one by one, each of which took the place of the one before it
+const BUDGET = 'Please look at the budget', DONE = { [ASKED]: SETTLED, [BUDGET]: 'The budget is done' };
+const settled = (text, read) => (read.some((m) => m.body.content === DONE[text]) ? [false, 'nothing'] : Object.values(DONE).includes(text) ? [false, 'fyi'] : judged(text));
+/** These said one after another, each judged before the next: [from, text, its thread's first message]. */
+function said(kind, ...list) {
+  const t = play(kind);
+  t.model = settled;
+  list.forEach(([from, text, thread = null], i) => t.says(from, `09:${i}0`, text, { thread }).settle());
+  return t;
+}
+
+test('asks in several threads of a channel: once the newest is settled there, the one before it has the row again', () => {
+  const two = [['d', NUMBERS], ['a', ASKED]], t = said('channel', ...two, ['b', SETTLED, 'a09:10']);
+  assert.deepStrictEqual(t.now, up('channel', 'd', NUMBERS));
+  assert.strictEqual(t.answers('10:00', { thread: 'd09:00' }).settle().now[0], 'out', 'until he answers that');
+  // of three, each in its turn
+  const u = said('channel', ['d', NUMBERS], ['b', BUDGET], ['a', ASKED], ['b', SETTLED, 'a09:20']);
+  assert.deepStrictEqual(u.now, up('channel', 'b', BUDGET), 'the newest of them');
+  assert.deepStrictEqual(u.says('d', '10:00', DONE[BUDGET], { thread: 'b09:10' }).settle().now, up('channel', 'd', NUMBERS), 'then the one before that');
+  // he answers the newest instead: that ends those before it too, as with no message let go
+  const plain = said('channel', ...two), fyi = said('channel', ...two, ['b', GREEN_FYI]), answer = (x) => x.answers('10:00', { thread: 'a09:10' }).settle().now;
+  assert.deepStrictEqual([fyi.now, answer(plain), answer(fyi)], [up('channel', 'a', ASKED), null, FYI_OUT]);
+  assert.deepStrictEqual(fyi.says('b', '10:10', SETTLED, { thread: 'a09:10' }).says('d', '10:20', GREEN_FYI).settle().now, FYI_OUT, 'for good');
+});
+
+test('an ask from before a later one that is settled waits on, also behind a message the model was not sure of', () => {
+  const u = said('group', ['d', NUMBERS], ['b', 'hello'], ['a', ASKED]).says('b', '09:30', SETTLED).settle();
+  assert.deepStrictEqual([u.now, u.reads('10:00').settle().now], [up('group', 'b', 'hello'), up('group', 'b', 'hello')]);
+  assert.strictEqual(u.answers('10:10').settle().now, null, 'until he answers');
+  const t = said('oneOnOne', ['a', NUMBERS], ['a', 'hello'], ['a', GREEN_FYI]).reads('09:30').settle().says('a', '09:40', 'ok, thanks!').settle();
+  assert.deepStrictEqual([t.now[0], t.reads('10:00').settle().now[0], t.answers('10:10').settle().now], ['up', 'up', null]);
+  const v = said('channel', ['d', NUMBERS], ['b', 'hello'], ['a', ASKED], ['b', SETTLED, 'a09:20']);
+  assert.deepStrictEqual(v.now, up('channel', 'b', 'hello'));
+  assert.deepStrictEqual(v.shows('b09:10').settle().now, up('channel', 'b', 'hello'), 'read');
+});
+
+test("in a channel: what he does with an ask that another has taken the place of is noted with it, and it isn't brought back", () => {
+  const three = () => said('channel', ['d', NUMBERS], ['a', ASKED], ['b', GREEN_FYI]), settles = (t) => t.says('b', '10:30', SETTLED, { thread: 'a09:10' }).settle().now;
+  assert.deepStrictEqual(settles(three()), up('channel', 'd', NUMBERS), 'not answered');
+  const t = three().sends('10:00', { thread: 'd09:00' });
+  assert.deepStrictEqual([t.now, called(t, 'd09:00')], [up('channel', 'a', ASKED), false], 'the other ask still waits');
+  t.says('b', '10:30', SETTLED, { thread: 'a09:10' });
+  for (let i = 0; i < 4; i++) assert.notDeepStrictEqual(t.poll().run().now, up('channel', 'd', NUMBERS), 'at no time');
+  assert.deepStrictEqual(t.settle().now, FYI_OUT);
+});
+
+test('the later of two asks deleted, under a message let go: the earlier has the row again', () => {
+  const t = said('channel', ['d', NUMBERS], ['a', ASKED], ['b', GREEN_FYI]);
+  assert.deepStrictEqual([t.now, t.deletes('a09:10').settle().now], [up('channel', 'a', ASKED), up('channel', 'd', NUMBERS)]);
+});
+
+test('two messages let go, and the later one deleted: the one before it stays let go, read or not', () => {
+  for (const kind of MENTIONS) {
+    const t = play(kind).says('a', '09:00', GREEN_FYI).settle().says('b', '09:10', LUNCH).settle();
+    assert.deepStrictEqual(t.now, OUT, kind);
+    const now = t.deletes('b09:10').poll().now;
+    assert.ok(!now || now[0] === 'out', `${kind}: at once`);
+    for (const x of [t.settle(), t.reads('10:00').settle()]) assert.ok(!x.now || x.now[0] === 'out', kind);
+  }
+});
+
+test('an ask the record knows only by its time, as an older window leaves it, keeps the row that an FYI would take out', () => {
+  for (const kind of MENTIONS) {
+    const t = play(kind).says('b', '10:00', GREEN_FYI).poll();
+    t.store.put({ key: t.key, asked: at('08:30') });
+    assert.deepStrictEqual(t.settle().now, up(kind, 'b', GREEN_FYI), kind);
+    assert.strictEqual(t.answers('10:30', { thread: 'b10:00' }).settle().now, null, `${kind}: answered`);
+  }
+});
+
+test('every new message on: a plain ask holds up what comes after it, an FYI that mentions him too, until he has read or answered it', () => {
+  for (const mention of [false, true]) {
+    const two = () => play('group').everyNew().says('a', '09:00', NUMBERS, { mention: false }).settle().says('b', '10:00', GREEN_FYI, { mention }).settle();
+    assert.deepStrictEqual(two().now, up('group', 'b', GREEN_FYI), `${mention}`);
+    assert.strictEqual(two().answers('10:30').settle().now, null, `${mention}: answered`);
+    if (!mention) assert.strictEqual(two().reads('10:10').settle().now, null, 'read');
   }
 });
 
 // The rule itself, over random histories made by a seeded generator, with one to three windows on the one folder: with
-// the invites, what is up is what would be without them. Where several came between two polls it may be another of them,
-// and there, or where a channel's search has some late, it may be one more, which without the invites a later one hides:
-// but only one he has yet to deal with (waits). In some channels what is said goes in threads there are too, an invite's
-// own among them, where he writes and reads as well: there a row may stay that an answer nobody looked for had ended, but
-// none goes that is there without the invites, in Not for you or up.
-test('random histories: with invites his rule lets go, the row is up for what it would be without them', () => {
+// the messages that are let go (invites; and, where he is mentioned, FYIs and thanks), what is up is what would be
+// without them. Where several came between two polls it may be another of them, and there, or where a channel's search has
+// some late, it may be one more, which without those let go a later one hides: but only one he has yet to deal with
+// (waits). In some channels what is said goes in threads there are too, the own of one let go among them, where he writes
+// and reads as well: there a row may stay that an answer nobody looked for had ended, but none goes that is there without.
+test('random histories: with messages that are let go, the row is up for what it would be without them', () => {
   let seed = 693;
   const next = () => { seed = (seed + 0x6d2b79f5) | 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };   // mulberry32
   const pick = (list) => list[Math.floor(next() * list.length)];
-  const TEXTS = [NUMBERS, RELEASE, 'The build is green', 'hello', 'ok, thanks!'], INVITES = [LUNCH, 'Join us for lunch', 'At 12:30?'];
+  const ALL = [NUMBERS, RELEASE, 'The build is green', 'hello', 'ok, thanks!', LUNCH, 'Join us for lunch', 'At 12:30?'];
   for (let round = 0; round < 240; round++) {
     const kind = KINDS[round % 3], each = round % 2 === 0;   // a poll and its runs after each message, or not always
+    const TEXTS = ALL.filter((text) => !goes(kind, text)), GOING = ALL.filter((text) => goes(kind, text));
     const all = [0, 1, 2].slice(0, 1 + Math.floor(next() * 3)), windows = all.length;
     const t = play(kind, { windows }), u = play(kind, { windows }), log = [];
     const only = (what, fn) => { log.push(what); fn(t); }, both = (what, fn) => { only(what, fn); fn(u); };
-    const slow = kind === 'channel' && next() < 0.5, thready = kind === 'channel' && !slow && next() < 0.7, threads = [], late = [], posted = []; let invites = [], covered = '';
-    // the own threads of the invites he let go, with nothing else in them; and now and then one of all the threads there are
+    const slow = kind === 'channel' && next() < 0.5, thready = kind === 'channel' && !slow && next() < 0.7, threads = [], late = [], posted = []; let going = [];
+    // the own threads of those let go, with nothing else in them; and now and then one of all the threads there are
     const own = () => posted.filter((id) => t.judgedOne(id) && !threads.includes(id)), within = () => (thready && next() < 0.4 && pick([...threads, ...own()])) || null;
-    // (an invite that he answers before its run has judged it isn't his rule's)
-    const unjudged = (thread) => invites.some((x) => x.thread === thread);
+    // (one that he answers before its run has judged it isn't let go)
+    const unjudged = (thread) => going.some((x) => x.thread === thread);
     for (let i = 0; i < 14; i++) {
       const hm = `${String(9 + Math.floor(i / 6)).padStart(2, '0')}:${String((i % 6) * 10).padStart(2, '0')}`, does = next();
       const lags = (id) => { if (slow && next() < 0.25) { late.push(id); both(`  the search hasn't ${id}`, (x) => x.lags(id)); } };
@@ -849,8 +1049,8 @@ test('random histories: with invites his rule lets go, the row is up for what it
         if (!unjudged(root)) both(`${hm} ${from} in ${root}: ${first}; he answers there; ${from}: ${then}`, (x) => x.says(from, hm, first, { thread }).answers(two, { thread: root }).says(from, four, then, { thread: root }));
         if (!threads.includes(root)) threads.push(root);
       } else if (does < 0.35) {
-        const text = pick(INVITES), says = (x) => x.says(from, hm, text, { thread });
-        only(`${hm} invite of ${from}${thread ? ` in ${thread}` : ''}: ${text}`, says); lags(id); invites.push({ id, says, thread: root }); if (!thread) posted.push(id);
+        const text = pick(GOING), says = (x) => x.says(from, hm, text, { thread });
+        only(`${hm} to let go, of ${from}${thread ? ` in ${thread}` : ''}: ${text}`, says); lags(id); going.push({ id, says, thread: root }); if (!thread) posted.push(id);
       } else if (does < 0.75) {
         const text = pick(TEXTS);
         both(`${hm} ${from}${thread ? ` in ${thread}` : ''}: ${text}`, (x) => x.says(from, hm, text, { thread })); lags(id); if (!threads.includes(root)) threads.push(root);
@@ -862,23 +1062,23 @@ test('random histories: with invites his rule lets go, the row is up for what it
         const its = threads.length ? pick(threads) : null;
         both(`${hm} read${kind === 'channel' ? ` ${its}` : ''}`, (x) => (kind === 'channel' ? x.shows(its) : x.reads(hm)));
       } else if (each && u.now && u.now[0] === 'up') both(`${hm} cleared`, (x) => x.clears());
-      // in a chat that clears what came before the invite with it, as any Clear does
-      else if (kind === 'channel' && t.now && t.now[1] === FOLDED[1]) { covered = t.row().at; only(`${hm} the invite cleared`, (x) => x.clears()); }
+      // from a page drawn before it was let go; in a chat that clears what came before it too, as any Clear does
+      else if (kind === 'channel' && t.now && t.now[0] === 'out') only(`${hm} the one let go cleared`, (x) => x.clears());
       const settles = each || next() < 0.5, some = all.filter(() => next() < 0.6), by = some.length ? some : [0];   // some of the windows poll, in turn
       if (settles) both(`  settled by ${by}`, (x) => x.settle(by)); else continue;
-      // an invite found so late that a later message had its place is never judged, so his rule doesn't let it go
-      const found = invites.filter((x) => !late.includes(x.id));
+      // one found so late that a later message had its place is never judged, so it isn't let go
+      const found = going.filter((x) => !late.includes(x.id));
       for (const x of slow ? found.filter((y) => !t.judgedOne(y.id)) : []) { log.push(`  ${x.id} is not judged`); x.says(u).settle(by); }
-      const [with_, without] = [t.now, u.now].map((x) => (x && x[0] === 'up' ? x[1] : null)), told = `${kind}, round ${round}, windows ${windows}: "${with_}" with the invites, "${without}" without\n${log.join('\n')}`;
+      const [with_, without] = [t.now, u.now].map((x) => (x && x[0] === 'up' ? x[1] : null)), told = `${kind}, round ${round}, windows ${windows}: "${with_}" with those let go, "${without}" without\n${log.join('\n')}`;
       if (with_ !== null && without === null && (slow || !each || thready)) assert.ok(t.waits() || thready, told);
+      // what an ask keeps up may be its own row, where without those let go a later message that was found late has it
+      else if (each && slow && with_ !== null && with_ !== without) assert.ok(t.waits(), told);
       else if (each && !thready) assert.strictEqual(with_, without, told);
       else if (without !== null) assert.notStrictEqual(with_, null, told);
-      // but for what a Clear of an invite's row was for too
-      if (!slow && u.now && !(u.row().at <= covered)) assert.ok(t.now, `${told}\nin the fold without: ${u.now[1]}`);
       assert.deepStrictEqual([...t.logged, ...u.logged], [], told);
       // nor is one that he answers before its run has judged it
       if (each && !thready) threads.push(...found.map((x) => x.id));
-      invites = invites.filter((x) => late.includes(x.id));
+      going = going.filter((x) => late.includes(x.id));
     }
   }
 });
@@ -891,7 +1091,7 @@ const twice = () => ['groupMention', null].map((rule) => play('group').everyNew(
 test("the @mentions off: the row is the newest message, not the one from before what his rule let go; on again, the ask's", () => {
   const [t, u] = twice();
   for (const x of [t, u]) x.says('a', '09:00', SIGN).poll().run().says('b', '10:00', TODAY).poll().settle();
-  assert.deepStrictEqual([t.now, u.now], [FOLDED, up('group', 'a', SIGN)]);
+  assert.deepStrictEqual([t.now, u.now], [OUT, up('group', 'a', SIGN)]);
   assert.deepStrictEqual(t.switches().settle().now, u.now);
   assert.deepStrictEqual(t.logged, []);
 });
@@ -899,7 +1099,7 @@ test("the @mentions off: the row is the newest message, not the one from before 
 test('the @mentions off: an ask under an invite that came in the same poll is kept, for when they are on again', () => {
   const [t, u] = twice();
   for (const x of [t, u]) x.says('a', '09:00', SIGN).says('b', '10:00', TODAY).poll().settle();
-  assert.deepStrictEqual([t.now, u.now], [FOLDED, up('group', 'a', SIGN)]);
+  assert.deepStrictEqual([t.now, u.now], [OUT, up('group', 'a', SIGN)]);
   assert.deepStrictEqual(t.switches().settle().now, u.now);
 });
 
@@ -937,13 +1137,6 @@ test('the @mentions off: an ask keeps its own verdict, and waits, under an invit
   assert.deepStrictEqual(t.switches().settle().now, now);
 });
 
-test('the @mentions off: Clear all finds the row of what his rule let go in Not for you', () => {
-  const t = play('group').everyNew().says('a', '09:00', SIGN).poll().run().says('b', '10:00', TODAY).poll().settle().switches('groupMention');
-  assert.deepStrictEqual(t.now, FOLDED);
-  assert.deepStrictEqual(t.clearsAll().now, null);
-  assert.deepStrictEqual(t.switches().settle().now, null);
-});
-
 test("Clear on the ask's row, its rule switched off just before the click: the ask is cleared, and the invite after it with it", () => {
   const [t, u] = twice();
   for (const x of [t, u]) x.switches().says('a', '09:00', SIGN).poll().run().says('b', '10:00', TODAY).poll().settle();
@@ -957,7 +1150,7 @@ test("Clear on the ask's row, its rule switched off just before the click: the a
 
 test('the @mentions off, read: a mention no run could judge is not done with for the invite let go after it', () => {
   const [t, u] = twice();
-  // judged with the mentions on: the invite, then the one before it, which goes to the fold; hello still waits
+  // judged with the mentions on: the invite, then the one before it, which goes out; hello still waits
   for (const x of [t, u]) x.switches().says('a', '09:00', 'hello').poll().says('d', '09:30', 'The build is green').poll().says('b', '10:00', TODAY).poll().run().settle([]).run();
   t.switches('groupMention');
   for (const x of [t, u]) x.reads('10:30');

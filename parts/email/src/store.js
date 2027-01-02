@@ -68,7 +68,8 @@ function createStore({ dir, now, siteNow = now, watch = fs.watch }) {
     const stored = readJson(file);
     if (stored && (stored.state === 'cleared' || stored.state === 'answered')) return;
     const changedAt = stored && stored.state === record.state ? stored.changedAt : now();
-    // a check's record has no TL;DR, verdict or held of its own: the ones stored stay, so the next check doesn't drop them
+    // a check's record has no TL;DR, verdict or held (Needs me's, until 2026-12-31) of its own: the ones stored stay, so
+    // the next check doesn't drop them
     const kept = {};
     for (const k of ['tldr', 'verdict', 'held']) if (record[k] === undefined && stored && stored[k] !== undefined) kept[k] = stored[k];
     // nor a rule, from a check that read the rules before Add rule wrote (note 611): the stored one stays, with its mark
@@ -89,17 +90,6 @@ function createStore({ dir, now, siteNow = now, watch = fs.watch }) {
       if (!fresh || fresh.state !== 'counting') return false;
       const { lines, count, unit, to, at } = tldr;
       writeJson(file, Object.assign({}, fresh, { tldr: { lines, count, unit, to, at } }, verdict ? { verdict } : {}));
-      return true;
-    } catch (e) { return false; }
-  }
-
-  /** Needs me: a counting record is held for the email it is, so the fold gives it back up. True when written. */
-  function hold(id) {
-    try {
-      const file = emailFile(id);
-      const fresh = readJson(file);
-      if (!fresh || fresh.state !== 'counting') return false;
-      writeJson(file, Object.assign({}, fresh, { held: fresh.receivedDateTime }));
       return true;
     } catch (e) { return false; }
   }
@@ -325,7 +315,7 @@ function createStore({ dir, now, siteNow = now, watch = fs.watch }) {
   }
   function dispose() { listeners.clear(); stopWatching(); }
 
-  return { account, accountId, emails, put, putTldr, hold, rewriteAll, clear, check, setCheck, pending, update, prune, rules, addRule, removeRule, wipe, onDidChange, dispose };
+  return { account, accountId, emails, put, putTldr, rewriteAll, clear, check, setCheck, pending, update, prune, rules, addRule, removeRule, wipe, onDidChange, dispose };
 }
 
 /** The account a store folder's records are of, read without making anything: null when account.json names none. */

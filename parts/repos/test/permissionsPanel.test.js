@@ -98,10 +98,12 @@ const txt = (h) => h.replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;
     await rec.serializers['gannet.permissions'].deserializeWebviewPanel(other, saved);
     assert.strictEqual(other.disposed, true, JSON.stringify(saved));
   }
-  // a closed tab is made again
+  // a closed tab is made again, beside the chats where they have the only column
   p.dispose();
+  vs.window.tabGroups.all = [{ viewColumn: 1, isActive: true, tabs: [{ label: 'A chat', input: { viewType: 'mainThreadWebview-perch.session' } }] }];
   await panels.open({ path: '/git' });
-  assert.strictEqual(rec.panels.length, 2);
+  vs.window.tabGroups.all = [];
+  assert.deepStrictEqual([rec.panels.length, rec.panels[1].showOptions], [2, vs.ViewColumn.Beside]);
   // the page is told, with the workspace's name, whether it is home or holds it: home's own dot folders are not covered
   const homeFlag = async (panel, type = 'view') => {
     panel.webview.posted.length = 0; await panel.webview._send({ type: 'retry' }); await flush();

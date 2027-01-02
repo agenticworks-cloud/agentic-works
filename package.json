@@ -2,7 +2,7 @@
   "name": "agentic-works",
   "displayName": "Agentic Works",
   "publisher": "agenticworks",
-  "version": "1.1.63",
+  "version": "1.1.64",
   "agenticWorksFolders": 2,
   "description": "Claude Code and Codex tabs, Teams, email, Jira & Confluence, pull requests and GitHub repos in one extension.",
   "engines": {
@@ -47,7 +47,7 @@
       "activitybar": [
         {
           "id": "perch",
-          "title": "Agentic Development",
+          "title": "AI Agents",
           "icon": "parts/agents/media/ai.svg"
         },
         {
@@ -84,8 +84,13 @@
         {
           "type": "webview",
           "id": "perch.main",
-          "name": "Agentic Development",
+          "name": "AI Agents",
           "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
+        },
+        {
+          "id": "perch.badge",
+          "name": "Badge",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (false)"
         },
         {
           "id": "agenticWorks.notice",
@@ -530,7 +535,12 @@
       },
       {
         "command": "gannet.addToWorkspace",
-        "title": "Add to Workspace",
+        "title": "Add to Window",
+        "category": "Repos"
+      },
+      {
+        "command": "gannet.removeFromWindow",
+        "title": "Remove from Window",
         "category": "Repos"
       },
       {
@@ -1114,6 +1124,10 @@
           "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (false)"
         },
         {
+          "command": "gannet.removeFromWindow",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (false)"
+        },
+        {
           "command": "gannet.pushAs",
           "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (false)"
         },
@@ -1611,7 +1625,12 @@
         },
         {
           "command": "gannet.addToWorkspace",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^((repo|checkout)-local|newfolder$)/)",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^((repo|checkout)-local|newfolder$)/ && !gannetWindow)",
+          "group": "1_checkout@4"
+        },
+        {
+          "command": "gannet.removeFromWindow",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^((repo|checkout)-local|newfolder$)/ && gannetWindow == 'more')",
           "group": "1_checkout@4"
         },
         {
@@ -1973,7 +1992,7 @@
             "default": "editor",
             "enumDescriptions": [
               "Each session is an editor tab, like a file. No sidebar title rows; tabs can be dragged, split, and reordered.",
-              "Sessions are tabs inside the Agentic Development sidebar."
+              "Sessions are tabs inside the AI Agents sidebar."
             ],
             "description": "Where Perch opens new tabs. Tabs saved before this setting existed follow it too."
           },
@@ -2053,6 +2072,16 @@
             "default": true,
             "description": "Go by the company's rule when a tab's topic is picked: its words and its word limit, from the company file. Off, topics are picked without it. It does nothing with no such rule."
           },
+          "agents.todoAlerts.enabled": {
+            "type": "boolean",
+            "default": true,
+            "description": "Set an alert for each to-do that says when, such as \"check PR 12 in 1 day\". A small model reads a to-do once, in the background, when you add it or change its words. A bell on its line shows the time, and then its words pulse until you click them. Off, no to-do is read and there is no bell. On again, the alerts that were set are back."
+          },
+          "agents.todoOffers.enabled": {
+            "type": "boolean",
+            "default": true,
+            "description": "Offer a to-do under an answer that leaves you something to do later, such as \"check again in a day\". Only an answer that has words of a time to come is read, by a small model in the background, on the chat's own account. One click puts the to-do on your list with its alert. Off, no answer is read for this. It does nothing while agents.todoAlerts.enabled is off."
+          },
           "agents.needsYouTldr.enabled": {
             "type": "boolean",
             "default": true,
@@ -2066,7 +2095,7 @@
           "agents.needsYouFilter.enabled": {
             "type": "boolean",
             "default": true,
-            "description": "Move what asks nothing of you to Not for you. The run that makes a Needs you row's TL;DR also says whether it asks something of you; a row it is sure asks nothing goes to a folded Not for you at the bottom of Needs you, out of the badge, with Needs me to bring it back. In Teams, a row you have read also leaves, unless it asks something of you. Off, nothing is judged and every row stays in Needs you."
+            "description": "Take what asks nothing of you out of Needs you: it stays in your chats, channels and Inbox. The run that makes a Needs you row's TL;DR also says whether it asks something of you; a row it is sure asks nothing leaves Needs you and the badge, unless an earlier message in it still waits for you. In Teams, a row you have read also leaves, unless it asks something of you. Off, nothing is judged and every row stays in Needs you."
           },
           "agents.secretCheck.enabled": {
             "type": "boolean",
@@ -2572,6 +2601,11 @@
             "default": true,
             "scope": "application",
             "description": "A channel post or reply that @mentions you, or quotes a message of yours, needs you. Off: none does."
+          },
+          "teams.status.show": {
+            "type": "boolean",
+            "default": true,
+            "description": "Show whether people are available, busy or away, as a dot on their photo in Teams. It is Microsoft's own status where your company allows it, else busy and out of office from their calendars. Off, neither is asked for. Off and on again brings back a request you answered with Not now."
           },
           "teams.calendar.show": {
             "type": "boolean",

@@ -17,9 +17,9 @@ const { createChecker } = require('./checker');
 const { createPoller } = require('./poller');
 const { createSerial } = require('./serial');
 const { createFolders, endsRound } = require('./folders');
-const { rowsOf, badgeOf, needsYouLine, recordRow, messageRow, foldOf, countsOf } = require('./list');
-const { tldrMessages } = require('./ask');
-const { createClaims, createAheadPass, listText, stampOf, tldrShape, verdictShape, VERDICT_KINDS } = require('./ahead');
+const { rowsOf, badgeOf, needsYouLine, recordRow, messageRow, countsOf, isJudged, laterOf, wantsRun } = require('./list');
+const { tldrMessages, rowSpec, open: openChat } = require('./ask');
+const { createClaims, createAheadPass, listText, stampOf, tldrShape, verdictShape } = require('./ahead');
 const { createCounts, dayOf } = require('./counts');
 const { ccOnly } = require('./rules');
 const { offRules, offNames, offSaid } = require('./switches');
@@ -77,16 +77,16 @@ function activate(context, deps = {}) {
   // the rules of Needs you that he switched off (note 613), and whether "email to you from a person" is on
   const rulesOff = () => offRules((k) => vscode.workspace.getConfiguration('email').get(k));
   const toYouOn = () => !rulesOff().has('toYou');
-  // Not for you (note 610): a thread the TL;DR's run is sure asks nothing of him is in the fold only while the TL;DR is
-  // on and the filter's own switch is too. Off, no verdict is asked, and every thread is in Needs you, as before
+  // The filter (note 610): an email the TL;DR's run is sure asks nothing of him is let go (list.js's rowsOf) only while
+  // the TL;DR is on and the filter's own switch is too. Off, no verdict is asked, and every thread is in Needs you
   const foldOn = () => tldrOn()
     && vscode.workspace.getConfiguration('agents').get('needsYouFilter.enabled', true) !== false;
-  // Needs you's counts (note 610), by day, keyed by the email's id: the threads its rule let in, what the model moved,
+  // Needs you's counts (note 610), by day, keyed by the email's id: the threads its rule let in, what the model let go,
   // and what it left unjudged. Beside the records, not among them: a Sign Out empties those and leaves these, which
   // hold no text. A count with no id would count again each time: none is made
   const counts = createCounts({ dir: path.join(configDir, 'email', 'counts'), now });
   const addCount = (name, id) => { if (typeof id === 'string' && id) counts.add(name, id); };
-  let lastDrawn = null;   // the records the last refresh drew, each with its `fold` (null: none drawn), for the counts
+  let lastDrawn = null;   // the rows' records at the last refresh, each with its `fold` (null: none drawn), for the counts
 
   let service;            // Teams' sign-in while it is offered
   let serviceListener = null;
@@ -131,7 +131,7 @@ function activate(context, deps = {}) {
     services: context.services, faces, photosDir, copies, frontChanged: createFrontSignal(vscode), serial,
     extensionUri: context.extensionUri, now, siteNow, saved, log, hide: hideShort, signIn: () => signIn, store: () => store, chatEveryMs: deps.chatEveryMs, onCleared: () => refresh(),
     account: () => accountIn(path.join(configDir, 'email')),   // read from the folder: no sign-in is needed to know it
-    tldrOf, toYouOn,
+    tldrOf, toYouOn, foldOn,
   });
   // which links are the Jira part's (note 411): asked now; again 2, 5, 15 and 45 s on, as the Jira part, starting with this
   // window, signs in and checks Confluence; then every few minutes (a tab asks too, as it comes to the front)
@@ -194,6 +194,8 @@ function activate(context, deps = {}) {
     pick: (key) => { if (box.open) { box.open = false; refresh(); } pick(key).catch(log); },
     tab: (t) => { if (t === 'focused' || t === 'other') select({ ...sel, tab: t }); },
     open: (id) => openRow(id),
+    // the button of the thread's Claude chat on a row, with what the row shows: the line to show under it, or null
+    openChat: (row) => openChat(vscode, rowSpec(row, { tldr: tldrOf(row.id) })),
     clear: (id, emailId) => clear(id, emailId),
     more: () => { const node = nodeFor(sel); if (node) Promise.resolve(inProgress(() => folders.more(node))).catch(log); },
     // Enter in the box: his whole mailbox, as a new search that replaces the last
@@ -207,10 +209,6 @@ function activate(context, deps = {}) {
     closeSearch: () => { box.open = false; if (sel.key === 'search') select(beforeSearch); else refresh(); },
     cmd: (id) => runCommand(id),
     shown: () => { if (shown === 'ready') folders.round().catch(log); },
-    // Not for you (note 610): Needs me brings a thread of the fold back up, and Clear all clears the fold's threads,
-    // each only while its row is still the email the page showed it for
-    needsMe: ({ id, emailId }) => needsMe(id, emailId),
-    clearAll: (rows) => clearAll(rows),
     // Add rule on an Inbox row, and OK on its line (note 611)
     addRule: (emailId) => { addRuleFor(emailId).catch(log); },
     closeRuleLine: () => { ruleLine = null; refresh(); },
@@ -219,7 +217,7 @@ function activate(context, deps = {}) {
   };
   // hidden and always empty: its badge is the activity-bar badge, set on each check so it shows before the webview is ever opened
   const badgeView = vscode.window.createTreeView('pigeon.badge', { treeDataProvider: { getChildren: () => [], getTreeItem: (e) => e } });
-  const sidebar = new EmailSidebar(context.extensionUri, { faces, photosDir, handlers });
+  const sidebar = new EmailSidebar(context.extensionUri, { faces, photosDir, handlers, services: context.services });
   subs.push(
     vscode.window.registerWebviewViewProvider('pigeon.list', toldSideBar(context, 'pigeon.list', sidebar), { webviewOptions: { retainContextWhenHidden: true } }),
     sidebar,
@@ -287,43 +285,16 @@ function activate(context, deps = {}) {
   }
 
   /** Clear goes as far as its row (note 613): through the email `emailId` the page showed the row for, when it is of
-   *  that thread, so one that came since stays; else through the row's email as it is now; with neither, nothing. */
+   *  that thread, so one that came since stays, and one after it that was let go stays so; else through the row's email
+   *  as it is now; with neither, nothing. */
   function clear(conversationId, emailId) {
     if (!store || !conversationId) return;
     const emails = store.emails();
     const to = emails.find((r) => r.id === emailId && r.conversationId === conversationId)
-      || rowsOf(emails, { toYou: toYouOn() }).find((r) => r.conversationId === conversationId);
+      || rowsOf(emails, { toYou: toYouOn(), on: foldOn() }).find((r) => r.conversationId === conversationId);
     if (to) store.clear(conversationId, { through: to.receivedDateTime });
     refresh();
     threads.recount();   // its tab, if open, at once: the folder's watch may come later, or not at all
-  }
-
-  /**
-   * Needs me (note 610): a thread of the fold, while its row is still the email `emailId` the page showed it for, is
-   * held for that email, so the fold gives it back up in every window, until a newer email of it counts; `back` is
-   * counted. Only while the folder is this window's account's.
-   */
-  function needsMe(conversationId, emailId) {
-    if (!store || !ownFolder()) return;
-    const r = rowsOf(store.emails()).find((x) => x.conversationId === conversationId);
-    if (r && r.id === emailId && store.hold(emailId)) addCount(`email.toYou${r.verdict && r.verdict.by === 'codex' ? '.codex' : ''}.back`, emailId);
-    refresh();
-  }
-
-  /**
-   * Clear all (note 610): each of `rows` ({ id, emailId }, as the page showed the fold) whose row is still that email,
-   * and in the fold now, is cleared through that email's time, so an email that came since stays; then one refresh.
-   */
-  function clearAll(rows) {
-    if (!store || !ownFolder()) return;
-    const on = foldOn(), emails = store.emails();
-    const byId = new Map(rowsOf(emails).map((r) => [r.conversationId, r]));
-    for (const { id, emailId } of rows) {
-      const r = byId.get(id);
-      if (r && r.id === emailId && foldOf(r, on, emails)) store.clear(id, { through: r.receivedDateTime });
-    }
-    refresh();
-    threads.recount();   // their tabs, if open, at once, as Clear's
   }
 
   const adding = new Map();   // email id → the sign-in whose Add rule of it is out: a second click reads nothing more
@@ -424,7 +395,7 @@ function activate(context, deps = {}) {
     if (node.error === 'words') return { ...none, note: { text: "Microsoft couldn't search for those words.", retry: false } };
     if (node.rows == null) return loading(kind === 'search' ? 'Searching…' : 'Loading emails…');
     // Needs me (note 611): on a row of an email in the Inbox, in its list (Focused or Other) or a search's, whose
-    // thread isn't in Needs you or the fold
+    // thread isn't in Needs you, one the filter let go too (note 610)
     const inbox = placed().find((n) => n.other);
     const ruleable = (m) => !!inbox && m.parentFolderId === inbox.id && !inNeeds.has(m.conversationId);
     const rows = node.rows.map((m) => messageRow(m, { mine: folders.mine, now: now(), hide: hideShort, ruleable: ruleable(m) }));
@@ -437,17 +408,16 @@ function activate(context, deps = {}) {
     const lastChecked = checked ? checked.lastChecked : null;
     const ready = shown === 'ready';
     const all = ready && store ? store.emails() : [];
-    // Not for you (note 610): a thread whose row's email the run judged to ask nothing of him is in the
-    // fold, out of Needs you's count and the badge
+    // the filter (note 610): a thread whose every email was let go is out of Needs you, its count and the badge
     const on = foldOn();
-    const records = rowsOf(all, { toYou: toYouOn() }).map((r) => Object.assign({}, r, { fold: foldOf(r, on, all) }));
+    const records = rowsOf(all, { toYou: toYouOn(), on });
     const up = records.filter((r) => !r.fold);
     const node = ready ? nodeFor(sel) : null;
     if (ready && sel.key === 'sent' && !sentId) ensureSent();   // a pick that waited for the list
     // the place he picked opens, and is read, now: a folder not found yet opens when the list is read
     if (node) for (const n of openFor(sel)) if (!n.open) folders.opened(n).catch(log);
     if (node && node.name) sel.name = node.name;
-    const place = placeOf(ready, new Set(records.map((r) => r.conversationId)));
+    const place = placeOf(ready, new Set(up.map((r) => r.conversationId)));
     const inbox = node && (node.other || node.kind === 'other');
     const pickInfo = sel.key === 'search' ? { key: 'search', kind: 'search', name: node ? node.words : folders.lastWords }
       : { key: sel.key, kind: node && node.kind === 'other' ? 'other' : 'folder', name: sel.name || (node && node.name) || '' };
@@ -461,11 +431,10 @@ function activate(context, deps = {}) {
     // his rules (note 611): a row a rule let in says which, and the line says when a rule's file can't be read
     const { list, unreadable } = ownFolder() ? store.rules() : { list: [], unreadable: 0 };
     const rules = new Map(list.map((r) => [r.key, r]));
-    const rowOf = (r) => recordRow(r, now(), { tldr: tldrOn(), fold: r.fold, rules });
     sidebar.update({
       view: shown,
       needs: { count: up.length, line: needsYouLine({ lastChecked, retrying, count: up.length, unreadable }),
-        rows: up.map(rowOf), folded: records.filter((r) => r.fold).map(rowOf), note: needsNote, off, unreadable },
+        rows: up.map((r) => recordRow(r, now(), { tldr: tldrOn(), rules })), note: needsNote, off, unreadable },
       quickLinks: QUICK_LINKS,
       folders: ready ? inOrder(folders.list.top).map(({ node: n, depth }) => ({ key: n.id, name: n.name, indent: depth })) : [],
       pick: pickInfo,
@@ -474,9 +443,9 @@ function activate(context, deps = {}) {
       ...place,
       ruleLine,
     });
-    // Needs you's counts (note 610), while the folder is this window's account's: each thread drawn, judged up or moved
-    // down (on the day the verdict was made, on the counts' clock: Ruling 14), and each that left, cleared or answered,
-    // from Needs you or the fold; else what was drawn is forgotten
+    // Needs you's counts (note 610), while the folder is this window's account's: each thread, in Needs you or out of it,
+    // judged up or let go (on the day the verdict was made, on the counts' clock: Ruling 14), and each that was cleared
+    // or answered since; else what was drawn is forgotten
     const drawing = ready && ownFolder(), today = dayOf(now());
     if (drawing) for (const [name, id] of countsOf(lastDrawn, records, new Map(all.map((r) => [r.id, r])), { on, today })) addCount(name, id);
     lastDrawn = drawing ? records : null;
@@ -640,20 +609,21 @@ function activate(context, deps = {}) {
     return !!st && st.signedIn && (st.accountId || 'unknown') === account;
   }
 
-  /** The threads a TL;DR is wanted for: Needs you's rows while they show and are this sign-in's account's, newest
-   *  first, whose row's email has none, or one of another shape (a window of another build may have written it). Each
-   *  has that email's id (`through`) and time (`at`: the email that put the thread there, which a verdict judges, note
-   *  610) and, as its name, the subject as its record keeps it, hidden. */
+  /** The threads a run is wanted for (list.js's wantsRun): Needs you's rows while they show and are this sign-in's
+   *  account's, newest first. Each has its row's email's id (`through`) and time (`at`), which a verdict judges (note
+   *  610), whether that one is `judged` already and, as its name, the subject as its record keeps it, hidden. */
   function tldrWanted() {
     if (shown !== 'ready' || !store || store.accountId() !== knownAccount) return [];
-    return rowsOf(store.emails(), { toYou: toYouOn() }).filter((r) => !tldrShape(r.tldr)).map((r) => ({
+    const records = store.emails(), on = foldOn();
+    return rowsOf(records, { toYou: toYouOn(), on }).filter((r) => wantsRun(r, laterOf(r, records, on), on)).map((r) => ({
       key: 'email:' + r.conversationId, through: r.id, name: r.subject || '(no subject)', conversationId: r.conversationId,
-      at: r.receivedDateTime,
+      at: r.receivedDateTime, judged: isJudged(r),
     }));
   }
 
-  /** A thread left unjudged (note 610), counted by why: `email.toYou.unjudged.<why>`, keyed by its email's id. */
-  const countUnjudged = (item, why) => addCount(`email.toYou.unjudged.${why}`, item.through);
+  /** A thread left unjudged (note 610), counted by why: `email.toYou.unjudged.<why>`, keyed by its email's id. Nothing
+   *  of one that has its verdict already, whose run was to judge it once more. */
+  const countUnjudged = (item, why) => { if (!item.judged) addCount(`email.toYou.unjudged.${why}`, item.through); };
 
   // A TL;DR run could go now: the switch on, the view ready and signed in, Teams still signed in as this sign-in's
   // account, nothing held, and the Agents part able to run one. Its command missing (the part off, or not installed)
@@ -677,7 +647,7 @@ function activate(context, deps = {}) {
    * lines, hidden, are kept on the email its row is for, unless the account signed out or changed, the
    * switch went off, or Email stopped, meanwhile, and only if the answer is of the shape this build keeps.
    *
-   * Not for you (note 610): with the filter on (foldOn) the run is asked to judge the email the thread's row is for
+   * The filter (note 610): with it on (foldOn) the run is asked to judge the email the thread's row is for
    * (`through`, marked), with his name beside his address when Microsoft gives one, and its verdict on that email is
    * kept with the lines (verdictOf). A run left unjudged is then counted by why: that email not read whole, no verdict
    * this build keeps, or no run made (no address of his, no lines, not kept, or thrown). One stopped by a Sign Out or a
@@ -736,7 +706,8 @@ function activate(context, deps = {}) {
       if (answer.unjudged === 'not read') unjudged('notRead');
       else if (answer.unjudged === 'no verdict' || answer.verdict !== undefined) unjudged('noVerdict');
     }
-    refresh();   // the row shows it at once, folded if it must be: the folder's watch may come later, or not at all
+    refresh();   // the row shows it at once, or goes: the folder's watch may come later, or not at all
+    if (verdict) threads.recount();   // and its tab, if open, has no Clear once the thread is out
     return { made: true };
   }
 
@@ -753,11 +724,11 @@ function activate(context, deps = {}) {
   }
 
   /**
-   * The TL;DRs (note 630) of the threads in Needs you, by conversation id: a thread's is its row's, while the switch is
-   * on and the folder is this window's account's; else none. It is kept on the email of the row, so a newer row's
-   * email leaves the thread with none until its own run. `rows`: Needs you's rows as a refresh has just read them;
-   * without them the folder is read once, when the first thread is asked. Ask, a copy's write and the copies' check at
-   * each refresh all ask through one of these, so they can't disagree.
+   * The TL;DRs (note 630) of the threads in Needs you, and of those let go (note 610), by conversation id: a thread's is
+   * its row's, while the switch is on and the folder is this window's account's; else none. It is kept on the email of
+   * the row, so a newer row's email leaves the thread with none until its own run. `rows`: the rows' records as a
+   * refresh has just read them; without them the folder is read once, when the first thread is asked. Ask, a copy's
+   * write and the copies' check at each refresh all ask through one of these, so they can't disagree.
    */
   function tldrLookup(rows = null) {
     let byId = null;
@@ -765,7 +736,7 @@ function activate(context, deps = {}) {
       if (!byId) {
         byId = new Map();
         if (tldrOn() && ownFolder()) {
-          for (const r of rows || rowsOf(store.emails(), { toYou: toYouOn() })) if (tldrShape(r.tldr)) byId.set(r.conversationId, r.tldr);
+          for (const r of rows || rowsOf(store.emails(), { toYou: toYouOn(), on: foldOn() })) if (tldrShape(r.tldr)) byId.set(r.conversationId, r.tldr);
         }
       }
       return byId.get(conversationId) || null;
@@ -784,36 +755,27 @@ function activate(context, deps = {}) {
    * as the rows the refresh read have it (while the view isn't ready, as one read of the folder has it, made only for
    * an open copy); and the list of what needs him, once a check has worked, while the view is ready, the copies and
    * the switch are on and the folder is this window's account's, is made, and written when its text changed or its
-   * file is gone: Needs you's threads, then the fold's (note 610), each with its kind's words. Neither stops the
-   * refresh: a write that fails is logged. Once Email has stopped, neither. `records`: the rows the refresh drew, each
-   * with its `fold`.
+   * file is gone: Needs you's threads, and none that the filter let go (note 610). Neither stops the refresh: a write
+   * that fails is logged. Once Email has stopped, neither. `records`: the rows' records, each with its `fold`.
    */
   function tldrFiles({ ready, records, lastChecked }) {
     if (disposed) return;
     try { if (copies.tldrChanged(tldrLookup(ready ? records : null))) threads.recopy({ front: false }); } catch (e) { log(e); }
     if (!ready || lastChecked == null || !agentFiles() || !tldrOn() || !ownFolder()) return;
-    const up = records.filter((r) => !r.fold), fold = records.filter((r) => r.fold);
     // a write that fails is logged by writeList, once till one works
-    try {
-      copies.writeList(listText(LIST_TITLE, up.map(listEntry), fold.map((r) => Object.assign(listHead(r), { kind: VERDICT_KINDS[r.verdict.kind] })), offNames(rulesOff())));
-    } catch (e) { log(e); }
+    try { copies.writeList(listText(LIST_TITLE, records.filter((r) => !r.fold).map(listEntry), offNames(rulesOff()))); } catch (e) { log(e); }
   }
 
-  /** A row's name and ids as the list names them: its subject, hidden as the copies' is, on one line; and its
-   *  conversation id on a line of its own, outside the hiding (beside a subject that holds a secret, a long id is
-   *  taken for one too). */
-  function listHead(r) {
-    return { name: oneLine(hideShort(String(r.subject || '(no subject)'))), ids: `conversation id ${oneLine(r.conversationId)}` };
-  }
-
-  /** A row in Needs you as the list names it: its name and ids (listHead), and its row's email's sender, time and
-   *  preview, hidden, on one line. Its TL;DR's lines are hidden already. */
+  /** A row in Needs you as the list names it, each one line: its subject, hidden as the copies' is; its conversation id,
+   *  on a line of its own, outside the hiding (beside a subject that holds a secret, a long id is taken for one too); and
+   *  its email's sender, time and preview, hidden. Its TL;DR's lines are hidden already. */
   function listEntry(r) {
     const from = r.from || {};
-    return Object.assign(listHead(r), {
+    return {
+      name: oneLine(hideShort(String(r.subject || '(no subject)'))), ids: `conversation id ${oneLine(r.conversationId)}`,
       line: oneLine(hideShort(`${from.name || from.address || ''}, ${stampOf(r.receivedDateTime)}: ${r.preview || ''}`)),
       tldr: tldrShape(r.tldr) ? Object.assign({}, r.tldr, { lines: r.tldr.lines.map(oneLine) }) : null,
-    });
+    };
   }
 
   /** A sign-in: the records are of this account or are wiped, and checks are made on this sign-in's token. `named`: it
@@ -947,11 +909,11 @@ function activate(context, deps = {}) {
     // off means the copies go, and the list of what needs him; on again, the open tabs write theirs, and the list too
     if (e.affectsConfiguration(`email.${AGENT_FILES}`)) { if (agentFiles()) { threads.recopy(); refresh(); } else copies.clearAll(); }
     // the TL;DR switch (note 630), at once: on, the rows, the copies and the list show the TL;DRs kept, and the missing
-    // ones are made; off, none, and the list goes. Not for you's filter (note 610) likewise: the threads fold, or come
-    // back up, by the verdicts kept, with no run for a verdict alone
+    // ones are made; off, none, and the list goes. The filter (note 610) likewise: threads leave Needs you, or come back,
+    // in the tabs too, by the verdicts kept, with no run for a verdict alone
     if (e.affectsConfiguration('agents.needsYouTldr') || e.affectsConfiguration('agents.needsYouFilter') || e.affectsConfiguration('agenticWorks.agents')) {
       if (!tldrOn()) copies.dropList();
-      refresh(); tldrPass.kick().catch(tldrLog);
+      refresh(); threads.recount(); tldrPass.kick().catch(tldrLog);
     }
     // the rows follow the switch of Needs you's rule at once (note 613), with no check, in the tabs too, and a row it
     // brings back is given its TL;DR

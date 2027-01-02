@@ -23,6 +23,7 @@ for (const f of [
   'extension/skills/agentic-works-items/SKILL.md',
   'extension/skills/agentic-works-needs-you/SKILL.md',
   'extension/skills/agentic-works-search/SKILL.md',
+  'extension/skills/agentic-works-todo/SKILL.md',
   'extension/skills/agentic-works-topic/SKILL.md',
   'extension/src/uninstall.js',
   // the Get started page's step details, read at runtime (src/stepDetails.js)

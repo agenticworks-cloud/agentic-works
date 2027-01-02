@@ -57,7 +57,13 @@ async function itsRecord() {
     perch.publishOpen(true); assert.notStrictEqual(written(), was);
     // the window under another name, or open in another way
     const { workspace, env, UIKind } = m.vscode, last = record(); workspace.name = 'api'; perch.persist(); same(record(), { ...last, window: 'api' });
-    delete workspace.name; env.uiKind = UIKind.Web; perch.persist(); same(record(), { ...last, how: 'browser' });
+    // on a workspace file, by the file's name, where VS Code's own has a word of its language after it; over SSH with
+    // the computer's, as a folder's has it. An untitled workspace goes by VS Code's name
+    const named = (name, file) => { workspace.name = name; workspace.workspaceFile = file && { scheme: 'file', path: file, ...(/^untitled:/.test(file) ? { scheme: 'untitled' } : {}) }; perch.persist(); return record().window; };
+    same([named('works (Workspace)', '/home/lee/works/works.code-workspace'), named('works (Arbeitsbereich)', '/home/lee/works/works.code-workspace'), named('a.b (Workspace)', '/w/a.b.code-workspace'),
+      named('odd [x] (Workspace)', '/w/odd [x].code-workspace'), named('works (Workspace) [SSH: box]', '/home/lee/works/works.code-workspace'), named('Untitled (Workspace)', 'untitled:1798'), named('api', undefined)],
+    ['works', 'works', 'a.b', 'odd [x]', 'works [SSH: box]', 'Untitled (Workspace)', 'api']);
+    delete workspace.workspaceFile; delete workspace.name; env.uiKind = UIKind.Web; perch.persist(); same(record(), { ...last, how: 'browser' });
     perch.dispose(); same(fs.existsSync(file), false);
   });
 
@@ -1205,8 +1211,8 @@ async function overWindows() {
   await check('it comes back with another page', () => overTwo(async ({ home, office, web }) => {
     const sid = await opened({ office, web }, { say: 'one' }), file = path.join(home, 'works', 'notes.md'), has = { lines: ['one'], box: ['and so on', ['a'], ['notes.md']] }; fs.writeFileSync(file, 'x'); await idle(office, sid);
     await web.run(async (w, id, name) => { const p = w.page(id); p.type('and so on'); await p.paste('a'); w.fire(id, { type: 'drop', uris: [`file://${name}`] }); }, sid, file); await showsSoon(web, sid, has);
-    const now = () => web.run((w, id) => { const p = w.page(id); return [p.loads, p.$('#runs').textContent, w.screen().tabs.length]; }, sid); same(await now(), [1, 'Runs in works (desktop)', 1]);
-    await office.kill(); await showsSoon(web, sid, { ...has, strip: [GONE, ''] }); await office.start({ remote: 'ssh-remote+acme' }); await showsSoon(web, sid, has); same(await now(), [2, 'Runs in works (SSH)', 1]);
+    const now = () => web.run((w, id) => { const p = w.page(id); return [p.loads, p.$('#runs').textContent, w.screen().tabs.length]; }, sid); same(await now(), [1, 'Remote session · runs in works (desktop)', 1]);
+    await office.kill(); await showsSoon(web, sid, { ...has, strip: [GONE, ''] }); await office.start({ remote: 'ssh-remote+acme' }); await showsSoon(web, sid, has); same(await now(), [2, 'Remote session · runs in works (SSH)', 1]);
     await sends(web, sid); await showsSoon(web, sid, { lines: ['one', 'and so on'] }); await idle(office, sid);
     same(await office.run((w, id) => { const { agent } = w.perch.get(id); return [agent.sent.length, String(agent.sent[0]).includes('notes.md'), agent.images[0].length]; }, sid), [1, true, 1]);
   }));

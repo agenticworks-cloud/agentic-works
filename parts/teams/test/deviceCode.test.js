@@ -381,4 +381,45 @@ test('a refresh keeps what the record says about calendar; a company app counts 
   assert.strictEqual(JSON.parse(secrets.m.get(KEY)).calendar, true);
   assert.strictEqual(auth.hasCalendar(), true);
   assert.strictEqual(make({ secrets: fakeSecrets(), fetch: fakeFetch([]), granted: true }).auth.hasCalendar(), true);
+  assert.strictEqual(make({ secrets: fakeSecrets(), fetch: fakeFetch([]), granted: true }).auth.hasPresence(), true);
+});
+
+// ---- people's status (note 331): asked as the calendar is
+test('people\'s status is asked by name beside the rest, kept over a refresh, and dropped by a request without it', async () => {
+  const secrets = fakeSecrets();
+  const fetch = fakeFetch([tokens(), tokens({ refresh_token: 'r2' })]);
+  const { auth } = make({ secrets, fetch });
+  const codeScope = () => fetch.calls.filter((c) => c.url.endsWith('/devicecode')).at(-1).body.get('scope');
+  assert.strictEqual(auth.hasPresence(), false);
+  await auth.signIn({ calendar: true, presence: true });
+  assert.strictEqual(codeScope(), CHAT_SCOPES.concat(CALENDAR_SCOPES, ['Presence.Read.All']).map(graphScope).join(' '));
+  assert.strictEqual(auth.hasPresence(), true);
+  await auth.signIn({ calendar: true });
+  assert.ok(!/Presence/.test(codeScope()));
+  assert.strictEqual(auth.hasPresence(), false);
+  const old = fakeSecrets({ [KEY]: JSON.stringify({ access_token: TOKEN, refresh_token: 'r1', expires_at: NOW / 1000 + 30, tenant_id: 'tenant1', scope: 'User.Read', presence: true, client_id: 'cid' }) });
+  const later = make({ secrets: old, fetch: fakeFetch([tokens()]) }).auth;
+  await later.accessToken();
+  assert.strictEqual(JSON.parse(old.m.get(KEY)).presence, true);
+  assert.strictEqual(later.hasPresence(), true);
+  assert.strictEqual(JSON.parse(old.m.get(KEY)).calendar, false, 'the two are not mixed up');
+});
+
+test('a refresh asks for the scopes it had, and keeps what its answer leaves out', async () => {
+  const had = { access_token: 'opaque', refresh_token: 'r1', expires_at: NOW / 1000 + 30, tenant_id: 'tenant1', scope: 'User.Read Chat.ReadWrite', channels: true, mail: true, calendar: true, presence: true, client_id: 'cid' };
+  const secrets = fakeSecrets({ [KEY]: JSON.stringify(had) });
+  const fetch = fakeFetch([json(200, { access_token: 'opaque2', expires_in: 3600 }), tokens({ scope: 'User.Read Mail.Read' })]);
+  const { auth } = make({ secrets, fetch });
+  assert.strictEqual(await auth.accessToken(), 'opaque2');
+  assert.strictEqual(fetch.calls[0].body.get('scope'), had.scope);
+  assert.deepStrictEqual(JSON.parse(secrets.m.get(KEY)), { ...had, access_token: 'opaque2', expires_at: NOW / 1000 + 3600 });
+  await auth.refresh();
+  assert.strictEqual(JSON.parse(secrets.m.get(KEY)).scope, 'User.Read Mail.Read', 'what it says, it is');
+});
+
+test('an answer that is no error and has no token is asked again', async () => {
+  const secrets = fakeSecrets(), { auth } = make({ secrets, fetch: fakeFetch([json(200, {}), tokens()]) });
+  await auth.signIn({});
+  assert.strictEqual(JSON.parse(secrets.m.get(KEY)).access_token, TOKEN);
+  assert.strictEqual(JSON.parse(secrets.m.get(KEY)).presence, false);
 });

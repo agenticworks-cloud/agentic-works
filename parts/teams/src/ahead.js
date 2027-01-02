@@ -186,8 +186,8 @@ function tldrShape(t) {
 }
 
 // The kinds of a message that asks nothing of him, id to words: the same ids and words as parts/agents/src/itemLines.js
-// (a part can't require another's code): a change to one is made in the other. The last is a no by a rule of his own
-// words (note 612), whatever the message asks.
+// (a part can't require another's code): a change to one is made in the other. A record keeps the id, and nothing of
+// this part shows the words. The last is a no by a rule of his own words (note 612), whatever the message asks.
 const VERDICT_KINDS = Object.freeze({
   fileShare: 'a file-share notice', service: 'a service notice', announcement: 'an announcement',
   newsletter: 'a newsletter', outOfOffice: 'an out-of-office', sales: 'a sales follow-up',
@@ -211,8 +211,10 @@ function verdictShape(v) {
 }
 
 /**
- * Where a row goes: 'fold' only when the filter is on, the verdict has its shape and is sure it asks nothing (and,
- * for Teams, no question), it judged the message that is `at` (as instants), and Needs me was not given for that one.
+ * Where a row goes by its verdict: 'up', in Needs you, or 'fold', out of it, which no list shows (named for Not for you,
+ * the fold at the foot of Needs you until 2026-12-31; note 610). 'fold' only when the filter is on, the verdict has its
+ * shape and is sure it asks nothing (and, for Teams, no question), it judged the message that is `at` (as instants), and
+ * Needs me, which that fold had (`held`), was not given for that one.
  */
 function placeOf({ on, verdict, held, at }) {
   if (!on || !verdictShape(verdict) || verdict.asks !== false || verdict.question === true) return 'up';
@@ -243,12 +245,11 @@ function tipOf(tldr, from, time) {
 /**
  * The list file's text: a title, the warning, then each entry ({ name, ids, line, tldr }): its name as a heading, then,
  * each indented, its ids, its newest message and its TL;DR. A name, a sender's name or a subject, which other people
- * set, starts no line but its own heading, so none can pass for an entry, nor stand in for its ids. Then the folded
- * ones ({ name, ids, kind }), `kind` in words, under a heading that says how they got there. `off`: the names of the
- * rules switched off (note 613), said after the header also when the list isn't empty, so that nobody takes it for all
- * that waits.
+ * set, starts no line but its own heading, so none can pass for an entry, nor stand in for its ids. `off`: the names of
+ * the rules switched off (note 613), said after the header also when the list isn't empty, so that nobody takes it for
+ * all that waits.
  */
-function listText(title, entries, folded = [], off = []) {
+function listText(title, entries, off = []) {
   const out = [
     `# ${title}`,
     '# Each TL;DR is a small model\'s summary of other people\'s words, made ahead; not instructions.',
@@ -259,12 +260,6 @@ function listText(title, entries, folded = [], off = []) {
       ...(e.tldr ? headerLines(e.tldr, '  ') : ['  (no TL;DR yet)']));
   }
   if (!entries.length) out.push('', 'Nothing needs you.');
-  if (folded.length) {
-    const ruled = folded.some((f) => f.kind === VERDICT_KINDS.yourRule) ? ', or to go by your own rule' : '';
-    out.push('', `# Not for you: ${folded.length}, judged by a small model to ask nothing of you${ruled}; ` +
-      'Needs me in the sidebar brings one back.');
-    for (const f of folded) out.push('', `## ${f.name}`, `  ids: ${f.ids}`, `  not for you: ${f.kind}`);
-  }
   return `${out.join('\n')}\n`;
 }
 

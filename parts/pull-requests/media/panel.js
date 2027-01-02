@@ -37,6 +37,10 @@
   const root = el('div', 'root'); root.setAttribute('role', 'listbox');
   d.body.append(root);
 
+  // The button on a row that opens its PR's Claude chat (rowChat.js, note 224): the PR's page in its repo's tab stays shut,
+  // and the row isn't selected.
+  const rowChat = window.rowChat({ d, post: (m) => vscode.postMessage(m), change: steady });
+
   // Asking for a review (design 530, "Asking for a review"): one line, under the row it was opened on. It is one element for
   // the page's life, and a render leaves it where it is, so its box keeps the words, the caret and the focus.
   const OFFERED = 5, ON_ROW = 2, SEARCH_MS = 250;
@@ -199,6 +203,7 @@
       const main = el('div', 'line');
       main.append(eye(r.hidden, () => post(r.hidden ? 'unhide' : 'hide', r.url)));
       main.append(el('span', 'dot ' + r.dot), el('span', 'ref', r.ref), el('span', 'title', r.title));
+      main.append(rowChat.button("Open this PR's Claude chat", r.url, { url: r.url }));
       if (state.multiAccount) main.append(el('span', 'account', r.account));
       // its words say whom it waits for; where he may ask, the names stand after them, each with its ✕
       const told = r.waits && !r.busy, waitsFor = told && r.actionKind === 'ask';
@@ -231,6 +236,7 @@
       render();
     }));
     place(nodes);
+    rowChat.place();   // the line under a row, before steady looks at what has moved
     syncSeen();
   }
 
@@ -251,7 +257,7 @@
 
   window.addEventListener('message', (e) => {
     const m = e.data;
-    if (!m) return;
+    if (!m || rowChat.heard(m)) return;
     if (m.type === 'askOffers') { offers.set(m.url, m.list); if (m.url === askUrl) steady(drawAsk); }
     if (m.type === 'askFound' && m.url === askUrl && m.n === search.n) { search.running = false; search.found = { list: m.list, more: m.more, error: m.error }; steady(drawAsk); }
     if (m.type === 'askOpen') openAsk(m.url);

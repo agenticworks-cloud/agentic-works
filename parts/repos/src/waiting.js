@@ -1,6 +1,7 @@
 'use strict';
 // Needs you and Review requests, above Workspaces in the sidebar (note 512): what the PRs part says waits on him, kept as
 // it last said it, with the count on the cat. The PRs part asks GitHub; with it off, or with no account, there is neither.
+const { LOOKING_MS, LOOKING, chatWords } = require('./chatWords.js');
 const IN_TOOLTIP = 5;
 
 /** The cat's badge: how many PRs need him, and the first few by name; none, no badge. */
@@ -15,8 +16,9 @@ function badgeOf(rows) {
  * @param o.isOn     () → whether the PRs part is switched on
  * @param o.badge    the view that carries the cat's count (a hidden tree view, so that it shows before the sidebar opens)
  * @param o.post     (message) to the sidebar's page
+ * @param o.copyOf   (repo) → the folder of its copy on this computer, where a PR's new chat starts; undefined: none
  */
-function createWaiting({ vscode, isOn, badge, post }) {
+function createWaiting({ vscode, isOn, badge, post, copyOf, lookingMs = LOOKING_MS }) {
   let view = null, asked = 0;
   const run = (id, ...args) => vscode.commands.executeCommand(id, ...args);
 
@@ -44,6 +46,22 @@ function createWaiting({ vscode, isOn, badge, post }) {
     if (shown !== 'shown') await vscode.env.openExternal(vscode.Uri.parse(r.url));
   }
 
+  /**
+   * The button on a row that opens its PR's Claude chat as the one in the repo's tab does (note 224, "From a row of a
+   * side bar"). `say` is given what goes under the row: that the chat is looked for, once that takes a while, and then
+   * what came of it, '' for nothing. The PRs part may never have read a PR it only lists, so the row's title goes along,
+   * and whether the PR is his: no chat here made another's.
+   */
+  async function openChat(url, say) {
+    const r = rowOf(url);
+    if (!r) return;
+    const looking = setTimeout(() => say(LOOKING), lookingMs);
+    let got = null;
+    try { got = await run('kestrel.openPullChat', { repo: r.repo, number: r.number, title: r.title, mine: r.author == null, dir: copyOf(r.repo) }); } catch (_) { /* it isn't running */ }
+    clearTimeout(looking);
+    say(chatWords(got || { result: 'none' }));
+  }
+
   /** The rows GitHub has and the lists don't. */
   const openMore = () => vscode.env.openExternal(vscode.Uri.parse('https://github.com/pulls/review-requested'));
 
@@ -54,7 +72,7 @@ function createWaiting({ vscode, isOn, badge, post }) {
     await ask();
   }
 
-  return { ask, tell, open, openMore, clear };
+  return { ask, tell, open, openChat, openMore, clear };
 }
 
 module.exports = { createWaiting, badgeOf };

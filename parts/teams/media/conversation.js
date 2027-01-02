@@ -21,7 +21,12 @@
   const el = (tag, cls, text) => { const e = d.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const header = el('div', 'header');
   const title = el('div', 'title'), members = el('div', 'members');
-  header.append(title, members);
+  // the other person's status, in a chat of two (note 331): the dot and its words
+  const status = el('div', 'person-status'), statusDot = el('span'), statusText = el('span'); status.hidden = true;
+  status.append(statusDot, statusText);
+  const titleLine = el('div', 'title-line'); titleLine.append(title, status);
+  const showStatus = (s) => { status.hidden = !s; statusDot.className = s ? `status-dot ${s.kind}` : ''; statusText.textContent = s ? s.text : ''; };
+  header.append(titleLine, members);
   const list = el('div', 'messages');
   const composer = el('div', 'composer');
   // ---- Open chat: the page's last line, when Perch can open the conversation's chat (design note 224) ----
@@ -425,6 +430,7 @@
       showChat(m.chat === true); sayChat(''); chatLink.title = askTip(m.kind);
       title.textContent = m.title;
       members.textContent = (m.members || []).join(', ');
+      showStatus(m.status);
       ({ ref, me } = m); save();
       d.title = m.title;
     } else if (m.type === 'typed') {
@@ -435,6 +441,7 @@
       if (typeof m.text === 'string') sayChat(m.text);
     } else if (m.type === 'header') {
       title.textContent = m.title; d.title = m.title;
+      showStatus(m.status);
       members.textContent = (m.members || []).join(', ');
       people = (m.people || []).slice().sort((a, b) => a.name.localeCompare(b.name));
     } else if (m.type === 'error') {

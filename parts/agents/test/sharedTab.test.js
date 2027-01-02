@@ -409,6 +409,23 @@ async function overAStandIn() {
     a.perch.dispose();
   });
 
+  // VS Code asks for the look of each tab and file that it shows, by its address: a page's has the type of its panel
+  await check('the colour of its title', null, async () => {
+    const a = await alone(), { ui, m, perch } = a, o = a.office(), { page } = a.opens(o), BLUE = { color: 'textLink.foreground', tooltip: 'Remote session' };
+    const { panel: mine } = perch.panels.get(perch.addSession('claude', { where: 'editor' }).id); m.commands['perch.permissions.open'](); const switches = ui.panels.at(-1);
+    a.says(o, { t: 'ask', id: 'a1', page: a.tabs.get('s1').key, ask: 'page', args: { name: 'permissions' } }); await flush(); const theirs = ui.panels.at(-1);
+    same([page, mine, switches, theirs].map((p) => p.viewType), ['perch.shared', 'perch.session', 'perch.permissions', 'perch.sharedPermissions']);
+    const at = (type) => ({ scheme: 'webview-panel', path: `webview-panel/webview-${type}-0b5c7c1e-52f6-4c0e-9d55-6f0a7f1f2f0e` });
+    const drawn = (uri) => { const all = ui.decorators.map((d) => d.provideFileDecoration(uri)).filter(Boolean); assert.ok(all.every((d) => d.color instanceof m.vscode.ThemeColor)); return all.map((d) => ({ ...d, color: d.color.id })); };
+    // blue, with no sign beside it: the other window's chat, and its switches; nothing of this window's own
+    same([page, theirs, mine, switches].map((p) => drawn(at(p.viewType))), [[BLUE], [BLUE], [], []]);
+    // nor another part's tab, one of a type that only begins so, or a file of such a name
+    same([at('agenticWorks.getStarted'), at('perch.sharedOther'), { ...at('perch.shared'), scheme: 'file' }, { scheme: 'file', path: '/w/a.js' }].map(drawn), [[], [], [], []]);
+    // it goes with the extension
+    for (const x of m.context.subscriptions.splice(0)) x.dispose(); same(ui.decorators, []);
+    perch.dispose();
+  });
+
   await check('what comes and does not fit is left', null, async () => {
     const a = await alone(), first = a.office(), { key, page, told } = a.opens(first), { webview } = page, now = () => copy([page.title, page.iconPath, webview.html, webview.options, page.disposed]), was = now();
     a.goes(first); const o = a.office();   // which is asked for the page: whatever it says of that would do something

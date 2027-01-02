@@ -10,6 +10,11 @@ plan's last commit is `c2a4283e2` (`git show c2a4283e2:docs/superpowers/plans/20
 Step 5, Microsoft's sign-in, was designed anew on 2026-12-28, on the branch `works8`, merged locally into main in
 `599e0b36` and included in 1.1.62: the company's tool [stays as it is](#front). That isn't built.
 
+Step 3, the trial, began on 2026-12-31: a Linux computer and [a Mac](#mac) each keep [a real sign-in](#real), and
+neither asked anything. How that was tested and what happened was written here on
+the branch `keep-mac-tried`, from local main at `faacfc53`, merged locally into main in `def75c87` and included
+in 1.1.64.
+
 What Sean said is marked *(Sean)*; what I decided is marked *(my call)*, for him to check. A fresh reader checked the
 design, trials in a real VS Code settled the main thing that reader asked, and what was built was tried in one as well
 ([Tried, and only read](#tried)). It rests on the code at `58040a238` and on VS Code 1.148.0.
@@ -23,8 +28,9 @@ months (the refresh token).
 With this design Agentic Works takes the second one out of the file, keeps it in VS Code's storage for secrets, and
 renews the sign-in itself. The file stays, with only the hour's token in it, and every program goes on reading it there.
 
-It is an option *(Sean)*: a switch at the foot of the Sessions sidebar, off until it has been tried on a Mac. Jira comes
-first. Microsoft 365 follows once that has been tried, with [its tool as it is](#front) *(Sean)*.
+It is an option *(Sean)*: a switch at the foot of the Sessions sidebar, off until it has been tried on a Mac. That began
+on 2026-12-31, and the Mac [asks nothing](#mac). Jira comes first. Microsoft 365 follows once that has been tried, with
+[its tool as it is](#front) *(Sean)*.
 
 With it on, the user is asked nothing new. What gets worse: with no VS Code window open for an hour, these tools stop
 until one is opened. Two rarer cases are [below](#worse).
@@ -45,7 +51,7 @@ until one is opened. Two rarer cases are [below](#worse).
 | [Ways considered](#ways) | And why the file stays |
 | [The flows](#flows) | Three diagrams |
 | [What changes, and in what order](#changes) | |
-| [How it will be checked](#checks) | And what was tried so far |
+| [How it will be checked](#checks) | And what was tried so far, also [on a Mac](#mac) and [with a real sign-in](#real) |
 | [Left to the builder](#builder), [Not now](#not-now) | |
 
 <a id="asked"></a>
@@ -430,7 +436,7 @@ With the switch on:
 | When | What the user sees |
 | --- | --- |
 | Turning the switch on, the move, and every renewal | Nothing but the small line under the switch |
-| A Mac | Nothing: VS Code reads its own key from the Keychain without asking |
+| A Mac | Nothing: VS Code reads its own key from the Keychain without asking, also after an update of VS Code ([tried](#mac)) |
 | Linux with GNOME, logging in with a password | Nothing: that opens the keyring |
 | Linux with GNOME, logging in with a fingerprint or automatically | What VS Code shows today, at its own start: the keyring's password box. The design adds nothing to it |
 | Linux with no keyring, or with another desktop | Nothing: the files stay as they are today |
@@ -742,9 +748,9 @@ In this order, each step of use without the next:
    until a company file says `keep`, so this can be released as it is. `from` is in it from the start: a version that
    knew `keep` alone would take over the sign-in of a tool too old for it.
 2. **A company's Jira:** its renew command, its tool, and `keep` in its company file. From then on its people see the
-   switch, still off.
+   switch, still off. Done, 2026-12-28.
 3. **The trial** *(Sean: "until we test it on mac")*: the switch turned on by hand, on one Linux machine and then on a
-   Mac ([what to try](#checks)).
+   Mac ([what to try](#checks)). Begun on both, 2026-12-31 ([what happened](#real)).
 4. **On for the company's people:** `"keepSignIns": true` in its company file.
 5. **Microsoft,** with [its tool as it is](#front) *(Sean)*, once the trial of step 3 has gone well: the Teams part,
    `renew: "microsoft"`, and the program in front with its `restart`, all of it here. Then `keep` in the company file,
@@ -787,7 +793,8 @@ For step 1 all of this was done by 2026-12-27, but for the last: that one is Sea
   each case the test looks for anything VS Code or the desktop shows.
 - **The trial, for Sean:** the switch turned on on his own machine, then on a Mac: the next start of VS Code, a day's
   use, `claude` in a terminal with VS Code closed for more than an hour, a restart of the computer, an update of VS
-  Code, and the switch off and on again. Anything that asks a question is a failure.
+  Code, and the switch off and on again. Anything that asks a question is a failure. Begun on both on 2026-12-31: the
+  next start went well ([with a real sign-in](#real)), and the rest of this list is to come.
 - **For step 5,** a stand-in server that reads its sign-in only as it starts: each row of [the table](#front), one call
   still running and two at once when the token changes, and the cases [the builder](#builder) is told of. Then the
   company's own server with made-up tokens, and the trial above with a real sign-in.
@@ -853,8 +860,67 @@ The company's Microsoft tool as it is, tried on 2026-12-28 for step 5, with made
 
 That it renews only when a call needs it is read in its source.
 
-Only read, in VS Code's source and in documentation, and the first thing to try on a Mac: that it asks nothing, also
-after an update of VS Code.
+<a id="mac"></a>
+
+#### On a Mac
+
+Until 2026-12-31 it was only read, in VS Code's source and in documentation, that a Mac asks nothing. That day it was
+tried on Sean's Mac (macOS 26.4, VS Code 1.151.1), with the code of 1.1.63 and a made-up sign-in. It ran over ssh, with
+the Mac's screen locked and nobody at it. So a question would have had no answer, and the step behind it no result.
+
+How it was tested, with scripts outside the repository:
+
+1. **A VS Code of the test's own,** beside Sean's, which went on running. It is the same app, as that is the one the
+   Keychain gives VS Code's key to without asking. It has folders of its own (`--user-data-dir`, `--extensions-dir`,
+   `--shared-data-dir`) and runs in a profile, as Agentic Works does on a Mac. `open -n -g` starts it as the Dock
+   would, also from ssh.
+2. **The home folder is the real one,** as the user's Keychain is in it. So the rest of Agentic Works stays out, or it
+   would write into the user's own settings. A small extension has the 22 files that the switch needs, as they were
+   released, and gives the keeper a company with one tool. All that the keeper writes goes into the test's folders.
+3. **The service is made up:** a renew command that gives a new long-lived token each time and refuses all but the
+   newest. Its hour's tokens last 10 and a half minutes, so that the keeper renews each after 30 s.
+4. **After each step the test looks for a question:** the Mac's password box (the program `SecurityAgent`, and at the
+   end the Mac's log), and a notification or a dialog in the window, which it reads through the window's debugging port.
+
+| Tried | What happened |
+| --- | --- |
+| The switch turned on | "From VS Code's next start", after a reload of the window too, and the file stays whole |
+| VS Code quit and started again | "Kept: Jira" after 5.1 s, and the file has the hour's token alone |
+| A token with 10 minutes left | Renewed |
+| Quit and started again after that | "Kept: Jira" after 0.2 s, and renewed again half a minute later. The service takes only the newest long-lived token, so that one was in the storage |
+| The switch off, and on again 0.3 s later | The sign-in is whole in its file within 0.1 s. On again, it is kept after 13 s, with no restart |
+| The company's own renew command, with the made-up sign-in | It starts, with the Mac's own Python (3.9.6), and reaches the service, which refuses. The file has no token then, and the line goes on saying "Kept: Jira", as the entry stays for another try |
+
+Nothing asked anything: no password box, no notification, no dialog. No long-lived token was in plain text in VS Code's
+folders or logs. An update of VS Code brings no question either: its key had been in the Keychain since July 29, and the
+VS Code that used it was installed on December 18.
+
+The test changed one thing of the user's. At each start VS Code writes into `~/.vscode/argv.json` whether to send crash
+reports, by its telemetry setting, and all of the user's VS Codes read that file. The test's VS Code had telemetry off.
+The line was put back, and the scripts leave that setting alone now.
+
+<a id="real"></a>
+
+#### With a real sign-in
+
+The trial of [step 3](#changes), with 1.1.63 and the company's Jira, begun on 2026-12-31 on Sean's Linux computer
+(Ubuntu 24.04, VS Code 1.148.0) and on the same Mac. Each has a sign-in of its own.
+
+| | On Linux | On the Mac |
+| --- | --- | --- |
+| The switch | Pressed by Sean | Turned on in the settings, over ssh |
+| Kept | 8 s after the next start | 7 s after the next start |
+| Renewed | A minute later, as the token had 10 minutes left, and every 50 minutes since | 50 minutes after the sign-in, with the screen locked |
+| Jira, after the move and after a renewal | Answers in a Claude tab | Answers to the company's tool started by itself, as `claude` in a terminal starts it |
+| Asked | Nothing | Nothing |
+
+- **Closing a window isn't quitting.** On Linux one window was closed and opened again while another stayed open. VS
+  Code had gone on running, so the line still said "From VS Code's next start", as it should.
+- **Nobody had to be at the Mac for its sign-in.** The sign-in command waits for the browser on a port of its own
+  computer. `ssh -L` led that port to the Linux computer, and the page was approved in the browser there.
+
+Still to come, on both, is the rest of [the list](#checks). On a Mac also: a sleep, and a Mac whose Keychain has no key
+of VS Code's yet.
 
 <a id="builder"></a>
 

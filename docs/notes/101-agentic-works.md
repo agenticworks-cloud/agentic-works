@@ -545,6 +545,9 @@ have turned off. Every new folder opened in Agentic Works' VS Code starts so, on
   the start waits for VS Code to say that its extensions have changed.
 - **Edit and Preview on a Markdown file work there too.** Agentic Works' default setting that opens one in the preview
   holds in such a window, so the way back to the text has to.
+- **A window that was trusted comes here too** *(since 2027-01-01)*, when a repository joins it and the user says No to
+  VS Code's question about that one. The folder then goes out again and the window is loaded again, with no notice:
+  [note 151](151-window.one-for-every-repository.md#trust).
 
 **Left:**
 
@@ -1449,8 +1452,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     link, no `SKILL.md`, over 200 entries or 1 MB isn't used.
   - *Agentic Works' own skills* ([note 250](250-skills.agent-instructions.md)): the same pass copies each folder of the
     extension's own `skills/` (`ownSkills`, today `agentic-works-items`, `agentic-works-needs-you`,
-    `agentic-works-search` and `agentic-works-topic`) to the same two places, at every start, with a
-    company file or without one; a folder whose name isn't a valid id isn't copied, as its record would drop it. Its
+    `agentic-works-search`, `agentic-works-todo` and `agentic-works-topic`) to the same two places, at every start, with
+    a company file or without one; a folder whose name isn't a valid id isn't copied, as its record would drop it. Its
     record is `~/.config/agentic-works/own-skills-2.json` (begun as a copy of an older version's `own-skills.json`,
     which it leaves as it was), with a lock of its own beside it, so the two kinds never touch each other's copies. An
     edited copy, or a folder of that name Agentic Works never wrote, is left as for the company's; a skill no longer
@@ -2818,7 +2821,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   **Ask**: the conversation's chat, with a line naming the message in its box, or on the clipboard when the chat is
   open in another window *(Sean)*. Since 2026-12-28 (chat-icon) the footer's button is an icon, the one a new chat would
   open with *(Sean)*. Since 2026-12-29 (other-windows) a chat that is open in another window is shown here, the line in
-  its box ([note 225](225-tab.other-windows.md)).
+  its box ([note 225](225-tab.other-windows.md)). Since 2027-01-01 (ask-on-rows) the icon is on the side bars' rows too,
+  where it opens the chat without the item's page *(Sean)*.
 - **Where agents' instructions come from — Surveyed, 2026-12-02; recommendation 1 Built (1.1.33)**
   *(Sean, 2026-12-02: "check what we have put and where they should come from")*. [Note
   250](250-skills.agent-instructions.md) lists what Claude and Codex read on Sean's desktop, who put each one there, and
@@ -2925,7 +2929,9 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   focused, but the tap that focuses a row opens its thread, ticket or page, which takes the focus. In Pull Requests, a
   row's eye ([its design](530-prs.design.md)): the selected row showed it, but faded out on the
   others it still took a tap, unseen. Teams is unchanged: the selected row shows its Clear, a row stays selected while
-  its chat opens, and hidden on the others the Clear takes no tap. Built on touch-buttons, from local main at
+  its chat opens, and hidden on the others the Clear takes no tap. The button of an item's Claude chat, on the side
+  bars' rows since 2027-01-01, is always there in all five ([note 224](224-tab.open-chat.md#from-a-row-of-a-side-bar)).
+  Built on touch-buttons, from local main at
   `df640d08`; merged locally into main in `61d32b07` (2026-12-13) and included in 1.1.42.
   - **A tap on a message** *(2026-12-14: Sean left it to the works session, "do as you suggest"; built on
     tap-shows-buttons, merged locally into main in `b0402033` and included in 1.1.42)*: in editor tabs, an email
@@ -3112,7 +3118,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     details: 378 px for the email step and 529 px for GitHub's in a page 526 px wide. The page as a whole isn't longer
     with one step open; with a second it is, by that one's details. Connect Claude's still begin some 740 px below its
     name where there is no company gateway, as its own ways to connect are above them (1,110 px before).
-  - *Not changed:* the Connections page, which has the same look: its details still go under all its rows there.
+  - *The Connections page* has the same since the same day (note 110, The details in the open row).
   - *Checked:* the page's own test, seen to fail first; and VS Code itself, the app 1.148.0 and 1.151.1 and a browser,
     the server beside it and 40 ms away: half a window and a whole one, two steps open, a link in the details, and a
     word typed while the page went from one width to the other and back. In Chrome alone: the company's tools done one
@@ -3473,6 +3479,42 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   works5, from local main at `7c2b2d09f`, merged locally into main in `a2e67728` and included in 1.1.63)*. Type a few
   words and press Enter. Once a tab is free, ⧉ copies them for its message box, and the line turns grey; × takes it off.
   It is one list for all of your windows on a computer. The side bar's title was "AI: Sessions".
+- **Alerts for to-dos, one offered under an answer, and "remind me" — Built on todo-alerts** *(Sean, 2026-12-31:
+  "schedule an alert if it says" in 1 day, "offer setting a todo automatically", "remind me tomorrow prompt case skill,
+  together"; [note 290](290-side-bar.to-do-list.md#alerts);
+  works3, from local main at `43c79a811`, merged locally into main in `951535b3` and included in 1.1.64)*. A to-do that
+  says when gets a bell, and at that time its words pulse until you click them. Where an answer leaves you something to
+  do later, the chat offers a to-do for it under the answer, on the list with one click. "Remind me tomorrow to check PR
+  12", said in a tab, has its agent put it there. A small model reads the time in the words, and two lines in the Rules
+  tab switch it off. With the same change, how many sessions, skills or rules there are is in the tooltips of the side
+  bar's tabs, and no longer on them *(Sean: "make thee numbers show up only as tooltips")*.
+- **The agents' side bar is titled AI Agents — Built on ai-agents-title** *(Sean, 2027-01-01: "what title is better",
+  then "ok"; [note 290](290-side-bar.to-do-list.md#the-title);
+  works3, from local main at `43e63e7d6`, merged locally into main in `0bd8f189` and included in 1.1.64)*. It read
+  "Agentic Development" in 1.1.63, a day before, and "AI: Sessions" until then. The texts elsewhere that send you to
+  its Rules tab say the new name too.
+- **An item's Claude chat from its row in a side bar — Built on ask-on-rows** *(Sean, 2027-01-01: "can we allow
+  skipping the middle window by having the ask button directly in the sidebar on each chat, channel, email, jirticket,
+  etc", then "yes"; [note 224](224-tab.open-chat.md#from-a-row-of-a-side-bar);
+  works4, from local main at `abab3e198`, merged locally into main in `4903d2eb` and included in 1.1.64)*. Point at a
+  chat, a channel, an email, a ticket, a page or a PR in its side bar, and its row has the icon that the item's page
+  has at the foot. A click opens the item's Claude chat, and the middle stays as it is. The item stays unread, and in
+  Needs you, and Claude reads it with the Microsoft 365, Jira or GitHub tools.
+- **A to-do's icons are closer together — Built on todo-icons-closer** *(Sean, 2027-01-01: "comlact spacee between the
+  jcons per line"; [note 290](290-side-bar.to-do-list.md#what-it-does);
+  works3, from local main at `abab3e198`, merged locally into main in `d95c7e69` and included in 1.1.64)*. The bell, ⧉
+  and × are as near to each other as the icons in VS Code's own lists, and the words get the room. For a finger they
+  are a little further apart.
+- **And so are its lines — Built on todo-lines-closer** *(Sean, 2027-01-01: "Too much space between lines on todo list
+  on session sidebar"; [note 290](290-side-bar.to-do-list.md#what-it-does);
+  works4, from local main at `b2e272758`, merged locally into main in `b7659472` and included in 1.1.64)*. A to-do's
+  line is 22 px high, as in VS Code's own lists and as the sessions below it, where it was 26. For a finger it is 28 px,
+  where it was 40.
+- **A remote session shows that it is one — Built on remote-session-look** *(Sean, 2027-01-01: "Hard to tell that this
+  session is owned by desktop"; [note 225](225-tab.other-windows.md#its-colour);
+  works3, from local main at `34e22a8bb`, merged locally into main in `59b32969` and included in 1.1.64)*. A tab on a
+  chat that runs in another window, such as the desktop's on a tablet, has a blue title. A blue band over its transcript
+  says "Remote session · runs in works (desktop)". What a window has of its own looks as ever.
 - **The company's address in git, and a page for every connection — Built (1.1.23).** *(Sean, 2026-12-01: "one
   release publish", for one release with both)*
   - **The company's address in git** (its entry, above). With the company file's `email.gitOrgs`, each Save in the

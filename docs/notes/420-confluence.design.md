@@ -162,6 +162,14 @@ keys at 170, 230 and 314 px, and in a throwaway VS Code against a made-up
 Confluence. Built on space-folder, from local main at `0e7f9fdc1`,
 merged locally into main in `ff8176f6` and included in 1.1.58.
 
+**A page's chat from its row (2027-01-01).** Every row of a page has the
+button of the page's Claude chat after its title, while the pointer is on
+the row: in Needs you, Mentions, My pages, the space's folder, the
+search's results and Recent. The page doesn't open, and a mention stays
+unseen. A blog post, a folder and a whiteboard have no such button, as
+they have no page here *(builder's call)*. How it looks and what it says
+is in [note 224](224-tab.open-chat.md#from-a-row-of-a-side-bar).
+
 ## The page tab
 
 A page opens as its own tab in the middle pane: jay's own webview, since

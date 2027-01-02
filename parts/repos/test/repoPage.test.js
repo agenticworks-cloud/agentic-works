@@ -120,6 +120,46 @@ assert.ok(R.headerHtml({ repo: 'a/b', place: 'p', copies: ['/git/a"b & <c>', '/x
   assert.match(rule('select.copy'), /max-width: 100%; text-overflow: ellipsis;/);
 }
 
+// Add to Window (note 510), for a copy the host says is in none of the window's folders: in words, after the refresh, on
+// a PR's page too, naming its copy as the pin does, with no tooltip, which would cover the box it opens. The box is the
+// one Delete… asks in (media/deletebox.js), on a line of its own under the buttons, and only for the copy asked about
+{
+  const DB = require('../media/deletebox.js');
+  const odd = '/git/a"b & <c>';
+  const add = { title: 'Add ~/git/<b> to this window?', lines: ['One & <i>.', 'Two.'] };
+  const here = { repo: 'acme/widgets', place: odd, copies: [odd], copy: odd, pinned: false, add };
+  const acts = (h, onPr = false) => [...R.headerHtml(h, onPr).matchAll(/data-act="(\w+)"/g)].map((m) => m[1]);
+  assert.deepStrictEqual(acts(here), ['addRecent', 'checkout', 'refresh', 'addToWindow', 'github']);
+  assert.deepStrictEqual(acts({ ...here, pinned: undefined }, true), ['refresh', 'addToWindow'], 'on a PR, of a repo with no row');
+  for (const none of [undefined, null]) assert.ok(!R.headerHtml({ ...here, add: none }, false, odd).includes('Window'), String(none));
+  const plain = R.headerHtml(here, false);
+  const word = '<button type="button" class="link" data-act="addToWindow" data-path="/git/a&quot;b &amp; &lt;c&gt;">Add to Window</button>';
+  assert.ok(plain.includes(word), plain);
+  assert.strictEqual(R.headerHtml({ ...here, add: null }, false), plain.replace(word, ''), 'without it, nothing in its place');
+  const box = `<div class="asks">${DB.deleteBoxHtml({ token: 0, state: 'asks', ...add, yes: 'Add to Window' }, { indent: null })}</div>`;
+  const asked = R.headerHtml(here, false, odd);
+  assert.ok(asked.endsWith(`</button></div>${box}</header>`), asked);
+  assert.ok(box.includes('One &amp; &lt;i&gt;.') && box.includes('data-del="go">Add to Window<') && !box.includes('style='), box);
+  assert.strictEqual(asked.replace(box, ''), plain, 'the rest as it was');
+  for (const [h, on] of [[here, '/git/widgets'], [here, null], [{ ...here, add: { ...add, lines: [] } }, odd], [{ ...here, add: null }, odd]]) assert.ok(!R.headerHtml(h, false, on).includes('delbox'));
+  const both = R.headerHtml({ ...here, behind: { text: '3 commits behind', pulling: false, why: { text: 'Not pulled.', items: [], more: 0, last: '' } } }, false, odd);
+  assert.ok(both.includes(`${box}<div class="pullbox">`), 'over why the ↓ could not pull');
+  const style = (f) => fs.readFileSync(path.join(__dirname, '..', 'media', f), 'utf8').replace(/\/\*[^]*?\*\//g, '');
+  const rule = (sel, f = 'repo.css') => (style(f).match(new RegExp(`(?:^|\\n)${sel.replace(/\./g, '\\.')} \\{([^}]*)\\}`)) || [])[1] || '';
+  assert.match(rule('.asks'), /flex: 1 0 100%; display: flex; justify-content: flex-end;/, 'a line of its own, the box at its right, under the button');
+  assert.match(rule('.asks .delbox'), /max-width: 34em; margin: 0; box-sizing: border-box;/, 'no wider than its words, nor than the tab');
+  // where the two buttons don't fit side by side, as in a side bar of 190 px, they stand over each other, neither cut in a word
+  assert.match(rule('.dbtns', 'deletebox.css'), /display: flex; flex-wrap: wrap; justify-content: flex-end;/);
+  assert.match(rule('.dbtn', 'deletebox.css'), /white-space: nowrap;/);
+  // what the box's styles say of a class by itself is not said of one of the tab's own
+  const bare = new Set([...style('deletebox.css').matchAll(/(?:^|[,}])\s*(?:input)?\.([a-z]+)/g)].map((m) => m[1]));
+  assert.ok(bare.has('dline') || bare.has('dtitle'), 'found');
+  for (const f of ['repo.js', 'switches.js']) {
+    const used = [...fs.readFileSync(path.join(__dirname, '..', 'media', f), 'utf8').matchAll(/class="([^"$]*)/g)].flatMap((m) => m[1].split(' ')).filter((c) => bare.has(c));
+    assert.deepStrictEqual(used, [], f);
+  }
+}
+
 // the ↓ that pulls (note 510, "The arrow that pulls"): after the chosen copy's branch, with how far behind it is written
 // out, naming its copy as the pin does; pulling… in its place while it does
 {
@@ -334,8 +374,9 @@ assert.deepStrictEqual(R.clickMessage({ act: 'copy', path: '/git/widgets-2' }), 
 assert.strictEqual(R.clickMessage({ act: 'copy', path: '' }), null);
 assert.strictEqual(R.clickMessage({ act: 'copy', index: '1' }), null);
 for (const act of ['refresh', 'list', 'chat', 'commitChat']) assert.deepStrictEqual(R.clickMessage({ act }), { type: act });
-// the header's pin names the copy it was drawn for, as a switch does; Check Out Another Copy names nothing
-for (const act of ['addRecent', 'removeRecent']) {
+// the header's pin and Add to Window name the copy they were drawn for, as a switch does; Check Out Another Copy names
+// nothing
+for (const act of ['addRecent', 'removeRecent', 'addToWindow']) {
   assert.deepStrictEqual(R.clickMessage({ act, path: '/git/widgets' }), { type: act, path: '/git/widgets' });
   for (const path of [undefined, '', 5]) assert.strictEqual(R.clickMessage({ act, path }), null, act + ' ' + path);
 }
@@ -370,8 +411,6 @@ const v = { header: HEAD, links, want: { kind: 'list' }, body: { kind: 'list', p
 assert.ok(R.viewHtml(v, NOW).includes('<nav class="links">'));
 assert.ok(!R.viewHtml({ ...v, links: null }, NOW).includes('<nav class="links">'));
 assert.ok(R.viewHtml({ ...v, body: { kind: 'missing', branch: 'develop' } }, NOW).includes("develop isn't on GitHub."), 'in the list\'s place');
-assert.deepStrictEqual(R.stateOf({ ...v, want: { kind: 'pull', number: 45 }, body: { kind: 'reading' } }), { repo: 'acme/widgets', number: 45 });
-assert.deepStrictEqual(R.stateOf(v), { repo: 'acme/widgets' });
 
 // ---- Commits (note 521, call 20)
 {
@@ -410,7 +449,6 @@ assert.deepStrictEqual(R.stateOf(v), { repo: 'acme/widgets' });
   assert.deepStrictEqual(R.clickMessage({ act: 'commit', sha }), { type: 'commit', sha });
   assert.deepStrictEqual(R.clickMessage({ act: 'commits' }), { type: 'commits' });
   assert.deepStrictEqual(R.clickMessage({ act: 'github', what: 'commits' }), { type: 'github', what: 'commits' });
-  assert.deepStrictEqual(R.stateOf({ ...v, want: { kind: 'commits' } }), { repo: 'acme/widgets', view: 'commits' });
   // a commit's page (note 521, call 21)
   {
     const SHA = '4e2f9a1b2c3d4e5f60718293a4b5c6d7e8f90a1b';
@@ -447,7 +485,6 @@ assert.deepStrictEqual(R.stateOf(v), { repo: 'acme/widgets' });
     const bare = R.commitHtml({ ...COMMIT_BODY, branch: undefined }, NOW);
     assert.ok(bare.includes('lee committed 2 hours ago') && !bare.includes('committed to'), 'no branch: no "to"');
     assert.deepStrictEqual(R.clickMessage({ act: 'github', what: 'commit' }), { type: 'github', what: 'commit' });
-    assert.deepStrictEqual(R.stateOf({ ...v, links: null, want: { kind: 'commit', sha: SHA } }), { repo: 'acme/widgets', sha: SHA });
     const page = R.viewHtml({ header: HEAD, links: null, want: { kind: 'commit', sha: SHA }, body: COMMIT_BODY }, NOW);
     assert.ok(page.includes('class="ptitle"') && !page.includes('data-what="repo"'), 'a page: no repo link in the header');
     const err = R.viewHtml({ header: HEAD, links: null, want: { kind: 'commit', sha: SHA }, body: { kind: 'error', error: { kind: 'other', message: 'x' }, sha: SHA } }, NOW);
@@ -521,7 +558,6 @@ const SV = { path: '/git/widgets', title: 'Acme Works', all: null, workspace: '/
   assert.ok(pv.includes('<div class="switches">') && !pv.includes('<h1') && txt(pv).includes("What Agentic Works' Claude tabs may do in this copy without asking first."));
   assert.ok(pv.includes('<select'), 'the copy chooser stays on Permissions');
   assert.ok(txt(R.viewHtml({ header: HEAD2, links: null, want: { kind: 'permissions' }, body: { ...PB, view: null } }, NOW)).includes('The Agents part did not answer, so the switches cannot be shown.'));
-  assert.deepStrictEqual(R.stateOf({ header: HEAD2, want: { kind: 'permissions' } }), { repo: 'acme/widgets', view: 'permissions', copy: '/git/widgets-2' });
   // ---- Search: the fourth link, and a copy's search view
   assert.ok(/Permissions<\/[a-z]+><span class="sep">·<\/span>.*Search/.test(R.linksHtml({ shown: 'list', permissions: true, search: true })));
   assert.ok(/data-act="search"[^>]*>Search</.test(R.linksHtml({ shown: 'prs', branch: 'main', choices: [], permissions: true, search: true })));
@@ -567,14 +603,12 @@ const SV = { path: '/git/widgets', title: 'Acme Works', all: null, workspace: '/
   assert.deepStrictEqual(R.switchMessage(SB, { act: 'build' }), { type: 'build', path: '/git/a' });
   assert.deepStrictEqual(R.switchMessage(SB, { act: 'ignore' }), { type: 'ignore', path: '/git/a' });
   assert.strictEqual(R.switchMessage({ ...SB, view: null }, { act: 'build' }), null);
-  assert.deepStrictEqual(R.stateOf({ header: { repo: 'o/a', copy: '/git/a' }, want: { kind: 'search' } }), { repo: 'o/a', view: 'search', copy: '/git/a' });
-  assert.deepStrictEqual(R.stateOf({ header: { repo: 'o/a', copy: null }, want: { kind: 'search' } }), { repo: 'o/a', view: 'search' });
-  assert.deepStrictEqual(R.stateOf({ header: { ...HEAD2, copy: null }, want: { kind: 'permissions' } }), { repo: 'acme/widgets', view: 'permissions' });
 }
 
-// ---- in the webview: draws on `draw`, keeps where it is with setState, and posts what a click means
+// ---- in the webview: draws on `draw`, keeps with setState what the host says it needs to come back on that view, and
+// posts what a click means
 {
-  const posted = [], saved = [], rootOn = {}, winOn = {};
+  const posted = [], saved = [], rootOn = {}, winOn = {}, docOn = {};
   const on = (o) => (type, fn) => { (o[type] = o[type] || []).push(fn); };
   const clone = (m) => JSON.parse(JSON.stringify(m));   // as a webview's messages are, and so in this realm
   const focused = [];
@@ -601,20 +635,20 @@ const SV = { path: '/git/widgets', title: 'Acme Works', all: null, workspace: '/
   // and what draws the button of the page's chat is tested so too (the root's test/chatIcon.test.js)
   const icons = [];
   const chatIcon = { draw: (link, icon) => icons.push([link === button, icon]) };
-  const doc = { createElement: () => root, body: { append: () => {} }, activeElement: null };
+  const doc = { createElement: () => root, body: { append: () => {} }, activeElement: null, addEventListener: (type, fn, first) => { if (first === true) on(docOn)(type, fn); } };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'media', 'repo.js'), 'utf8'), {
-    acquireVsCodeApi: () => ({ postMessage: (m) => posted.push(clone(m)), setState: (s) => saved.push(clone(s)), getState: () => undefined }),
+    acquireVsCodeApi: () => ({ postMessage: (m) => posted.push(clone(m)), setState: (s) => saved.push(s), getState: () => undefined }),
     document: doc, CSS: { escape: (x) => x },
-    window: { addEventListener: on(winOn), gannetSwitches: require('../media/switches.js'), jiraLinks, chatIcon },
+    window: { addEventListener: on(winOn), gannetSwitches: require('../media/switches.js'), GannetDeleteBox: require('../media/deletebox.js'), jiraLinks, chatIcon },
   });
   assert.deepStrictEqual(posted, [{ type: 'ready' }]);
   const header = { repo: 'acme/widgets', place: '/git/widgets · main', copies: ['/git/widgets'], copy: '/git/widgets' };
   const LIST = { kind: 'list' }, PR45 = { kind: 'pull', number: 45 };
-  const draw = (body, want = LIST) => winOn.message.forEach((f) => f({ data: { type: 'draw', view: { header, links: want === LIST ? links : null, want, body } } }));
+  const draw = (body, want = LIST) => winOn.message.forEach((f) => f({ data: { type: 'draw', view: { header, links: want === LIST ? links : null, want, body },
+    saved: { repo: 'acme/widgets', ...(want.number ? { number: want.number } : {}) } } }));
   draw({ kind: 'reading' });
   assert.ok(root.innerHTML.includes('acme/widgets') && root.innerHTML.includes('reading…'));
   assert.deepStrictEqual(saved.pop(), { repo: 'acme/widgets' });
-  // what is kept is what the tab wants: a PR still being read comes back as that PR after a reload
   draw({ kind: 'reading' }, PR45);
   assert.deepStrictEqual(saved.pop(), { repo: 'acme/widgets', number: 45 });
   draw({ kind: 'pull', page: PAGE, login: 'lee', busy: null }, PR45);
@@ -683,13 +717,12 @@ const SV = { path: '/git/widgets', title: 'Acme Works', all: null, workspace: '/
   for (const want of [PR45, PR48]) draw({ kind: 'reading' }, want);
   assert.deepStrictEqual(saved.pop(), { repo: 'acme/widgets', number: 48 });
   saved.length = 0;
-  // Permissions: saved with the chosen copy; a switch click posts the set for the copy drawn; a draw keeps the focus
+  // Permissions: a switch click posts the set for the copy drawn; a draw keeps the focus
   const PW = { kind: 'permissions' };
   const PB = { kind: 'permissions', of: 'copy', path: '/git/widgets', label: '/git/widgets', home: false, view: SV };
   const header2 = { ...header, copies: ['/git/widgets', '/git/widgets-2'], copy: '/git/widgets-2' };
   const drawP = (view = SV) => winOn.message.forEach((f) => f({ data: { type: 'draw', view: { header: header2, links: { shown: 'permissions', permissions: true }, want: PW, body: { ...PB, view } } } }));
   drawP();
-  assert.deepStrictEqual(saved.pop(), { repo: 'acme/widgets', view: 'permissions', copy: '/git/widgets-2' });
   assert.ok(root.innerHTML.includes('data-row="push"'));
   assert.deepStrictEqual(focused, [], 'nothing had the focus');
   doc.activeElement = { dataset: { row: 'push' } };
@@ -776,6 +809,66 @@ const SV = { path: '/git/widgets', title: 'Acme Works', all: null, workspace: '/
   change({ value: '', dataset: { act: 'branch' } });
   assert.deepStrictEqual(posted, [{ type: 'branch', name: 'main' }, { type: 'otherBranch' }]);
   assert.ok(root.innerHTML.includes('<option value="develop" selected>develop</option>'), 'drawn again, on the tab\'s branch');
+
+  // Add to Window (note 510): with nothing to ask first, its click is the host's at once; else it opens the box under it,
+  // with the keyboard in it, and the host is told by the box's button alone
+  {
+    const W1 = '/git/widgets', W2 = '/git/widgets-2', ADD = { title: 'Add /git/widgets to this window?', lines: ['One.'] };
+    const shown = () => root.innerHTML.split('class="delbox"').length - 1;
+    const drawA = (o = {}, want = LIST) => {
+      winOn.message.forEach((f) => f({ data: { type: 'draw', view: { header: { ...header2, copy: W1, add: ADD, ...o }, links: null, want, body: { kind: 'reading' } } } }));
+      return shown();
+    };
+    // a press of the mouse and its click, `detail` the how many-th in a row; what the document asked to hear first (docOn)
+    // it does, and may keep it
+    const press = (t, detail = 1) => {
+      const is = t.dataset.del ? '[data-del]' : '[data-act]';
+      for (const type of ['mousedown', 'click']) {
+        let stopped = false;
+        const e = { detail, target: { closest: (q) => (q.split(', ').includes(is) ? t : null) }, preventDefault() {}, stopPropagation() { stopped = true; } };
+        (docOn[type] || []).forEach((f) => f(e));
+        if (!stopped) (rootOn[type] || []).forEach((f) => f(e));
+      }
+    };
+    const key = (k) => { const did = []; rootOn.keydown.forEach((f) => f({ key: k, target: { matches: () => false }, preventDefault: () => did.push('prevented') })); return did; };
+    // what it came to: what the host was told, where the keyboard was put, whether the box is there
+    const after = (does) => { posted.length = focused.length = 0; does(); return [posted.splice(0), focused.splice(0), shown()]; };
+    const add = el('BUTTON', { act: 'addToWindow', path: W1 }), yes = el('BUTTON', { del: 'go' }), no = el('BUTTON', { del: 'cancel' }), line = el('DIV', { act: 'pull', number: '48' });
+    const told = { type: 'addToWindow', path: W1 }, IN = ['.asks .delbox'], BACK = ['[data-act="addToWindow"]'];
+    drawA({ add: { ...ADD, lines: [] } });
+    assert.deepStrictEqual(after(() => press(add)), [[told], [], 0]);
+    drawA();
+    // the copy's other buttons do what they do, and ask nothing
+    assert.deepStrictEqual(after(() => press(el('BUTTON', { act: 'addRecent', path: W1 }))), [[{ type: 'addRecent', path: W1 }], [], 0]);
+    assert.deepStrictEqual(after(() => press(add)), [[], IN, 1]);
+    assert.deepStrictEqual(after(() => press(add, 2)), [[], IN, 1], 'a double click');
+    // drawn again while it is open, it is there still, the keyboard where it was, in it or elsewhere
+    const inBox = (del) => ({ dataset: del ? { del } : {}, closest: (q) => (q === '.delbox' ? {} : null) }), elsewhere = { dataset: { act: 'refresh' }, closest: () => null };
+    for (const [i, [on, to]] of [[inBox('cancel'), ['.asks [data-del="cancel"]']], [inBox(), IN], [elsewhere, []], [null, []]].entries()) {
+      doc.activeElement = on;
+      assert.deepStrictEqual(after(() => drawA({ place: `${W1} · ${i}` })), [[], to, 1]);
+    }
+    // a key but Escape is the browser's: Tab goes to its buttons
+    for (const k of ['Tab', 'Enter']) assert.deepStrictEqual(after(() => assert.deepStrictEqual(key(k), [])), [[], [], 1], k);
+    assert.deepStrictEqual(after(() => press(yes)), [[told], BACK, 0]);
+    // the box gone, a double click's second click is not for what has come up under the mouse; those after that are, a
+    // double click too
+    const pulled = [[{ type: 'pull', number: 48 }], [], 0];
+    assert.deepStrictEqual([2, 1, 2].map((detail) => after(() => press(line, detail))), [[[], [], 0], pulled, pulled]);
+    for (const close of [() => press(no), () => assert.deepStrictEqual(key('Escape'), ['prevented'])]) {
+      press(add);
+      assert.strictEqual(shown(), 1);
+      assert.deepStrictEqual(after(close), [[], BACK, 0]);
+    }
+    assert.deepStrictEqual(after(() => assert.deepStrictEqual(key('Escape'), [])), [[], [], 0], 'with none open, Escape is the browser\'s');
+    // it goes with what it was asked on, and isn't there again by itself: another copy, a window that has the copy now or
+    // that nothing is asked for any more, another page
+    for (const [o, want] of [[{ copy: W2 }], [{ add: undefined }], [{ add: { ...ADD, lines: [] } }], [{}, PR45]]) {
+      drawA();
+      press(add);
+      assert.deepStrictEqual([shown(), drawA(o, want), drawA()], [1, 0, 0]);
+    }
+  }
 }
 
 console.log('REPO PAGE OK');

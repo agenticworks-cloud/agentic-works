@@ -169,9 +169,9 @@ Settled while writing this note (Claude's calls, for Sean to check):
   `--trust-folder` work without it.
 - **The reload hint and VS Code being open** are about Agentic Works' own instance only (its socket; its `code.lock` for
   the Icons step), never any `code` process.
-- **Opening:** the website installer opens through the launcher after a first install only, on `--folder` if given;
-  a rerun opens nothing (a company's command opens `-r` itself). As root it prints the launcher command with
-  `--no-sandbox`.
+- **Opening:** the website installer opens through the launcher after a first install only, on `--folder` if given, or
+  that folder's workspace file ([note 810](810-install.installer.md)); a rerun opens nothing (a company's command opens
+  `-r` itself). As root it prints the launcher command with `--no-sandbox`.
 - **`code` in its terminals** *(the check failed; Sean, 2026-11-29: "add it")*. A terminal of a local VS Code window
   gets no `VSCODE_IPC_HOOK_CLI`, so a `code` typed there finds the user's VS Code. So the launcher step also writes
   `<root>/bin/code`, a two-line script that runs the launcher, and the settings step puts that folder first on the

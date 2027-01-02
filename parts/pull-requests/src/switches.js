@@ -24,7 +24,7 @@ function offSaid(names) {
   const n = names.length;
   const said = `Switched off: ${names.join(', ')}.`;
   return { line: `${n} ${n === 1 ? 'rule' : 'rules'} off`, empty: `Nothing needs you. ${said}`,
-    hover: `${said}\n${n === 1 ? 'Its switch is' : 'Their switches are'} in the Rules tab of Agentic Development, or in Settings.` };
+    hover: `${said}\n${n === 1 ? 'Its switch is' : 'Their switches are'} in the Rules tab of the AI Agents side bar, or in Settings.` };
 }
 
 module.exports = { SWITCHES, offRules, offNames, offSaid };

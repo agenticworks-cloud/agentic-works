@@ -10,7 +10,7 @@ const nodePath = require('path');
  * @param o.run     (id, ...args) => Promise, as vscode.commands.executeCommand
  * @param o.listed  () => the workspaces on the list that exist
  * @param o.copies  () => [{ path, repo, login? }] every copy Repos remembers
- * @param o.label   (path) => the workspace as the list names it (/git, ~)
+ * @param o.label   (path) => the workspace as the list names it (/git, ~), which no other is named
  * @param o.tilde   (path) => the path with home as ~, as the tree's copy rows name a copy; a copy is named by it
  * @param o.home    the home folder: the answer for a workspace that is it, or holds it, says its dot folders are
  *                  not covered
@@ -90,6 +90,8 @@ function createSwitches({ run, listed, copies = () => [], label, tilde = (p) => 
     setSearch: (path, value) => search(path, 'perch.codebaseIndex.set', { path, value }),
     copyOf,
     labelOf,
+    /** The listed workspace that the list names so, or undefined. */
+    listedAs: (name) => listed().find((p) => label(p) === name),
     read: (path) => ask(path, isListed(path) ? 'perch.permissions.get' : 'perch.permissions.getCopy', path),
     set: (path, row, value) => ask(path, isListed(path) ? 'perch.permissions.set' : 'perch.permissions.setCopy', { path, row, value }),
     // a copy's own value dropped: the row borrows again. A workspace has nothing to go back to.

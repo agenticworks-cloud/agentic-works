@@ -13,6 +13,7 @@ const { rowsOf } = require('./localRows.js');
 const { headLabelOf } = require('./localRepos.js');
 const Rn = require('./renaming.js');
 const { within } = require('./deleting.js');
+const { follow } = require('./chatIcon.js');
 const NOT_THERE = 'It is not there any more.';
 
 const PRS_SWITCH = 'agenticWorks.pullRequests.enabled';
@@ -55,7 +56,7 @@ function excludeSettings(vscode) {
 }
 
 class GannetSidebar {
-  constructor({ vscode, tree, workspaces, home, extensionUri, checkName = null, listFolders = null, lost = () => false, run = null, search = searchFiles, rules = () => ({}), renameFile = async () => false, git = null, watch = null, behind = null, lookMs = LOOK_EVERY_MS, log = () => {} }) {
+  constructor({ vscode, tree, workspaces, home, extensionUri, checkName = null, listFolders = null, lost = () => false, run = null, search = searchFiles, rules = () => ({}), renameFile = async () => false, git = null, watch = null, behind = null, lookMs = LOOK_EVERY_MS, log = () => {}, services }) {
     // run: the git runner (cmd, args, opts), for a repo row's branch drop-down; none, no drop-down answers
     // rules: what checkRename is given (renaming.js); renameFile(from, to): VS Code's rename, true when it went
     // git: the asker (gitAsk.js), whose one run per checkout gives its colours and its line's "N changed"; none, no
@@ -77,6 +78,9 @@ class GannetSidebar {
     this.selection = [];   // the rows the page has selected, by id: Delete… and the like act on them
     this.waiting = null;   // Needs you and Review requests (waiting.js), set once both are made: it posts through this view
     this.deleteBox = null;   // the Delete… box (deleteBox.js), set once both are made: it posts through this view
+    // the icon of the button on a PR's row that opens its Claude chat, and whether the Agents part, which opens it, is
+    // there (chatIcon.js, note 224); `services`: the part's context's, none in a test of the sidebar alone
+    this.chatIcon = follow(services, () => this.postChatIcon(), () => this.postChatIcon());
     // the checkouts the rows drawn now show, whose answers go to the page (another's waits for its next listing), and
     // those whose colours the page has had since it was drawn (note 510)
     this.listed = new Set();
@@ -171,6 +175,7 @@ class GannetSidebar {
 
   dispose() {
     this.cancelSearch();
+    this.chatIcon.dispose();
     if (this.configSub) this.configSub.dispose();
     this.configSub = null;
     if (this.extSub) this.extSub.dispose();
@@ -201,6 +206,8 @@ class GannetSidebar {
       selectUri: String(view.webview.asWebviewUri(vs.Uri.joinPath(media, 'select.js'))),
       boxUri: String(view.webview.asWebviewUri(vs.Uri.joinPath(media, 'deletebox.js'))),
       waitingUri: String(view.webview.asWebviewUri(vs.Uri.joinPath(media, 'waiting.js'))),
+      rowChatUri: String(view.webview.asWebviewUri(vs.Uri.joinPath(media, 'rowChat.js'))),
+      rowChatCssUri: String(view.webview.asWebviewUri(vs.Uri.joinPath(media, 'rowChat.css'))),
       boxCssUri: String(view.webview.asWebviewUri(vs.Uri.joinPath(media, 'deletebox.css'))),
       nonce: crypto.randomBytes(16).toString('base64').replace(/[^A-Za-z0-9]/g, ''),
     });
@@ -219,6 +226,9 @@ class GannetSidebar {
   }
 
   post(m) { if (this.view) this.view.webview.postMessage(m); }
+
+  /** Whether the PRs' rows have the button of their Claude chats, and its icon. */
+  postChatIcon() { this.post({ type: 'claudeChatIcon', on: this.chatIcon.there(), icon: this.chatIcon.icon() }); }
 
   /** Whether the view shows: there is one, and VS Code doesn't say it is hidden (`visible` false). */
   shown() { return !!this.view && this.view.visible !== false; }
@@ -657,6 +667,7 @@ class GannetSidebar {
         this.postFeatures();   // first, so the first rows drawn have their buttons
         this.refreshWorkspaces();
         if (this.waiting) this.waiting.tell();
+        if (this.chatIcon.there()) this.postChatIcon();
         if (this.searchScope) this.postSearchScope();
         if (this.deleteBox) this.deleteBox.resend();   // a page drawn again (its view hidden and shown): the box open
         const rows = await this.store.root();
@@ -675,10 +686,12 @@ class GannetSidebar {
       case 'openSearchMatch':
         await this.openSearchMatch(m);
         return;
-      // a row of Needs you or Review requests, its Clear, and the line for those not listed (note 512)
+      // a row of Needs you or Review requests, its Clear, the line for those not listed (note 512), and the button that
+      // opens the PR's Claude chat: `row` is the row's name in the page
       case 'waitingOpen': if (this.waiting) await this.waiting.open(m.url); return;
       case 'waitingClear': if (this.waiting) await this.waiting.clear(m.url, m.mark); return;
       case 'waitingMore': if (this.waiting) await this.waiting.openMore(); return;
+      case 'claudeChat': if (this.waiting) await this.waiting.openChat(m.url, (text) => this.post({ type: 'claudeChatNote', row: m.row, text })); return;
       case 'connections': await this.openConnections(); return;
       case 'addAccount': await cmd('gannet.addAccount'); return;
       case 'expand': {

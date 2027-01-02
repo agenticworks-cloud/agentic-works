@@ -298,8 +298,8 @@ test('agenticWorks.openSettings is Agentic Works\' own: in no part\'s switch, on
 test('in a folder VS Code doesn\'t trust: Agentic Works starts, and shows its notice and nothing else', () => {
   const m = buildManifest(root);
   assert.deepStrictEqual(m.capabilities, { untrustedWorkspaces: { supported: 'limited', description: 'Everything is off until you trust the folder.' } });
-  assert.deepStrictEqual(m.contributes.views.perch.map((v) => v.id), ['perch.main', 'agenticWorks.notice'], 'in the container of the AI icon');
-  assert.deepStrictEqual(m.contributes.views.perch[1], { id: 'agenticWorks.notice', name: 'Off', when: 'agenticWorks.offNotice' });
+  assert.deepStrictEqual(m.contributes.views.perch.map((v) => v.id), ['perch.main', 'perch.badge', 'agenticWorks.notice'], 'in the container of the AI icon');
+  assert.deepStrictEqual(m.contributes.views.perch[2], { id: 'agenticWorks.notice', name: 'Off', when: 'agenticWorks.offNotice' });
   assert.deepStrictEqual(m.contributes.viewsWelcome, [{
     view: 'agenticWorks.notice',
     contents: "VS Code doesn't trust this folder yet, so everything here is off.\n[Trust This Folder…](command:workbench.trust.manage)\nTrust it if you know where its files come from. Everything starts at once.",
@@ -550,19 +550,45 @@ test("the extension's icon is its own PNG, not a part's", () => {
   assert.deepStrictEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [128, 128]);
 });
 
-// The agents' sidebar reads "Agentic Development" (Sean, 2026-12-31): VS Code joins the container's title and its one
-// view's name, "AI: Sessions" before, unless they are the same. Its title bar has no Stop or Sessions… button (Sean,
-// 2026-11-29: "from perch sessions list, remove the stop active tab and sessions icons"); both commands stay, in the
-// Command Palette
-test('the agents sidebar is titled Agentic Development, with no Stop or Sessions… on its title bar', () => {
+// The agents' side bar reads "AI Agents" (note 290): VS Code joins the container's title and its one view's name, unless
+// they are the same. Its title bar has no Stop or Sessions… button (Sean, 2026-11-29: "from perch sessions list, remove
+// the stop active tab and sessions icons"); both commands stay, in the Command Palette
+test('the agents sidebar is titled AI Agents, with no Stop or Sessions… on its title bar', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const perch = pkg.contributes.viewsContainers.activitybar.find((c) => c.id === 'perch');
-  assert.deepStrictEqual([perch.title, pkg.contributes.views.perch.find((v) => v.id === 'perch.main').name], ['Agentic Development', 'Agentic Development']);
+  assert.deepStrictEqual([perch.title, pkg.contributes.views.perch.find((v) => v.id === 'perch.main').name], ['AI Agents', 'AI Agents']);
   const bar = pkg.contributes.menus['view/title'].filter((m) => /view == perch\.main/.test(m.when) && /^navigation/.test(m.group || '')).map((m) => m.command);
   for (const gone of ['perch.stop', 'perch.sessions']) assert.ok(!bar.includes(gone), `${gone} is on the title bar`);
   assert.ok(bar.includes('agenticWorks.openSettings'), 'Settings stays');
   const commands = pkg.contributes.commands.map((c) => c.command);
   assert.ok(commands.includes('perch.stop') && commands.includes('perch.sessions'), 'the commands stay');
+});
+
+// A text that sends you to a side bar calls it by its title. Five parts, which share no code, say where a rule's switch
+// is, and so do skills and READMEs. "Agentic Development" was the agents' title in 1.1.63, which a branch from before
+// could bring back
+test('each text that sends you to a side bar calls it by its title', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')), bars = pkg.contributes.viewsContainers.activitybar;
+  const titles = bars.map((c) => c.title), { title } = bars.find((c) => c.id === 'perch');
+  const ls = spawnSync('git', ['ls-files', '-z', 'README.md', 'package.json', 'media', 'skills', 'src', 'parts/*/README.md', 'parts/*/src/*'], { cwd: root, encoding: 'utf8' });
+  assert.strictEqual(ls.status, 0, `git ls-files failed: ${ls.stderr}`);
+  const wrong = [], named = new Set(), sent = new Set();
+  for (const f of ls.stdout.split('\0').filter((x) => /\.(?:md|js|json)$/.test(x))) {
+    const text = fs.readFileSync(path.join(root, f), 'utf8').replace(/\s+/g, ' ');
+    const said = (re) => [...text.matchAll(re)].map((m) => m[1]);
+    const names = said(/\bthe ([A-Z]\w*(?: (?:and )?[A-Z]\w*)*)(?:'s)? side ?bar\b/g), rules = said(/Rules\W* tab of (.{1,40})/g);
+    wrong.push(...[
+      ...names.filter((name) => !titles.includes(name)),
+      ...rules.filter((where) => !where.startsWith(`the ${title} side bar`)),
+      ...said(/(Agentic Development(?!(?: \*)? Skill Pack).{0,20})/g),
+    ].map((x) => `${f}: ${x}`));
+    for (const name of names) named.add(name);
+    if (rules.length) sent.add(f);
+  }
+  assert.deepStrictEqual(wrong, []);
+  const say = ['README.md', 'parts/teams/README.md', 'parts/agents/src/ruleLines.js', ...['email', 'jira', 'pull-requests', 'teams'].map((p) => `parts/${p}/src/switches.js`), 'skills/agentic-works-todo/SKILL.md'];
+  assert.deepStrictEqual([say.filter((f) => !sent.has(f)), ['Repos', 'Teams'].filter((name) => !named.has(name))], [[], []], 'the scan sees those that say it');
+  assert.ok(JSON.stringify(pkg.contributes.configuration).includes(`Sessions are tabs inside the ${title} sidebar.`), 'and the setting that puts chats there');
 });
 
 // An agent tab's title bar has one icon for a new tab and for the sessions to go back to, the + (Sean, 2026-12-23, of the +

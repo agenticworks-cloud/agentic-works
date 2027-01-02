@@ -8,8 +8,9 @@ since 2026-12-15 (*Before the build*), and nothing of it is built. What Sean sai
 decided is marked *(my call)*, for him to check. Google's rules, read on 2026-12-13, decide most of the how; they are
 in *Google's rules*, with their sources at the end. What it says of Outlook's side is from 2026-12-13, and what has
 changed there since is said at its place. Outlook's side has also got a TL;DR made ahead
-([note 630](630-needs-you.ready-ahead.md)), *Not for you* ([note 610](610-needs-you.rules.md)) and his own rules
-([note 611](611-needs-you.your-own-rule.md)) since, which this design doesn't cover.
+([note 630](630-needs-you.ready-ahead.md)), a model that takes out of Needs you what asks nothing of him
+([note 610](610-needs-you.rules.md)) and his own rules ([note 611](611-needs-you.your-own-rule.md)) since, which this
+design doesn't cover.
 
 ## Why
 

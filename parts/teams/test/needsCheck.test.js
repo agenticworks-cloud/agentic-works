@@ -85,11 +85,9 @@ test("clear covers the plain messages after a mention too, as far as the chat's 
   for (const [shown, cleared] of [[plain, plain], ['2026-11-17T11:30:00Z', plain], ['2026-11-17T11:19:59Z', ask], [null, ask]]) {
     const asked = [];
     const t = setup({ foldOn: () => true, lineShown: (key) => { asked.push(key); return shown; } });
-    const ops = (key) => ({ key, kind: 'group', id: key, name: key, hidden: false, mention: fact('g1', ask), theirs: fact('g2', plain), verdict: NO(ask) });
-    t.n.signedIn('me'); t.other.put(ops('chat:one')); t.other.put(ops('chat:all')); t.n.render();
-    t.n.clear('chat:one', ask); t.n.clearAll([{ key: 'chat:all', at: ask }]);
-    assert.deepStrictEqual(['chat:one', 'chat:all'].map((k) => t.store.get(k).cleared), [cleared, cleared], String(shown));
-    assert.deepStrictEqual(asked, ['chat:one', 'chat:all'], 'each its own line');
+    t.n.signedIn('me'); t.other.put({ key: 'chat:one', kind: 'group', id: 'one', name: 'Ops', hidden: false, mention: fact('g1', ask), theirs: fact('g2', plain) }); t.n.render();
+    t.n.clear('chat:one', ask);
+    assert.deepStrictEqual([t.store.get('chat:one').cleared, asked], [cleared, ['chat:one']], `${shown}: its own line`);
   }
 });
 
@@ -209,6 +207,7 @@ test("tldrWanted: this account's rows with no TL;DR, or one older than their new
     ['chat:d', 'd1', 'Ben Carter', 'oneOnOne'], ['channel:T/C', 'p1', 'Acme › General [secret hidden: x]', 'channel'],
     ['chat:g', 'g2', 'Ops', 'group']]);
   assert.strictEqual(got[1].record.mention.postId, 'p0', "the channel's record, for the post its mention is in");
+  assert.deepStrictEqual(got.map((i) => [i.again, i.judged]), Array(3).fill([false, false]), 'each for the message that put it there, not judged yet');
   const u = setup();
   u.n.signedIn('me'); u.other.account('someone-else'); u.other.put(REC);   // another window signed in as someone else
   assert.deepStrictEqual(u.n.tldrWanted(), []);
@@ -278,36 +277,35 @@ test("render hands on the rows it drew, as made, for the list of what needs him 
   assert.strictEqual(t.view().drawn, null, 'signed out');
 });
 
-// ---- Not for you (note 610): the fold, what is wanted and kept, Needs me, Clear all and the counts
+// ---- What a model is sure asks nothing of him (note 610): out of Needs you; what is wanted and kept; and the counts
 const { createCounts, dayOf } = require('../src/counts');
 const KIM = { key: 'chat:k', kind: 'oneOnOne', id: 'k', name: 'Kim Lee', face: 'k', hidden: false,
   theirs: { id: 'k1', time: '2026-11-17T11:30:00Z', from: 'Kim Lee', text: 'Thanks!', tip: 'Thanks!' } };
 const NO = (forTime, kind = 'thanks') => ({ asks: false, kind, for: forTime, at: '2026-11-17T11:40:00.000Z' });
 const mkCounts = () => createCounts({ dir: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'teams-counts-')), 'counts'), now: () => NOW });
 
-test('the fold: with foldOn a sure no is in `folded`, not in rows, the count or the badge; without it she is up', () => {
+/** The rows that a sure no has taken out of Needs you: nothing draws them, and the counts and the runs have them. */
+const outOf = (v) => v.drawn.filter((r) => r.fold);
+
+test('with foldOn a sure no is out of the rows, the count and the badge; without it she is up', () => {
   let on = true;
   const t = setup({ foldOn: () => on });
   t.n.signedIn('me');
   t.other.put(REC); t.other.put(Object.assign({}, KIM, { verdict: NO(KIM.theirs.time) }));
   t.n.render();
   const v = t.view();
-  assert.deepStrictEqual([v.rows.map((r) => r.key), v.folded.map((r) => [r.key, r.fold, r.preview]), v.count, v.badge.value, v.drawn.length],
-    [['chat:d'], [['chat:k', true, 'a thanks or an ok']], 1, 1, 2]);
+  assert.deepStrictEqual([v.rows.map((r) => r.key), outOf(v).map((r) => r.key), v.count, v.badge.value], [['chat:d'], ['chat:k'], 1, 1]);
   on = false; t.n.render();
-  assert.deepStrictEqual([t.view().rows.map((r) => r.key), t.view().folded, t.view().count, t.view().badge.value], [['chat:k', 'chat:d'], [], 2, 2]);
+  assert.deepStrictEqual([t.view().rows.map((r) => r.key), outOf(t.view()), t.view().count, t.view().badge.value], [['chat:k', 'chat:d'], [], 2, 2]);
 });
 
-test('the fold: Clear all leaves a one-to-one that an FYI keeps up, and clears one that a thanks folded', () => {
+test('an FYI keeps a one-to-one up until he has read it, and a thanks takes one out at once', () => {
   const t = setup({ foldOn: () => true });
   t.n.signedIn('me');
   const bens = Object.assign({}, KIM, { key: 'chat:b', id: 'b', name: 'Ben Doe' });
   t.other.put(Object.assign({}, KIM, { verdict: NO(KIM.theirs.time, 'fyi') })); t.other.put(Object.assign({}, bens, { verdict: NO(KIM.theirs.time) }));
   t.n.render();
-  assert.deepStrictEqual([t.view().rows.map((r) => [r.key, r.preview]), t.view().folded.map((r) => r.key), t.view().badge.value], [[['chat:k', 'Thanks!']], ['chat:b'], 1]);
-  assert.deepStrictEqual(t.n.clearAll([{ key: 'chat:k', at: KIM.theirs.time }, { key: 'chat:b', at: KIM.theirs.time }]), ['chat:b']);
-  assert.deepStrictEqual([t.view().rows.map((r) => r.key), t.view().folded], [['chat:k'], []]);
-  // read: it leaves, as before
+  assert.deepStrictEqual([t.view().rows.map((r) => [r.key, r.preview]), outOf(t.view()).map((r) => r.key), t.view().badge.value], [[['chat:k', 'Thanks!']], ['chat:b'], 1]);
   t.n.read('k', KIM.theirs.time);
   assert.deepStrictEqual([t.view().rows, t.view().badge.value], [[], 0]);
 });
@@ -348,46 +346,18 @@ test('tldrWanted, with foldOn: a row with no verdict on its message is wanted, a
   assert.deepStrictEqual(t.n.tldrWanted().map((i) => i.key), ['chat:g'], 'a verdict on its message: not wanted');
 });
 
-test('keepTldr(…, verdict) keeps it with the TL;DR; a second check writing held meanwhile: both kept, the row is up', () => {
+test('keepTldr(…, verdict) keeps it with the TL;DR; an older build writing held meanwhile: both kept, the row is up', () => {
   const t = setup({ foldOn: () => true });
   t.n.signedIn('me'); t.other.put(KIM); t.n.render();
   const verdict = NO(KIM.theirs.time);
-  t.other.put({ key: 'chat:k', held: KIM.theirs.time });   // another window's Needs me
+  t.other.put({ key: 'chat:k', held: KIM.theirs.time });   // Needs me, which its fold had until 2026-12-31
   assert.strictEqual(t.n.keepTldr('chat:k', TL(KIM.theirs.time), () => true, verdict), true);
   const r = t.store.get('chat:k');
   assert.deepStrictEqual([r.verdict, r.held, r.tldr.to], [verdict, KIM.theirs.time, KIM.theirs.time]);
-  assert.deepStrictEqual([t.view().rows.map((x) => x.key), t.view().folded], [['chat:k'], []]);
+  assert.deepStrictEqual(shownKeys(t.view()), [['chat:k'], []]);
 });
 
-test('needsMe writes held and counts back for the shown at; an older at after a newer message writes nothing', () => {
-  const counts = mkCounts();
-  const t = setup({ foldOn: () => true, counts });
-  t.n.signedIn('me'); t.other.put(Object.assign({}, KIM, { verdict: NO(KIM.theirs.time) })); t.n.render();
-  assert.strictEqual(t.view().folded.length, 1);
-  t.n.needsMe('chat:k', KIM.theirs.time);
-  assert.deepStrictEqual([t.store.get('chat:k').held, t.view().rows.length, t.view().folded.length, counts.total('teams.oneOnOne.back')], [KIM.theirs.time, 1, 0, 1]);
-  const more = mkCounts();
-  const u = setup({ foldOn: () => true, counts: more });
-  u.n.signedIn('me'); u.other.put(Object.assign({}, KIM, { verdict: NO(KIM.theirs.time) })); u.n.render();
-  u.other.put({ key: 'chat:k', theirs: { id: 'k2', time: '2026-11-17T11:45:00Z', from: 'Kim Lee', text: 'Also', tip: 'Also' } });
-  u.n.needsMe('chat:k', KIM.theirs.time);
-  assert.deepStrictEqual([!!u.store.get('chat:k').held, more.total('teams.oneOnOne.back')], [false, 0]);
-});
-
-test('clearAll clears the fold rows shown, and leaves one whose message changed and one now up', () => {
-  const t = setup({ foldOn: () => true });
-  t.n.signedIn('me');
-  const T = '2026-11-17T11:00:00Z';
-  const rec = (k) => ({ key: `chat:${k}`, kind: 'oneOnOne', id: k, name: k, hidden: false, theirs: fact(`${k}1`, T, { from: k }), verdict: NO(T) });
-  t.other.put(rec('a')); t.other.put(rec('b')); t.other.put(rec('c'));
-  t.n.render();
-  t.other.put({ key: 'chat:b', theirs: fact('b2', '2026-11-17T11:20:00Z') });   // b: a newer message
-  t.other.put({ key: 'chat:c', held: T });                                      // c: now up
-  t.n.clearAll([{ key: 'chat:a', at: T }, { key: 'chat:b', at: T }, { key: 'chat:c', at: T }]);
-  assert.deepStrictEqual(['a', 'b', 'c'].map((k) => t.store.get(`chat:${k}`).cleared), [T, null, null]);
-});
-
-test("a fold row's counts: in on each day it is drawn, down on the day its verdict was made (Ruling 14)", () => {
+test("the counts of a row that a sure no took out: in on each day it is there, down on the day its verdict was made (Ruling 14)", () => {
   // the clock at local noon, so a day is the same in any zone (Ruling 2)
   const noon = new Date(2026, 10, 17, 12, 0).getTime();
   let clock = noon;
@@ -400,7 +370,7 @@ test("a fold row's counts: in on each day it is drawn, down on the day its verdi
   t.n.render();
   clock += 86400000;
   t.n.render();
-  assert.strictEqual(t.view().folded.length, 1, 'still in the fold the next day');
+  assert.strictEqual(outOf(t.view()).length, 1, 'still there the next day');
   const days = counts.read();
   assert.deepStrictEqual([days[dayOf(noon)], days[dayOf(clock)]],
     [{ 'teams.oneOnOne.in': 1, 'teams.oneOnOne.down.thanks': 1 }, { 'teams.oneOnOne.in': 1 }]);
@@ -423,27 +393,14 @@ test('verdictShape takes by "claude" or "codex", or none, and refuses any other'
   for (const by of ['gemini', '', null, 7, true, {}]) assert.strictEqual(verdictShape(Object.assign({ by }, v)), false, JSON.stringify(by));
 });
 
-test('Needs me on a Codex-judged row counts teams.<rule>.codex.back; a record with no by counts teams.<rule>.back', () => {
-  const counts = mkCounts();
-  const t = setup({ foldOn: () => true, counts });
-  t.n.signedIn('me'); t.other.put(Object.assign({}, KIM, { verdict: Object.assign({ by: 'codex' }, NO(KIM.theirs.time)) })); t.n.render();
-  t.n.needsMe('chat:k', KIM.theirs.time);
-  assert.deepStrictEqual([counts.total('teams.oneOnOne.codex.back'), counts.total('teams.oneOnOne.back')], [1, 0]);
-  const plain = mkCounts();
-  const u = setup({ foldOn: () => true, counts: plain });
-  u.n.signedIn('me'); u.other.put(Object.assign({}, KIM, { verdict: NO(KIM.theirs.time) })); u.n.render();
-  u.n.needsMe('chat:k', KIM.theirs.time);
-  assert.deepStrictEqual([plain.total('teams.oneOnOne.codex.back'), plain.total('teams.oneOnOne.back')], [0, 1]);
-});
-
 // ---- One alert (note 620, "One alert"): what he has read is over unless it asks, what Clear answers, a channel's
 // mention seen in its tab, and the records the conversations' own lines are drawn from
 const JUDGED = (asks, forTime, o) => Object.assign({ asks, kind: asks === false ? 'thanks' : null, for: forTime, at: '2026-11-17T11:40:00.000Z' }, o);
 const SENT = '2026-11-17T11:00:00Z', READ = '2026-11-17T11:45:00Z';
 const oneOf = (k, verdict, o) => Object.assign({ key: `chat:${k}`, kind: 'oneOnOne', id: k, name: k, hidden: false, theirs: fact(`${k}1`, SENT), verdict }, o);
-const shownKeys = (v) => [v.rows.map((r) => r.key).sort(), v.folded.map((r) => r.key).sort()];
+const shownKeys = (v) => [v.rows.map((r) => r.key).sort(), outOf(v).map((r) => r.key).sort()];
 
-test('what he has read goes, from Needs you and from the fold, for every window; what asks him something, or is not judged yet, stays', () => {
+test('what he has read is over, in Needs you or out of it, for every window; what asks him something, or is not judged yet, stays', () => {
   const t = setup({ foldOn: () => true });
   t.n.signedIn('me');
   for (const r of [oneOf('here', JUDGED(false, SENT)), oneOf('no', JUDGED(false, SENT)), oneOf('unsure', JUDGED(null, SENT)), oneOf('asks', JUDGED(true, SENT)), oneOf('unjudged')]) t.other.put(r);
@@ -498,19 +455,17 @@ test("another account's folder: nothing in it is taken as read", () => {
   assert.strictEqual('done' in t.store.get('chat:no'), false);
 });
 
-test('clear says whether it cleared, and clearAll which rows', { skip: process.getuid && process.getuid() === 0 }, () => {
+test('clear says whether it cleared', { skip: process.getuid && process.getuid() === 0 }, () => {
   const t = setup({ foldOn: () => true });
   t.n.signedIn('me');
-  t.other.put(REC); for (const k of ['a', 'b', 'c']) t.other.put(oneOf(k, JUDGED(false, SENT)));
+  t.other.put(REC); for (const k of ['a', 'b']) t.other.put(oneOf(k, JUDGED(false, SENT)));
   t.n.render();
   assert.deepStrictEqual([t.n.clear('chat:d', SENT), t.n.clear('chat:none', SENT), t.logged], [true, false, []], 'one that is there; one that is not, which is no fault');
-  t.other.put({ key: 'chat:b', theirs: fact('b2', '2026-11-17T11:20:00Z') });   // b: a newer message
-  assert.deepStrictEqual(t.n.clearAll(['a', 'b', 'c'].map((k) => ({ key: `chat:${k}`, at: SENT }))), ['chat:a', 'chat:c']);
-  t.other.put(oneOf('e', JUDGED(false, SENT)));
+  assert.strictEqual(t.n.clear('chat:a', SENT), true, 'one drawn a moment before its verdict took it out');
   fs.chmodSync(t.dir, 0o500);
-  try { assert.deepStrictEqual([t.n.clear('chat:b', SENT), t.n.clearAll([{ key: 'chat:e', at: SENT }])], [false, []], 'refused by the folder'); } finally { fs.chmodSync(t.dir, 0o700); }
+  try { assert.strictEqual(t.n.clear('chat:b', SENT), false, 'refused by the folder'); } finally { fs.chmodSync(t.dir, 0o700); }
   t.other.account('someone-else'); t.other.put(oneOf('e', JUDGED(false, SENT)));
-  assert.deepStrictEqual([t.n.clear('chat:e', SENT), t.n.clearAll([{ key: 'chat:e', at: SENT }])], [false, []], "another account's");
+  assert.strictEqual(t.n.clear('chat:e', SENT), false, "another account's");
 });
 
 test('marked: a chat marked read in Teams is cleared as far as that, for every window, only in the folder of the account shown', () => {
@@ -647,7 +602,7 @@ test('a row from before, read, leaves at once, and with it the message his own r
   assert.deepStrictEqual(upAt(t), [hm('10:00')]);
   t.n.read('group', READ);
   assert.deepStrictEqual(shownKeys(t.view()), [[], []]);
-  // a channel's, with an FYI between them that is in the fold again once both have gone
+  // a channel's, with an FYI between them that is the record's again once both have gone
   const read = (time, verdict) => ({ verdict, read: hm(time) }), list = [['f', '10:30', read('10:30', NO(hm('10:30'), 'fyi'))], ['a', '10:00', read('10:00', JUDGED(null, hm('10:00')))]];
   assert.deepStrictEqual(shownKeys(checked([under('channel', list, { read: SENT })]).view()), [[], []]);
 });
@@ -766,7 +721,7 @@ test("channelAnswered: what he wrote in a mention's thread before that came coun
   }
 });
 
-test("channelsToCheck: the row's own message; with one in the fold by his own rule, the newest before that too, while it waits", () => {
+test("channelsToCheck: the row's own message; with one that was let go, the newest before that too, while it waits", () => {
   // (a chat's go with its own reads)
   const ids = (list, o) => checked([under('channel', list, o), under('group', list, o)]).n.channelsToCheck().map((c) => c.messageId);
   const fyi = (id, time, o) => [id, time, { verdict: NO(hm(time), 'fyi'), ...o }], ask = ['a', '10:00', asks('10:00')];
@@ -774,42 +729,40 @@ test("channelsToCheck: the row's own message; with one in the fold by his own ru
   assert.deepStrictEqual(ids([fyi('f', '10:00', { mine: hm('10:10') })]), ['n'], 'answered');
   const read = { aside: { id: 'n', done: SENT } }, done = { mine: hm('10:40') };
   assert.deepStrictEqual([ids([fyi('f', '10:00')], read), ids([fyi('g', '10:30', done), fyi('f', '10:00')]), ids([fyi('f', '10:00', done)], read)], [['f'], ['n', 'f'], []], 'the one from before, once he is done with the newest; nothing in Needs you any more');
-  assert.deepStrictEqual(ids([fyi('f', '10:00')], { verdict: NO(SENT, 'passing') }), ['n'], 'in the fold by no rule of his');
+  assert.deepStrictEqual([ids([fyi('f', '10:00')], { verdict: NO(SENT, 'passing') }), ids([fyi('f', '10:00')], { verdict: null })], [['n', 'f'], ['n']], 'let go as the model is sure of it; not judged');
   const [, was] = checked([under('channel', [fyi('f', '10:00')])]).n.channelsToCheck();
   assert.deepStrictEqual(was, { key: KEYS.channel, teamId: 'T', channelId: 'C', messageId: 'f', replyToId: null, postId: 'f', time: hm('10:00') });
 });
 
-test("a channel's row from before a message his own rule let go is counted, brought back and cleared with all by its own verdict, and leaves by what he did with it", () => {
+test("a channel's row from before a message his own rule let go is counted by its own verdict, and leaves by what he did with it", () => {
   const fyi = ['f', '10:00', { verdict: { ...NO(hm('10:00'), 'fyi'), by: 'codex' } }];
   const play = (list) => { const counts = mkCounts(), t = checked([under('channel', list)], { counts }); return [t, (...names) => names.map((name) => counts.total(`teams.channelMention.${name}`))]; };
   const reads = (t, id) => t.n.channelShown(KEYS.channel, (m) => m.postId === id), sends = (t, postId) => t.n.answered({ kind: 'reply', teamId: 'T', channelId: 'C', postId }, hm('11:30'));
-  const folded = (t) => t.view().folded.map((r) => [r.at, r.preview]);
+  const out = (t) => outOf(t.view()).map((r) => r.message.id);
   // an ask, answered in its own thread; then the newest, read
   const [t, had] = play([['a', '10:00', asks('10:00')]]);
   assert.deepStrictEqual([upAt(t), had('up', 'down')], [[hm('10:00')], [1, 0]]);
   sends(t, 'a');
-  assert.deepStrictEqual([upAt(t), folded(t), had('answered.up', 'answered.fold', 'down.yourRule')], [[], [[SENT, 'by your rule']], [1, 0, 1]]);
+  assert.deepStrictEqual([upAt(t), out(t), had('answered.up', 'answered.fold', 'down.yourRule')], [[], ['n'], [1, 0, 1]]);
   reads(t, 'n');
   assert.deepStrictEqual([shownKeys(t.view()), had('read.fold', 'read.up', 'answered')], [[[], []], [1, 0, 1]]);
-  // an FYI, in the fold again once the newest is read: brought back, and answered
+  // an FYI, the record's again once the newest is read, and answered
   const [u, its] = play([fyi]);
   reads(u, 'n');
-  assert.deepStrictEqual([folded(u), its('read.fold', 'codex.down.fyi', 'down.yourRule')], [[[hm('10:00'), 'an FYI']], [1, 1, 1]]);
-  u.n.needsMe(KEYS.channel, hm('10:00'));
-  assert.deepStrictEqual([upAt(u), its('codex.back', 'back')], [[hm('10:00')], [1, 0]]);
+  assert.deepStrictEqual([out(u), its('read.fold', 'codex.down.fyi', 'down.yourRule')], [['f'], [1, 1, 1]]);
   sends(u, 'f');
-  assert.deepStrictEqual([shownKeys(u.view()), its('answered.up', 'answered.fold', 'read')], [[[], []], [1, 0, 1]]);
-  // or cleared, with all there
+  assert.deepStrictEqual([shownKeys(u.view()), its('answered.up', 'answered.fold', 'read')], [[[], []], [0, 1, 1]]);
+  // or cleared
   const [v, left] = play([fyi]);
   reads(v, 'n');
-  assert.deepStrictEqual([v.n.clearAll(v.view().folded.map(({ key, at }) => ({ key, at }))), shownKeys(v.view()), left('cleared.fold', 'read.fold')], [[KEYS.channel], [[], []], [1, 1]]);
+  assert.deepStrictEqual([v.n.clear(KEYS.channel, hm('10:00')), shownKeys(v.view()), left('cleared.fold', 'read.fold')], [true, [[], []], [1, 1]]);
 });
 
 test('Clear, on a row from before that a Clear had once covered unseen (missed): it goes', () => {
   const t = checked([under('group', [['a', '10:00', { missed: { id: 'a', cleared: hm('10:30') } }]], { cleared: hm('10:30') })]);
   assert.deepStrictEqual(upAt(t), [hm('10:00')]);
   t.n.clear(KEYS.group, hm('10:00'));
-  assert.deepStrictEqual(shownKeys(t.view()), [[], [KEYS.group]], 'what his rule let go since is still in the fold');
+  assert.deepStrictEqual(shownKeys(t.view()), [[], [KEYS.group]], 'what his rule let go since stays out');
 });
 
 test("Clear, on what his own rule let go: a chat is cleared as far, as by any Clear; in a channel, that message alone", () => {
@@ -956,31 +909,13 @@ test('what he reads in a group chat while its @mentions are off is written as do
   assert.strictEqual(t.store.get('chat:g').done, NINE);
 });
 
-test('with the @mentions off and every new message on, Clear, Needs me and Clear all go by the row that shows', () => {
-  const show = () => {
-    const t = switched({ mentionsOnly: () => false, foldOn: () => true, lineShown: () => '2026-11-17T10:30:00Z' });
-    t.off.add('groupMention');
-    t.other.put(Object.assign({}, OPS, { verdict: NO(TEN) })); t.n.render();
-    assert.deepStrictEqual(t.view().folded.map((r) => [r.key, r.at]), [['chat:g', TEN]]);
-    return t;
-  };
-  const a = show(); a.n.clear('chat:g', TEN);
-  assert.strictEqual(a.store.get('chat:g').cleared, TEN);
-  const b = show(); b.n.needsMe('chat:g', TEN);
-  assert.strictEqual(b.store.get('chat:g').held, TEN);
-  const c = show();
-  assert.deepStrictEqual(c.n.clearAll([{ key: 'chat:g', at: TEN }]), ['chat:g']);
-});
-
-test("Needs me and Clear all don't act on a row whose rule has just gone off", () => {
-  const t = switched({ foldOn: () => true });
-  t.other.put(Object.assign({}, OPS, { theirs: OPS.mention, verdict: NO(NINE) })); t.n.render();
-  assert.strictEqual(t.view().folded.length, 1);
+test('with the @mentions off and every new message on, Clear goes by the newest message, the one its row is for', () => {
+  const t = switched({ mentionsOnly: () => false, foldOn: () => true, lineShown: () => '2026-11-17T10:30:00Z' });
   t.off.add('groupMention');
-  t.n.needsMe('chat:g', NINE);
-  assert.deepStrictEqual(t.n.clearAll([{ key: 'chat:g', at: NINE }]), []);
-  const r = t.store.get('chat:g');
-  assert.deepStrictEqual([!!r.held, !!r.cleared], [false, false]);
+  t.other.put(Object.assign({}, OPS, { verdict: NO(TEN) })); t.n.render();
+  assert.deepStrictEqual(outOf(t.view()).map((r) => [r.key, r.at]), [['chat:g', TEN]]);
+  t.n.clear('chat:g', TEN);
+  assert.strictEqual(t.store.get('chat:g').cleared, TEN);
 });
 
 test('what he reads while the rule is off is written as done, as with it on', () => {
@@ -989,7 +924,7 @@ test('what he reads while the rule is off is written as done, as with it on', ()
   t.other.put(Object.assign({}, KIM, { read: KIM.theirs.time, verdict: NO(KIM.theirs.time) })); t.n.render();
   assert.strictEqual(t.store.get('chat:k').done, KIM.theirs.time);
   t.off.clear(); t.n.render();
-  assert.deepStrictEqual([t.view().rows, t.view().folded], [[], []]);
+  assert.deepStrictEqual(shownKeys(t.view()), [[], []]);
 });
 
 test('the checks go on: a channel whose mentions are off is checked as with them on', () => {

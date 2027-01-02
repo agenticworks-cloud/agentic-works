@@ -345,6 +345,21 @@ test('openPullChat says when a PR is another\'s: no chat of his made it, and non
   assert.deepStrictEqual(await asked(51, false), { url: U(51) }, 'not read here: it may be his');
 });
 
+// A row of the Repos side bar's Needs you or Review requests (note 512) has the PR's title, and knows whose it is, also
+// when its page was never read; what was read here, or the panel has, counts for more
+test('openPullChat takes the title, and that the PR is another\'s, from who asks, for one it has not read', async () => {
+  const { view, calls } = setup({ tracked: [pr(45)], pages: { 46: page(46, { author: 'mina', title: 'Theirs' }), 47: page(47) } });
+  const asked = async (number, more) => { await view.openPullChat({ repo: 'acme/widgets', number, ...more }); const { tooltip, pr: p } = calls.item.pop(); return [tooltip, p.mine !== false]; };
+  const told = { title: 'As listed', mine: false };
+  assert.deepStrictEqual(await asked(46, told), ['acme/widgets#46 As listed', false]);
+  assert.deepStrictEqual(await asked(46, { title: 'As listed', mine: true }), ['acme/widgets#46 As listed', true]);
+  assert.deepStrictEqual(await asked(46, { title: 7 }), ['acme/widgets#46', true], 'a title is words; whose it is not said, it may be his');
+  assert.deepStrictEqual(await asked(45, told), ['acme/widgets#45 Change 45', true], 'the panel tracks his alone');
+  for (const number of [46, 47]) await view.pullPage({ repo: 'acme/widgets', number, account: 'lee' });
+  assert.deepStrictEqual(await asked(46, { title: 'As listed', mine: true }), ['acme/widgets#46 Theirs', false]);
+  assert.deepStrictEqual(await asked(47, told), ['acme/widgets#47 Change 47', true]);
+});
+
 test('what GitHub said of a PR is found however its repo is spelled, for the last 200 PRs read', async () => {
   const URL45 = 'https://github.com/Acme/Widgets/pull/45';
   const pages = Object.fromEntries(Array.from({ length: 201 }, (_, i) => [i + 1, page(i + 1, { author: 'mina', title: `Theirs ${i + 1}` })]));

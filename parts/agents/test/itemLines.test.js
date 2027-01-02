@@ -233,6 +233,22 @@ assert.deepStrictEqual(L.cut(null), []);
   assert.strictEqual(L.reasonRead([]), false);
 }
 
+// ---- toJudge: as within; but where the later messages leave the marked one no room to be read whole, as far as that one
+{
+  const three = [['Ana Silva', 9], ['Ben Doe', 10], ['Kim Lee', 11]].map(([from, h]) => msg(from, at(h, 0), from[0].repeat(5000)));
+  const marked = (i, list = three) => list.map((m, j) => (j === i ? { ...m, reason: true } : m));
+  const read = (list) => { const r = L.toJudge(list); return [r.kept.map((m) => [m.from, m.text.length, m.cut === true]), r.count, r.to]; };
+  assert.deepStrictEqual(L.toJudge(marked(2)), L.within(marked(2)), 'the newest marked');
+  assert.deepStrictEqual(read(marked(1)), [[['Ana Silva', 3000, true], ['Ben Doe', 5000, false]], 2, at(10, 0)], 'cut by the newest: as far as the marked one, with what came before it');
+  assert.deepStrictEqual(read(marked(0)), [[['Ana Silva', 5000, false]], 1, at(9, 0)], 'left out by the newer two: alone');
+  const short = marked(0, [msg('Ana Silva', at(9, 0), 'Can you check?'), three[2]]);
+  assert.deepStrictEqual(L.toJudge(short), L.within(short), 'read whole with the later one: to the newest');
+  const long = marked(0, [msg('Ana Silva', at(9, 0), 'x'.repeat(9000)), three[2]]);
+  assert.deepStrictEqual(L.toJudge(long), L.within(long), 'too long by itself: to the newest');
+  for (const none of [three, []]) assert.deepStrictEqual(L.toJudge(none), L.within(none), 'none marked');
+  assert.deepStrictEqual(L.toJudge(marked(1), 6000).kept.map((m) => m.text.length), [1000, 5000], 'as far as the marked one: in the room given');
+}
+
 // ---- prompt: without judge it is the same with reason and to; with judge it asks for the verdict
 {
   const plain = [msg('Ana Silva', at(13, 40), 'Can you check the keys?'), msg('Ben Carter', at(13, 41), 'FYI')];

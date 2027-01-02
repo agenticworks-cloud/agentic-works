@@ -21,6 +21,8 @@ const { createWaiting } = require('./waiting.js');
 const { createRepoCache } = require('./repoCache.js');
 const { createNewFolders, checkName, listFolders } = require('./newFolders.js');
 const { createRepoPanels } = require('./repoPanel.js');
+const { createAddedFolder } = require('./addedFolder.js');
+const { createJoining } = require('./joining.js');
 const { createBranchStore } = require('./branchStore.js');
 const { createPullLists } = require('./pullLists.js');
 const { createPageFiles, specOfPageFile, CURRENT } = require('./pageFiles.js');
@@ -47,7 +49,7 @@ const NO_ACCOUNT = 'No GitHub account in gh or VS Code.';
 // the worst state first, as the page's marks go: ✗ signedOut, refused, unreachable; ! throttled; ✓ connected
 const WORST = ['signedOut', 'refused', 'unreachable', 'throttled', 'connected'];
 
-async function activateWith(context, { run = runProcess, fetch = globalThis.fetch, home = os.homedir(), startServer = startTokenServer, extraDirectories = W.platformDirectories(process.platform), now = Date.now, copiesOpenDir } = {}) {
+async function activateWith(context, { run = runProcess, fetch = globalThis.fetch, home = os.homedir(), startServer = startTokenServer, extraDirectories = W.platformDirectories(process.platform), now = Date.now, copiesOpenDir, joinWaits } = {}) {
   const store = context.globalStorageUri.fsPath;
   // Gannet's settings became repos.*: each one set is copied over once (the old ones stay)
   carryOverSettings(vscode, context.globalState, { from: 'gannet', to: 'repos', keys: settingKeys(require('../package.json'), 'repos'), log: () => {} }).catch(() => {});
@@ -91,6 +93,52 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   // how far each copy is behind GitHub, and the pull its ↓ runs (note 510, "The arrow that pulls"): one store for the
   // sidebar's rows and the repos' tabs
   const behind = createBehind({ run, clientFor, accounts, now, log });
+
+  // The window's folders (joining.js, note 151). In a window on a workspace that has one, a repo checked out and a folder
+  // made for one join by themselves, and what Repos keeps of the window goes on. In any other Repos adds one only when
+  // asked to, with Add to Window: for a folder added, VS Code makes an untitled workspace of a window of one folder, and
+  // opens it at every start from then on (Sean, 2026-12-31, of one that a checkout had made: "why do i have it? i killed
+  // it earlier"; note 510, "Add to Window")
+  const joining = createJoining({ vscode, context, log, waits: joinWaits });
+  context.subscriptions.push(joining);
+  const { inWindow, isFolder, join } = joining;   // joining is waited for by nobody: VS Code may have a question first
+  /**
+   * What Add to Window asks first of the folder `p`: what comes to the window besides the folder. One more folder of a
+   * workspace is just added: no lines. Its first one loads the window again (addedFolder.js). So does the folder of a
+   * window that is no workspace, which becomes one with no name, a new one to VS Code: a browser begins it with no tabs;
+   * the app, over SSH too, keeps the tabs there, but not the chats', and opens it at every start from then on.
+   */
+  function addAsks(p) {
+    const workspace = !!vscode.workspace.workspaceFile, empty = !(vscode.workspace.workspaceFolders || []).length;
+    const web = vscode.env.uiKind === vscode.UIKind.Web;
+    const lines = workspace ? (empty ? ['The window reloads, so chats that are working stop.'] : [])
+      : web ? ['The window becomes an untitled workspace.', 'It reloads, and all its tabs and terminals close. Open its chats again from Sessions.']
+        : ['The window becomes an untitled workspace, which VS Code opens at every start until you save or discard it.', 'It reloads, and the chats open in it close. Open them again from Sessions.'];
+    return { title: `Add ${W.tilde(p, home)} to this window?`, lines };
+  }
+  const added = createAddedFolder({ vscode, context, log });
+  const reloading = await added.take();
+  /** The folder `p` into the window, after its others; one of its folders already is shown in the Explorer. */
+  async function addToWindow(p) {
+    const uri = vscode.Uri.file(p), all = () => vscode.workspace.workspaceFolders || [];
+    if (isFolder(p)) { await vscode.commands.executeCommand('revealInExplorer', uri); return; }
+    if (!addAsks(p).lines.length) {
+      if (await joining.add(p)) return;
+    } else {
+      await added.leave([...all().map((f) => f.uri), uri]);
+      if (vscode.workspace.updateWorkspaceFolders(all().length, 0, { uri })) return;
+      await added.leave();
+    }
+    const again = await vscode.window.showInformationMessage(`VS Code did not add ${p} to this window.`, 'Add to Window');
+    if (again) await addToWindow(p);
+  }
+  /** The folder `p` out of the window again, unless it is its first. It stays on the disk. */
+  async function removeFromWindow(p) {
+    if (await joining.remove(p)) return;
+    const again = await vscode.window.showInformationMessage(`VS Code did not take ${p} out of this window.`, 'Remove from Window');
+    if (again) await removeFromWindow(p);
+  }
+
   // a repo's tab (note 520): made before the slow starts below, so a tab VS Code brings back gets its page sooner. Its
   // branch is read with this part's GitHub client and kept per repo under home, and the page it shows is written there
   // for the chat (note 521). The PR lists it reads are kept in this part's storage folder, so that a tab with none to
@@ -105,8 +153,10 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
       pinned: (login, repo, dir) => (tree && tree.listedIn(login, repo) ? tree.pinnedCopies(login, repo).some((c) => c.path === dir) : undefined),
       pin: async (login, repo, dir, on) => { await (on ? tree.pin(login, repo, [dir]) : tree.unpin(login, repo, [dir])); tree.redraw(); },
       checkOut: (login, repo) => checkOut({ account: { login }, repo: tree.listedIn(login, repo) }),
+      adding: (p) => (inWindow(p) ? null : addAsks(p)),
+      addToWindow,
     },
-    behind, services: context.services,
+    behind, services: context.services, reloading,
   });
   context.subscriptions.push(panels, behind);
   // Pages written before they were hidden go, once (the page files under copies/repos and the two current files; the
@@ -146,6 +196,7 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
       closed: (p) => { if (boxIn && boxIn.tab === p) deleteBox.cancel(boxIn.token); },   // its box goes with it
       resend: () => deleteBox.resend(),
     },
+    reloading,
   });
   context.subscriptions.push(permissions);
   // once per machine, one with no directories yet starts with the folders that hold repos (/git on Linux, and those
@@ -248,13 +299,13 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   // the checkouts its rows show
   const git = createGitAsker({ run, log });
   tree = new GannetTree({ vscode, accounts, clientFor, recent, onAccounts: noteAccounts, onProblem: signalConnection, local, cache: createRepoCache(store), workspaces, home, newFolders, hiddenOwners: () => settings().get('hiddenOwners', []), hiddenAccounts: () => settings().get('hiddenAccounts', []),
-    countOf: (dir) => { const m = git.last(dir); return m ? m.count : null; } });
+    countOf: (dir) => { const m = git.last(dir); return m ? m.count : null; }, windowPlace: joining.placeOf });
   // a copy added, removed, moved or pinned changes what a repo's tab may show: its header and its Permissions page look
   // again; a tab drawn before the tree was there does now
   context.subscriptions.push(tree.onDidChangeTreeData(() => panels.recheck()));
   panels.recheck();
   const gfs = new GannetFs({ vscode, clientFor, accounts });
-  sidebar = new GannetSidebar({ vscode, tree, workspaces, home, extensionUri: context.extensionUri || vscode.Uri.file(context.extensionPath), checkName: (dir, name) => nameCheck(dir, name), listFolders: (dir) => listFolders(dir, newFolders.list()), lost, run, git,
+  sidebar = new GannetSidebar({ vscode, tree, workspaces, home, extensionUri: context.extensionUri || vscode.Uri.file(context.extensionPath), checkName: (dir, name) => nameCheck(dir, name), listFolders: (dir) => listFolders(dir, newFolders.list()), lost, run, git, services: context.services,
     // the checkouts with a row open, watched while the sidebar shows; what git's last answer lists as ignored asks
     // nothing when it changes (note 510)
     watch: (onChange) => createGitWatcher({ vscode, onChange, answerOf: (root) => git.last(root) }),
@@ -263,7 +314,7 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
     // what Rename… may act on (renaming.js): Delete's roots, and what Repos lists and the window has open
     rules: () => ({
       roots: deleteRoots(), home, keep: [__dirname, process.execPath],
-      known: { copies: [...local.all().values()].flat().map((c) => c.path), newFolders: newFolders.list().map((r) => r.path), workspaces: workspaces.list(), windowFolders: windowFolders() },
+      known: { copies: [...local.all().values()].flat().map((c) => c.path), newFolders: newFolders.list().map((r) => r.path), workspaces: workspaces.list(), windowFolders: joining.paths() },
     }),
     renameFile: async (from, to) => {
       try {
@@ -275,7 +326,7 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   // Needs you and Review requests (note 512): what the PRs part says waits on him. The cat's count is a hidden, always
   // empty tree view's, so it shows before the sidebar is ever opened, as Email's and Jira's do
   const badgeView = vscode.window.createTreeView('gannet.badge', { treeDataProvider: { getChildren: () => [], getTreeItem: (e) => e } });
-  const waiting = sidebar.waiting = createWaiting({ vscode, badge: badgeView, post: (m) => sidebar.post(m), isOn: () => sidebar.features().prs });
+  const waiting = sidebar.waiting = createWaiting({ vscode, badge: badgeView, post: (m) => sidebar.post(m), isOn: () => sidebar.features().prs, copyOf: (repo) => (local.checkoutsOf(repo)[0] || {}).path });
   context.subscriptions.push(badgeView);
   const refreshAll = () => { tree.redraw(); sidebar.refreshWorkspaces(); };   // only ⟳ reads the repo lists again
   // Delete…'s box is drawn under its line: a row's in the Repos view, a workspace's own (w:<path>, no rows) in that
@@ -305,34 +356,17 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   if (out) context.subscriptions.push(out);
   state = { accounts, recent, local, tree, server, checkout, workspaces, sidebar, panels };
 
-  const inWorkspace = (p) => (vscode.workspace.workspaceFolders || []).some((f) => f.uri.fsPath === p);
-  async function addToWorkspace(p) {
-    if (inWorkspace(p)) return true;
-    const n = (vscode.workspace.workspaceFolders || []).length;
-    const ok = vscode.workspace.updateWorkspaceFolders(n, 0, { uri: vscode.Uri.file(p) });
-    if (!ok) {
-      const pick = await vscode.window.showInformationMessage(`Checked out to ${p}, but VS Code did not add it to the workspace.`, 'Add to workspace');
-      if (pick === 'Add to workspace') return addToWorkspace(p);
-    }
-    return ok;
-  }
   const pickFolder = async (title, openLabel = 'Check out here') => {
     const r = await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, canSelectMany: false, openLabel, title });
     return r && r[0] ? r[0].fsPath : undefined;
   };
-  const within = (p, dir) => { const r = path.relative(dir, p); return !r.startsWith('..') && !path.isAbsolute(r); };   // or equal
-  const windowFolders = () => (vscode.workspace.workspaceFolders || []).filter((f) => f.uri.scheme === 'file').map((f) => f.uri.fsPath);
 
   // shown in VS Code's Explorer when inside the window's folders; else the OS file manager, which a remote window lacks
-  const inWindow = (p) => windowFolders().some((d) => within(p, d));
   const reveal = async (p) => {
     if (inWindow(p)) return vscode.commands.executeCommand('revealInExplorer', vscode.Uri.file(p));
     if (!vscode.env.remoteName) return vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(p));
     vscode.window.showInformationMessage(`${p} is not in this window; Add to Window to see it in the Explorer.`);
   };
-
-  // a finished checkout goes into this window, unless it already shows inside one of its folders (devbox's ~/)
-  const place = (p) => (windowFolders().some((d) => within(p, d)) ? true : addToWorkspace(p));
 
   // a workspace is a folder that holds repos, never a repo, so nothing is ever cloned inside one
   const isRepo = (f) => {
@@ -360,8 +394,8 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
       return dir;
     }
     if (live.length === 1 && !copies.length) return live[0];
-    const wf = windowFolders();
-    const items = live.map((w, i) => ({ w, i, n: wf.filter((d) => within(d, w)).length }))
+    const wf = joining.paths();
+    const items = live.map((w, i) => ({ w, i, n: wf.filter((d) => D.within(d, w)).length }))
       .sort((a, b) => (b.n - a.n) || (a.i - b.i))
       .map(({ w }) => {
         const here = copies.filter((c) => W.workspaceOf(c.path, live) === w).map((c) => path.basename(c.path));
@@ -373,25 +407,26 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
     return pick.other ? pickFolder(`Check out ${repo.fullName} to…`) : pick.dir;
   }
 
-  // checkouts not yet in the window, kept so one cut off by an extension restart is resumed on the next start
+  // checkouts under way, kept so one cut off by an extension restart is resumed on the next start
   const pending = () => machine.get(PENDING, []) || [];
   const setPending = (list) => machine.update(PENDING, list);
   let seq = 0;
   const newId = () => `${process.pid}-${Date.now()}-${++seq}`;
 
-  async function doCheckout(node, folder, { target = null, id = null } = {}) {
+  // `window`: the workspace whose window the new copy joins, the one it was asked for in
+  async function doCheckout(node, folder, { target = null, id = null, window = joining.window() } = {}) {
     if (!node || !node.repo) return;
     const { repo, account } = node;
-    const job = { id: id || newId(), repo, account, folder, target, pid: process.pid };   // the window doing it
+    const job = { id: id || newId(), repo, account, folder, target, window, pid: process.pid };   // the process doing it
     await setPending([...pending().filter((j) => j.id !== job.id), job]);
     try {
       const onTarget = (t) => setPending(pending().map((j) => (j.id === job.id ? { ...j, target: t } : j)));
       const res = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Checking out ${repo.fullName}`, cancellable: true },
         (progress, token) => checkout.checkout({ repo, account, folder, target, onTarget, token, onProgress: (line) => progress.report({ message: line }) }));
       await tree.pin(account.login, repo.fullName, [res.path]);   // the new copy; any other stays as it was
-      await place(res.path);
       sidebar.gitAfter([res.path]);   // a checkout holding the new copy is asked again
       refreshAll();
+      join(res.path, window);
     } catch (e) {
       if (e && e.message === 'cancelled') return;
       if (e && e.kind === 'auth') accounts.forget(account.login);
@@ -463,9 +498,9 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
     if (!c.adopt) {
       try { fs.mkdirSync(p); } catch (e) { vscode.window.showErrorMessage(`Repos: could not create ${p}: ${e.message}`); return; }
     }
-    await newFolders.add({ path: p, ...to });   // recorded first: adding a folder to the window can restart the extension
+    await newFolders.add({ path: p, ...to });
     tree.redraw();
-    await place(p);
+    join(p, joining.window());
   }
 
   // a folder already there, picked from New Folder…'s list: a clone of a repo an account lists goes into its owner's
@@ -529,7 +564,7 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   // After the box's last word: what Repos kept about the paths that went goes with them, in this order: the list's
   // entry, the new folders' records, Recent for a repo with no copy left, the copies' records, git's answers for the
   // checkouts that went (and an ask for those that held what went), the tree, and last the window's folders that were
-  // in them (last first, so the indexes hold). A step that throws is logged; the rest run.
+  // in them. A step that throws is logged; the rest run.
   async function tidyAfter(paths) {
     const at = (x) => paths.some((p) => D.within(path.resolve(x), p));
     const step = async (fn) => { try { await fn(); } catch (e) { log(e); } };
@@ -543,10 +578,7 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
     await step(() => local.forgetMissing());
     await step(() => sidebar.gitAfter(paths));
     await step(() => refreshAll());
-    await step(() => {
-      const inside = (vscode.workspace.workspaceFolders || []).filter((f) => f.uri.scheme === 'file' && at(f.uri.fsPath));
-      for (const f of inside.reverse()) vscode.workspace.updateWorkspaceFolders(f.index, 1);
-    });
+    await step(() => joining.takeOut(at));
   }
 
   const commands = {
@@ -555,6 +587,7 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
       for (const f of listed()) { local.cleanPartials(f); await local.scan(f); }   // clones made by hand since start
       sidebar.gitRefresh();   // git's waits end: each checkout listed after it is asked at once
       tree.refresh();
+      joining.sweep().catch(log);
       // the folders on top are the PRs part's reading
       if (sidebar.features().prs) Promise.resolve(vscode.commands.executeCommand('kestrel.refresh')).catch(() => { /* it isn't running */ });
     },
@@ -638,7 +671,15 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
       if (inWindow(node.path)) await vscode.commands.executeCommand('revealInExplorer', vscode.Uri.file(node.path));
       else if (!vscode.env.remoteName) await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(node.path));
     },
-    'gannet.addToWorkspace': async (node) => { const c = oneCheckout(node); if (c) await addToWorkspace(c.path); },
+    // Add to Window, from a row's menu: asked in the box under the row first, when VS Code does more than add the folder
+    'gannet.addToWorkspace': async (arg) => {
+      const c = oneCheckout(sidebar.resolve(arg));
+      if (!c) return;
+      const asks = addAsks(c.path);
+      if (isFolder(c.path) || !asks.lines.length) await addToWindow(c.path);
+      else deleteBox.ask({ at: arg.nodeId, ...asks, yes: 'Add to Window', does: () => addToWindow(c.path) });
+    },
+    'gannet.removeFromWindow': async (node) => { const c = oneCheckout(node); if (c) await removeFromWindow(c.path); },
     'gannet.pushAs': async (node) => {
       const c = oneCheckout(node);
       if (!c || !node.account || !node.repo) return;
@@ -703,26 +744,29 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
     vscode.commands.registerCommand('gannet.connectionState', (opts) => connectionState(opts)),
     vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('repos')) refreshAll(); }),
     vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration(PRS_SWITCH)) waiting.ask().catch((err) => log(err)); }),
-    vscode.workspace.onDidChangeWorkspaceFolders(() => sidebar.refreshWorkspaces()),
+    vscode.workspace.onDidChangeWorkspaceFolders(refreshAll),   // the rows' menus and, as the tree changes, the tabs' Add to Window
     { dispose: () => { if (server) server.close(); } },
   );
 
   waiting.ask().catch((e) => log(e));   // the PRs part may have started first
+  joining.sweep().catch(log);   // folders that went while the window was closed
 
   // resume checkouts an extension restart cut off, one after another, without holding up activation
   state.resumed = (async () => {
-    // 0.2.0's jobs had no id or target; its clone went to <folder>/<repo>, so look there first, and never clone twice
+    // 0.2.0's jobs had no id or target; its clone went to <folder>/<repo>, so look there first, and never clone twice.
+    // Those of before note 151 don't say whose window they were asked for in: they join none
     await setPending(pending().map((j) => (j.id ? j : {
       ...j, id: newId(), target: j.target || (j.folder && j.repo ? path.join(path.resolve(expandHome(j.folder, home)), j.repo.name) : null),
     })));
     for (const job of pending().filter((j) => !(j.pid && alive(j.pid)))) {
-      await doCheckout({ kind: 'repo', repo: job.repo, account: job.account }, job.folder, { target: job.target || null, id: job.id });
+      await doCheckout({ kind: 'repo', repo: job.repo, account: job.account }, job.folder, { target: job.target || null, id: job.id, window: job.window || '' });
     }
   })();
 }
 
-// gannet.delete, gannet.deleteLocalCopy, gannet.rename and gannet.addToChat are not here: they name the row themselves (the box goes under it; a path of a workspace's tree only)
-const NODE_COMMANDS = new Set(['gannet.checkout', 'gannet.checkoutTo', 'gannet.openOnGitHub', 'gannet.revealLocal', 'gannet.addToWorkspace', 'gannet.pushAs', 'gannet.hideAccount', 'gannet.hideOwner', 'gannet.signIn', 'gannet.moveNewFolder', 'gannet.forgetNewFolder', 'gannet.showOwner', 'gannet.showAccount', 'gannet.addToRecent', 'gannet.removeFromRecent']);
+// gannet.delete, gannet.deleteLocalCopy, gannet.rename, gannet.addToWorkspace and gannet.addToChat are not here: they name
+// the row themselves (the box goes under it; a path of a workspace's tree only)
+const NODE_COMMANDS = new Set(['gannet.checkout', 'gannet.checkoutTo', 'gannet.openOnGitHub', 'gannet.revealLocal', 'gannet.removeFromWindow', 'gannet.pushAs', 'gannet.hideAccount', 'gannet.hideOwner', 'gannet.signIn', 'gannet.moveNewFolder', 'gannet.forgetNewFolder', 'gannet.showOwner', 'gannet.showAccount', 'gannet.addToRecent', 'gannet.removeFromRecent']);
 
 function activate(context) { return activateWith(context); }
 

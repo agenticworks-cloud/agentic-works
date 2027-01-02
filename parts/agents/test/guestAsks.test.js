@@ -17,6 +17,8 @@ const { here, there, createAsker, answerAsk } = require('../src/asks');
 const { ownVersion } = require('../src/codeIndex');
 const NeedsRule = require('../src/needsRule');
 const RuleLines = require('../src/ruleLines');
+const TodoOffer = require('../src/todoOffer');
+const TodoTime = require('../src/todoTime');
 const Topic = require('../src/topic');
 
 const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
@@ -94,7 +96,7 @@ const MADE = ['perch.session, behind, shown 0'];   // a tab made, that didn't ta
 // to the page, or in an ask to its window, by the ask's name
 const WHERE = {
   chat: ['stop', 'stopTask', 'permission', 'setMode', 'setEffort', 'setModel', 'setChoice', 'setFast', 'setIde', 'setPack', 'installPack', 'packCard', 'profileModels', 'setProfile',
-    'meterRefresh', 'budgetRefresh', 'setTopic', 'secretAllow', 'searchPause', 'searchBack'],
+    'meterRefresh', 'budgetRefresh', 'setTopic', 'secretAllow', 'searchPause', 'searchBack', 'offer'],
   box: ['send', 'chipRemove', 'atQuery', 'atPick', 'drop', 'unqueue'],
   page: ['ready', 'findFiles', 'subagentUsage', 'indexStatus', 'allSessions', 'renameListed', 'deleteListed', 'renameProfile', 'moveProfile', 'profileDue', 'moveGroup', 'renameGroup', 'newGroup'],
   ask: { attach: 'files', open: 'showFile', openPage: 'openAddress', openTicket: 'openAddress', openExternal: 'openAddress', usagePage: 'openAddress', copy: 'copy', rename: 'input',
@@ -131,6 +133,8 @@ const CLICKS = [
   { type: 'open', target: 'a.js', listed: true, ask: 'showFile', args: ({ a }) => ({ file: a, from: 0, to: 0, listed: true }), shows: 'opened' },
   { type: 'open', target: 'agentic-works:/topic-rule.md', listed: true, ask: 'showText', args: () => ({ text: Topic.defaultRule(), language: 'markdown' }), shows: 'executed' },
   { type: 'open', target: 'agentic-works:/needs-you-rule.md', ask: 'showText', args: () => ({ text: NeedsRule.defaultRule(), language: 'markdown' }), shows: 'executed' },
+  { type: 'open', target: 'agentic-works:/todo-alert-rule.md', ask: 'showText', args: () => ({ text: TodoTime.ruleDoc(), language: 'markdown' }), shows: 'executed' },
+  { type: 'open', target: 'agentic-works:/todo-offer-rule.md', ask: 'showText', args: () => ({ text: TodoOffer.ruleDoc(), language: 'markdown' }), shows: 'executed' },
   { type: 'open', target: CODE_RULE, ask: 'showText', args: () => ({ text: RuleLines.codeRule(CODE_RULE), language: 'markdown' }), shows: 'executed' },
   { type: 'open', target: 'no-such.js:7', ask: 'message', args: () => ({ level: 'warn', text: 'Perch: no-such.js is not a file in this workspace.' }), shows: 'warnings' },
   { type: 'openPage', url: 'https://acme.example/wiki/1', ask: 'openAddress', args: () => ({ url: 'https://acme.example/wiki/1' }), shows: 'external' },
@@ -149,6 +153,8 @@ const CLICKS = [
     ask: 'message', args: () => ({ level: 'error', text: 'Perch: the switch for app could not be written: it is read-only' }), shows: 'errors' },
   { type: 'searchBack', root: '/work/app', so: ({ perch }) => { perch.searchFolders = () => [{ root: '/work/app' }]; perch.writeCopy = () => { throw new Error('it is read-only'); }; },
     ask: 'message', args: () => ({ level: 'error', text: 'Perch: the switch for app could not be written: it is read-only' }), shows: 'errors' },
+  { type: 'offer', do: 'add', text: 'Merge PR 12', so: ({ s }) => { s.offer.take = () => { throw new Error('it is read-only'); }; },
+    ask: 'message', args: () => ({ level: 'error', text: 'Perch: the to-do "Merge PR 12" could not be saved: it is read-only' }), shows: 'errors' },
   { type: 'new', kind: 'codex', ask: 'showChat', args: ({ perch }) => ({ sid: perch.sessions.at(-1).id }), makes: true, shows: 'perch.session, in front' },
   { type: 'new', kind: 'claude', profile: 'p-home', name: 'Keys', model: 'haiku', ask: 'showChat', args: ({ perch }) => ({ sid: perch.sessions.at(-1).id }), makes: true, shows: 'perch.session, in front' },
   { type: 'new', kind: 'claude', profile: 'p-none', ask: 'message', args: () => ({ level: 'warn', text: 'Perch: that profile is no longer listed.' }), shows: 'warnings' },
@@ -248,7 +254,7 @@ const same = (got, want, what) => {
     const o = await clicked(), { s, sid, g, dir, perch } = o, hash = 'a'.repeat(64);
     const QUIET = { stop: {}, stopTask: { task: 't1' }, permission: { id: 'p1', decision: 'deny' }, setMode: { value: 'plan' }, setEffort: { value: 'low' }, setModel: { value: 'haiku' }, setChoice: { model: 'opus', effort: 'low' },
       setFast: { value: true }, setIde: { value: true }, setPack: { pack: 'none' }, installPack: { pack: 'tstack' }, packCard: {}, profileModels: { id: 'p-home' }, setProfile: { id: 'p-home' }, meterRefresh: {}, budgetRefresh: {},
-      setTopic: { topic: 'Keys' }, secretAllow: { hash }, searchPause: {}, searchBack: { root: dir }, send: { text: 'go', n: 1 }, chipRemove: { id: 'c' }, atQuery: { q: 'a', seq: 1 }, atPick: { key: '0' }, drop: { uris: ['file:///no'] },
+      setTopic: { topic: 'Keys' }, secretAllow: { hash }, searchPause: {}, searchBack: { root: dir }, offer: { do: 'add' }, send: { text: 'go', n: 1 }, chipRemove: { id: 'c' }, atQuery: { q: 'a', seq: 1 }, atPick: { key: '0' }, drop: { uris: ['file:///no'] },
       unqueue: { qid: 'q' }, ready: {}, findFiles: { paths: ['a.js'] }, subagentUsage: {}, indexStatus: {}, allSessions: {}, renameListed: { key: 'claude:s1', title: 'New' }, deleteListed: { key: 'claude:s2' },
       renameProfile: { id: 'p-home', name: 'Home' }, moveProfile: { id: 'p-home', before: null }, profileDue: { id: 'p-home', on: true }, moveGroup: { key: 'x', before: null }, renameGroup: { key: 'x', name: 'y' }, newGroup: { name: 'x', ids: [], due: [] } };
     assert.deepStrictEqual(Object.keys(QUIET).sort(), [...WHERE.chat, ...WHERE.box, ...WHERE.page].sort());

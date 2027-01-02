@@ -1,7 +1,7 @@
 {
   "name": "gannet",
   "displayName": "Repos",
-  "description": "Your GitHub repos as a tree: browse files without cloning, check out into your workspace, push as the right account.",
+  "description": "Your GitHub repos as a tree: browse files without cloning, check out where you choose, push as the right account.",
   "version": "0.5.7",
   "publisher": "seanahn",
   "license": "MIT",
@@ -21,7 +21,7 @@
   ],
   "scripts": {
     "check": "for f in src/*.js bin/*.js media/*.js; do [ ! -f \"$f\" ] || node --check \"$f\" || exit 1; done",
-    "test:offline": "node test/newFolders.test.js && node test/github.test.js && node test/accounts.test.js && node test/state.test.js && node test/sshNames.test.js && node test/workspaces.test.js && node test/deleting.test.js && node test/deleteBox.test.js && node test/renaming.test.js && node test/signIn.test.js && node test/checkout.test.js && node test/branches.test.js && node test/behind.test.js && node test/tokenServer.test.js && node test/fsProvider.test.js && node test/tree.test.js && node test/gitStatus.test.js && node test/gitAsk.test.js && node test/gitWatch.test.js && node test/fileSearch.test.js && node test/rows.test.js && node test/localRows.test.js && node test/select.test.js && node test/page.test.js && node test/sidebar.test.js && node test/waiting.test.js && node test/host.test.js && node test/standalone.test.js && node test/settingsCarryOver.test.js && node test/clean.test.js && node test/repoPage.test.js && node test/repoPanel.test.js && node test/switches.test.js && node test/permissionsPanel.test.js && node test/switchesPage.test.js && node test/branchStore.test.js && node test/pullLists.test.js && node test/repoBranch.test.js && node test/repoCommits.test.js && node test/pageFiles.test.js",
+    "test:offline": "node test/newFolders.test.js && node test/github.test.js && node test/accounts.test.js && node test/state.test.js && node test/sshNames.test.js && node test/workspaces.test.js && node test/deleting.test.js && node test/deleteBox.test.js && node test/renaming.test.js && node test/signIn.test.js && node test/checkout.test.js && node test/branches.test.js && node test/behind.test.js && node test/tokenServer.test.js && node test/fsProvider.test.js && node test/tree.test.js && node test/gitStatus.test.js && node test/gitAsk.test.js && node test/gitWatch.test.js && node test/fileSearch.test.js && node test/rows.test.js && node test/localRows.test.js && node test/select.test.js && node test/page.test.js && node test/sidebar.test.js && node test/waiting.test.js && node test/joining.test.js && node test/joiningHost.test.js && node test/host.test.js && node test/standalone.test.js && node test/settingsCarryOver.test.js && node test/clean.test.js && node test/repoPage.test.js && node test/repoPanel.test.js && node test/leftTabs.test.js && node test/switches.test.js && node test/permissionsPanel.test.js && node test/switchesPage.test.js && node test/branchStore.test.js && node test/pullLists.test.js && node test/repoBranch.test.js && node test/repoCommits.test.js && node test/pageFiles.test.js",
     "test": "npm run -s test:offline && node test/live.test.js"
   },
   "main": "./src/extension.js",
@@ -113,7 +113,12 @@
       },
       {
         "command": "gannet.addToWorkspace",
-        "title": "Add to Workspace",
+        "title": "Add to Window",
+        "category": "Repos"
+      },
+      {
+        "command": "gannet.removeFromWindow",
+        "title": "Remove from Window",
         "category": "Repos"
       },
       {
@@ -242,6 +247,10 @@
           "when": "false"
         },
         {
+          "command": "gannet.removeFromWindow",
+          "when": "false"
+        },
+        {
           "command": "gannet.pushAs",
           "when": "false"
         },
@@ -336,7 +345,12 @@
         },
         {
           "command": "gannet.addToWorkspace",
-          "when": "webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^((repo|checkout)-local|newfolder$)/",
+          "when": "webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^((repo|checkout)-local|newfolder$)/ && !gannetWindow",
+          "group": "1_checkout@4"
+        },
+        {
+          "command": "gannet.removeFromWindow",
+          "when": "webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^((repo|checkout)-local|newfolder$)/ && gannetWindow == 'more'",
           "group": "1_checkout@4"
         },
         {

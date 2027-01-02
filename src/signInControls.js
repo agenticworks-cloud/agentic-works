@@ -53,7 +53,7 @@ const STEP_PAGE_CSS = `  :root { color-scheme: light dark; }
   .box ul { margin: 6px 0; padding-left: 20px; }
   a { color: var(--vscode-textLink-foreground); }
   /* the steps, 300 to 440px, and their details beside them, up to 640px, kept in view while the page scrolls; in a
-     narrow window the details go under the steps, unless the page puts them elsewhere there, as Get started does */
+     narrow window there is no column: each open step has its own details, last in it */
   .layout { display: grid; grid-template-columns: minmax(300px, 440px) minmax(0, 640px); gap: 24px; align-items: start; }
   .details { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; box-sizing: border-box; margin: 10px 0; padding: 14px 18px; border: 1px solid var(--vscode-panel-border); border-radius: 4px; background: var(--vscode-textBlockQuote-background, transparent); line-height: 1.6; }
   .details .detailsTitle { font-size: 1.15em; font-weight: 600; margin: 0 0 8px; }
@@ -63,6 +63,8 @@ const STEP_PAGE_CSS = `  :root { color-scheme: light dark; }
   .details li { margin: 4px 0; }
   .details code { font-family: var(--vscode-editor-font-family); font-size: 0.95em; padding: 1px 4px; border-radius: 3px; background: var(--vscode-textCodeBlock-background); }
   @media (max-width: 760px) { .layout { grid-template-columns: minmax(0, 680px); } .details { position: static; max-height: none; overflow: visible; } }
+  .step .details { display: none; margin: 12px 0 2px; padding: 4px 12px; overflow-wrap: anywhere; }
+  @media (max-width: 760px) { #details { display: none; } .step .details { display: block; } }
   [hidden] { display: none !important; }
 `;
 

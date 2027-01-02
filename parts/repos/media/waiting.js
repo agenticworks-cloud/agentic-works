@@ -94,10 +94,11 @@
 
   /**
    * The folders in the page: draws them in `root`, keeps the focus where it was across a redraw, and tells the host.
-   * `folds`: what is folded, saved by `save`. `drawn`: told after each draw, as what is under it moves.
+   * `folds`: what is folded, saved by `save`. `drawn`: told after each draw, as what is under it moves. `chat`: given a
+   * row's { key, url }, the button that opens its PR's Claude chat (rowChat.js), which stands after the title.
    * Returns { show(view) }.
    */
-  function attach({ root, folds, save, post, drawn = () => {}, now = Date.now, active = () => document.activeElement, every = (fn, ms) => setInterval(fn, ms) }) {
+  function attach({ root, folds, save, post, chat, drawn = () => {}, now = Date.now, active = () => document.activeElement, every = (fn, ms) => setInterval(fn, ms) }) {
     let view = null;
     const byKey = (key) => [...root.querySelectorAll('[data-key]')].find((el) => el.dataset.key === key);
     function draw() {
@@ -105,6 +106,7 @@
       const order = at ? [...root.querySelectorAll('[data-key]')].map((el) => el.dataset.key) : [];
       const from = at ? order.indexOf(at.dataset.key) : -1;
       root.innerHTML = waitingHtml(view, folds, now());
+      for (const row of root.querySelectorAll('.wrow')) row.querySelector('.wtitle').after(chat(row.dataset));
       root.hidden = !view;
       drawn();
       if (!at) return;

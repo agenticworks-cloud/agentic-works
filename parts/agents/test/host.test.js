@@ -142,10 +142,10 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   assert.strictEqual(created.length, 3, 'each used tab has its own agent');
   assert.deepStrictEqual(created[1].sent, ['second claude']); assert.deepStrictEqual(created[0].sent.length, 1, 'first agent untouched');
   assert.strictEqual(created[2].o.sandboxMode, 'workspace-write', 'codex tab got its sandbox');
-  // other folders in a multi-root workspace are added to Codex once; and the folders of the rules the tab's agent writes
-  // when asked to: the tabs' topics' (skills/agentic-works-topic) and the user's for Needs you (skills/agentic-works-needs-you),
-  // both there for it
-  const ruleDirs = ['topic-rules', 'needs-you'].map((d) => require('path').join(process.env.HOME, '.config', 'agentic-works', d));
+  // other folders in a multi-root workspace are added to Codex once; and the folders that the tab's agent writes in when
+  // asked to: the tabs' topic rules' (skills/agentic-works-topic), that of the user's rule for Needs you
+  // (skills/agentic-works-needs-you) and the one for new to-dos (skills/agentic-works-todo), not the list's; all there for it
+  const ruleDirs = ['topic-rules', 'needs-you', 'todo/new'].map((d) => require('path').join(process.env.HOME, '.config', 'agentic-works', d));
   assert.deepStrictEqual(created[2].o.additionalDirectories, [extraRoot, ...ruleDirs]);
   assert(ruleDirs.every((d) => require('fs').statSync(d).isDirectory()));
 
@@ -1803,8 +1803,9 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     let clock = new Date(2026, 10, 19, 9, 59).getTime();   // the windows' own
     const runs = [];   // the processes started beside the chats' own agents: none but those that name a chat's topic
     knobs.results = true;   // a turn ends with its result, as the real ones do
+    // an answer here repeats its message, which has a time in it: none is read for a to-do to offer (note 290)
     const open = async (state, options) => {
-      const m = install(state, { meter: { claudeDir }, config: { 'claude.executable': '/opt/claude' }, ...options }), v = fakeView(); await flush();
+      const m = install(state, { meter: { claudeDir }, config: { 'claude.executable': '/opt/claude', 'todoOffers.enabled': false }, ...options }), v = fakeView(); await flush();
       m.perch.now = () => clock; m.perch.spawnClaude = (exe, args) => { runs.push(args); throw new Error('no process in a test'); };
       let brought = 0; v.view.show = () => { brought++; }; m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
       return { m, v, brought: () => brought, told: (url) => m.commands['perch.notePrMerged'](url), tab: (id) => m.perch.sessionTab('claude', id, { title: 'PR work', location: 'sidebar' }).s.id,
@@ -2395,7 +2396,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     v.fire({ type: 'new', kind: 'codex' }); v.fire({ type: 'send', sid: m.perch.sessions[0].id, text: 'hi' }); await flush();
     assert.deepStrictEqual([Topic.ruleDir(), NeedsRule.ruleDir()].map((d) => fs.statSync(d).isDirectory()), [true, true]);
     if (process.platform !== 'win32') assert.deepStrictEqual([Topic.ruleDir(), NeedsRule.ruleDir()].map((d) => fs.statSync(d).mode & 0o777), [0o700, 0o700], "the user's alone");
-    assert.deepStrictEqual([watches.length, [...m.perch.rulesWatch.values()].every((w, i) => w === watches[i])], [3, true], 'the third is the to-do list’s (note 290)');
+    assert.deepStrictEqual([watches.length, [...m.perch.rulesWatch.values()].every((w, i) => w === watches[i])], [4, true], 'the last two are the to-do list’s and that of new to-dos (note 290)');
     // one whose watch failed is followed again then (the page told of the rule's going first: that came late)
     await until(() => rows()[0][1] === NONE[1]);
     watches[1].emit('error', new Error('EPERM: operation not permitted, watch'));
@@ -2406,8 +2407,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const starting = ['claude', 'codex'].map((kind) => m.perch.addSession(kind).ensureAgent());
     assert.deepStrictEqual(starting.map((a) => [a.claude, typeof a.opts.spawned, a.opts.spawned === m.perch.ownGroups]), [[true, 'function', true], [false, 'function', true]]);
     let closed = 0; for (const w of m.perch.rulesWatch.values()) w.on('close', () => { closed++; });
-    m.perch.dispose(); await until(() => closed === 3);
-    assert.strictEqual(closed, 3);
+    m.perch.dispose(); await until(() => closed === 4);
+    assert.strictEqual(closed, 4);
     fs.rmSync(dir, { recursive: true, force: true });
   }
   {
@@ -2416,6 +2417,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const m = install(), dir = TodoList.todoDir(), file = path.join(dir, TodoList.NAME); await flush();   // in the home install made
     const A = { id: 'a', text: 'fix the bell', copied: false }, B = { id: 'b', text: 'ask Lee', copied: false };
     const put = (items) => fs.writeFileSync(file, JSON.stringify({ items }));
+    m.perch.askAboutTodo = async () => ({ ok: true, out: 'NONE', why: '' });   // no words here name a time
     put([A, B]); await wait(120);
     const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); await flush();
     const told = (x = v) => x.got.filter((y) => y.type === 'todo'), last = () => told().at(-1), items = () => last().items, errors = () => m.ui.errors.splice(0);
@@ -2425,7 +2427,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const say = async (msg) => { const n = told().length; v.fire({ type: 'todo', ...msg }); await until(() => told().length > n); return told()[n]; };   // the answer; its file's change is told after it
     // each change is kept, and the list as it is then is told
     assert.deepStrictEqual((await say({ do: 'add', text: 'try the tablet' })).items.map((x) => x.text), ['fix the bell', 'ask Lee', 'try the tablet']);
-    assert.deepStrictEqual((await say({ do: 'edit', id: 'b', text: 'ask Kim' })).items[1], { ...B, text: 'ask Kim' });
+    const { typed, ...kim } = (await say({ do: 'edit', id: 'b', text: 'ask Kim' })).items[1];
+    assert.deepStrictEqual([kim, typeof typed.at], [{ ...B, text: 'ask Kim' }, 'number'], 'its new words wait to be read for a time');
     assert.deepStrictEqual((await say({ do: 'remove', id: 'a' })).items.map((x) => x.text), ['ask Kim', 'try the tablet']);
     assert.deepStrictEqual((await say({ do: 'put', ...A, before: 'b' })).items.map((x) => x.text), ['fix the bell', 'ask Kim', 'try the tablet']);
     // copied: its words are on the clipboard, and it is marked
@@ -2469,18 +2472,86 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     fs.rmSync(dir, { recursive: true, force: true });
   }
   {
+    // its alerts (note 290; todoHost.test.js has when they ring, and how the words are read): they ring in a window whose
+    // side bar was never opened, as the number on the side bar's icon
+    const fs = require('fs'), path = require('path'), TodoList = require('../src/todoList');
+    const before = install(); await flush(); before.perch.dispose();
+    const dir = TodoList.todoDir(), file = path.join(dir, TodoList.NAME), one = (id, due, more) => ({ id, text: `${id} in 1 day`, copied: false, alert: { due, said: ['in 1 day'], ...more } });
+    const due = Date.now() + 150, items = [one('a', 1000), one('b', due), one('c', Date.now() + 86400000)];
+    fs.writeFileSync(file, JSON.stringify({ items }));
+    const m = install(undefined, { machine: { home: before.home, profilesFile: before.profilesFile } }); await flush();
+    assert.deepStrictEqual(require('../package.json').contributes.views.perch, [{ type: 'webview', id: 'perch.main', name: 'AI Agents' }, { id: 'perch.badge', name: 'Badge', when: 'false' }]);
+    const icon = () => m.ui.treeViews['perch.badge'].badge, rings = (x) => ({ ...x, rings: true });
+    assert.deepStrictEqual(icon(), { value: 1, tooltip: '1 to-do alert' });
+    await until(() => icon().value === 2); assert.deepStrictEqual([icon(), Date.now() >= due], [{ value: 2, tooltip: '2 to-do alerts' }, true]);
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); await flush(); v.fire({ type: 'ready' }); await flush();
+    const last = () => v.got.filter((y) => y.type === 'todo').at(-1);
+    assert.deepStrictEqual(last(), { type: 'todo', items: [rings(items[0]), rings(items[1]), items[2]], error: '' });
+    // a click on the words; and a copy, without those that say when
+    v.fire({ type: 'todo', do: 'seen', id: 'a' }); await flush(); assert.strictEqual(icon().value, 1);
+    v.fire({ type: 'todo', do: 'copy', id: 'b' }); await flush(); assert.deepStrictEqual([m.ui.copied.splice(0), icon()], [['b'], undefined]);
+    // the setting: off, nothing of them is shown or used, and they stay as they are; on again, they are back
+    fs.writeFileSync(file, JSON.stringify({ items })); await until(() => icon()); m.changeConfig({ 'todoAlerts.enabled': false });
+    assert.deepStrictEqual([last(), icon()], [{ type: 'todo', items, error: '', alerts: false }, undefined]);
+    v.fire({ type: 'todo', do: 'copy', id: 'c' }); await flush(); assert.deepStrictEqual(m.ui.copied.splice(0), ['c in 1 day']);
+    m.changeConfig({ 'todoAlerts.enabled': true }); assert.deepStrictEqual([last().items.map((x) => x.rings === true), icon().value], [[true, true, false], 2]);
+    // what is added is read for a time, as it was typed in the page's time zone
+    const asked = []; m.perch.askAboutTodo = async (question) => { asked.push(question); return { ok: true, out: '{"words":["in 2h"],"in":"2h"}', why: '' }; };
+    m.perch.now = () => Date.UTC(2027, 0, 1, 6, 4); v.fire({ type: 'todo', do: 'add', text: 'ask Lee in 2h', zone: 'Asia/Seoul' }); await until(() => last().items[3].alert);
+    assert.deepStrictEqual([last().items[3].alert, asked.length, asked[0].includes('January 1, 2027, at 15:04')], [{ due: Date.UTC(2027, 0, 1, 8, 4), said: ['in 2h'] }, 1, true]);
+    assert.ok(m.ui.traces.some((l) => / To-do [0-9a-f]{8}: alerts on 2027-01-01 at 17:04 \(Asia\/Seoul\)$/.test(l)), m.ui.traces.join('\n'));
+    // the window closed: one that comes due then doesn't ring in it
+    let at = Date.now(); m.perch.now = () => at; fs.writeFileSync(file, JSON.stringify({ items: [one('d', at + 50)] })); await until(() => last().items.length === 1);
+    m.perch.dispose(); const n = v.got.length; at += 50; await wait(120);
+    assert.deepStrictEqual([v.got.length - n, icon(), m.ui.treeViews['perch.badge'].disposed], [0, undefined, true]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  {
+    // what agents leave for the list as the user asks them to (skills/agentic-works-todo): a file in its folder comes onto
+    // the list as if it had been typed in this window's page when it was written, in that page's time zone
+    const fs = require('fs'), path = require('path'), TodoList = require('../src/todoList');
+    const before = install(); await flush(); before.perch.dispose();
+    const dir = TodoList.todoDir(), left = TodoList.newDir(), on = (name) => path.join(left, name), at = Date.UTC(2026, 11, 31, 6, 4);
+    assert.deepStrictEqual([fs.statSync(left).isDirectory(), process.platform === 'win32' ? 0o700 : fs.statSync(left).mode & 0o777], [true, 0o700], "there from the start, the user's alone");
+    const leave = (name, text, more = 0) => { const ms = at + more; fs.writeFileSync(`${on(name)}.tmp`, text); fs.utimesSync(`${on(name)}.tmp`, ms / 1000, ms / 1000); fs.renameSync(`${on(name)}.tmp`, on(name)); };
+    const open = (config) => {
+      const m = install(undefined, { config, machine: { home: before.home, profilesFile: before.profilesFile } }), asked = [];
+      m.perch.askAboutTodo = async (question) => { asked.push(question); return { ok: true, out: '{"words":["tomorrow"],"on":"2027-01-01"}', why: '' }; };
+      return { m, asked };
+    };
+    // one left while no window was open waits for a page of this one, and so does one that comes before it is there: only a page knows where the user is
+    leave('pr.txt', 'check PR 12 tomorrow\n');
+    const { m, asked } = open(); await flush(); leave('kim.txt', 'ask Kim tomorrow', 1000); await wait(120);
+    assert.deepStrictEqual([TodoList.read(dir), fs.readdirSync(left).sort()], [[], ['kim.txt', 'pr.txt']]);
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); await flush(); v.fire({ type: 'ready', zone: 'Asia/Seoul' });
+    const last = () => v.got.filter((y) => y.type === 'todo').at(-1), alert = { due: Date.UTC(2027, 0, 1, 0, 0), said: ['tomorrow'] };
+    await until(() => last().items[1]?.alert);
+    assert.deepStrictEqual([last().items.map((x) => [x.text, x.alert]), fs.readdirSync(left)], [[['check PR 12 tomorrow', alert], ['ask Kim tomorrow', alert]], []]);
+    assert.ok(asked.length === 2 && asked.every((q) => q.includes('December 31, 2026, at 15:04')), asked.join('\n'));
+    // and with the window open it comes by itself, once the list's own last change was told, which would bring it too
+    await wait(120); leave('lee.md', 'ask Lee tomorrow'); await until(() => last().items[2]?.alert);
+    assert.deepStrictEqual([last().items[2].text, last().items[2].alert, fs.readdirSync(left), m.ui.errors], ['ask Lee tomorrow', alert, [], []]);
+    m.perch.dispose();
+    // in a window whose side bar was never opened a tab's page says where he is
+    const w = open({ newTabs: 'editor' }); await flush(); await w.m.commands['perch.newClaude'](); leave('ben.txt', 'ask Ben tomorrow'); await wait(120);
+    assert.deepStrictEqual([TodoList.read(dir).length, fs.readdirSync(left)], [3, ['ben.txt']]);
+    w.m.ui.panels[0].fire({ type: 'ready', zone: 'Asia/Seoul' }); await until(() => TodoList.read(dir)[3]?.alert);
+    assert.deepStrictEqual([TodoList.read(dir)[3].alert, fs.readdirSync(left), w.asked.length], [alert, [], 1]);
+    w.m.perch.dispose(); fs.rmSync(dir, { recursive: true, force: true });
+  }
+  {
     // a first run: no company, no tab, no rule of his own, Jira off. The lines that do something show, and the switch
     // on each works, off and on
     const fs = require('fs'), NeedsRule = require('../src/needsRule');
     const m = install(undefined, { config: { 'agenticWorks.jira.enabled': false } }), GLOBAL = m.vscode.ConfigurationTarget.Global; await flush();
     const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await until(() => ruleLinesOf(v).length);
     const shown = () => ruleLinesOf(v).map((r) => (r.heading ? '# ' + r.heading : r.id + (r.on === undefined ? '' : r.on ? ' on' : ' off') + (r.held ? ' held' : '')));
-    const FIRST = ['# Topic', 'topic on', '# Needs you in Teams', 'teams.oneToOne on', 'teams.groupMentions on', 'teams.everyMessage off', 'teams.channelMentions on',
+    const FIRST = ['# Topic', 'topic on', '# To-dos', 'todo.alerts on', 'todo.offers on', '# Needs you in Teams', 'teams.oneToOne on', 'teams.groupMentions on', 'teams.everyMessage off', 'teams.channelMentions on',
       '# Needs you in Email', 'email.toYou on', 'email.picked', '# Needs you in Repos', 'repos.reviews on', 'repos.yours on', '# Then, in Teams and Email', 'tldr on', 'notForYou on', 'words.own'];
     assert.deepStrictEqual([m.perch.sessions.length, shown()], [0, FIRST]);
     const KEYS = { topic: 'topic.enabled', 'teams.oneToOne': 'teams.needsYou.oneToOne', 'teams.groupMentions': 'teams.needsYou.groupMentions', 'teams.everyMessage': 'teams.needsYou.mentionsOnly',
       'teams.channelMentions': 'teams.needsYou.channelMentions', 'email.toYou': 'email.needsYou.toYou', 'repos.reviews': 'pullRequests.needsYou.reviews', 'repos.yours': 'pullRequests.needsYou.yours',
-      tldr: 'needsYouTldr.enabled', notForYou: 'needsYouFilter.enabled' };
+      'todo.alerts': 'todoAlerts.enabled', 'todo.offers': 'todoOffers.enabled', tldr: 'needsYouTldr.enabled', notForYou: 'needsYouFilter.enabled' };
     for (const [id, key] of Object.entries(KEYS)) {
       const was = ruleLine(v, id).on;
       for (const on of [!was, was]) {
@@ -2617,7 +2688,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const m = install(undefined, { company }); await flush();
     const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await until(() => ruleLinesOf(v).length);
     const change = async (key, value, id) => { m.changeConfig({ [key]: value }); await flush(); return ruleLine(v, id).on; };
-    for (const [key, id] of Object.entries({ 'topic.enabled': 'topic', 'topic.companyRule': 'topic.company', 'needsYouTldr.enabled': 'tldr', 'needsYouTldr.companyRule': 'words.company', 'needsYouFilter.enabled': 'notForYou',
+    for (const [key, id] of Object.entries({ 'topic.enabled': 'topic', 'topic.companyRule': 'topic.company', 'todoAlerts.enabled': 'todo.alerts', 'todoOffers.enabled': 'todo.offers',
+      'needsYouTldr.enabled': 'tldr', 'needsYouTldr.companyRule': 'words.company', 'needsYouFilter.enabled': 'notForYou',
       'teams.needsYou.oneToOne': 'teams.oneToOne', 'teams.needsYou.groupMentions': 'teams.groupMentions', 'teams.needsYou.channelMentions': 'teams.channelMentions', 'email.needsYou.toYou': 'email.toYou',
       'jira.needsYou.mentions': 'jira.mentions', 'jira.needsYou.assigned': 'jira.assigned', 'jira.needsYou.comments': 'jira.comments', 'jira.needsYou.reported': 'jira.reported',
       'jira.needsYou.pageMentions': 'confluence.mentions', 'jira.needsYou.pageComments': 'confluence.comments',
@@ -2651,7 +2723,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     // a click on a line's name: the page says which line, and the host knows what opens. Each of the code's has a
     // read-only page of its own, the model's own lines the documents of what it is asked, and a rule in words its file
     const fs = require('fs'), os = require('os'), path = require('path');
-    const Topic = require('../src/topic'), NeedsRule = require('../src/needsRule'), RuleLines = require('../src/ruleLines');
+    const Topic = require('../src/topic'), NeedsRule = require('../src/needsRule'), RuleLines = require('../src/ruleLines'), TodoTime = require('../src/todoTime'), TodoOffer = require('../src/todoOffer');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-rule-open-')), company = path.join(dir, 'company.json');
     fs.writeFileSync(company, '{\n  "name": "Acme Works",\n  "topic": { "words": 6 },\n  "needsYou": { "rule": "All-hands mail is an announcement." }\n}\n');
     const m = install(undefined, { company, config: { newTabs: 'editor' } }), mine = NeedsRule.ruleFile(); await flush();
@@ -2671,7 +2743,9 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.ok(doc(at).startsWith(`# ${name}\n\n`) && doc(at) === RuleLines.codeRule(at), id);
     }
     assert.deepStrictEqual([await click('topic'), await click('tldr'), await click('notForYou')], [page(Topic.DEFAULT_RULE), page(NeedsRule.DEFAULT_RULE), page(NeedsRule.DEFAULT_RULE)]);
+    assert.deepStrictEqual([await click('todo.alerts'), await click('todo.offers')], [page(TodoTime.RULE), page(TodoOffer.RULE)]);
     assert.deepStrictEqual([doc(Topic.DEFAULT_RULE), doc(NeedsRule.DEFAULT_RULE)], [Topic.defaultRule(), NeedsRule.defaultRule()]);
+    assert.deepStrictEqual([doc(TodoTime.RULE), doc(TodoOffer.RULE)], [TodoTime.ruleDoc(), TodoOffer.ruleDoc()]);
     assert.deepStrictEqual(await click('email.picked'), [['pigeon.rules']], "Email's own list of them, and nothing opens");
     // his own with no rule in it: as text, where one is written; the company's: as text, each at its entry
     assert.deepStrictEqual([await click('words.own'), await click('topic.company'), await click('words.company')], [[[mine, [9, 9]]], [[company, [2, 2]]], [[company, [3, 3]]]]);
@@ -3405,7 +3479,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     if (hadKey !== undefined) process.env.ANTHROPIC_API_KEY = hadKey;
   }
   {
-    // ---- Not for you's verdict and the day's runs (note 610). Asked with `judge`, agents.needsYouFilter.enabled on
+    // ---- The filter's verdict and the day's runs (note 610). Asked with `judge`, agents.needsYouFilter.enabled on
     // and the message that put the row there (its `reason`) read whole, a TL;DR's run also says whether that message,
     // marked →, asks something of him: the answer's verdict line, which never reaches its lines, gives `verdict`;
     // else `unjudged` says why: 'not read', that message not read whole (and nothing is asked), or 'no verdict'. Off,
@@ -3474,6 +3548,20 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     // a verdict line alone is no TL;DR: an empty answer, as one with no lines at all
     replies.push({ out: 'VERDICT: no, an FYI\n' });
     assert.deepStrictEqual(await make(SPEC), { none: 'an empty answer' });
+    // an email thread, each of whose emails may have its row: where the later ones leave the marked one no room, it is
+    // read as far as that one, and judged; not asked to judge, or the switch off, to the newest, as ever
+    {
+      const THREAD = Object.assign({}, FAR, { key: 'email:conv-1', unit: 'email', kind: 'email', part: 'email' }), s = spawns.length;
+      replies.push({ out: 'Ana asks you.\nVERDICT: yes' });
+      const r = await make(THREAD), sent = spawns[s].input;
+      assert.strictEqual(sent, promptOf(Object.assign({}, THREAD, { messages: [ASK] }), nonceOf(sent), { judge: true }));
+      assert.deepStrictEqual(r, { lines: ['Ana asks you.'], count: 1, unit: 'email', to: at(45), at: r.at, verdict: { asks: true, kind: null }, by: 'claude' });
+      const unasked = await make(Object.assign({}, THREAD, { judge: false }));
+      m.changeConfig({ 'needsYouFilter.enabled': false });
+      const off = await make(THREAD);
+      m.changeConfig({ 'needsYouFilter.enabled': true });
+      assert.deepStrictEqual([unasked, off].map((x) => [x.count, x.to, x.unjudged]), [[2, at(47), undefined], [2, at(47), undefined]]);
+    }
     // the switch off, or `judge` not true (false, left out, another value): note 630's prompt, byte for byte, and
     // neither field in the answer
     const asToday = async (spec, what) => {
@@ -3709,6 +3797,18 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     queue.want([skill]);
     await until(() => answers.get(skill.sum));
     assert.deepStrictEqual([answers.get(skill.sum)?.fits, spawns.length], [true, n + 3]);
+    // a to-do's words go the same way (note 290), with a count of their own, 200 a day
+    m.perch.topicNoHaiku.clear();
+    const askTodo = () => m.perch.askAboutTodo(`Read this to-do: rotate ${KEY}`), read = () => m.perch.runCounts().total('todoReads');
+    replies.push({ out: 'NONE\n' });
+    assert.deepStrictEqual([await askTodo(), spawns.at(-1).exe, spawns.at(-1).args, spawns.at(-1).input, read()],
+      [{ ok: true, out: 'NONE\n', why: '' }, '/opt/claude', spawns[0].args, `Read this to-do: rotate ${HIDDEN}`, 1]);
+    while (read() < 199) m.perch.runCounts().add('todoReads');
+    replies.push({ out: 'NONE\n' }); assert.strictEqual((await askTodo()).ok, true, 'the last of them');
+    n = spawns.length; assert.deepStrictEqual([await askTodo(), spawns.length], [{ ok: false, out: '', why: "the day's 200 readings of to-dos are used" }, n]);
+    // and not a second time once the alerts are switched off
+    clock += 86400000; replies.push({ get err() { m.changeConfig({ 'todoAlerts.enabled': false }); return NOT_SERVED + '\n'; }, code: 1 });
+    assert.deepStrictEqual([await askTodo(), spawns.length], [{ ok: false, out: '', why: 'claude exited with code 1' }, n + 1]);
     m.perch.dispose();
   }
   {
@@ -3716,7 +3816,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     // in ~/.claude, no Anthropic key file, no ANTHROPIC_API_KEY, CLAUDE_CODE_USE_BEDROCK or gateway; AWS credentials alone
     // don't count) runs its TL;DRs and verdicts on Codex: the Codex profile last used, else the machine's Codex login;
     // `codex exec` with no tool at all (quietCodexArgs), the catalog's small model at low effort, the prompt on stdin.
-    // A machine with Claude runs as before and never starts codex. The stand-in reads stdin as the Not for you block's;
+    // A machine with Claude runs as before and never starts codex. The stand-in reads stdin as the filter's block does;
     // with stdin not piped it fails, as `codex exec -` would with no prompt.
     const fs = require('fs'), os = require('os'), path = require('path'), { EventEmitter } = require('events'), { Writable } = require('stream');
     const ItemLines = require('../src/itemLines'), { quietCodexArgs } = require('../src/quietCodex'), { createCounts, dayOf } = require('../src/counts');
@@ -3804,6 +3904,12 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     await m.make(SPEC);
     assert.deepStrictEqual([spawns[1].o.env.CODEX_API_KEY, spawns[1].args.some((a) => a.includes('sk-profile-key-1'))], ['sk-profile-key-1', false]);
     m.perch.profiles.list.profiles[0] = CX;
+
+    // a to-do's words go the same way (note 290), and a repo's skill doesn't: with no Claude, no chat could use it
+    const s0 = spawns.length; replies.push({ out: 'NONE\n' });
+    assert.deepStrictEqual(await m.perch.askAboutTodo('Read this to-do.'), { ok: true, out: 'NONE\n', why: '' });
+    assert.deepStrictEqual([spawns.length - s0, spawns[s0].exe, spawns[s0].args, spawns[s0].input, m.day().todoReads], [1, CODEX, quietCodexArgs({ model: 'gpt-6-luna', low: true }), 'Read this to-do.', 1]);
+    assert.deepStrictEqual([(await m.perch.askAboutSkill('Judge.')).ok, spawns.length - s0], [false, 1]);
 
     // the window's list not filled (its view never opened, as here), it is Codex's own file's; that unknown too: no -m,
     // and the trace says Codex's default
@@ -4004,6 +4110,15 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         const both = await Promise.all([k.make(SPEC), k.make(Object.assign({}, SPEC, { key: 'teams:chat-2' }))]);
         assert.deepStrictEqual([both.map((r) => r.by), checks.length - c2, spawns.length - s2k], [['codex', 'codex'], 1, 2]);
 
+        // switched off while it is checked: nothing goes, or counts. And as the small model is refused: no other check or run
+        fs.writeFileSync(exe, '#!/bin/sh\n# a stand-in, updated once more\n');
+        const switched = (on) => k.changeConfig({ 'needsYouTldr.enabled': on }), had = () => [checks.length, spawns.length, k.counts.total('runs.')];
+        let was = had(); const since = () => had().map((n, i) => n - was[i]);
+        checkReplies.push({ get ok() { switched(false); return true; } });
+        assert.deepStrictEqual([await k.make(SPEC), since()], [{ none: 'switched off' }, [1, 0, 0]]);
+        switched(true); was = had(); replies.push({ get err() { switched(false); return REFUSED + '\n'; }, code: 1 });
+        assert.deepStrictEqual([await k.make(SPEC), since()], [{ none: 'switched off' }, [0, 1, 1]]); switched(true);
+
         // a codex that fails the check gives a none naming it, and itemLinesReady says so after: no codex exec run of
         // the TL;DR, no runs. count
         fs.writeFileSync(exe, '#!/bin/sh\n# a stand-in that sends a tool\n');
@@ -4014,6 +4129,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         assert.deepStrictEqual([checks.length - checks0, spawns.length - s3k, k.counts.total('runs.') - runs3k], [1, 0, 0], 'checked, nothing run or counted');
         assert.deepStrictEqual(await k.ready(), { ok: false, why: tool });
         assert.deepStrictEqual([await k.make(SPEC), checks.length - checks0, spawns.length - s3k], [{ none: tool }, 1, 0], 'not checked again');
+        assert.deepStrictEqual([await k.perch.askAboutTodo('Read this to-do.'), spawns.length - s3k, k.counts.total('todoReads')], [{ ok: false, out: '', why: tool }, 0, 0], 'nor is a to-do read on it');
         assert.deepStrictEqual(checkLines(n3k), [`Codex check of ${exe} (0.160.0) on gpt-6-luna: failed: sends a tool: exec_command`]);
         assert.deepStrictEqual(k.told(n3k), [`TL;DR of teams:chat-1: none: ${tool}`, `TL;DR of teams:chat-1: none: ${tool}`]);
         // kept for good: another window of the machine (its globalState) knows it without a check
@@ -9400,6 +9516,24 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     for (const target of ['src/nowhere.js', 'src', 'javascript:alert(1)', '../../../../../../nonexistent/x', '', undefined]) { v.fire({ type: 'open', target }); await flush(); }
     assert.strictEqual(m.ui.opened.length, 8, 'only a file that is there is opened');
     assert.deepStrictEqual(m.ui.warnings.slice(0, 2), ['Perch: src/nowhere.js is not a file in this workspace.', 'Perch: src is not a file in this workspace.']);
+    // a short one in a chat's answer: in the folder that the chat works in, then in the window's folders in their order,
+    // as the files named in its text are looked for (findFiles). With no chat, or one that is gone, in the window's
+    {
+      const fs = require('fs'), path = require('path'), dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'perch-links-'));
+      const at = (f) => path.join(dir, f), inside = (f) => path.relative(dir, f);
+      for (const f of ['home/only-home.md', 'widgets/README.md', 'gadgets/README.md', 'gadgets/only-gadgets.md', 'far/README.md']) { fs.mkdirSync(path.dirname(at(f)), { recursive: true }); fs.writeFileSync(at(f), 'x'); }
+      m.vscode.workspace.workspaceFolders = ['home', 'widgets', 'gadgets'].map((f) => ({ uri: { fsPath: at(f) } }));
+      v.fire({ type: 'new', kind: 'claude' }); const c = v.lastTabs().active, chat = m.perch.get(c);
+      const opens = async (target, sid) => { m.ui.opened.length = 0; v.fire({ type: 'open', target, sid }); for (let i = 0; i < 4; i++) await flush(); return m.ui.opened.map(([f]) => inside(f)); };
+      assert.deepStrictEqual(await opens('README.md', c), ['widgets/README.md'], 'a chat in the first folder: the first that has it');
+      for (const [works, target, want] of [['gadgets', 'README.md', 'gadgets/README.md'], ['far', 'README.md', 'far/README.md'], ['far', 'only-gadgets.md#L1', 'gadgets/only-gadgets.md'], ['far', 'only-home.md', 'home/only-home.md'], ['gadgets', at('far/README.md'), 'far/README.md']]) {
+        chat.workdir = () => at(works); assert.deepStrictEqual(await opens(target, c), [want], `${target}, in a chat in ${works}`);
+      }
+      for (const sid of [undefined, 'gone']) assert.deepStrictEqual(await opens('README.md', sid), ['widgets/README.md']);
+      m.vscode.workspace.workspaceFolders = undefined;   // and in a window with no folder, in the home
+      assert.deepStrictEqual(await opens(path.relative(require('os').homedir(), at('far/README.md'))), ['far/README.md']);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
     m.perch.dispose();
   }
 
@@ -11399,6 +11533,13 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const entries = Object.entries(pkg.contributes.menus).flatMap(([menu, list]) => list.filter((x) => x.command === 'perch.setTopic').map((x) => [menu, x.when || '']));
     assert(entries.some(([menu]) => menu === 'commandPalette'), 'in the command palette: ' + JSON.stringify(entries));
     assert(entries.length >= 3 && entries.every(([, when]) => /\bconfig\.agents\.topic\.enabled\b/.test(when)), JSON.stringify(entries));
+  }
+  // the to-do list's two (note 290), on unless set to false, one after the other; the second says that it needs the first
+  {
+    const props = require('../package.json').contributes.configuration.properties, names = Object.keys(props), [alerts, offers] = ['agents.todoAlerts.enabled', 'agents.todoOffers.enabled'];
+    for (const name of [alerts, offers]) { const { type, default: d, ...more } = props[name]; assert.deepStrictEqual([type, d, Object.keys(more)], ['boolean', true, ['description']], name); }
+    assert.strictEqual(names.indexOf(offers), names.indexOf(alerts) + 1);
+    assert.ok(props[offers].description.includes(alerts));
   }
   // the company's two rules in words have a setting each (note 613), on unless set to false, with no scope, each right
   // after the setting it stands beside

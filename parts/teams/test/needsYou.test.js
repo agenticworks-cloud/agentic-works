@@ -303,7 +303,8 @@ test('tldrMessages: his newest among the people ends what a run reads; oldest fi
     .map((x) => !!x.reason), [true, false]);
 });
 
-// Note 610: a verdict and Needs me on the records, and the rows that are in the fold
+// Note 610: a verdict on the records, and the rows that a sure no takes out of Needs you (`fold`). `held` is Needs me's,
+// from the fold those rows were in until 2026-12-31: nothing writes it now, and one a record has still counts
 const VD = (f, o) => Object.assign({ asks: false, kind: 'thanks', for: f, at: f }, o);
 const KIM = (o) => rec(Object.assign({ key: 'chat:k', kind: 'oneOnOne', id: 'k', name: 'Kim Lee',
   theirs: fact('k1', at('11:00'), { from: 'Kim Lee', text: 'thanks!' }) }, o));
@@ -336,22 +337,20 @@ test('merge keeps held, the later; a put of neither keeps both', () => {
   assert.ok(!('held' in N.merge(KIM(), { key: 'chat:k' })));
 });
 
-test('rowsOf with fold: a verdict on the row\'s message that is sure moves it to the fold, with its kind', () => {
+test("rowsOf with fold: a sure no on the row's message takes it out of Needs you", () => {
   const on = Object.assign({ fold: true }, ON);
   const row = (o, opts = on) => N.rowsOf([KIM(o)], opts)[0];
   const r = row({ verdict: VD(at('11:00')) });
-  assert.deepStrictEqual([r.fold, r.kind, r.at, r.rule], [true, 'thanks', at('11:00'), 'oneOnOne']);
-  assert.deepStrictEqual([row({ verdict: VD(at('11:00')) }, ON).fold, row({ verdict: VD(at('11:00')) }, ON).kind], [false, null]);
-  assert.deepStrictEqual([row({}).fold, row({}).kind], [false, null]);
+  assert.deepStrictEqual([r.fold, r.at, r.rule], [true, at('11:00'), 'oneOnOne']);
+  assert.strictEqual(row({ verdict: VD(at('11:00')) }, ON).fold, false);
+  assert.strictEqual(row({}).fold, false);
   for (const o of [{ verdict: VD(at('11:00')), held: at('11:00') }, { verdict: VD(at('11:00'), { question: true }) },
     { verdict: VD(at('11:00'), { asks: null, kind: null }) }, { verdict: VD(at('10:00')) }, { verdict: VD(at('11:00')), fold: false }]) {
-    const x = row(o, o.fold === false ? Object.assign({}, on, { fold: false }) : on);
-    assert.deepStrictEqual([x.fold, x.kind], [false, null], JSON.stringify(o));
+    assert.strictEqual(row(o, o.fold === false ? Object.assign({}, on, { fold: false }) : on).fold, false, JSON.stringify(o));
   }
-  assert.strictEqual(row({ verdict: VD(at('11:00')), held: at('10:00') }).fold, true, 'held for an older message');
 });
 
-test('a one-to-one goes to the fold only for a plain thanks or ok (2026-12-24), or by a rule of his own words (note 612); a mention for any kind', () => {
+test('a one-to-one goes at once only for a plain thanks or ok (2026-12-24), or by a rule of his own words (note 612); a mention for any kind', () => {
   const on = Object.assign({ fold: true }, ON);
   const today = dayOf(Date.parse(at('11:00')));
   const { VERDICT_KINDS } = require('../src/ahead');
@@ -360,8 +359,7 @@ test('a one-to-one goes to the fold only for a plain thanks or ok (2026-12-24), 
     const room = MEN({ key: 'channel:T/C', kind: 'channel', teamId: 'T', id: 'C', verdict: VD(at('11:00'), { kind }) });
     const rows = N.rowsOf([kim, men, room], on), of = (rule) => rows.find((r) => r.rule === rule);
     const folds = kind === 'thanks' || kind === 'yourRule';
-    assert.deepStrictEqual([of('oneOnOne').fold, of('oneOnOne').kind], [folds, folds ? kind : null], kind);
-    assert.deepStrictEqual([of('groupMention').fold, of('groupMention').kind, of('channelMention').fold], [true, kind, true], kind);
+    assert.deepStrictEqual(['oneOnOne', 'groupMention', 'channelMention'].map((rule) => of(rule).fold), [folds, true, true], kind);
     // counted where it went, also once he has read it
     const counts = (r) => N.countsOf(null, N.rowsOf([r], on), new Map([[r.key, r]]), { on: true, today }).map((c) => c[0]);
     assert.deepStrictEqual(counts(kim), ['teams.oneOnOne.in', folds ? `teams.oneOnOne.down.${kind}` : 'teams.oneOnOne.up'], kind);
@@ -381,8 +379,9 @@ test('a one-to-one goes to the fold only for a plain thanks or ok (2026-12-24), 
 });
 
 /** The marks a verdict on k2 (11:00) is kept with: `list` as the run read it, `kind` its no's, `record` the row's. */
-const marks = (list, kind, { rule = 'oneOnOne', hide, ...record } = {}) =>
-  N.marksOf(list, ME, { reasonId: 'k2', rule, at: at('11:00'), record: Object.assign({ read: null, verdict: null }, record) }, kind, hide);
+const marks = (list, kind, { rule = 'oneOnOne', hide, again, ...record } = {}) =>
+  N.marksOf(list, ME, { reasonId: 'k2', rule, at: at('11:00'), again, record: Object.assign({ kind: KIND_OF[rule] || 'group', read: null, verdict: null }, record) }, kind, hide);
+const KIND_OF = { oneOnOne: 'oneOnOne', channelMention: 'channel' };
 const say = (id, t, text, extra) => m(id, 'k', at(t), text, extra);
 
 test("marksOf: a one-to-one's thanks has `more` with what else of theirs he has not read, or a link or a file in the message itself", () => {
@@ -432,12 +431,31 @@ test("marksOf: a question keeps the row up: in a one-to-one, in any of theirs si
   assert.strictEqual(q([ask, before], { rule: 'groupNew' }), false, "a group chat's new message, there until read");
 });
 
-// ---- A message that a rule of his own words lets go (note 612) is as if it hadn't come
+test("marksOf: a one-to-one's message that has the row again is `read` when he has read that far: nothing in it is left for him", () => {
+  const its = (kind, o) => marks([say('k2', '11:00', 'the build is green')], kind, { again: true, read: at('11:00'), ...o });
+  assert.deepStrictEqual([its('fyi'), its('nothing')], Array(2).fill({ question: false, read: true }));
+  for (const [told, kind, o] of [['it never lost the row', 'fyi', { again: false }], ['read only before it', 'fyi', { read: at('10:59') }], ['never read', 'fyi', { read: null }],
+    ['an ask, or unsure', null, {}], ['a mention', 'fyi', { rule: 'groupMention' }]]) assert.deepStrictEqual(its(kind, o), { question: false }, told);
+});
+
+test('letsGo: a sure no lets a mention go, of any kind; in a one-to-one a plain thanks, or one that has the row again and is read; and any by his own rule', () => {
+  const of = (o) => ['oneOnOne', 'groupMention', 'channelMention', 'groupNew'].map((rule) => N.letsGo(rule, VD(at('11:00'), o)));
+  assert.deepStrictEqual(of(), [true, true, true, false], "a thanks; a group chat's newest message, mention or not, stands for none before it");
+  assert.deepStrictEqual([of({ more: true }), of({ kind: 'fyi' }), of({ kind: 'fyi', read: true })], [[false, true, true, false], [false, true, true, false], [true, true, true, false]]);
+  assert.deepStrictEqual(of({ kind: 'yourRule' }), [true, true, true, true]);
+  for (const o of [{ question: true }, { kind: 'yourRule', question: true }, { asks: true, kind: null }, { asks: null, kind: null }, { kind: 'another' }]) {
+    assert.deepStrictEqual(of(o), [false, false, false, false], JSON.stringify(o));
+  }
+  assert.strictEqual(N.letsGo('groupMention', null), false, 'not judged');
+});
+
+// ---- A message that is let go (notes 610 and 612) is as if it hadn't come
 const LUNCH = say('k2', '11:00', 'Lunch at 12:30? <a href="https://example.com/menu">menu</a>', MENTION);
 const CALLS = ['oneOnOne', 'groupMention', 'channelMention'];
 const byRule = (list, o) => marks([LUNCH].concat(list), 'yourRule', o);
 const YES = (f, o) => VD(f, Object.assign({ asks: true, kind: null }, o)), OWN = (f, o) => VD(f, Object.assign({ kind: 'yourRule' }, o));
-/** What a chat's record has of the messages of these times, which his own rule let go. */
+const FYI = (f, o) => VD(f, Object.assign({ kind: 'fyi' }, o));   // which lets a mention go, and no one-to-one's message
+/** What a chat's record has of the messages of these times, which were let go. */
 const RULED = (...times) => times.map((time) => ({ time }));
 
 test("marksOf: a no by his own rule lets its message go, whatever it or the others ask: what waits before it is a row's own again", () => {
@@ -449,12 +467,15 @@ test("marksOf: a no by his own rule lets its message go, whatever it or the othe
   }
 });
 
-test('marksOf: by his own rule, an ask known by its time alone, as an older build leaves it, keeps the row up until he has answered or cleared it', () => {
-  for (const rule of CALLS) {
+test('marksOf: an ask known by its time alone, as an older build leaves it, keeps up what would be let go, until he has answered or cleared it', () => {
+  // by his own rule, or as the model is sure of it
+  for (const [rule, its, no] of CALLS.flatMap((x) => [[x, LUNCH, 'yourRule'], [x, say('k2', '11:00', 'thanks!', MENTION), x === 'oneOnOne' ? 'thanks' : 'fyi']])) {
+    const byRule = (list, o) => marks([its].concat(list), no, o);
     for (const o of [{ asked: at('10:50') }, { verdict: YES(at('10:50')) }]) {
-      const q = (list, x) => byRule(list, { rule, ...o, ...x }).question, told = `${rule}: ${JSON.stringify(o)}`;
+      const q = (list, x) => byRule(list, { rule, ...o, ...x }).question, told = `${rule}, ${no}: ${JSON.stringify(o)}`;
       assert.strictEqual(q([]), true, told);
       assert.strictEqual(q([say('k1', '10:50', 'the numbers, please', MENTION)]), false, `${told}, and the run read it`);
+      if (rule === 'oneOnOne') assert.strictEqual(q([say('k1', '10:50', 'the numbers, please')]), false, `${told}, and the run read it, with no @mention`);
       assert.strictEqual(q([say('k1', '10:50', '', { deletedDateTime: at('10:55') })]), false, `${told}, deleted, as the run read it`);
       // what the record keeps of before has each ask there was, waiting or over; a later one isn't there, where a window
       // of an older build put the invite in its place
@@ -466,6 +487,10 @@ test('marksOf: by his own rule, an ask known by its time alone, as an older buil
     }
     assert.strictEqual(byRule([], { rule, asked: at('11:00') }).question, false, `${rule}: its own`);
     assert.strictEqual(byRule([], { rule, asked: at('11:05') }).question, false, `${rule}: a later one's, deleted since`);
+  }
+  // nor an FYI or a thanks that can't be let go: it is up as it is, and an unsure one or an ask asks for itself
+  for (const [rule, kind] of [['oneOnOne', 'fyi'], ['oneOnOne', null], ['groupMention', null], ['groupNew', 'fyi']]) {
+    assert.deepStrictEqual(marks([say('k2', '11:00', 'ok', MENTION)], kind, { rule, asked: at('10:50') }), { question: false }, `${rule} ${kind}`);
   }
 });
 
@@ -527,14 +552,6 @@ test('rowsOf: the talk after a mention leaves the mention\'s verdict and its TL;
   assert.strictEqual(N.tldrOf(r, r.mention).lines[0], 'L1');
 });
 
-test('pageRow of a fold row: the kind\'s words as its preview, and the time', () => {
-  const x = N.rowsOf([KIM({ verdict: VD(at('11:00')) })], Object.assign({ fold: true }, ON))[0];
-  const p = N.pageRow(x);
-  assert.deepStrictEqual([p.fold, p.at, p.preview], [true, at('11:00'), 'a thanks or an ok']);
-  const up = N.pageRow(N.rowsOf([KIM()], ON)[0]);
-  assert.deepStrictEqual([up.fold, up.at, up.preview], [false, at('11:00'), 'thanks!']);
-});
-
 test('asksQuestion: a ? or ？ outside a link', () => {
   assert.strictEqual(N.asksQuestion('Can you check?'), true);
   assert.strictEqual(N.asksQuestion('see https://example.com/a?b=1'), false);
@@ -564,6 +581,8 @@ test('countsOf: in, up or down for a verdict, and how a row left; no name or tex
   assert.deepStrictEqual(N.countsOf(null, rows, byKey, { on: false, today }).map((c) => c[0]).sort(),
     ['teams.groupMention.in', 'teams.oneOnOne.in']);
   assert.deepStrictEqual(N.countsOf(null, [], byKey, { on: true, today }), []);
+  assert.deepStrictEqual(N.countsOf(null, rows, new Map(), { on: true, today }).map((c) => c[0]),
+    ['teams.oneOnOne.in', 'teams.groupMention.in'], 'a row whose record is gone');
   const q = KIM({ verdict: VD(at('11:00'), { question: true }) });
   assert.deepStrictEqual(N.countsOf(null, N.rowsOf([q], on), new Map([[q.key, q]]), { on: true, today }).map((c) => c[0]),
     ['teams.oneOnOne.in', 'teams.oneOnOne.up']);
@@ -643,7 +662,8 @@ const UNSURE = (f, o) => VD(f, Object.assign({ asks: null, kind: null }, o));
 
 test("doneAt: a message he has read is over when its verdict is that it asks nothing, or can't tell", () => {
   for (const make of [KIM, MEN, CHANNEL]) {
-    const done = (o) => { const r = make(o); return N.doneAt(r, N.reasonOf(r, ON)); };
+    // a record as it is, its message not let go (`ruled`), as a build before 2026-12-31 left one; and one that is
+    const over = (r) => N.doneAt(r, N.reasonOf(r, ON)), done = (o) => over(Object.assign(make(), o)), gone = (o) => over(make(o));
     const kind = make().kind;
     const read = at('11:00');
     assert.strictEqual(done({ read, verdict: VD(read) }), read, `${kind}: a sure no`);
@@ -671,12 +691,36 @@ test("doneAt: a message he has read is over when its verdict is that it asks not
       ['by his own rule, and an ask known by its time alone', { read, asked: at('10:00'), verdict: OWN(read, { question: true }) }],
     ]) assert.strictEqual(done(o), null, `${kind}: ${why}`);
     // a question his own rule let go (note 612) waits no more, but a message he said Needs me for does
-    assert.strictEqual(done({ read, asked: read, verdict: OWN(read) }), read, `${kind}: by his own rule`);
-    assert.strictEqual(done({ read, asked: read, held: at('10:00'), verdict: OWN(read) }), null, `${kind}: by his own rule, after a Needs me`);
+    assert.strictEqual(gone({ read, asked: read, verdict: OWN(read) }), read, `${kind}: by his own rule`);
+    assert.strictEqual(gone({ read, asked: read, held: at('10:00'), verdict: OWN(read) }), null, `${kind}: by his own rule, after a Needs me`);
   }
   assert.strictEqual(N.doneAt(KIM({ read: at('11:00'), verdict: VD(at('11:00')) }), null), null, 'no row');
   const { asked: _, ...older } = KIM({ read: at('11:00'), verdict: VD(at('11:00'), { asks: true, kind: null }) });
   assert.strictEqual(N.doneAt(older, N.reasonOf(older, ON)), null, 'as a build without `asked` wrote it: its verdict asks');
+});
+
+test('rowsOf with fold: what asks nothing and was not let go takes the row out only while nothing from before it waits for his answer, read or not', () => {
+  const on = Object.assign({ fold: true }, ON), its = at('11:00'), ask = at('10:00');
+  const out = (r) => N.rowsOf([r], on)[0].fold;
+  for (const make of [KIM, MEN, CHANNEL]) {
+    // (not in `ruled`, as a build before 2026-12-31 left it)
+    const { kind } = make(), no = (o) => out(Object.assign(make(), { verdict: VD(its) }, o));
+    assert.strictEqual(no(), true, `${kind}: nothing before it`);
+    // an earlier message that asks him something, or that he said Needs me for
+    for (const k of ['asked', 'held']) {
+      assert.deepStrictEqual([no({ [k]: ask }), no({ [k]: ask, read: its })], [false, false], `${kind}: ${k}`);
+      for (const since of ['mine', 'cleared']) {
+        assert.deepStrictEqual(['09:59', '10:00'].map((hm) => no({ [k]: ask, [since]: at(hm) })), [false, true], `${kind}: ${k}, ${since} before it and since`);
+      }
+    }
+    // one that was let go asks nothing; and it is out itself, whatever waits (what it was for before has the row)
+    const invite = make({ asked: its, verdict: OWN(its) });
+    assert.strictEqual(out([NEXT(make, 'n', '11:10'), { verdict: VD(at('11:10')) }].reduce(N.merge, invite)), true, `${kind}: let go`);
+    for (const verdict of [OWN(its), VD(its)]) assert.deepStrictEqual([{}, { held: its }].map((o) => out(make({ asked: ask, verdict, ...o }))), [true, false], `${kind}: ${verdict.kind}`);
+    // and the row isn't counted as taken out
+    const r = Object.assign(make(), { asked: ask, verdict: VD(its) }), names = (x) => N.countsOf(null, N.rowsOf([x], on), new Map([[x.key, x]]), { on: true, today: dayOf(Date.parse(its)) }).map(([name]) => name.split('.')[2]);
+    assert.deepStrictEqual([names(r), names(Object.assign({}, r, { cleared: ask }))], [['in', 'up'], ['in', 'down']], kind);
+  }
 });
 
 test('merge keeps done, the later; a put of neither adds no key', () => {
@@ -693,14 +737,14 @@ test('merge keeps the latest message that asked him something, also when a verdi
   const put = (r, verdict) => N.merge(r, { key: 'chat:k', verdict });
   const asked = put(KIM(), ask(at('10:00')));
   assert.strictEqual(asked.asked, at('10:00'));
-  assert.deepStrictEqual([put(asked, VD(at('11:00'))).asked, put(asked, VD(at('11:00'), { question: true })).asked, put(asked, ask(at('11:00'))).asked],
+  assert.deepStrictEqual([put(asked, FYI(at('11:00'))).asked, put(asked, FYI(at('11:00'), { question: true })).asked, put(asked, ask(at('11:00'))).asked],
     [at('10:00'), at('11:00'), at('11:00')], 'then one that asks nothing; one with a question; one that asks');
-  assert.strictEqual(put(put(KIM(), VD(at('11:00'))), ask(at('10:00'))).asked, at('10:00'), 'judged after the later one');
+  assert.strictEqual(put(put(KIM(), FYI(at('11:00'))), ask(at('10:00'))).asked, at('10:00'), 'judged after the later one');
   // a verdict that a build without `asked` kept, replaced here
   const { asked: _, ...older } = asked;
-  for (const o of [{}, { ruled: RULED(at('09:00')) }]) assert.strictEqual(put({ ...older, ...o }, VD(at('11:00'))).asked, at('10:00'), `with ${JSON.stringify(o)}`);
-  assert.ok(!('asked' in put(KIM(), VD(at('11:00')))) && !('asked' in put(KIM(), ask(at('11:00'), { kind: 'thanks' }))), 'nothing asked, or no verdict this build reads: no key');
-  assert.strictEqual(N.merge(put(asked, VD(at('11:00'))), { key: 'chat:k', asked: at('09:00') }).asked, at('10:00'), 'the later stays, its own verdict gone');
+  for (const o of [{}, { ruled: RULED(at('09:00')) }]) assert.strictEqual(put({ ...older, ...o }, FYI(at('11:00'))).asked, at('10:00'), `with ${JSON.stringify(o)}`);
+  assert.ok(!('asked' in put(KIM(), FYI(at('11:00')))) && !('asked' in put(KIM(), ask(at('11:00'), { kind: 'thanks' }))), 'nothing asked, or no verdict this build reads: no key');
+  assert.strictEqual(N.merge(put(asked, FYI(at('11:00'))), { key: 'chat:k', asked: at('09:00') }).asked, at('10:00'), 'the later stays, its own verdict gone');
 });
 
 test('messageFacts: the newest mention that holds a question, for a run judges the newest one only', () => {
@@ -793,7 +837,7 @@ test('a channel mention found only after he wrote in another thread there: that 
   assert.deepStrictEqual([waits({ mine: at('11:06') }), waits({ cleared: at('11:00') })], [[false, false], [false, false]], 'answered since, or cleared');
   const done = (o) => { const r = late(Object.assign({ read: at('11:00'), verdict: VD(at('11:00')) }, o)); return N.doneAt(r, N.reasonOf(r, ON)); };
   assert.strictEqual(done(), at('11:00'), 'read, and it asks nothing');
-  assert.strictEqual(done({ asked: at('11:00') }), null, 'its own question: he wrote later, but not to it');
+  assert.strictEqual(done({ asked: at('11:00'), verdict: VD(at('11:00'), { question: true }) }), null, 'its own question: he wrote later, but not to it');
   assert.strictEqual(done({ asked: at('10:00') }), at('11:00'), 'an earlier question, which he did answer');
   const left = (o) => N.countsOf(N.rowsOf([late()], ON), [], new Map([['channel:T/C', late(o)]])).map(([name]) => name);
   assert.deepStrictEqual([left({ done: at('11:00') }), left({ done: at('11:00'), mine: at('11:06') })], [['teams.channelMention.read.up'], ['teams.channelMention.answered.up']]);
@@ -871,17 +915,21 @@ test('merge: a message that another replaced is kept in `before`, with what the 
     assert.deepStrictEqual(idsBefore(N.merge(N.merge(next, { verdict: VD(at('11:10')) }), NEXT(make, 'o', '11:20', { gone: ['n'] }))), [r[k].id], `${kind}: the newer one deleted, what was before it stays`);
     // the newer one deleted, a chat's next read has the older as its newest again: once, then
     assert.deepStrictEqual(idsBefore(N.merge(N.merge(next, { gone: ['n'] }), { [k]: r[k] })), [], `${kind}: the row's own again`);
-    // one that was judged stands for all before it; one that wasn't, for itself, as one his rule judged that he said
-    // Needs me for
-    const last = (o) => idsBefore(N.merge(N.merge(next, o), NEXT(make, 'o', '11:20')));
-    assert.deepStrictEqual([last({}), last({ verdict: VD(at('11:10')) }), last({ verdict: YES(at('11:10')) })], [['n', r[k].id], ['n'], ['n']], kind);
-    assert.deepStrictEqual(last({ verdict: OWN(at('11:10')), held: at('11:10') }), ['n', r[k].id], `${kind}: held`);
+    // one that was judged stands for all before it, which are behind it then (`all`); one that wasn't, for itself, as one
+    // his rule judged that he said Needs me for
+    const last = (o) => idsBefore(N.merge(N.merge(next, o), NEXT(make, 'o', '11:20'))), all = (o) => N.merge(N.merge(next, o), NEXT(make, 'o', '11:20')).before.map((e) => e.all === true);
+    for (const verdict of [UNSURE(at('11:10')), YES(at('11:10'))]) assert.deepStrictEqual([last({ verdict }), all({ verdict })], [['n', r[k].id], [true, false]], kind);
+    for (const o of [{}, { verdict: OWN(at('11:10')), held: at('11:10') }]) assert.deepStrictEqual([last(o), all(o)], [['n', r[k].id], [false, false]], `${kind}: ${o.held ? 'held' : 'not judged'}`);
+    // one that was let go for none: what was before it stays, without it
+    for (const verdict of [OWN(at('11:10')), VD(at('11:10'))]) assert.deepStrictEqual(last({ verdict }), [r[k].id], `${kind}: ${verdict.kind}`);
     // an ask from before it goes in with it, unless he has answered or cleared that
     const kept = (o) => N.merge(make({ asked: at('10:50'), ...o }), NEXT(make, 'n', '11:10')).before[0].asked;
     assert.deepStrictEqual([kept(), kept({ mine: at('10:55') }), kept({ cleared: at('10:55') })], [at('10:50'), null, null], kind);
-    // no more than ten, the newest
-    let many = r; for (let i = 0; i < 12; i++) many = N.merge(many, NEXT(make, `x${i}`, `12:${10 + i}`));
-    assert.deepStrictEqual(idsBefore(many), ['x10', 'x9', 'x8', 'x7', 'x6', 'x5', 'x4', 'x3', 'x2', 'x1'], kind);
+    // no more than ten, the newest, also where each is judged
+    for (const verdict of [null, YES]) {
+      let many = r; for (let i = 0; i < 12; i++) many = [NEXT(make, `x${i}`, `12:${10 + i}`), ...(verdict ? [{ verdict: verdict(at(`12:${10 + i}`)) }] : [])].reduce(N.merge, many);
+      assert.deepStrictEqual(idsBefore(many), ['x10', 'x9', 'x8', 'x7', 'x6', 'x5', 'x4', 'x3', 'x2', 'x1'], kind);
+    }
   }
   // a mention found under a Clear waits (missed), and so it does here
   const under = MEN({ cleared: at('11:30'), missed: { id: 'g1', cleared: at('11:30') } });
@@ -901,6 +949,28 @@ test('merge: a message that another replaced is kept in `before`, with what the 
   assert.deepStrictEqual([null, '11:40', '11:35', '11:30', '11:25', '11:20', '11:10'].map(four), [['d', 'c'], ['d', 'c'], ['d', 'c'], ...Array(4).fill(['d', 'c', 'b'])]);
 });
 
+test('merge: what one that was judged stands for counts once that is let go or deleted, and is no more once he is done with it', () => {
+  const rule = { verdict: OWN(at('11:30')) }, row = (r) => { const x = N.rowRecord(r), m = x === r ? null : x.theirs || x.mention; return m && m.id; };
+  for (const make of SLOT.keys()) {
+    const k = SLOT.get(make), first = make()[k].id, kind = make().kind;
+    // three that ask, each judged before the next came, and an invite that his rule let go
+    const three = [{ verdict: YES(at('11:00')) }, NEXT(make, 'n', '11:10'), { verdict: YES(at('11:10')) }, NEXT(make, 'o', '11:20'), { verdict: YES(at('11:20')) }, NEXT(make, 'z', '11:30'), rule].reduce(N.merge, make());
+    const no = (hm) => ({ verdict: VD(at(hm), { to: at('11:30'), at: at('11:40') }) });
+    assert.deepStrictEqual([idsBefore(three), row(three)], [['o', 'n', first], 'o'], kind);
+    for (const [how, a, b] of [['let go', no('11:20'), no('11:10')], ['deleted', { gone: ['o'] }, { gone: ['n'] }]]) {
+      const [two, one] = [[a], [a, b]].map((puts) => puts.reduce(N.merge, three));
+      assert.deepStrictEqual([idsBefore(two), row(two), idsBefore(one), row(one)], [['n', first], 'n', [first], first], `${kind}: ${how}`);
+    }
+    // over, it takes their place for good, whatever becomes of it
+    const over = kind === 'channel' ? { before: three.before.map((e) => (e.mention.id === 'o' ? Object.assign({}, e, { mine: at('11:35') }) : e)) } : { mine: at('11:35') };
+    const done = N.merge(three, over);
+    assert.deepStrictEqual([idsBefore(done), row(done), idsBefore(N.merge(done, no('11:20')))], [['o'], null, []], `${kind}: over`);
+    // the invite deleted: the record is that one's again, with what came before it, as before the invite
+    const again = N.merge(three, { gone: ['z'] });
+    assert.deepStrictEqual([again[k].id, idsBefore(again), 'all' in again, row(again)], ['o', ['n', first], false, null], `${kind}: as before the invite`);
+  }
+});
+
 test("merge: a verdict made as a newer message came goes to the one it judged; a channel's, with its thread's TL;DR", () => {
   const tldr = (to) => ({ lines: [to], count: 1, unit: 'message', to: at(to), at: at('11:30') });
   for (const make of SLOT.keys()) {
@@ -909,11 +979,13 @@ test("merge: a verdict made as a newer message came goes to the one it judged; a
     assert.deepStrictEqual([judged.before[0].verdict, judged.before[0].tldr], [YES(at('11:00')), kind === 'channel' ? tldr('11:00') : undefined], kind);
     assert.deepStrictEqual(judged.tldr, tldr('11:00'), `${kind}: with nothing let go, the record's own TL;DR too`);
     // the second of them, once the first was judged
-    const two = [NEXT(make, 'o', '11:20'), { verdict: VD(at('11:10')) }, { verdict: YES(at('11:00')) }].reduce(N.merge, next);
-    assert.deepStrictEqual(two.before.map((e) => e.verdict), [VD(at('11:10')), YES(at('11:00'))], kind);
+    const two = [NEXT(make, 'o', '11:20'), { verdict: UNSURE(at('11:10')) }, { verdict: YES(at('11:00')) }].reduce(N.merge, next);
+    assert.deepStrictEqual(two.before.map((e) => e.verdict), [UNSURE(at('11:10')), YES(at('11:00'))], kind);
     const older = N.merge(judged, { verdict: VD(at('11:00'), { at: at('10:59') }) });
     assert.deepStrictEqual(older.before, judged.before, `${kind}: one made before it doesn't take its place`);
-    assert.deepStrictEqual(idsBefore(N.merge(next, { verdict: OWN(at('11:00')) })), [], `${kind}: by his own rule, it goes`);
+    for (const verdict of [OWN(at('11:00')), VD(at('11:00'))]) assert.deepStrictEqual(idsBefore(N.merge(next, { verdict })), [], `${kind}: let go, it goes (${verdict.kind})`);
+    // also one that was up by the verdict before, since what came after settles what it asks
+    assert.deepStrictEqual(idsBefore(N.merge(judged, { verdict: VD(at('11:00'), { at: at('11:31') }) })), [], `${kind}: judged once more`);
     // under a message his own rule let go, a channel's record keeps that one's own TL;DR
     const under = N.merge(N.merge(next, { verdict: OWN(at('11:10')), tldr: tldr('11:10') }), { verdict: YES(at('11:00')), tldr: tldr('11:20') });
     assert.deepStrictEqual(under.tldr.to, kind === 'channel' ? at('11:10') : at('11:20'), kind);
@@ -932,7 +1004,7 @@ test("merge: a channel's older mention found late, and what a run found under a 
   const older = NEXT(CHANNEL, 'o', '10:50', { asked: at('10:50') }), itself = NEXT(CHANNEL, 'p', '11:00');
   const asks = (asked) => N.merge(N.merge(CHANNEL({ asked }), NEXT(CHANNEL, 'n', '11:10')), older).before[0].asked;
   assert.deepStrictEqual([asks(null), asks(at('11:00'))], [at('10:50'), at('11:00')], 'its question waits with the one after it, whose own is the later');
-  for (const o of [{ mine: at('11:05') }, { cleared: at('11:05') }, { done: at('11:00') }, { verdict: VD(at('11:00'), { kind: 'fyi' }) }, { verdict: YES(at('11:00')) }, { verdict: UNSURE(at('11:00')) }]) {
+  for (const o of [{ mine: at('11:05') }, { cleared: at('11:05') }, { done: at('11:00') }, { verdict: YES(at('11:00')) }, { verdict: UNSURE(at('11:00')) }]) {
     const r = N.merge(CHANNEL(o), NEXT(CHANNEL, 'n', '11:10')), told = JSON.stringify(o);
     assert.deepStrictEqual([idsBefore(r), N.merge(r, itself).before, idsBefore(N.merge(r, older))], [['p'], r.before, ['p']], told);
     if (!o.cleared) assert.deepStrictEqual(idsBefore(N.merge(r, late)), ['q', 'p'], `${told}: one after it is`);
@@ -940,8 +1012,10 @@ test("merge: a channel's older mention found late, and what a run found under a 
   for (const o of [{}, { verdict: OWN(at('11:00'), { question: true }) }, { verdict: OWN(at('11:00')), held: at('11:00') }]) {
     assert.deepStrictEqual(idsBefore(N.merge(N.merge(CHANNEL(o), NEXT(CHANNEL, 'n', '11:10')), older)), ['p', 'o'], `${JSON.stringify(o)}: it may be let go yet`);
   }
-  const letGo = N.merge(CHANNEL({ verdict: OWN(at('11:00')) }), NEXT(CHANNEL, 'n', '11:10'));
-  assert.deepStrictEqual([N.merge(letGo, itself), idsBefore(N.merge(letGo, older))], [letGo, ['o']], 'let go; and one before it, not found until now');
+  for (const verdict of [OWN(at('11:00')), FYI(at('11:00'))]) {
+    const letGo = N.merge(CHANNEL({ verdict }), NEXT(CHANNEL, 'n', '11:10'));
+    assert.deepStrictEqual([N.merge(letGo, itself), idsBefore(N.merge(letGo, older))], [letGo, ['o']], `let go (${verdict.kind}); and one before it, not found until now`);
+  }
   for (const make of SLOT.keys()) {
     const k = SLOT.get(make), it = (id, hm, asked = null) => ({ [k]: fact(id, at(hm)), verdict: null, asked, missed: null });
     const under = [it('u', '11:05'), it('w', '11:03', at('11:03')), it(make()[k].id, '11:00'), it('z', '11:15')];
@@ -956,9 +1030,13 @@ test("merge: a channel's older mention found late, and what a run found under a 
   }
 });
 
-test('merge: `ruled` has the messages his own rule let go by their times, a channel\'s with its thread, each once and no more than fifty; none with no such verdict', () => {
+test('merge: `ruled` has the messages let go by their times, a channel\'s with its thread, each once and no more than fifty; none with no such verdict', () => {
   const time = (i) => `2026-11-17T10:${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}Z`;
-  assert.strictEqual('ruled' in KIM({ verdict: VD(at('11:00')) }), false);
+  // as the model is sure of it: a mention by any no, a one-to-one's by a plain thanks; not a group chat's newest message,
+  // with every new one on
+  for (const [told, r, its] of [['a thanks', KIM({ verdict: VD(at('11:00')) }), true], ['more to read', KIM({ verdict: VD(at('11:00'), { more: true }) }), false], ['an FYI', KIM({ verdict: FYI(at('11:00')) }), false],
+    ['an FYI that mentions him', MEN({ verdict: FYI(at('11:00')) }), true], ['its question', MEN({ verdict: FYI(at('11:00'), { question: true }) }), false],
+    ['no mention', MEN({ theirs: fact('g2', at('11:30')), verdict: FYI(at('11:30')) }), false]]) assert.deepStrictEqual(r.ruled, its ? RULED(at('11:00')) : undefined, told);
   let r = KIM({ verdict: OWN(at('11:00')) });
   assert.deepStrictEqual(r.ruled, RULED(at('11:00')));
   assert.deepStrictEqual(N.merge(r, { verdict: OWN('2026-11-17T11:00:00.000Z', { at: at('11:30') }) }).ruled, RULED(at('11:00')), 'judged again, its time spelt another way');
@@ -968,7 +1046,7 @@ test('merge: `ruled` has the messages his own rule let go by their times, a chan
   for (const again of [YES(at('11:00'), { at: at('11:30') }), UNSURE(at('11:00'), { at: at('11:30') }), OWN(at('11:00'), { question: true, at: at('11:30') })]) {
     const out = N.merge(r, { verdict: again }), since = (x, hm) => N.merge(x, { verdict: OWN(at('11:00'), { at: at(hm) }) }).ruled;
     // as the record's own message, and as the second from before the one it has now
-    const under = [NEXT(KIM, 'n', '11:10'), NEXT(KIM, 'o', '11:20'), { verdict: VD(at('11:10')) }, { verdict: VD(at('11:20')) }].reduce(N.merge, out);
+    const under = [NEXT(KIM, 'n', '11:10'), NEXT(KIM, 'o', '11:20'), { verdict: FYI(at('11:10')) }, { verdict: FYI(at('11:20')) }].reduce(N.merge, out);
     assert.deepStrictEqual(under.before.map((e) => e.theirs.time), [at('11:10'), at('11:00')]);
     for (const x of [out, under]) assert.deepStrictEqual([x.ruled, since(x, '11:20'), since(x, '11:40')], [[], [], RULED(at('11:00'))], JSON.stringify(again));
     assert.deepStrictEqual(N.merge(N.merge(r, { verdict: OWN(at('11:00'), { at: at('11:40') }) }), { verdict: again }).ruled, RULED(at('11:00')), 'one made before the last');
@@ -1032,13 +1110,14 @@ test("merge: in a channel, what he was asked in the thread of its newest mention
   }
 });
 
-test("rowRecord: under a message his own rule let go, the newest from before it that is a row and up; else the record itself", () => {
+test("rowRecord: under a message that was let go, the newest from before it that is a row and up; else the record itself", () => {
   for (const make of SLOT.keys()) {
     const k = SLOT.get(make), kind = make().kind;
-    /** Messages of before, [id, time, verdict], under one of 11:10 that his rule let go, unless `o` says else. */
+    /** Messages of before, [id, time, verdict, and the time of an ask before it], under one of 11:10 that his rule let go,
+     *  unless `o` says else. (A sure no among them is one that lets nothing go, as a build before 2026-12-31 left it.) */
     const own = kind === 'channel' ? { mine: null, read: null, tldr: null } : null;
     const under = (list, { ruled, ...o } = {}) => {
-      const before = list.map(([id, hm, verdict]) => ({ [k]: fact(id, at(hm)), verdict: verdict || null, asked: null, missed: null, ...own }));
+      const before = list.map(([id, hm, verdict, asked]) => ({ [k]: fact(id, at(hm)), verdict: verdict || null, asked: asked || null, missed: null, ...own }));
       const r = N.merge(null, Object.assign(make(), NEXT(make, 'n', '11:10'), { verdict: OWN(at('11:10')), before }, o));
       return ruled ? N.merge(Object.assign(r, { ruled }), {}) : r;
     };
@@ -1046,14 +1125,21 @@ test("rowRecord: under a message his own rule let go, the newest from before it 
     const ask = ['a', '10:00', YES(at('10:00'))], fyi = ['f', '10:30', VD(at('10:30'), { kind: 'fyi' })], fresh = ['x', '10:40', null];
     assert.deepStrictEqual(row(under([ask])), ['a', true, []], kind);
     assert.deepStrictEqual(row(under([fresh, ask])), ['x', undefined, ['a']], `${kind}: not judged yet`);
-    // an FYI folds a mention, and leaves a one-to-one up
+    // an FYI takes a mention out, and leaves a one-to-one up
     assert.deepStrictEqual(row(under([fyi, ask])), kind === 'oneOnOne' ? ['f', false, ['a']] : ['a', true, []], kind);
-    assert.strictEqual(row(under([['t', '10:30', VD(at('10:30'))]])), 'its own', `${kind}: a thanks`);
+    const thanks = (asked) => ['t', '10:30', VD(at('10:30')), asked];
+    assert.strictEqual(row(under([thanks()])), 'its own', `${kind}: a thanks`);
+    // one that asks nothing is up while an ask from before it waits, but for one that is up by itself
+    assert.deepStrictEqual(row(under([thanks(at('10:00'))])), ['t', false, []], `${kind}: a thanks, and an ask before it`);
+    assert.strictEqual(row(under([thanks(at('10:00'))], { cleared: at('10:00') })), 'its own', `${kind}: that ask cleared`);
+    assert.deepStrictEqual(row(under([thanks(at('10:00')), ask])), ['a', true, []], `${kind}: the ask itself`);
     assert.strictEqual(row(under([])), 'its own', `${kind}: nothing before it`);
-    // the message up by itself: his Needs me, a question, a verdict that isn't a sure no, or none by his rule
-    for (const o of [{ held: at('11:10') }, { verdict: OWN(at('11:10'), { question: true }) }, { ruled: RULED(at('11:10')), verdict: YES(at('11:10')) }, { ruled: RULED(at('11:10')), verdict: UNSURE(at('11:10')) }, { verdict: VD(at('11:10')) }, { verdict: null }]) {
+    // the message up by itself: his Needs me, a question, a verdict that isn't a sure no, or none
+    for (const o of [{ held: at('11:10') }, { verdict: OWN(at('11:10'), { question: true }) }, { ruled: RULED(at('11:10')), verdict: YES(at('11:10')) }, { ruled: RULED(at('11:10')), verdict: UNSURE(at('11:10')) }, { verdict: VD(at('11:10'), { question: true }) }, { verdict: null }]) {
       assert.strictEqual(row(under([ask], o)), 'its own', `${kind}: ${JSON.stringify(o)}`);
     }
+    // let go as the model is sure of it: a thanks, or a mention by any kind
+    assert.deepStrictEqual([VD(at('11:10')), FYI(at('11:10'))].map((verdict) => row(under([ask], { verdict }))), [['a', true, []], kind === 'oneOnOne' ? 'its own' : ['a', true, []]], kind);
     // let go once, and judged again to be another sure no; or with no verdict of its own any more, as a later message,
     // since deleted, had taken it, or with one of another shape, which is none
     for (const verdict of [VD(at('11:10'), { kind: 'passing' }), VD(at('11:20')), YES(at('11:20')), null, YES(at('11:10'), { by: 'another' })]) {
@@ -1061,6 +1147,27 @@ test("rowRecord: under a message his own rule let go, the newest from before it 
     }
     for (const o of [{ cleared: at('10:00') }, { done: at('10:00') }]) assert.strictEqual(row(under([ask], o)), 'its own', `${kind}: ${JSON.stringify(o)}`);
     assert.deepStrictEqual(row(under([ask], { mine: at('10:20') })), kind === 'channel' ? ['a', true, []] : 'its own', `${kind}: his own message, which in a channel is of another thread`);
+  }
+});
+
+test('judgedShort: an ask that has the row again, last judged by a run that had not read the message let go after it', () => {
+  for (const make of SLOT.keys()) {
+    const kind = make().kind, slot = SLOT.get(make), ask = (to) => YES(at('11:00'), { to });
+    /** Of an ask at 11:00 with `verdict` and a message at 11:10 let go by `no`, in a channel in the ask's thread or in
+     *  `postId`'s. */
+    const of = (verdict, no = VD(at('11:10')), postId = 'p') => {
+      const next = { [slot]: fact('n', at('11:10'), kind === 'channel' ? { postId } : null) };
+      const r = [NEXT(make, 'n', '11:10', next), { verdict: no }].reduce(N.merge, make({ verdict })), row = N.rowRecord(r);
+      assert.strictEqual(row[slot].time, at('11:00'), `${kind}: the ask has the row`);
+      return [N.judgedShort(r, row), N.judgedShort(r, r)];
+    };
+    assert.deepStrictEqual(of(ask(at('11:00'))), [true, false], kind);
+    assert.deepStrictEqual(of(ask(at('11:10'))), [false, false], `${kind}: it had read that one`);
+    assert.deepStrictEqual(of(YES(at('11:00'))), [false, false], `${kind}: an older build's, which doesn't say how far it read`);
+    assert.deepStrictEqual(of(YES(at('11:00'), { to: at('11:00'), by: 'another' })), [false, false], `${kind}: a verdict of another shape`);
+    assert.deepStrictEqual(of(null), [false, false], `${kind}: not judged yet`);
+    assert.deepStrictEqual(of(ask(at('11:00')), OWN(at('11:10'))), [false, false], `${kind}: an invite, by his own rule`);
+    assert.deepStrictEqual(of(ask(at('11:00')), VD(at('11:10')), 'n'), [kind !== 'channel', false], `${kind}: in another thread`);
   }
 });
 
@@ -1160,7 +1267,7 @@ test('merge: a channel keeps how far he had written by the time of each message,
   for (const put of [since, { verdict: YES(at('11:35')) }]) assert.strictEqual(N.merge(next, put).asked, at('11:35'), 'one from after he wrote does wait with it');
   // the same once that one, judged, is from before too, under one more that is let go, and for the next in that one's place
   const lower = [{ verdict: UNSURE(at('11:40')) }, NEXT(CHANNEL, 't', '11:50'), { verdict: OWN(at('11:50')) }].reduce(N.merge, next), after = N.merge(lower, NEXT(CHANNEL, 'u', '11:55'));
-  assert.deepStrictEqual([idsBefore(lower), lower.before[0].wrote, after.wrote], [['o'], at('11:30'), at('11:30')]);
+  assert.deepStrictEqual([idsBefore(lower), lower.before[0].wrote, after.wrote], [['o', 'q', 'p'], at('11:30'), at('11:30')]);
   for (const put of [...again, NEXT(CHANNEL, 'r', '11:30', { asked: at('11:30') })]) {
     assert.deepStrictEqual([N.merge(lower, put).before[0].asked, N.merge(after, put).asked], [null, null], JSON.stringify(put));
   }
@@ -1239,6 +1346,14 @@ test('the @mentions off, every new message on: a mention counts as any new messa
     const r = Object.assign({}, BOTH, change);
     assert.deepStrictEqual([N.rowsOf([r], every), N.rowsOf([r], on).map((x) => x.rule)], [[], rows], JSON.stringify(change));
   }
+});
+
+test("rowsOf with fold: one let go is out, unless an older build, which doesn't know of that, has judged since that it asks something, or can't tell", () => {
+  const its = at('11:00'), verdicts = [null, VD(its), OWN(its), YES(its), VD(its, { asks: null, kind: null })];
+  const outs = (r, on) => verdicts.map((verdict) => N.rowsOf([Object.assign({}, r, { ruled: [{ time: its }], verdict })], Object.assign({ fold: true }, on))[0].fold);
+  for (const make of SLOT.keys()) assert.deepStrictEqual(outs(make(), ON), [true, true, true, false, false], make().kind);
+  // a group chat's newest message with every new message on, which puts no record there, too
+  assert.deepStrictEqual(outs(BOTH, Object.assign(without('groupMention'), { mentionsOnly: false })), [true, true, true, false, false]);
 });
 
 test("while its @mentions are off, a group chat's row goes by its own record, not the one from before what his rule let go", () => {

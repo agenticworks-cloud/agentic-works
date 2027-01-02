@@ -17,10 +17,12 @@ agent's message box. It never sends it: you press Enter.
   opens the PR's page in its repo's tab in the main window, which the Repos
   part draws ([note 520](../../docs/notes/520-repo-tab.panel.md)); the icon at
   its foot opens the PR's Claude chat, the one that made it or else a new one
-  (see "Where a PR was made"). With the Repos part off, the click opens that
-  chat, or the PR on github.com when perch can't. A row that can
-  be merged now is tinted green. With more than one account, a small
-  tag shows which one authored the PR.
+  (see "Where a PR was made"). The same icon after the title, when you hover
+  the line, opens that chat without the page; a touch screen always shows it
+  ([note 224](../../docs/notes/224-tab.open-chat.md)). With the Repos part
+  off, a click on the line opens that chat, or the PR on github.com when
+  perch can't. A row that can be merged now is tinted green. With more than
+  one account, a small tag shows which one authored the PR.
 - **Changes stand out:** when a PR's state changes, its row moves to the top
   and is highlighted for a few seconds.
 - **Keyboard:** ↑/↓ move between rows, Enter runs the row's action, `o`
@@ -37,7 +39,7 @@ The pull requests that ask for your review aren't in this tab. They are at
 the top of the Repos sidebar, with your own that need you
 ([note 512](../../docs/notes/512-repos.review-requests.md)). Two
 [settings](#settings) keep either kind out of **Needs you** there. They are
-switches in the Rules tab of Agentic Development as well, and this tab
+switches in the Rules tab of the AI Agents side bar as well, and this tab
 doesn't go by them ([note 613](../../docs/notes/613-needs-you.rule-switches.md)).
 
 kestrel is not made by or affiliated with GitHub.

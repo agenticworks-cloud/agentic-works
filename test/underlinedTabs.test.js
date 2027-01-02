@@ -25,9 +25,9 @@ function bare(part, scripts, sheet, body = '') {
   for (const f of scripts) w.eval(media(f));
   return w;
 }
-/** A part's sidebar page, once it has had `state`. */
+/** A part's sidebar page, once it has had `state`; rowChat.js, its rows' button, is loaded first, as its host does. */
 function page(part, script, sheet, state) {
-  const w = bare(part, [script], sheet);
+  const w = bare(part, ['rowChat.js', script], sheet);
   say(w, Object.assign({ type: 'state' }, state));
   return w;
 }

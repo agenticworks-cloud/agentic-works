@@ -173,6 +173,23 @@ esac
 # tests of what is called read as before, and TestOwnVSCode reads raw_log() to check they are there.
 OWN_FOLDERS = re.compile(r"^code --user-data-dir \S+/data --extensions-dir \S+/extensions --shared-data-dir \S+/shared( |$)")
 MARK_LINE = re.compile(r"^  [✓–✗] ")
+
+# A folder's workspace file, as Agentic Works writes it (src/workspaceFile.js), and one that other folders have joined.
+NEW = '''// The window of Acme Works: VS Code keeps here which folders are open in it.
+{
+  "folders": [
+    { "path": ".." }
+  ]
+}
+'''
+OTHERS = NEW.replace('{ "path": ".." }', '{ "path": ".." },\n    { "path": "/git/api" }')
+
+
+def workspace_file(folder: Path, text: str = NEW) -> Path:
+    file = folder / ".agents" / f"{folder.name}.code-workspace"
+    file.parent.mkdir(exist_ok=True)
+    file.write_text(text)
+    return file
 ANSI = re.compile(r"\x1b\[")
 
 
@@ -1032,7 +1049,7 @@ class TestFlags(_Installer):
             self.assertTrue(end[4:].startswith(begin[4:]), (begin, end))
         self.assertEqual([mark.split(" (")[0] for mark in self.marks(out)],
                          ["✓ Platform", "✓ VS Code", "✓ code on the PATH", "✓ Agentic Works", "✓ Launcher", "✓ Companions", "✓ Claude Code CLI",
-                          "✓ Skill packs", "✓ git", "✓ GitHub", "✓ Settings", "✓ Icons"], out)
+                          "✓ git", "✓ Skill packs", "✓ GitHub", "✓ Settings", "✓ Icons"], out)
         self.assertRegex(out, r"\nDone: 12 ✓  0 –  0 ✗\n")
 
     def test_skip_marks_the_step(self) -> None:
@@ -1042,10 +1059,16 @@ class TestFlags(_Installer):
         self.assertNotIn("apt-get install -y code", out)
 
     def test_every_step_name_and_flag_is_accepted(self) -> None:
-        names = "vscode path launcher profile standalone extension companions claude skillpacks git github homebrew settings icons open".split()
+        names = "vscode path launcher profile standalone extension companions claude git skillpacks github homebrew settings icons open".split()
         skips = tuple(arg for name in names for arg in ("--skip", name))
-        rc, out = self.run_pipe(self.env("ubuntu", ALL_PRESENT), "--yes", "--no-open", *skips)
-        self.assertEqual(rc, 0, out)
+        for os_name in ("ubuntu", "macos"):
+            with self.subTest(os=os_name):
+                rc, out = self.run_pipe(self.env(os_name, ALL_PRESENT), "--yes", "--no-open", *skips)
+                self.assertEqual(rc, 0, out)
+                # Some steps have no line: open, and those of the other system. launcher runs after extension.
+                said = [name for name in re.findall(r"\(--skip (\w+)\)", out) if name != "launcher"]
+                self.assertEqual(said, [name for name in names if name in said], "the names, in the order the steps run")
+                self.assertIn("skillpacks", said, out)
 
     def test_unknown_skip_name_is_refused(self) -> None:
         rc, out = self.run_pipe(self.env("macos", ALL_PRESENT), "--skip", "nonsense")
@@ -1066,7 +1089,7 @@ class TestFlags(_Installer):
         rc, out = self.run_pipe(self.env("macos", ALL_PRESENT), "--help")
         self.assertEqual(rc, 0, out)
         for text in ("--dry-run", "--skip", "--yes", "--no-open", "--teams-app <clientId>:<tenant>", "--profile <name>",
-                     "vscode path launcher profile standalone extension companions claude skillpacks git github homebrew settings icons open"):
+                     "vscode path launcher profile standalone extension companions claude git skillpacks github homebrew settings icons open"):
             self.assertIn(text, out)
         self.assertEqual(self.stub_log(), [])
 
@@ -1771,6 +1794,29 @@ class TestOwnVSCode(_Served):
         self.assertEqual(self.raw_log()[-1], f"code {self.folders(self.own_root())} --disable-workspace-trust {folder}")
         self.assertTrue(mark.exists())
 
+    def test_first_install_opens_the_folders_workspace_file(self) -> None:
+        # a company's window is on a file in its folder, so that repositories from anywhere can be in it (note 151)
+        folder = self.tmp / "my works"
+        folder.mkdir()
+        file = workspace_file(folder)
+        rc, out = self.run_pipe(self.own_env(), "--folder", str(folder), "--trust-folder", "--dry-run")
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"Would open Agentic Works' VS Code: $ {self.launcher()} --disable-workspace-trust '{file}'\n", out)
+        rc, out = self.run_pipe(self.own_env(), "--folder", str(folder), "--trust-folder")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.raw_log()[-1], f"code {self.folders(self.own_root())} --disable-workspace-trust {file}")
+
+    def test_first_install_vouches_for_no_other_folder(self) -> None:
+        folder = self.tmp / "works"
+        folder.mkdir()
+        file = workspace_file(folder, OTHERS)
+        for args, opens in ((("--trust-folder",), f"--disable-workspace-trust {folder}"), ((), str(file))):
+            with self.subTest(args):
+                shutil.rmtree(self.home / ".local", ignore_errors=True)
+                rc, out = self.run_pipe(self.own_env(), "--folder", str(folder), *args)
+                self.assertEqual(rc, 0, out)
+                self.assertEqual(self.raw_log()[-1], f"code {self.folders(self.own_root())} {opens}")
+
     def test_rerun_opens_nothing(self) -> None:
         env = self.own_env(CODE_EXTENSIONS=INSTALLED)
         rc, out = self.run_pipe(env)
@@ -2047,6 +2093,60 @@ class TestProfile(_Served):
         self.assertEqual(rc, 0, out)
         self.assertFalse(mark.exists())
         self.assertFalse([c for c in self.code_calls() if "--new-window" in c])
+
+    # A company's window is on a workspace file in its folder, so that repositories from anywhere can be in it (note 151)
+
+    def test_the_window_opens_on_the_folders_workspace_file(self) -> None:
+        env = self.note_env()
+        file = workspace_file(self.folder)
+        rc, out = self.run_note(env, "--trust-folder")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.said("args").splitlines()[-5:],
+                         ["--skip-welcome", "--disable-workspace-trust", "--new-window", str(file), str(self.note)])
+        self.assertIn(f"  ✓ Profile Acme Works (made in a window VS Code opened on it, with your settings; on {self.folder})", out)
+
+    def test_a_folder_given_with_a_slash_has_its_workspace_file_too(self) -> None:
+        env = self.note_env()
+        file = workspace_file(self.folder)
+        rc, out = self.run_pipe(env, "--profile", self.NAME, "--no-open", "--folder", f"{self.folder}/")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.said("args").splitlines()[-2:], ["--new-window", str(file)])
+
+    def test_vs_code_asks_about_the_others_a_workspace_file_names(self) -> None:
+        # with no --trust-folder the window is under VS Code's trust like any other. The folder not trusted, nor is the
+        # window: so the note goes along as with the folder
+        env = self.note_env(PY_UNTRUSTED_RC="0")
+        file = workspace_file(self.folder, OTHERS)
+        rc, out = self.run_note(env)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.said("args").splitlines()[-3:], ["--new-window", str(file), str(self.note)])
+        self.assertEqual([line for line in self.stub_log() if "vscode-untrusted" in line],
+                         [f"python3 {HELPER} vscode-untrusted {self.folder}"])
+
+    def test_the_setup_vouches_for_the_folder_and_for_no_other_in_its_workspace_file(self) -> None:
+        # trust off holds for the whole window, and so for each folder in it
+        for text in (OTHERS, OTHERS.replace("\n", " "), '{"folders": [{"path": "/git/api"}]}', "", "not JSON"):
+            with self.subTest(text):
+                (self.tmp / "made").unlink() if (self.tmp / "made").exists() else None
+                env = self.note_env()
+                workspace_file(self.folder, text)
+                rc, out = self.run_note(env, "--trust-folder")
+                self.assertEqual(rc, 0, out)
+                self.assertEqual(self.said("args").splitlines()[-4:],
+                                 ["--disable-workspace-trust", "--new-window", str(self.folder), str(self.note)])
+
+    def test_another_files_name_isnt_the_windows(self) -> None:
+        env = self.note_env()
+        file = workspace_file(self.folder)
+        file.rename(file.parent / "other.code-workspace")
+        file.mkdir()
+        (self.folder / file.name).write_text(NEW)   # one of the user's own, and not where the window's is
+        for args in ((), ("--trust-folder",)):
+            (self.tmp / "made").unlink() if (self.tmp / "made").exists() else None
+            rc, out = self.run_note(env, *args)
+            self.assertEqual(rc, 0, out)
+            opened = self.said("args").splitlines()
+            self.assertEqual(opened[opened.index("--new-window") + 1], str(self.folder))
 
     # The window that makes the profile opens before Agentic Works is in, and was empty until then, for a minute and more
     # (Sean, 2026-12-24: "on first run, it showed empty screen"). A text file opens in it, which says what it waits for
@@ -2830,7 +2930,7 @@ class TestClaudeCLI(_Installer):
         self.assertEqual(self.logged("claude.ai"), [])
         marks = [mark.split(" (")[0] for mark in self.marks(out)]
         self.assertTrue(marks.index("✓ Companions") + 1 == marks.index("✓ Claude Code CLI") ==
-                        marks.index("✓ Skill packs") - 1 == marks.index("✓ git") - 2, out)
+                        marks.index("✓ git") - 1 == marks.index("✓ Skill packs") - 2, out)
 
     def test_already_in_local_bin(self) -> None:
         claude = self.home / ".local" / "bin" / "claude"
@@ -2947,7 +3047,7 @@ class TestGit(_Installer):
         self.assertEqual(rc, 0, out)
         marks = [mark.split(" (")[0] for mark in self.marks(out)]
         self.assertEqual(marks[marks.index("✓ Companions") + 1:marks.index("✓ GitHub")],
-                         ["✓ Claude Code CLI", "✓ Skill packs", "✓ git"], out)
+                         ["✓ Claude Code CLI", "✓ git", "✓ Skill packs"], out)
         self.assertIn("  ✓ git (already)", out)
         self.assertEqual(self.logged("install -y git"), [])
         self.assertIn("git --version", self.stub_log())
@@ -3008,7 +3108,7 @@ class TestGit(_Installer):
         self.assertEqual(self.logged("xcode-select --install"), ["xcode-select --install"])
         self.assertIn("  ✓ git (installed)", out)
 
-        # Apple's dialog never finishes: the wait ends, and says what to do.
+        # Apple's dialog never finishes: the wait ends, and says what to do. The steps after it run.
         clt.unlink()
         env = self.env("macos", no_brew, AGENTIC_WORKS_INSTALL_CLT_WAIT="2", CLT_FILE=str(clt), CLT_NEVER="1")
         self.git_stubs(env)
@@ -3016,7 +3116,12 @@ class TestGit(_Installer):
         rc, out = self.run_pipe(env)
         self.assertEqual(rc, 1, out)
         self.assertLess(time.time() - started, 20)
-        self.assertIn("  ✗ git: finish the Command Line Tools install Apple opened, then run git --version", out)
+        marks = [mark.split(" (")[0] for mark in self.marks(out)]
+        after = marks.index("✓ Claude Code CLI") + 1
+        self.assertEqual(marks[after:after + 3],
+                         ["✗ git: finish the Command Line Tools install Apple opened, then run the installer again",
+                          "✓ Skill packs", "✓ GitHub"], out)
+        self.assertRegex(out, r"\nDone: \d+ ✓  0 –  1 ✗\n")
 
     def test_macos_git_with_clt_and_no_brew_is_already(self) -> None:
         no_brew = tuple(name for name in ALL_PRESENT if name != "brew")
@@ -3595,12 +3700,14 @@ class TestLook(_Installer):
         self.assertRegex(out, r"\nDone: 12 ✓  0 –  0 ✗\n")
 
 # A claude that keeps what is installed in $PACKS_DIR/claude-*: `plugin list --json` prints claude-list, `plugin marketplace
-# list` prints claude-markets; an install of an id matching $CLAUDE_FAIL_ON fails; every call is logged.
+# list` prints claude-markets; an install of an id matching $CLAUDE_FAIL_ON fails; every call is logged. `plugin
+# marketplace add` fetches the repo with git, as the real one does, and fails where there is none.
 FAKE_CLAUDE = r"""#!/bin/sh
 printf '%s\n' "claude $*" >> "$STUB_LOG"
 case "$*" in
   "plugin list --json") cat "$PACKS_DIR/claude-list" 2> /dev/null || echo '[]'; exit 0 ;;
   "plugin marketplace list") cat "$PACKS_DIR/claude-markets" 2> /dev/null || echo 'No marketplaces configured'; exit 0 ;;
+  "plugin marketplace add "*) git clone "$4" > /dev/null 2>&1 || { echo 'Executable not found in $PATH: "git"' >&2; exit 1; } ;;
   "plugin install "*) [ -n "${CLAUDE_FAIL_ON:-}" ] && case "$*" in *"$CLAUDE_FAIL_ON"*)
     echo "Failed to install plugin" >&2; exit 1 ;; esac ;;
 esac
@@ -3609,7 +3716,8 @@ exit 0
 # A codex that does the same with codex-list (`{ "installed": [{ "pluginId": ... }] }`, after a warning line, as the
 # real one prints) and codex-markets, and whose `plugin add <id>` writes `[plugins."<id>"] enabled = true` to $CODEX_HOME/config.toml.
 # `plugin list --json --marketplace <m>` prints the plugins of codex-list whose id ends in `@<m>` (an object each, on one
-# line, as the tests write them), and fails for the marketplace named by $CODEX_LIST_FAIL_ON.
+# line, as the tests write them), and fails for the marketplace named by $CODEX_LIST_FAIL_ON. Its `plugin marketplace
+# add` needs git too.
 FAKE_CODEX = r"""#!/bin/sh
 printf '%s\n' "codex $*" >> "$STUB_LOG"
 case "$*" in
@@ -3623,6 +3731,7 @@ case "$*" in
     for e in $(tr '{}' '\n\n' < "$PACKS_DIR/codex-list" 2> /dev/null | grep -F "@$5\""); do found="$found${found:+, }{$e}"; done
     printf '{"installed": [%s], "available": []}\n' "$found"; exit 0 ;;
   "plugin marketplace list") cat "$PACKS_DIR/codex-markets" 2> /dev/null || echo 'No marketplaces'; exit 0 ;;
+  "plugin marketplace add "*) git clone "$4" > /dev/null 2>&1 || { echo "Error: failed to run git" >&2; exit 1; } ;;
   "plugin add "*) [ -n "${CODEX_FAIL_ON:-}" ] && case "$*" in *"$CODEX_FAIL_ON"*) echo "Error: no" >&2; exit 1 ;; esac
     printf '\n[plugins."%s"]\nenabled = true\n' "$3" >> "${CODEX_HOME:-$HOME/.codex}/config.toml" ;;
 esac
@@ -3642,8 +3751,9 @@ class TestSkillPacks(_Installer):
         self.codex_home = self.tmp / "codex-home"
         self.codex_home.mkdir()
 
-    def make_env(self, claude: bool = True, codex: bool = False, os_name: str = "ubuntu", **extra: str) -> dict[str, str]:
-        stubs = tuple(n for n in ALL_PRESENT if n != "claude")
+    def make_env(self, claude: bool = True, codex: bool = False, os_name: str = "ubuntu", without: tuple[str, ...] = (),
+                 **extra: str) -> dict[str, str]:
+        stubs = tuple(n for n in ALL_PRESENT if n not in ("claude", *without))
         self.no_claude = not claude  # the Claude Code CLI step then has nothing to install: run_pipe skips it
         env = self.env(os_name, stubs, PACKS_DIR=str(self.packs), CODEX_HOME=str(self.codex_home), **extra)
         stub_dir = Path(env["PATH"].split(":")[0])
@@ -3688,7 +3798,45 @@ class TestSkillPacks(_Installer):
     def test_marks_follow_the_claude_step(self) -> None:
         rc, out = self.run_pipe(self.make_env())
         names = [mark.split(" (")[0].split(":")[0] for mark in self.marks(out)]
-        self.assertEqual(names[names.index("✓ Claude Code CLI") + 1], "✓ Skill packs", out)
+        after = names.index("✓ Claude Code CLI") + 1
+        self.assertEqual(names[after:after + 3], ["✓ git", "✓ Skill packs", "✓ GitHub"], out)
+
+    # claude and codex fetch a pack's repository with git. With the git step after this one, a computer without git got
+    # none of the packs, five warnings, and git: only a second run added them (Rocky Linux and Ubuntu, 2026-12-31).
+    def test_a_missing_git_is_installed_before_the_packs(self) -> None:
+        (self.installs / "git").write_text(STUB.format(name="git", extra=""))  # there once sudo or brew "installs" it
+        for os_name in ("ubuntu", "debian", "rhel", "fedora", "macos"):
+            with self.subTest(os=os_name):
+                (self.codex_home / "config.toml").unlink(missing_ok=True)
+                rc, out = self.run_pipe(self.make_env(codex=True, os_name=os_name, without=("git",)))
+                self.assertEqual(rc, 0, out)
+                self.assertIn("  ✓ git (installed)", out)
+                self.assertIn("  ✓ Skill packs (installed trivialpowers, superpowers, pstack, superpowers/Codex, "
+                              "pstack/Codex; turned off superpowers, pstack, pstack/Codex)", out)
+                self.assertNotIn("warning:", out)
+
+    def test_apples_tools_are_there_before_the_packs(self) -> None:
+        """A Mac's own git without Apple's tools is a placeholder: run by claude, it would open Apple's dialog itself."""
+        env = self.make_env(os_name="macos", without=("brew",), AGENTIC_WORKS_INSTALL_GIT="/usr/bin/git",
+                            AGENTIC_WORKS_INSTALL_CLT_WAIT="3", CLT_FILE=str(self.tmp / "clt"))
+        self.clt_stub(env)
+        rc, out = self.run_pipe(env)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual([line for line in self.stub_log() if line.startswith(("xcode-select --install", "git clone"))],
+                         ["xcode-select --install", *(f"git clone {repo}" for repo in CLAUDE_REPOS)], out)
+
+    def test_a_git_that_cannot_be_installed_leaves_the_packs_to_warn(self) -> None:
+        env = self.make_env(codex=True, without=("git",))
+        (Path(env["PATH"].split(":")[0]) / "sudo").write_text("#!/bin/sh\nexit 1\n")
+        rc, out = self.run_pipe(env)
+        self.assertEqual(rc, 1, out)
+        marks = [re.split(r" \(|;", mark)[0] for mark in self.marks(out)]
+        after = marks.index("✓ Claude Code CLI") + 1
+        self.assertEqual(marks[after:after + 3], ["✗ git: couldn't be installed", "✓ Skill packs", "✓ GitHub"], out)
+        for program, repos in (("claude", CLAUDE_REPOS), ("codex", (CLAUDE_REPOS[0], CLAUDE_REPOS[2]))):
+            for repo in repos:
+                self.assertIn(f"warning: {program} plugin marketplace add {repo} failed", out)
+        self.assertRegex(out, r"✓ Skill packs \(5 warnings; see ")
 
     def test_nothing_to_do_when_installed_and_set(self) -> None:
         self.listing((CLAUDE_IDS[0], True), (CLAUDE_IDS[1], False), (CLAUDE_IDS[2], False))
@@ -3719,7 +3867,7 @@ class TestSkillPacks(_Installer):
         self.assertIn("claude plugin disable pstack@open-pstack", calls)
         self.assertRegex(out, r"✓ Skill packs .*1 warning")
         self.assertRegex(out, r"\nDone: \d+ ✓  0 –  0 ✗\n")
-        self.assertIn("✓ git", out)  # the steps after it ran
+        self.assertIn("✓ GitHub", out)  # the steps after it ran
 
     def test_a_warning_keeps_the_log_it_names(self) -> None:
         rc, out = self.run_pipe(self.make_env(CLAUDE_FAIL_ON="superpowers@"))
@@ -3750,6 +3898,13 @@ class TestSkillPacks(_Installer):
         self.assertIn("codex plugin add pstack@open-pstack", out)
         self.assertIn("  ✓ Skill packs (dry run)", out)
         self.assertEqual(list(self.codex_home.iterdir()), [])
+
+    def test_skipping_git_still_gets_the_packs(self) -> None:
+        """--skip git leaves out git's own step alone: the packs are fetched with the git that is there."""
+        rc, out = self.run_pipe(self.make_env(), "--skip", "git")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("  – git: skipped (--skip git)", out)
+        self.assertIn("  ✓ Skill packs (installed trivialpowers, superpowers, pstack; turned off superpowers, pstack)", out)
 
     def test_without_claude_or_codex_the_step_says_so(self) -> None:
         rc, out = self.run_pipe(self.make_env(claude=False))

@@ -93,8 +93,8 @@ What matters to you in Teams and Email, in your own words, one rule a line. For 
   File shares from Kim matter to me.
   Lunch invites never matter to me.
 
-A small model goes by them when it sorts Needs you: what you say matters stays up, what you say doesn't goes to
-Not for you. They go for messages from now on. Up to 1,000 characters; a comment like this one isn't read.
+A small model goes by them when it sorts Needs you: what you say matters stays, what you say doesn't leaves. They go
+for messages from now on. Up to 1,000 characters; a comment like this one isn't read.
 -->
 `;
 
@@ -132,6 +132,8 @@ function changeNote(was, now) {
 
 /** The settings that switch the model off, or its verdict alone (notes 630 and 610). */
 const TLDR_SETTING = 'agents.needsYouTldr.enabled', FILTER_SETTING = 'agents.needsYouFilter.enabled';
+/** What the Rules tab calls the second of them. */
+const FILTER_NAME = 'What asks nothing leaves Needs you';
 
 /** Agentic Works' own rule, as a document of the extension's own scheme, as the topic's is: read-only, from the Rules tab. */
 const DEFAULT_RULE = RULE_SCHEME + ':/needs-you-rule.md';
@@ -153,17 +155,20 @@ function defaultRule() {
     + '(with neither, the lines from "Go by these rules too" up to "The name and the messages" aren\'t there, nor is that line\'s last sentence):\n\n'
     + asked.split('\n').map((l) => '    ' + l).join('\n') + '\n\n'
     + 'What becomes of its verdict:\n\n'
-    + '- Only a sure no moves a row to Not for you, where Needs me brings it back. With a yes, an unsure or no verdict it stays up.\n'
-    + '- In Teams, a question mark keeps a row up whatever the verdict, and a one-to-one goes only for a plain thanks or ok. '
-    + "A no by your own rule goes past both, unless something else of theirs waits for you; one by the company's rule goes past neither.\n"
-    + '- An email that a rule you made with Needs me let in never goes.\n\n'
-    + "To say what matters to you, tell any tab, or click your own line in the Rules tab of Agentic Development. The company's rule is needsYou in its company file.\n\n"
+    + '- Only a sure no takes a row out of Needs you. Its message stays in the chat, the channel or the Inbox. With a yes, an unsure or no verdict the row stays.\n'
+    + '- In Teams, a question mark keeps a row whatever the verdict, and so does an earlier message that still waits for you. '
+    + 'A one-to-one goes at once only for a plain thanks or ok, and else once you have read it, as any row does on an unsure. '
+    + 'A no by your own rule goes past all of that at once: the row is then again what it was for before, if anything. '
+    + "One by the company's rule goes past none of it.\n"
+    + "- In Email, each email of a thread is judged by itself: one that goes is as if it hadn't come, so an earlier one that may need you keeps the row. "
+    + 'An email that a rule you made with Needs me let in never goes.\n\n'
+    + "To say what matters to you, tell any tab, or click your own line in the Rules tab of the AI Agents side bar. The company's rule is needsYou in its company file.\n\n"
     + `The switches are in that tab too, those of the code's rules among them. "A TL;DR on each row" switches the model off (${TLDR_SETTING}), `
-    + `and "What asks nothing goes to Not for you" its verdict alone (${FILTER_SETTING}). `
+    + `and "${FILTER_NAME}" its verdict alone (${FILTER_SETTING}). `
     + "A rule in words that is switched off isn't there: yours with `<!-- off -->` as the first line of its file, the company's with a setting (agents.needsYouTldr.companyRule).\n";
 }
 
 module.exports = {
   MAX_RULE, RULE_NAME, ruleDir, ruleFile, readRule, setOff, ownRule, linesNow, ruleInUse, makeFile, toOpen, changeNote,
-  TLDR_SETTING, FILTER_SETTING, DEFAULT_RULE, defaultRule,
+  TLDR_SETTING, FILTER_SETTING, FILTER_NAME, DEFAULT_RULE, defaultRule,
 };

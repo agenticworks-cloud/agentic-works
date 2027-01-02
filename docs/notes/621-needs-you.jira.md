@@ -50,8 +50,7 @@ What the Jira part does today falls short in two ways:
 ## Non-goals
 
 - **Judging what a comment asks.** An agent that keeps only real asks is later, as in notes 320 and 620. (Since 1.1.50
-  Email and Teams have one, [note 610](610-needs-you.rules.md)'s *Not for you*; Jira and Confluence are in its *Round
-  two*.)
+  Email and Teams have one, in [note 610](610-needs-you.rules.md); Jira and Confluence are in its *Round two*.)
 - **Watched tickets.** A comment on a ticket he only watches or created doesn't count *(my call)*: the rows are what
   is put on him, not what he follows. A ticket he reported does count, since 2026-12-22 (rule 4).
 - **Changes other than comments, mentions and assignment** on his tickets: a status, priority or due date changed by
@@ -826,7 +825,7 @@ How *(my calls)*:
 
 ## Later
 
-- **Agent-based rules**, as in notes 320 and 620. *(Since 1.1.50 Email and Teams have *Not for you*; runs for Jira's and
-  Confluence's rows are in [note 610](610-needs-you.rules.md)'s *Round two*.)*
+- **Agent-based rules**, as in notes 320 and 620. *(Since 1.1.50 Email and Teams have a model for it; runs for Jira's
+  and Confluence's rows are in [note 610](610-needs-you.rules.md)'s *Round two*.)*
 - **Watched tickets**, behind a setting, if the assigned ones aren't enough. *(Since 1.1.50 the comments on them are
   counted, to tell what they would let in: `jira.watched.comment`, [note 610](610-needs-you.rules.md).)*

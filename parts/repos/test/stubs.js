@@ -88,7 +88,8 @@ ThemeIcon.Folder = new ThemeIcon('folder');
 
 /**
  * A fake vscode module. opts.accounts: VS Code GitHub accounts [{ id, label }]; opts.tokens: { label: token };
- * opts.config: settings by full key; opts.folders: workspace folder paths; opts.documents: [{ path, dirty }] open in editors; opts.workspaceFile: a path or 'untitled';
+ * opts.config: settings by full key; opts.folders: workspace folder paths (or a Uri of another file system); opts.documents: [{ path, dirty }] open in editors; opts.workspaceFile: a path or 'untitled';
+ * opts.web: the window is in a browser;
  * opts.quickPick(items, o) and opts.inputBox answer those prompts.
  */
 function fakeVscode(opts = {}) {
@@ -123,6 +124,7 @@ function fakeVscode(opts = {}) {
   const tabsChanged = new EventEmitter();
   const extensionsChanged = new EventEmitter();
   const windowState = new EventEmitter();
+  let untold = null;   // what it has to tell of a change of the window's folders, until it does
   const vs = {
     _rec: rec, _config: config, _sessionsChanged: sessionsChanged,
     accounts: opts.accounts || [], tokens: opts.tokens || {},
@@ -132,6 +134,7 @@ function fakeVscode(opts = {}) {
     ProgressLocation: { SourceControl: 1, Window: 10, Notification: 15 },
     ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
     ViewColumn: { Active: -1, Beside: -2, One: 1, Two: 2, Three: 3 },
+    UIKind: { Desktop: 1, Web: 2 },
     authentication: {
       getAccounts: async (provider) => (provider === 'github' ? vs.accounts.slice() : []),
       getSession: async (provider, scopes, o = {}) => {
@@ -150,6 +153,7 @@ function fakeVscode(opts = {}) {
       onDidChangeSessions: sessionsChanged.event,
     },
     _foldersChanged: foldersChanged,
+    _toldFolders: () => { const change = untold; untold = null; foldersChanged.fire(change); },
     // a file event (kind 'create' | 'change' | 'delete') on each live watcher whose base holds the path; the glob is not
     // applied, the module under test filters
     _fsEvent: (kind, fsPath) => {
@@ -165,13 +169,21 @@ function fakeVscode(opts = {}) {
       onDidChangeWorkspaceFolders: foldersChanged.event,
       // the open editors' documents: opts.documents [{ path, dirty }]
       get textDocuments() { return (opts.documents || []).map((d) => ({ uri: Uri.file(d.path), isDirty: !!d.dirty })); },
-      get workspaceFolders() { return (opts.folders || []).map((p, index) => ({ uri: Uri.file(p), name: require('path').basename(p), index })); },
+      // none at all in a window with nothing open, an empty list in a workspace with no folder, as VS Code has it
+      get workspaceFolders() {
+        const all = (opts.folders || []).map((p) => (typeof p === 'string' ? Uri.file(p) : p));
+        return all.length || opts.workspaceFile ? all.map((uri, index) => ({ uri, name: require('path').basename(uri.fsPath), index })) : undefined;
+      },
+      // as VS Code does it: the list is the new one at once, it tells of it a moment later (with opts.asksTrust not
+      // until vs._toldFolders(): it has a question first), and until then it refuses the next change
       updateWorkspaceFolders: (start, del, ...adds) => {
         rec.folderUpdates.push({ start, del, adds });
-        if (opts.refuseFolders) return false;
+        if (opts.refuseFolders || untold) return false;
         const f = (opts.folders || []).slice();
-        f.splice(start, del, ...adds.map((a) => a.uri.fsPath));
+        const gone = f.splice(start, del, ...adds.map((a) => a.uri.fsPath));
         opts.folders = f;
+        untold = { added: adds, removed: gone.map((p) => ({ uri: typeof p === 'string' ? Uri.file(p) : p })) };
+        if (!opts.asksTrust) Promise.resolve().then(vs._toldFolders);
         return true;
       },
       // VS Code's own rename: recorded, then done on disk (opts.applyFails: it says no); false when overwrite: false meets a target
@@ -241,7 +253,7 @@ function fakeVscode(opts = {}) {
     },
     _extensionsChanged: extensionsChanged,
     extensions: { onDidChange: extensionsChanged.event },
-    env: { openExternal: async (uri) => { rec.opened.push(String(uri)); return true; }, get remoteName() { return opts.remoteName; } },
+    env: { openExternal: async (uri) => { rec.opened.push(String(uri)); return true; }, get remoteName() { return opts.remoteName; }, get uiKind() { return opts.web ? 2 : 1; } },
   };
   /** A panel VS Code brings back after a reload, to hand to a serializer: not among rec.panels, which the host made. */
   vs._makePanel = (viewType, title) => makePanel(viewType, title);
@@ -252,17 +264,17 @@ function fakeVscode(opts = {}) {
   vs._resolveView = (id) => {
     const entry = rec.webviews.filter((w) => w.id === id).at(-1);
     if (!entry) throw new Error('no webview view ' + id);
-    const received = new EventEmitter(), disposed = new EventEmitter(), visibility = new EventEmitter();
-    const posted = [];
+    const disposed = new EventEmitter(), visibility = new EventEmitter();
+    const handlers = [], posted = [];
     const view = {
       webview: {
         options: {}, html: '', cspSource: 'vscode-res:',
         asWebviewUri: (u) => u,
         postMessage: (m) => { posted.push(m); return Promise.resolve(true); },
-        onDidReceiveMessage: received.event,
+        onDidReceiveMessage: (fn) => { handlers.push(fn); return { dispose() {} }; },
       },
       onDidDispose: disposed.event, onDidChangeVisibility: visibility.event, visible: true, _posted: posted,
-      _send: (m) => entry.provider._handle(m),
+      _send: (m) => Promise.all(handlers.map((fn) => fn(m))),
       _dispose: () => disposed.fire(),
       _setVisible: (v) => { view.visible = v; visibility.fire(); },   // hidden (false) or shown again (true)
     };

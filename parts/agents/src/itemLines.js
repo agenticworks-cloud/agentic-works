@@ -45,6 +45,18 @@ function within(messages, max = MAX_CHARS) {
   return { kept, count: kept.length, to: kept.length ? kept[kept.length - 1].time : null };
 }
 
+/**
+ * What a run that is to judge the message marked (its `reason`) reads: as within; but where the later messages leave that
+ * one no room to be read whole, only as far as that one. So each email of a thread can be judged, also under long ones
+ * that were let go (note 610). One too long by itself can't be: that run reads to the newest.
+ */
+function toJudge(messages, max = MAX_CHARS) {
+  const read = within(messages, max);
+  if (reasonRead(read.kept)) return read;
+  const asFar = within(messages.slice(0, messages.findIndex((m) => !!m && m.reason === true) + 1), max);
+  return reasonRead(asFar.kept) ? asFar : read;
+}
+
 const stamp = (time) => {
   const d = new Date(time);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hhmm(d)}`;
@@ -301,6 +313,6 @@ function valid(tldr) {
 }
 
 module.exports = {
-  MAX_CHARS, MAX_LINES, LINE_CHARS, NAME_CHARS, WHO_CHARS, VERDICT_KINDS, valid, within, reasonRead, prompt, cut, fit,
+  MAX_CHARS, MAX_LINES, LINE_CHARS, NAME_CHARS, WHO_CHARS, VERDICT_KINDS, valid, within, toJudge, reasonRead, prompt, cut, fit,
   withoutVerdict, verdictOf, labelOf, blockOf, splitAhead,
 };

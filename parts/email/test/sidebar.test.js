@@ -3,12 +3,14 @@ const test = require('node:test'); const assert = require('node:assert');
 const { install } = require('./vscodeStub');
 const { vscode, ui } = install();
 const { EmailSidebar } = require('../src/sidebar');
+const { Services } = require('../../../src/services');
+const { SPLASH, offering } = require('../../../test/chatIconOffer');
 
 const faces = { uriFor: (key, name) => `/photos/${key}.png` };
 function make(extra = {}) {
   const calls = [];
   const handlers = {};
-  for (const n of ['pick', 'tab', 'open', 'clear', 'needsMe', 'more', 'closeSearch', 'cmd']) handlers[n] = (...a) => calls.push([n, ...a]);
+  for (const n of ['pick', 'tab', 'open', 'clear', 'more', 'closeSearch', 'cmd']) handlers[n] = (...a) => calls.push([n, ...a]);
   const sb = new EmailSidebar(vscode.Uri.file('/ext'), Object.assign({ faces, photosDir: '/photos', faceRepaintMs: 5, handlers }, extra));
   ui.providers['pigeon.list'] = sb;
   return { sb, calls };
@@ -26,7 +28,16 @@ test('resolve sets options and CSP', () => {
   assert.match(h, /img-src vscode-resource: https: data:;/);
   assert.match(h, /script-src 'nonce-[^']+'/);
   assert.ok(!/img-src[^;]*http:/.test(h));
-  assert.match(h, /list\.css/); assert.match(h, /list\.js/);
+  // its rows' button before the page's own script, and the button's looks after the page's own (note 224)
+  assert.deepStrictEqual(h.match(/[a-zA-Z]+\.(?:css|js)(?=")/g), ['list.css', 'rowChat.css', 'rowChat.js', 'list.js']);
+  sb.dispose();
+});
+
+test("an icon for the rows' button that comes before the side bar is first shown waits for its page (note 224)", () => {
+  const services = new Services({ log: assert.fail }), { sb } = make({ services: services.forPart('pigeon') });
+  services.offer('agents', 'newChatIcon', offering(SPLASH).value);
+  const v = ui.resolveSidebar(); v.webview._receive({ type: 'ready' });
+  assert.deepStrictEqual(v.webview.posted.filter((m) => m.type === 'claudeChatIcon'), [{ type: 'claudeChatIcon', on: true, icon: SPLASH }]);
   sb.dispose();
 });
 
@@ -80,29 +91,6 @@ test('dispose clears the faces timer', () => {
   const { sb } = make(); ui.resolveSidebar();
   sb.facesChanged(); assert.ok(sb.faceTimer);
   sb.dispose(); assert.strictEqual(sb.faceTimer, null);
-});
-
-test("Not for you (note 610): Needs me and Clear all reach their handlers with each thread's id and email's, as strings; Clear all's 200 at most", () => {
-  const calls = [];
-  const { sb } = make({ handlers: { needsMe: (r) => calls.push(['needsMe', r]), clearAll: (rows) => calls.push(['clearAll', rows]) } });
-  const v = ui.resolveSidebar(); const r = (m) => v.webview._receive(m);
-  r({ type: 'needsMe', id: 'conv-n', emailId: 'n1', extra: 'x' });
-  r({ type: 'needsMe', id: 'conv-n' }); r({ type: 'needsMe', emailId: 'n1' }); r({ type: 'needsMe', id: 7, emailId: 'n1' });
-  r({ type: 'clearAll', rows: [{ id: 'conv-n', emailId: 'n1', extra: 'x' }, { id: 'conv-o' }, null, { emailId: 'o1' }] });
-  r({ type: 'clearAll' }); r({ type: 'clearAll', rows: [{ id: 'conv-o' }] });
-  r({ type: 'clearAll', rows: Array.from({ length: 250 }, (_, i) => ({ id: 'c' + i, emailId: 'e' + i })) });
-  assert.deepStrictEqual(calls.slice(0, 2), [['needsMe', { id: 'conv-n', emailId: 'n1' }], ['clearAll', [{ id: 'conv-n', emailId: 'n1' }]]]);
-  assert.deepStrictEqual([calls.length, calls[2][1].length, calls[2][1][199]], [3, 200, { id: 'c199', emailId: 'e199' }]);
-  sb.dispose();
-});
-
-test("Not for you's rows get their faces too (note 610)", () => {
-  const { sb } = make(); const v = ui.resolveSidebar();
-  const row = (id, key) => ({ id, name: 'Kim', time: '1', subject: 's', preview: 'a newsletter', face: { key, name: 'Kim' }, clearable: true, draft: false, fold: true });
-  sb.update(Object.assign(next(), { needs: { count: 0, line: '', note: null, rows: [], folded: [row('f1', 'kim@example.com')] } }));
-  assert.strictEqual(last(v).needs.folded[0].faceSrc, 'file:///photos/kim@example.com.png');
-  assert.strictEqual(sb.state.needs.folded[0].faceSrc, undefined, 'the state kept is left as it was');
-  sb.dispose();
 });
 
 test('addRule and closeRuleLine reach their handlers; an addRule without a string email id is dropped', () => {

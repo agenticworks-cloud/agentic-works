@@ -473,6 +473,12 @@ console.log('PAGE OK');
   // escaped
   const evil = box({ title: 'Delete ~/<i>?', atStake: [{ dir: '/"x', name: '<i>', what: '1 changed' }], name: '<i>' }, { typed: '"><i>' });
   assert.ok(!evil.includes('<i>') && evil.includes('&lt;i&gt;') && evil.includes('title="/&quot;x"') && evil.includes('value="&quot;&gt;&lt;i&gt;"'));
+  // another question of a row, asked in the same box (Add to Window's; note 510): the host's words, and its own button in
+  // Delete's place, on at once
+  const asks = { token: 9, at: 'x', state: 'asks', rows: true, title: 'Add ~/<i> to this window?', lines: ['One.', 'Two & <b>.'], yes: 'Add "it"' };
+  assert.strictEqual(P.deleteBoxHtml(asks, { indent: 30 }), '<div class="delbox" data-token="9" tabindex="-1" style="margin-left: 30px"><div class="dtitle">Add ~/&lt;i&gt; to this window?</div>'
+    + '<div class="dline">One.</div><div class="dline">Two &amp; &lt;b&gt;.</div><div class="dbtns"><button class="dbtn primary" data-del="go">Add &quot;it&quot;</button><button class="dbtn" data-del="cancel">Cancel</button></div></div>');
+  assert.strictEqual(P.canDelete(asks, ''), true);
 
   // under the row it is about, before what is in it; a workspace's own box is in the workspace's tab, never under its line
   const items = [{ path: '/h/isec', label: '~/isec', missing: false, deletable: true }, { path: '/w', label: '~/w', missing: false, deletable: true }];
@@ -623,7 +629,7 @@ console.log('PAGE OK');
   // the page itself, run as in its webview, with a document that keeps what is drawn as text
   {
     const fs = require('fs'), path = require('path'), vm = require('vm');
-    const posted = [], timers = new Map(), els = new Map(), winOn = {}, states = [];
+    const posted = [], timers = new Map(), els = new Map(), winOn = {}, docOn = {}, docLast = {}, states = [];
     let n = 0;
     // the folders on top (waiting.js), as they are but for the minute's tick, which would keep this test running
     const W = require('../media/waiting.js');
@@ -638,20 +644,26 @@ console.log('PAGE OK');
       return els.get(id);
     };
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'media', 'page.js'), 'utf8'), {
-      window: { innerWidth: 300, addEventListener: on(winOn), GannetSelect: require('../media/select.js'), GannetDeleteBox: require('../media/deletebox.js'), GannetWaiting },
-      document: { getElementById: el, addEventListener() {}, activeElement: null }, CSS: { escape: (x) => x },
+      // the PRs' button and its line are in the root's test/rowChat.test.js, in a DOM
+      window: { innerWidth: 300, addEventListener: on(winOn), GannetSelect: require('../media/select.js'), GannetDeleteBox: require('../media/deletebox.js'), GannetWaiting,
+        rowChat: () => ({ heard: () => false, place() {} }) },
+      document: { getElementById: el, addEventListener: (type, fn, first) => on(first === true ? docOn : docLast)(type, fn), activeElement: null }, CSS: { escape: (x) => x },
       setTimeout: (fn) => { timers.set(++n, fn); return n; }, clearTimeout: (id) => { timers.delete(id); },
       acquireVsCodeApi: () => ({ postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))), setState(s) { states.push(JSON.parse(JSON.stringify(s))); }, getState: () => ({ folds: { teams: true } }) }),
     });
     const tree = el('tree');
     const send = (m) => { for (const fn of winOn.message) fn({ data: m }); };
     const drawn = () => { const fns = [...timers.values()]; timers.clear(); for (const fn of fns) fn(); return tree.innerHTML; };   // what was put off to the next frame
-    // an event on what is under the pointer or has the focus: `at`, the elements around it by class or attribute
+    // an event on what is under the pointer or has the focus: `at`, the elements around it by class or attribute. The
+    // document hears it first, and may keep it from the tree
     const fire = (type, at, more = {}) => {
       posted.length = 0;
       const did = [];
+      let stopped = false;
       const closest = (q) => q.split(',').map((s) => at[s.trim()]).find(Boolean) || null;
-      for (const fn of tree.heard[type]) fn({ target: { closest, matches: () => false }, preventDefault: () => did.push('prevented'), stopPropagation() {}, ...more });
+      const e = { target: { closest, matches: () => false }, preventDefault: () => did.push('prevented'), stopPropagation: () => { stopped = true; }, ...more };
+      for (const fn of docOn[type] || []) fn(e);
+      if (!stopped) for (const fn of [...tree.heard[type], ...(docLast[type] || [])]) fn(e);
       return { posted: posted.slice(), did };
     };
     const row = (id) => ({ dataset: { id } }), act = (name) => ({ dataset: { act: name } });
@@ -731,6 +743,46 @@ console.log('PAGE OK');
     assert.ok(tree.innerHTML.includes('pullbox'), 'there again with its row');
     send({ type: 'behind', root: '/git/widgets', behind: behind() }); drawn();
     assert.deepStrictEqual(fire('keydown', {}, { key: 'Escape' }).posted, []);
+
+    // a question of a row, in the box that Delete… asks in (Add to Window's; note 510): right under its row, with the
+    // keyboard in it, and there still when the tree is listed again. Its button is the host's to answer
+    {
+      const shown = () => tree.innerHTML.split('class="delbox"').length - 1;
+      const box = { focused: 0, querySelector: () => null, contains: () => true, focus: () => { box.focused++; }, scrollIntoView() {} };
+      tree.querySelector = (q) => (q === '.delbox' && shown() ? box : null);
+      const ask = (token) => send({ type: 'deleteBox', box: { token, at: ID, state: 'asks', rows: true, title: 'Add ~/widgets to this window?', lines: ['One.'], yes: 'Add to Window' } });
+      const inIt = { '.delbox': { matches: (q) => q === '.delbox' } }, on = (del) => ({ ...inIt, '[data-del]': { dataset: { del } } }), ui = { '.row': row(ID + '-ui') };
+      ask(1);
+      const h = tree.innerHTML;
+      assert.ok(h.indexOf(`data-id="${ID}"`) < h.indexOf('class="delbox"') && h.indexOf('class="delbox"') < h.indexOf(`data-id="${ID}/d:1"`), 'right under its row');
+      assert.deepStrictEqual([shown(), box.focused], [1, 1]);
+      list();
+      assert.strictEqual(shown(), 1);
+      assert.deepStrictEqual(fire('click', on('go'), { detail: 1 }).posted, [{ type: 'deleteGo', token: 1, name: '' }]);
+      send({ type: 'deleteBox', box: null });
+      assert.strictEqual(shown(), 0);
+      // the box gone, a double click's second press and click are not the row's that has come up under the mouse; a click
+      // after that is
+      for (const type of ['mousedown', 'click']) assert.deepStrictEqual(fire(type, ui, { detail: 2 }), { posted: [], did: ['prevented'] });
+      assert.deepStrictEqual(fire('mousedown', ui, { detail: 1 }).did, []);
+      assert.deepStrictEqual(fire('click', ui, { detail: 1 }).posted[0], { type: 'selection', ids: [ID + '-ui'] });
+      // Cancel, Escape, and another row selected close it at once, and the host is told; the host's word on a box closed
+      // here, on its way already, doesn't bring it back. After the first two the tree has the keyboard again
+      const closes = [() => fire('click', on('cancel'), { detail: 1 }), () => fire('keydown', inIt, { key: 'Escape' }), () => fire('click', { '.row': row(ID) }, { detail: 1 })];
+      for (const [i, close] of closes.entries()) {
+        const token = i + 2, was = tree.focused;
+        ask(token);
+        assert.strictEqual(shown(), 1);
+        assert.deepStrictEqual(close().posted[0], { type: 'deleteCancel', token });
+        assert.deepStrictEqual([shown(), tree.focused > was], [0, true]);
+        ask(token);
+        assert.strictEqual(shown(), 0);
+      }
+      // nor is a double click on Cancel for the row that comes up under the mouse
+      ask(5);
+      assert.deepStrictEqual(fire('click', on('cancel'), { detail: 1 }).posted, [{ type: 'deleteCancel', token: 5 }]);
+      for (const type of ['mousedown', 'click']) assert.deepStrictEqual(fire(type, ui, { detail: 2 }), { posted: [], did: ['prevented'] });
+    }
   }
   console.log('PULL ARROW PAGE OK');
 }
@@ -1025,7 +1077,7 @@ console.log('SELECTED ROWS PAGE OK');
   const hides = does.filter((r) => decls(r.body).visibility === 'hidden'), shows = does.filter((r) => !hides.includes(r));
   assert.deepStrictEqual(hides.map((r) => r.sels), [['.row:hover .branch ~ .gbadge']], 'what a hover hides');
   assert.deepStrictEqual(shows.flatMap((r) => r.sels.filter((s) => s.includes(':hover'))).sort(),
-    ['.row:hover .acts', '.row:hover .acts ~ .gbadge', '.row:hover .branch ~ .acts', '.wrow:hover .wclear', '.ws:hover .acts', '.ws:hover .lead .act'], 'what a hover shows');
+    ['.row:hover .acts', '.row:hover .acts ~ .gbadge', '.row:hover .branch ~ .acts', '.rowchat-on .wrow:hover .rowchat', '.wrow:hover .wclear', '.ws:hover .acts', '.ws:hover .lead .act'], 'what a hover shows');
   for (const r of shows) {
     assert.ok(all.indexOf(r) < touch, 'after what it overrides');
     for (const s of r.sels.filter((x) => x.includes(':hover'))) {
@@ -1105,6 +1157,11 @@ console.log('SELECTED ROWS PAGE OK');
   assert.strictEqual(row('o:seanahn/all/r:seanahn/perch/c:0', 'checkout-local-foreign').gannetPin, 'add');
   for (const [id, cv] of [['o:seanahn/r:seanahn/perch', 'repo-multi'], ['o:seanahn', 'owner'], ['o:seanahn/all', 'group-all'], ['w:/git/d:src', 'ws-dir']]) {
     assert.ok(!('gannetPin' in row(id, cv)), cv);
+  }
+  // a copy's row says what it is to the window, so that its menu has Add to Window, or Remove from Window, or neither
+  for (const windowPlace of ['first', 'more', '', undefined]) {
+    const ctx = ctxOf(P.rowHtml({ id: 'o:seanahn/r:seanahn/perch', label: 'perch', hasChildren: true, contextValue: 'repo-local', windowPlace }, 1, {}));
+    assert.deepStrictEqual([ctx.gannetWindow, 'gannetWindow' in ctx], [windowPlace || undefined, !!windowPlace]);
   }
   // each row's pin button and its menu agree, where the row has the button (a repo with a copy here has the menu's alone)
   for (const [id, cv] of [['o:seanahn/all/r:seanahn/perch', 'repo-remote'], ['o:seanahn/r:seanahn/perch', 'repo-remote'], ['o:seanahn/r:seanahn/perch/c:0', 'checkout-local']]) {

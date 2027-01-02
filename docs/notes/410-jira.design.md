@@ -561,6 +561,15 @@ Checked in headless Chrome, on made-up tickets, at 170, 230, 314 and
 `53e9e6ae`, merged locally into main in `45b31ba9` and included
 in 1.1.57.
 
+**A ticket's chat from its row (2027-01-01).** *("can we allow skipping
+the middle window by having the ask button directly in the sidebar")*
+Every row of a ticket, and the path row for the ticket he is in, has the
+button of the ticket's Claude chat after its title, while the pointer is
+on the row. The ticket doesn't open, and its row in Needs you stays. When
+Needs you is drawn again, the button of a row there keeps the keyboard's
+focus, as its ✓ does. How it looks and what it says is in
+[note 224](224-tab.open-chat.md#from-a-row-of-a-side-bar).
+
 In Mine, an epic that is included always shows its whole tree: any
 epic with an item of Sean's in it appears with every task and
 sub-task, others' too.

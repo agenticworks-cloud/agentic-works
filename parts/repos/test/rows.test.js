@@ -35,6 +35,7 @@ const { createRowStore, childIds, nodeKey, toRow } = require('../src/rows.js');
     assert.strictEqual(toRow({ label: 'r', branch: 'main' }, 'r').branch, 'main', "a repo's branch goes to the page");
     assert.deepStrictEqual(toRow({ label: 'a', git: { root: '/r', rel: 'a' } }, 'x').git, { root: '/r', rel: 'a' });
     assert.strictEqual(toRow({ label: 'a' }, 'x').git, null);
+    assert.deepStrictEqual([toRow({ label: 'r', windowPlace: 'more' }, 'r').windowPlace, toRow({ label: 'r' }, 'r').windowPlace], ['more', ''], 'what a copy is to the window');
     const files = await store.children(perch.id);
     assert.strictEqual(files.find((r) => r.label === 'src').icon, null);
     assert.strictEqual(files.find((r) => r.label === 'src').hasChildren, true);

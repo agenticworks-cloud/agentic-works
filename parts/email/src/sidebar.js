@@ -2,14 +2,18 @@
 // The Email sidebar: a webview view (media/list.js), driven by update(state) and answering through `handlers`.
 const vscode = require('vscode');
 const crypto = require('crypto');
+const { follow } = require('./chatIcon');
 
 class EmailSidebar {
-  constructor(extensionUri, { faces = null, photosDir = null, faceRepaintMs, handlers = {} } = {}) {
+  constructor(extensionUri, { faces = null, photosDir = null, faceRepaintMs, handlers = {}, services } = {}) {
     this.extensionUri = extensionUri;
     this.faces = faces; this.photosDir = photosDir; this.faceV = 0; this.faceTimer = null; this.faceRepaintMs = faceRepaintMs;
     this.handlers = handlers;
     this.view = null;
     this.state = {};
+    // the icon of the rows' button that opens a thread's Claude chat, and whether the Agents part, which opens it, is
+    // there (chatIcon.js, note 224)
+    this.chatIcon = follow(services, () => this.postChatIcon(), () => this.postChatIcon());
   }
 
   get visible() { return !!(this.view && this.view.visible); }
@@ -19,32 +23,24 @@ class EmailSidebar {
     const media = vscode.Uri.joinPath(this.extensionUri, 'media');
     view.webview.options = { enableScripts: true, localResourceRoots: this.photosDir ? [media, vscode.Uri.file(this.photosDir)] : [media] };
     const nonce = crypto.randomBytes(16).toString('base64');
-    const css = view.webview.asWebviewUri(vscode.Uri.joinPath(media, 'list.css'));
-    const js = view.webview.asWebviewUri(vscode.Uri.joinPath(media, 'list.js'));
+    const [css, rowCss, rowJs, js] = ['list.css', 'rowChat.css', 'rowChat.js', 'list.js'].map((f) => view.webview.asWebviewUri(vscode.Uri.joinPath(media, f)));
     const csp = view.webview.cspSource;
     view.webview.html = `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; img-src ${csp} https: data:; script-src 'nonce-${nonce}';">
-<link rel="stylesheet" href="${css}"></head><body><script nonce="${nonce}" src="${js}"></script></body></html>`;
+<link rel="stylesheet" href="${css}"><link rel="stylesheet" href="${rowCss}"></head><body><script nonce="${nonce}" src="${rowJs}"></script><script nonce="${nonce}" src="${js}"></script></body></html>`;
     const h = this.handlers;
-    const call = (name, ...a) => { if (typeof h[name] === 'function') h[name](...a); };
+    const call = (name, ...a) => (typeof h[name] === 'function' ? h[name](...a) : undefined);
     view.webview.onDidReceiveMessage((m) => {
       if (!m) return;
       switch (m.type) {
-        case 'ready': this.post(); break;
+        case 'ready': this.post(); if (this.chatIcon.there()) this.postChatIcon(); break;
         case 'show': call('pick', m.key); break;
         case 'tab': call('tab', m.tab); break;
         case 'open': call('open', m.id); break;
+        // the button on a row that opens its thread's Claude chat: `row` is the row's name in the page
+        case 'claudeChat': if ([m.row, m.id, m.emailId].every((x) => x && typeof x === 'string')) this.sayUnder(m.row, call('openChat', m)); break;
         // ✓ on a row: the thread's id, and the id of the email its row showed, which Clear goes as far as (note 613)
         case 'clear': call('clear', m.id, typeof m.emailId === 'string' ? m.emailId : undefined); break;
-        // Needs me on a Not for you row, and Clear all on its line (note 610): each thread's id and the id of the email
-        // its row was shown for, as strings; Clear all's, 200 at most. One without them is dropped
-        case 'needsMe': if (typeof m.id === 'string' && typeof m.emailId === 'string') call('needsMe', { id: m.id, emailId: m.emailId }); break;
-        case 'clearAll': {
-          const rows = (Array.isArray(m.rows) ? m.rows : []).filter((r) => r && typeof r.id === 'string' && typeof r.emailId === 'string')
-            .slice(0, 200).map((r) => ({ id: r.id, emailId: r.emailId }));
-          if (rows.length) call('clearAll', rows);
-          break;
-        }
         // Add rule on an Inbox row, with its email's id (note 611): one without it is dropped; OK on the rule's line
         case 'addRule': if (typeof m.emailId === 'string' && m.emailId) call('addRule', m.emailId); break;
         case 'closeRuleLine': call('closeRuleLine'); break;
@@ -74,7 +70,12 @@ class EmailSidebar {
     this.faceTimer = setTimeout(() => { this.faceTimer = null; this.faceV++; this.post(); }, this.faceRepaintMs === undefined ? 100 : this.faceRepaintMs);
   }
 
-  dispose() { if (this.faceTimer) { clearTimeout(this.faceTimer); this.faceTimer = null; } }
+  dispose() { this.chatIcon.dispose(); if (this.faceTimer) { clearTimeout(this.faceTimer); this.faceTimer = null; } }
+
+  /** Whether the rows have the button of their Claude chats, and its icon. */
+  postChatIcon() { if (this.view) this.view.webview.postMessage({ type: 'claudeChatIcon', on: this.chatIcon.there(), icon: this.chatIcon.icon() }); }
+  /** What a click on that button has to say, once `text` has it, under its row; null for nothing. */
+  async sayUnder(row, text) { const t = await text; if (t) this.view.webview.postMessage({ type: 'claudeChatNote', row, text: t }); }
 
   post() {
     if (!this.view) return;
@@ -85,9 +86,9 @@ class EmailSidebar {
       return Object.assign({}, r, { faceSrc: String(webview.asWebviewUri(this.faceV ? uri.with({ query: `v=${this.faceV}` }) : uri)) });
     }) : list);
     const rows = withFaces(this.state.rows);
-    // Needs you's rows, above the quick links, have faces too, and so do Not for you's (note 610)
+    // Needs you's rows, above the quick links, have faces too
     const n = this.state.needs;
-    const needs = n && Array.isArray(n.rows) ? Object.assign({}, n, { rows: withFaces(n.rows) }, Array.isArray(n.folded) ? { folded: withFaces(n.folded) } : {}) : n;
+    const needs = n && Array.isArray(n.rows) ? Object.assign({}, n, { rows: withFaces(n.rows) }) : n;
     webview.postMessage(Object.assign({ type: 'state' }, this.state, rows === undefined ? {} : { rows }, needs === undefined ? {} : { needs }));
   }
 }

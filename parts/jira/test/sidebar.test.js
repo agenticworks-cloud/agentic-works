@@ -19,6 +19,12 @@ test('html carries a CSP with a nonce and the two media files', () => {
   assert.strictEqual(view.webview.options.enableScripts, true);
 });
 
+test("the page may show the icon of its rows' button, which comes as data, and has the button before its own script, its looks after its own (note 224)", () => {
+  const { html } = boot().view.webview;
+  assert.match(html, /img-src https: data:;/);
+  assert.deepStrictEqual(html.match(/[a-zA-Z]+\.(?:css|js)(?=")/g), ['sidebar.css', 'rowChat.css', 'rowChat.js', 'sidebar.js']);
+});
+
 test('update posts the merged state; ready re-posts it', () => {
   const { s, view } = boot();
   s.update({ signedIn: true, project: 'DEMO' });

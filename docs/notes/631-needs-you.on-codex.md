@@ -1,4 +1,4 @@
-# 631 — Needs you on Codex: TL;DRs and Not for you on a machine with no Claude
+# 631 — Needs you on Codex: TL;DRs and verdicts on a machine with no Claude
 
 Back to [600](600-needs-you.md).
 
@@ -18,8 +18,12 @@ day ("approve"). A fresh reviewer read it as a builder would; what that changed 
 What Sean said or agreed is marked *(Sean)*; what I proposed and he agreed to is marked *(Sean, to my proposal)*; what
 I decided is marked *(my call)*, for him to check; what is left to whoever builds it is marked *(builder's call)*. It
 changes the Agents part, whose run makes the TL;DRs of [note 630](630-needs-you.ready-ahead.md) and the verdicts of
-[note 610](610-needs-you.rules.md)'s *Not for you*; and, a little, Teams and Email, which keep which model judged a row
-so that their counts can tell the models apart.
+[note 610](610-needs-you.rules.md); and, a little, Teams and Email, which keep which model judged a row so that their
+counts can tell the models apart.
+
+A sure no took a row out of Needs you to a folded list, *Not for you*, whose rows had **Needs me**. That list went on
+2026-12-31 ([note 610](610-needs-you.rules.md#no-folded-list-any-more-2026-12-31)); *Why*, *What Sean decided* and *The
+builder check* still speak of it.
 
 ## Why
 
@@ -50,7 +54,7 @@ runs Agentic Works on Codex alone *(Sean: "this is hypotethical")*.
 
 ## Goals
 
-- A machine with no Claude, but with Codex, gets TL;DRs and Not for you in Email and Teams, as a Claude machine does.
+- A machine with no Claude, but with Codex, gets TL;DRs and verdicts in Email and Teams, as a Claude machine does.
 - The run is as safe as Claude's: no tool can run, nothing is kept, the messages never sit in a command line.
 - Nothing changes on a machine where Claude can run, its runs, cost and traces included.
 
@@ -61,8 +65,8 @@ runs Agentic Works on Codex alone *(Sean: "this is hypotethical")*.
 - **Ask on Codex.** Ask makes Claude chats (note 224). On a Codex-only machine the TL;DR shows on the row's hover only.
 - **Codex on a machine with Claude,** when its Claude can't start or a Claude run fails. The choice is the machine's
   (below).
-- **Its own cap, switch or pace.** The TL;DR's and Not for you's switches, the 2-minute pace per conversation and
-  talk's 15 minutes are as they are.
+- **Its own cap, switch or pace.** The TL;DR's and the filter's switches, the 2-minute pace per conversation and talk's
+  15 minutes are as they are.
 
 ## Anti-goals
 
@@ -139,10 +143,10 @@ and Email get the same `{ lines, count, unit, to, at, verdict?, unjudged? }`, wi
 - **Each run is one of the day's 100,** counted just before it starts, as now, and the cap is checked before either
   runner is tried.
 - **Which model ran:** the Agents part's run counts carry it (`claude` or `codex`). Teams and Email keep `by` on the
-  row's record with its verdict, since a Needs me click comes later, from the record. Their counts of rows moved down,
-  and moved back with Needs me, are then kept by model *(Sean, to my proposal; how, after the builder check: the
-  counts live in those parts, note 610)*. A record from before this change has no `by`, and counts as `claude`
-  *(my call)*.
+  row's record with its verdict, and count what was judged by model: rows kept up, rows taken out and, until 2026-12-31,
+  those moved back with Needs me, a click that came later, from the record *(Sean, to my proposal; how, after the
+  builder check: the counts live in those parts, note 610)*. A record from before this change has no `by`, and counts as
+  `claude` *(my call)*.
 - **The trace line** names the runner and the model, for example "TL;DR of <key>: 2 lines from 5 messages; on Codex
   (gpt-…-mini); verdict: no (share)". Never a message's text or a line's, as now.
 
@@ -173,8 +177,7 @@ and Email get the same `{ lines, count, unit, to, at, verdict?, unjudged? }`, wi
       |                          |<-- last message (lines + verdict) --|<-- answer -------|
       |                          | lines and verdict read as Claude's  |                  |
       |<-- {lines, verdict: no (share), by: codex} --|                 |                  |
-      | record keeps by; row to Not for you; counted by model          |                  |
-      | [later: Needs me on it] counted as moved back, by codex        |                  |
+      | record keeps by; row out of Needs you; counted by model        |                  |
 ```
 
 **2. The failures that matter**
@@ -359,10 +362,9 @@ Each is settled; see [Settled while building](#settled-while-building).
   - a machine with Claude never starts `codex`: not when its profile is signed out, and not when a Claude run fails;
   - AWS credentials alone, with no Claude profile or sign-in, count as no Claude;
   - no Claude and no Codex: one none that says both;
-  - Teams and Email keep `by` on the record, count moved-down and Needs me by model, and read a record with no `by` as
-    `claude`.
+  - Teams and Email keep `by` on the record, count what was judged by model, and read a record with no `by` as `claude`.
 - **Live, on Sean's word, not done yet:** a VS Code profile with only Codex signed in, a test email and a test chat; the
-  rows get TL;DRs, and a notice moves to Not for you; the Agents output names Codex and its model.
+  rows get TL;DRs, and a notice leaves Needs you; the Agents output names Codex and its model.
 
 ## The builder check (2026-12-19)
 

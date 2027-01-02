@@ -25,6 +25,7 @@ What there is as of 1.1.54: the panel's button, but no **New Chat Here**; in the
 | [Goals, and what it is not](#goals) | Goals, what is left out, and what would make it a failure |
 | [What it stands on](#today) | The code as it was before this build, and the limits that came with it |
 | [The buttons and the panel](#panel) | |
+| [After the extensions restart](#restarted) | A repo's tab and a workspace's come back by themselves (2027-01-01) |
 | [The PR list](#list) | |
 | [The PR page](#pr) | |
 | [The PRs panel at the bottom](#bottom) | |
@@ -281,7 +282,8 @@ A click on the panel's button opens the repo's panel as a tab in the main window
   2026-12-22 the chosen copy's pin and **Check Out Another Copy** come before them, on every page, and in a narrow tab
   the buttons go to a line of their own under the name (note 510, as above). Since 2026-12-24 a ↓ stands after the
   copy's branch while GitHub has newer commits for it, with how many, and a click pulls them (note 510, "The arrow that
-  pulls").
+  pulls"). Since 2026-12-31 **Add to Window** stands after the refresh button, on every page, while the chosen copy is
+  in none of the window's folders. What it asks first, it asks in a box under the buttons (note 510, "Add to Window").
 - **The links** under the header: **PRs**, **Commits** and **Settings** *(Sean)*. Every repo's tab has the row,
   checked out or not, with a branch on a line of its own under it, at the row's right until 2026-12-15; Settings was to
   join it on a repo that is checked out in stage 2. This replaces "a repo that is not checked out has no row of links"
@@ -314,6 +316,67 @@ A click on the panel's button opens the repo's panel as a tab in the main window
   panel's button on a repo that is not checked out needs the PRs part. Each is drawn when that part's switch is on.
   The click is the test: when the part does not answer, a message says that it is not running. *(Since 1.1.22 the
   panel's button needs no other part and is on every repo: Commits is the Repos part's own.)*
+
+<a id="restarted"></a>
+
+## After the extensions restart
+
+*Built 2027-01-01 (branch `repo-tabs-back`).*
+Merged locally into main in `63fab691` and
+included in 1.1.64.
+
+VS Code's **Restart Extensions**, which an update asks for, stops the extensions and starts them again, while the
+window and its tabs stay. A crash of their process does the same. A repo's tab then looked as it did, but nobody heard
+it any more: no click in it was answered until the window was loaded again. So it was with a workspace's tab (note
+[710](710-permissions.per-folder.md)). Teams, Email and Jira had the same fault, and mended theirs in 1.1.57 and 1.1.58
+(note [320](320-email.design.md), "After the extensions restart", where VS Code's side of it is told). Offered the same
+here: "do as you recommend" *(Sean)*. How is my call:
+
+- **Each of the two comes back by itself,** about a second after the extensions' start: a new tab takes the old one's
+  place, in its column, on what that one showed, read again.
+- **Which tab is such a one** is told as there: it has been in front of its column for a second, and Repos has no page
+  for it. A tab that only waits since the window was loaded again is given its page within a quarter of a second. A tab
+  behind another comes back once you turn to it. Nothing opens over what you look at, and the cursor stays where it is.
+- **What a repo's tab showed** the host now keeps itself, at each draw, in the window's own state beside the account
+  (`gannet.repoPages.v1`): the repo, with a PR's number, a commit's hash, or which list, and the copy for Permissions
+  or Search. The page saves the same word for after a reload, where it used to make its own. Both are checked in one
+  place, and nothing else is used. It goes as the account does, when the tab is closed or Repos is switched off.
+- **A workspace's tab** shows one thing, so its name is enough. It comes back for a workspace still listed by that name.
+- **Opened before it is back,** from its row, a PR or a link, the tab takes the old one's place at once, on what was
+  asked for. So does a workspace's tab from its gear, which opened a second one before. Closed before, it stays closed.
+- **While Add to Window loads the window again** (note [510](510-repos.design.md)), none comes back: the window gives
+  the tabs their pages then, and a tab made just before has saved nothing that it could come back with.
+- **Not chosen:** the three files that Teams, Email and Jira share for this (note 320). They carry over what was typed,
+  and tell tabs of one title apart. These two kinds have a title for each tab and no text of yours to keep, so a small
+  file of their own does (`src/leftTabs.js`).
+
+**How it was checked.** With a made-up repo and real clicks and keys, in the app (1.148) and in a browser (1.151's
+server), where VS Code has no such command and the extensions' process was killed in its place. Each thing that a repo's
+tab shows, and a workspace's tab, was back 0.8 to 1.7 seconds after the extensions' start with the same words, and
+answered a click: beside a file that was typed in all the while, which got every letter; behind a file, once turned to;
+in a locked column; and in the app in a window of its own. Restarted again while the new tab was on its way, there was
+one tab of each. So it was on the update itself, in the app, with tabs that the version before had opened. Loaded again,
+the window gave the tabs their pages as before, and nothing else opened, nor did a column or a bottom panel maximized
+over the tab change its size. On the code before, no tab came back.
+
+**Known limits:**
+
+- What the old page alone knew is gone, as after a reload: how far it was scrolled, what was unfolded, a box that was
+  open with a name typed in it, and on PRs and Commits which copy was chosen. A pinned tab comes back unpinned. A click
+  in the old tab before the change is lost.
+- On the update that brings this in, the old tabs are an earlier version's, of which only the account was kept: a
+  repo's tab comes back on its PRs. One that was opened with no account stays as it is until the window is loaded again.
+  If the window is loaded again for the update, and VS Code takes more than a second to give the tab in front its page,
+  that one comes back on its PRs too.
+- After a step back to an earlier version and forward again, what the host keeps is from before the step back: a repo's
+  tab may come back on what it showed then, and a tab may have its repo's owner in its title for another repo of the
+  same name, whose tab was closed meanwhile.
+- After VS Code's own **Add Folder to Workspace…** in a window of one folder, on the desktop, the window's state is a
+  new one and knows of no repo's tab, so that stays as it is until **Developer: Reload Window** (note 510, the limits
+  of Add to Window). A workspace's tab comes back.
+- A tab that comes back in a column as narrow as it goes, or hidden behind a maximized one, opens that column up again,
+  and the one beside it gets narrower. A bottom panel maximized over the editors goes back to its own height. VS Code
+  does so with any tab that opens there. The tabs of Teams, Email and Jira do the same.
 
 <a id="list"></a>
 
@@ -467,7 +530,9 @@ a comment, Revert.
   running there is no such link. It replaced **Open its chat**, top right, which was what a click on the line in the
   PRs panel did until now, and showed only when a chat that made the PR was found *(builder's call)*. Since 2026-12-27
   another person's PR gets a new chat at once, with no search, and the footer says so while a chat is being looked for,
-  or when the one shown was in front already ([note 224](224-tab.open-chat.md#which-chat-made-a-pr)).
+  or when the one shown was in front already ([note 224](224-tab.open-chat.md#which-chat-made-a-pr)). Since 2027-01-01
+  a PR's row in a side bar opens the same chat without this page
+  ([note 224](224-tab.open-chat.md#from-a-row-of-a-side-bar)).
 - **Open on GitHub ↗**, for everything left out. On this page it opens the PR.
 
 Links inside the description and the comments open in the browser. Since 2026-12-17 a plain click on a link to a ticket
@@ -1107,7 +1172,8 @@ change what a section says, and they are marked there.
     repo's name and the PR's number, never taken from the page.
 38. **The commands stage 1 adds:** `kestrel.repoPulls`, `kestrel.pullPage`, `kestrel.pullAct` and
     `kestrel.openPullChat` in the PRs part, and `gannet.openRepoPanel` in the Repos part. None is in the command
-    palette.
+    palette. Since 2027-01-01 `kestrel.openPullChat` takes a PR's `title` and `mine` too, for one that the PRs part
+    hasn't read ([note 512](512-repos.review-requests.md)).
 39. **The panel's button** is drawn as a small window.
 
 Calls 40 to 52 were made while stage 1 was built, and each is marked where it stands above. The build also added to
@@ -1135,7 +1201,8 @@ calls 27, 29, 30, 32, 33, 34 and 36.
 50. **Switching the Repos part off** closes its repo tabs and forgets their accounts, so none is left without a page.
     A window that closes keeps them for its next start.
 51. **A repo's tab not shown since a reload** is closed when the repo's tab opens, and the new tab takes its place in
-    its group, so the repo keeps one tab and the account it opened with.
+    its group, so the repo keeps one tab and the account it opened with. Since 2027-01-01 so is one that was left as
+    the extensions restarted ([After the extensions restart](#restarted)).
 52. **A click carries what the tab drew:** the reason link's kind and words, or the second link's words. The PRs part
     runs the link only while its row still shows them; otherwise nothing runs, and the page is read again.
 

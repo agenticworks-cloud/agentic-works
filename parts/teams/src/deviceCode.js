@@ -1,7 +1,7 @@
 'use strict';
 // Device-code sign-in (design 311, "2. Device-code sign-in"): chirp shows a code, the user enters it at microsoft.com, and
 // chirp keeps the tokens in the editor's secret storage and refreshes them itself.
-const { GRANTED_SCOPE, DEFAULT_TENANT, authorityFor, CHAT_SCOPES, CHANNEL_SCOPES, MAIL_SCOPES, CALENDAR_SCOPES, graphScope, claims, accountOf, SignInNeeded, Offline, SignInCancelled, SignInFailed } = require('./auth');
+const { GRANTED_SCOPE, DEFAULT_TENANT, authorityFor, CHAT_SCOPES, CHANNEL_SCOPES, MAIL_SCOPES, CALENDAR_SCOPES, PRESENCE_SCOPES, graphScope, claims, accountOf, SignInNeeded, Offline, SignInCancelled, SignInFailed } = require('./auth');
 const { GraphError } = require('./graph');
 const { BACKOFF_START_MS, BACKOFF_MAX_MS } = require('./poller');
 
@@ -64,16 +64,16 @@ function createDeviceCodeAuth({ secrets, fetch, clientId, tenant = DEFAULT_TENAN
     try { await secrets.store(KEY, JSON.stringify(t)); } catch (_) { throw failed('storage'); }
     cached = t;
   }
-  const record = (data, channels, mail, calendar, old) => ({
+  const record = (data, channels, mail, calendar, presence, old) => ({
     access_token: data.access_token, refresh_token: data.refresh_token || (old && old.refresh_token),
     expires_at: Math.floor(now() / 1000) + Number(data.expires_in || 3600),
     tenant_id: (accountOf(data.access_token) || {}).tenantId || (old && old.tenant_id) || null,
-    scope: data.scope || (old && old.scope) || '', channels: !!channels, mail: !!mail, calendar: !!calendar, client_id: clientId,
+    scope: data.scope || (old && old.scope) || '', channels: !!channels, mail: !!mail, calendar: !!calendar, presence: !!presence, client_id: clientId,
   });
 
-  async function signIn({ channels = false, mail = false, calendar = false, cancel } = {}) {
+  async function signIn({ channels = false, mail = false, calendar = false, presence = false, cancel } = {}) {
     // granted: a company's own app, asked for what it was approved for (channels too, if it has them)
-    const scope = granted ? `${GRANTED_SCOPE} offline_access` : CHAT_SCOPES.concat(channels ? CHANNEL_SCOPES : [], mail ? MAIL_SCOPES : [], calendar ? CALENDAR_SCOPES : []).map(graphScope).join(' ');
+    const scope = granted ? `${GRANTED_SCOPE} offline_access` : CHAT_SCOPES.concat(channels ? CHANNEL_SCOPES : [], mail ? MAIL_SCOPES : [], calendar ? CALENDAR_SCOPES : [], presence ? PRESENCE_SCOPES : []).map(graphScope).join(' ');
     let start;
     try { start = await post('devicecode', { client_id: clientId, scope }); } catch (_) { throw new Offline(); }
     if (!start.ok) { const k = errorKind(start.data); throw failed(k, start.data.error_description); }
@@ -91,7 +91,7 @@ function createDeviceCodeAuth({ secrets, fetch, clientId, tenant = DEFAULT_TENAN
       let r;
       try { r = await post('token', { grant_type: 'urn:ietf:params:oauth:grant-type:device_code', client_id: clientId, device_code: c.device_code }); }
       catch (_) { if (now() >= expiresAt) throw failed('expired'); continue; }   // a network blip: keep polling until the code runs out
-      if (r.ok && r.data.access_token) { if (stop()) throw new SignInCancelled(); await save(record(r.data, channels, mail, calendar)); return; }
+      if (r.ok && r.data.access_token) { if (stop()) throw new SignInCancelled(); await save(record(r.data, channels, mail, calendar, presence)); return; }
       const err = r.data.error;
       // a server error, garbage or too many requests: keep polling, unless the code runs out before the next try
       if (!err || r.status >= 500 || r.status === 429) { asked = r.retryAfterMs || 0; if (now() + asked >= expiresAt) throw failed('expired'); continue; }
@@ -124,7 +124,7 @@ function createDeviceCodeAuth({ secrets, fetch, clientId, tenant = DEFAULT_TENAN
     heldMs = 0;
     cached = undefined;
     const latest = await read();   // another window may have refreshed meanwhile: a later expiry wins
-    const mine = record(r.data, t.channels, t.mail, t.calendar, t);
+    const mine = record(r.data, t.channels, t.mail, t.calendar, t.presence, t);
     if (latest && latest.expires_at > mine.expires_at) return latest.access_token;
     await save(mine);
     return mine.access_token;
@@ -148,6 +148,7 @@ function createDeviceCodeAuth({ secrets, fetch, clientId, tenant = DEFAULT_TENAN
     hasChannels: () => granted || !!(cached && cached.channels),
     hasMail: () => granted || !!(cached && cached.mail),
     hasCalendar: () => granted || !!(cached && cached.calendar),
+    hasPresence: () => granted || !!(cached && cached.presence),
     async signOut() { await secrets.delete(KEY); cached = null; },
   };
 }

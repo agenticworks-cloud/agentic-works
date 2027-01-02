@@ -36,10 +36,10 @@ function getHtml({ nonce, cspSource, marks = {}, shared = null }) {
   for (const id of markIds) marksForPage[id] = { glyph: !!marks[id].glyph, image: marks[id].image || '' };
   const marksJson = JSON.stringify(marksForPage).replace(/</g, '\\u003c');
   const sharedJson = JSON.stringify(shared).replace(/</g, '\\u003c');
-  // what a page that another window shows has over the others: the line that says where the chat runs, and the strip
-  // that its window says things in (showStrip)
+  // what a page that another window shows has over the others: the band that says so, and where the chat runs, and the
+  // strip that its window says things in (showStrip)
   const at = shared && esc(shared.window);
-  const runs = shared ? `<div id="runs" title="This chat runs in ${at}. Closing this tab leaves it running.">Runs in ${at}</div>\n  ` : '';
+  const runs = shared ? `<div id="runs" title="This chat runs in ${at}. Closing this tab leaves it running.">Remote session · runs in ${at}</div>\n  ` : '';
   const strip = shared ? '<div id="strip" role="alert" hidden><span class="say"></span><button type="button" class="primary"></button></div>\n  ' : '';
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8">
@@ -76,8 +76,10 @@ ${glyphCss}
 
   body.single #tabs { display: none; }
   body.single { --page-bg: var(--vscode-editor-background); background: var(--vscode-editor-background); }
-  /* in a tab of another window than the chat's (note 225): a quiet line over the transcript says where it runs */
-  #runs { flex: none; padding: 3px 12px; font-size: 11px; color: var(--vscode-descriptionForeground); border-bottom: 1px solid; border-bottom-color: var(--vscode-panel-border); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* in a tab of another window than the chat's (note 225): a band over the transcript says so, and where the chat runs,
+     in the colours that VS Code marks a remote window with. A theme of high contrast gives those no ground: there the
+     line under the band parts it from the transcript */
+  #runs { flex: none; padding: 3px 12px; font-size: 11px; color: var(--vscode-statusBarItem-remoteForeground); background: var(--vscode-statusBarItem-remoteBackground); border-bottom: 1px solid; border-bottom-color: var(--vscode-panel-border); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   /* panes */
   #panes { flex: 1; min-height: 0; position: relative; }
@@ -263,6 +265,16 @@ ${glyphCss}
   .acts .ln:hover, .acts .ln:focus-visible { color: var(--vscode-foreground); }
   .acts .ln:disabled { opacity: .5; cursor: default; }
   .acts .ln svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+  /* and under that line the to-do that the answer leaves the user (note 290, placeOffer): in line with the answer's words,
+     its own wrapped beside its buttons, and no wider than it has to be, as its tooltip is under its middle */
+  .offer { display: flex; align-items: flex-start; gap: 6px; width: fit-content; max-width: 100%; margin: 6px 0 0 -6px; white-space: normal; text-align: left; font-size: 12px; line-height: 20px; color: var(--vscode-foreground); }
+  .offer.added { color: var(--vscode-descriptionForeground); }
+  .offer .ic { flex: none; display: inline-flex; align-items: center; height: 20px; color: var(--vscode-descriptionForeground); }
+  .offer .ic svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+  .offer .t { min-width: 0; overflow-wrap: anywhere; }
+  .offer button { flex: none; min-width: 20px; height: 20px; }
+  .offer .close { padding: 0; font: inherit; font-size: 14px; border: none; background: none; border-radius: 3px; color: var(--vscode-descriptionForeground); cursor: pointer; }
+  .offer .close:hover, .offer .close:focus-visible { color: var(--vscode-foreground); }
   .perm { border: 1px solid var(--vscode-inputValidation-warningBorder); background: var(--vscode-inputValidation-warningBackground); }
   .perm .btns { display: flex; gap: 6px; margin-top: 6px; }
   .perm .path { font-family: var(--vscode-editor-font-family); font-size: 11.5px; color: var(--vscode-descriptionForeground); margin: 2px 0 4px; word-break: break-all; }
@@ -272,7 +284,7 @@ ${glyphCss}
   .perm .diff .del { display: block; background: var(--vscode-diffEditor-removedLineBackground, rgba(255,0,0,.18)); }
   .perm .diff .add { display: block; background: var(--vscode-diffEditor-insertedLineBackground, rgba(0,255,0,.14)); }
   .perm .diff .cut { display: block; color: var(--vscode-descriptionForeground); font-style: italic; }
-  .perm button, .empty button, #secret button, #strip button { font-size: 11px; padding: 2px 10px; border-radius: 3px; border: 1px solid var(--vscode-button-border, transparent); background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
+  .perm button, .empty button, #secret button, #strip button, .offer .add { font-size: 11px; padding: 2px 10px; border-radius: 3px; border: 1px solid var(--vscode-button-border, transparent); background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
   .perm button.primary, #secret button.primary, #strip button.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
   /* a question from the agent: its choices as buttons, a line for an answer of your own, and the answers once given */
   .ask { border: 1px solid var(--accent, var(--vscode-focusBorder)); border-radius: 8px; padding: 8px 10px 10px; white-space: normal; }
@@ -306,16 +318,26 @@ ${glyphCss}
   #todo input:focus { border-color: var(--vscode-focusBorder); outline: none; }
   #todo .items { min-height: 0; overflow-y: auto; }
   #todo .items:not(:empty) { margin-top: 4px; }
-  #todo .item, #todo .gone { display: flex; align-items: center; gap: 2px; padding: 2px 0 2px 4px; border-radius: 3px; }
+  /* a line is as high as its buttons, 22 px: as a session's row below, and as in VS Code's own lists (Sean, 2027-01-01) */
+  #todo .item, #todo .gone { display: flex; align-items: center; padding-left: 4px; border-radius: 3px; }
+  #todo .gone { gap: 2px; }
   #todo .item:hover { background: var(--vscode-list-hoverBackground); }
-  #todo .item .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #todo .item .t { flex: 1; min-width: 0; margin-right: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #todo .item.copied .t, #todo .gone { color: var(--vscode-descriptionForeground); }
-  #todo .item input { flex: 1; }
-  #todo button { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 3px; font: inherit; border: none; border-radius: 3px; background: none; color: var(--vscode-descriptionForeground); }
+  /* an alert whose time has come: the words pulse between their own colour and red, until they are clicked */
+  #todo .item.rings .t { animation: todo-ring 1.6s ease-in-out infinite; cursor: pointer; }
+  @keyframes todo-ring { 50% { color: var(--vscode-charts-red); } }
+  .vscode-reduce-motion #todo .item.rings .t { animation: none; color: var(--vscode-charts-red); font-weight: 600; }   /* not by its colour alone */
+  #todo .item input { flex: 1; height: 22px; margin-right: 4px; padding: 0 6px; }   /* no higher than its line */
+  #todo .item .more { display: none; }   /* only where nothing hovers, below */
+  /* a picture is 14 px wide, and 4 px from the next one, as in VS Code's own lists (Sean, 2027-01-01) */
+  #todo button { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 22px; padding: 0 2px; font: inherit; border: none; border-radius: 3px; background: none; color: var(--vscode-descriptionForeground); }
   #todo button:hover { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); }
+  #todo button:focus-visible { outline-offset: -2px; }   /* inside, as the list's edge would cut it */
   #todo .gone button { color: var(--vscode-textLink-foreground); }
   #todo button svg { pointer-events: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
   #todo .fault { padding: 2px 4px; color: var(--vscode-errorForeground); overflow-wrap: anywhere; }
+  #heard { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }   /* for a screen reader alone */
   /* compact: little space above New tab and between it and the sessions (Sean, 2026-12-12) */
   .empty { padding: 6px 16px; text-align: center; color: var(--vscode-descriptionForeground); }
   .empty button { font-size: 12px; padding: 4px 12px; display: inline-flex; gap: 6px; align-items: center; }
@@ -704,8 +726,13 @@ ${glyphCss}
        session is open under its name */
     .pop .win .it .hint, .pop .it.there .hint { white-space: normal; overflow-wrap: anywhere; }
     .pop.profiles .it.there .hint { grid-column: 3 / -1; }
-    #todo .item .t { white-space: normal; overflow-wrap: anywhere; }
-    #todo button { min-width: 32px; height: 32px; }   /* for a finger */
+    #todo .item .t { padding: 4px 0; white-space: normal; overflow-wrap: anywhere; }
+    #todo .item { flex-wrap: wrap; }
+    /* drawn higher, so that it is nearer to its own words than to the next ones */
+    #todo .item .more { display: block; position: relative; top: -3px; flex-basis: 100%; font-size: 11px; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
+    #todo button { min-width: 28px; height: 28px; }   /* for a finger */
+    .offer button { min-width: 32px; height: 32px; }
+    .offer .ic, .offer .t { margin-top: 6px; }   /* level with them: a line of it is 20 px high */
   }
 
   /* last on purpose: an author display rule (.pane is flex) would otherwise override the hidden attribute */
@@ -715,7 +742,7 @@ ${glyphCss}
   /* its buttons first, a hair under the view's title */
   body.bare .empty { padding: 4px 12px 0; height: 100%; box-sizing: border-box; display: flex; flex-direction: column; }
   body.bare #past { flex: 1; min-height: 0; display: flex; flex-direction: column; margin-top: 0; }
-  body.bare #past .rows { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; }   /* kept in place by windowsChanged, as Safari does nothing of the kind */
+  body.bare #past .rows { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; }   /* kept in place by sessionsAgain, as Safari does nothing of the kind */
   /* the switch: the same in every part, which test/switch.test.js checks (note 101, One switch for every tab): a box with
      a square knob, off at the left, on at the right in the button colour, and neither (rows that differ) dashed with the
      knob half way. Last here, so that no button rule of this page (the index panel's head) restyles it */
@@ -735,6 +762,7 @@ ${glyphCss}
 <body>
   <div id="nt-anchor" aria-hidden="true"></div>
   <div id="todo" hidden><input id="todo-new" type="text" maxlength="${LONGEST}" placeholder="Add a to-do…" aria-label="Add a to-do"><div class="items"></div></div>
+  <div id="heard" role="status"></div>
   <div id="tabs"><div id="add" title="New tab" role="button" tabindex="0" aria-haspopup="menu" aria-expanded="false">+</div></div>
   ${runs}<div id="panes"><div class="empty" id="empty"><div id="past" hidden></div></div></div>
   <div id="secret" role="alert" hidden><div class="say"></div><div class="found"></div><div class="why" hidden></div><div class="acts"><button type="button" class="primary" data-act="send">Send anyway</button><button type="button" data-act="allow">Not a secret</button><button type="button" data-act="folderOff" title="Turn the secret check off for this tab's folder, in its .vscode/settings.json, and send">Off for this repo</button><button type="button" data-act="edit">Edit</button><button type="button" data-act="why">Why?</button></div></div>
@@ -822,7 +850,10 @@ ${glyphCss}
   const onGatewayTab = (t) => !!(t && t.kind === 'claude' && t.profile && t.profile.way === 'gateway');
 
   // static artwork: never built from data
+  const BELL = '<path fill="currentColor" stroke="none" d="M8 1.5a4 4 0 0 0-4 4v2.6L2.8 10.5V12h10.4v-1.5L12 8.1V5.5a4 4 0 0 0-4-4zM6.5 13a1.5 1.5 0 0 0 3 0z"/>';   // as the Teams part's reminders have it
   const SVG = {
+    bell: '<svg viewBox="0 0 16 16">' + BELL + '</svg>',
+    bellOff: '<svg viewBox="0 0 16 16">' + BELL + '<path stroke-width="1.5" d="M2 2l12 12"/></svg>',
     clip: '<svg viewBox="0 0 16 16"><path transform="rotate(45 8 8)" d="M3.5 4.5V10a4.5 4.5 0 0 0 9 0V4.5a3 3 0 0 0-6 0v5a1.5 1.5 0 0 0 3 0V6"/></svg>',
     slash: '<svg viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="2"/><path d="M9.5 4.5l-3 7"/></svg>',
     clock: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.2 1.4"/></svg>',
@@ -854,7 +885,7 @@ ${glyphCss}
   const RING = 2 * Math.PI * 6;
 
   ${renderMarkdown.toString()}
-  const openTarget = (target) => vscode.postMessage({ type: 'open', target });
+  const openTarget = (target) => vscode.postMessage({ type: 'open', target, sid: active });   // a link in a chat that is seen: in the tab in front
   const drawn = (text) => renderMarkdown(text, document, openTarget);
   ${fileLinks.toString()}
   // the files named in a message, each a link once the host has said it is there (note 220)
@@ -970,13 +1001,14 @@ ${glyphCss}
   // user's windows read; what is done here shows at once, and the host's list, right behind it, is the one that counts
   const $todo = $('todo'), $todoNew = $('todo-new'), $todos = $todo.querySelector('.items');
   let todos = [], todoFault = '';
+  let todoAlerts = true, todoWhy = '';   // whether to-dos alert, and why the words that wait to be read for a time still do
   const todoLines = new Map();   // by the to-do's id, its line. It is kept: a button drawn anew while pressed gets no click
   let todoGone = null;    // the one removed last, while it can be put back: { one, before: which came after it, line, sure }
   let todoTicked = null;  // the one copied just now: { id }
   let todoAdded = false;  // one was added here: at the end, to be brought in sight with the next list
   const askTodo = (what, more) => vscode.postMessage({ type: 'todo', do: what, ...more });
   function todoCame(m) {
-    todos = m.items; todoFault = m.error; $todo.hidden = false;
+    todos = m.items; todoFault = m.error; todoAlerts = m.alerts !== false; todoWhy = m.why || ''; $todo.hidden = false;
     if (todoGone) {
       const { id } = todoGone.one, there = todos.some((x) => x.id === id);
       if (!there) todoGone.sure = true;
@@ -995,15 +1027,29 @@ ${glyphCss}
     if (e.key !== 'Enter' || e.isComposing) return;
     e.preventDefault();
     const text = $todoNew.value.trim(); $todoNew.value = '';
-    if (text) { askTodo('add', { text }); todoAdded = true; }
+    if (text) { askTodo('add', { text, zone: todoZone() }); todoAdded = true; }
   });
+  /** The time zone of this screen: the window's own may run on a machine in another. */
+  const todoZone = () => new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  /** When an alert is due, "Fri, Jan 1, 10:04 PM": never "tomorrow", which it says for days. With its year, where that is far off. */
+  function todoWhen(due) {
+    const isFar = Math.abs(due - Date.now()) > 300 * 86400000;
+    return new Date(due).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', ...(isFar && { year: 'numeric' }) });
+  }
+  /** Tells a screen reader, in a place that was there before: what comes together with its place may go unheard. */
+  function readOut(text) {
+    const place = $('heard'); place.textContent = text;
+    setTimeout(() => { if (place.textContent === text) place.textContent = ''; }, 5000);   // not there to be come across later
+  }
   /**
    * The lines as they are now, each changed in place, and none moved that stays; but not while one is being edited, which
-   * ends in this. The keyboard goes to the box when what it was on is gone.
+   * ends in this. The keyboard goes to the box when what it was on is gone. Those that start to alert are told to a screen
+   * reader, and the first of them is brought in sight.
    */
   function drawTodos() {
     if ($todos.querySelector('input')) return;
     const held = $todos.contains(document.activeElement), lines = [];
+    const starts = todos.filter((x) => x.rings && !(todoLines.has(x.id) && todoLines.get(x.id).line.classList.contains('rings')));
     if (todoFault) {
       const said = $todos.querySelector('.fault'), f = said && said.textContent === todoFault ? said : el('div', 'fault', todoFault);
       f.setAttribute('role', 'alert'); lines.push(f);
@@ -1017,23 +1063,40 @@ ${glyphCss}
     for (const n of [...$todos.children]) if (!lines.includes(n)) n.remove();
     lines.forEach((n, i) => { if ($todos.children[i] !== n) $todos.insertBefore(n, $todos.children[i] || null); });
     if (held && !$todos.contains(document.activeElement)) $todoNew.focus();
+    if (starts.length) { todoLines.get(starts[0].id).line.scrollIntoView({ block: 'nearest' }); readOut('To-do alert: ' + starts.map((x) => x.text).join('; ')); }
   }
   function todoLine(x) {
     if (!todoLines.has(x.id)) todoLines.set(x.id, newTodoLine(x.id));
-    const { line, words, copy, remove } = todoLines.get(x.id), ticked = !!todoTicked && todoTicked.id === x.id;
+    const { line, words, bell, copy, remove, more } = todoLines.get(x.id), ticked = !!todoTicked && todoTicked.id === x.id, alert = todoAlerts && x.alert;
+    const by = x.by === 'agent' ? 'Left here by an agent' : '', unread = x.typed && todoWhy ? 'Not read for a time yet: ' + todoWhy : '';
     const says = (b, title, label) => { b.title = title; b.setAttribute('aria-label', label + ': ' + x.text); };
-    line.classList.toggle('copied', x.copied); words.textContent = x.text; says(words, x.text + '\\nDouble-click to edit', 'Edit');
-    const again = x.copied ? 'Copied already. Copy again' : 'Copy';
+    line.classList.toggle('copied', x.copied); line.classList.toggle('rings', !!x.rings); words.textContent = x.text;
+    says(words, [x.text, by, unread, x.rings ? 'Click to stop the alert' : '', 'Double-click to edit'].filter(Boolean).join('\\n'), x.rings ? 'Stop the alert' : 'Edit');
+    bell.hidden = !alert || !!alert.seen;
+    const when = bell.hidden ? '' : (alert.off ? 'Switched off. It was set for ' : x.rings ? 'Alerting since ' : 'Alerts on ') + todoWhen(alert.due);
+    if (when) {
+      const does = 'Click to switch it ' + (alert.off ? 'on' : 'off');
+      says(bell, when + '\\n' + does, when + '. ' + does); bell.innerHTML = alert.off ? SVG.bellOff : SVG.bell;
+    }
+    more.textContent = [when, unread, by].filter(Boolean).join('. ');   // what only a hover tells, for a screen that has none
+    const without = alert && alert.said.length ? ' without ' + alert.said.map((piece) => '"' + piece + '"').join(' and ') : '', again = (x.copied ? 'Copied already. Copy again' : 'Copy') + without;
     says(copy, again, ticked ? 'Copied' : again); says(remove, 'Remove', 'Remove');
     if (ticked) copy.textContent = '✓'; else copy.innerHTML = SVG.copy;
     return line;
   }
   function newTodoLine(id) {
-    const line = el('div', 'item'), words = el('span', 't'), now = () => todos.find((x) => x.id === id); line.dataset.id = id;
+    const line = el('div', 'item'), words = el('span', 't'), more = el('span', 'more'), now = () => todos.find((x) => x.id === id); line.dataset.id = id;
     words.dataset.does = 'edit'; words.tabIndex = 0; words.setAttribute('role', 'button');
+    const stops = () => { const { rings } = now(); if (rings) askTodo('seen', { id }); return !!rings; };   // whether it did
+    words.addEventListener('click', stops);
     words.addEventListener('dblclick', () => editTodo(now(), words));
-    words.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); editTodo(now(), words); } });
+    words.addEventListener('keydown', (e) => {
+      const edits = e.key === 'Enter' || e.key === 'F2';
+      if ((edits || e.key === ' ') && (stops() || edits)) e.preventDefault();
+      if (edits) editTodo(now(), words);
+    });
     const button = (does, go) => { const b = el('button'); b.type = 'button'; b.dataset.does = does; b.addEventListener('click', go); return b; };
+    const bell = button('bell', () => askTodo('bell', { id, off: !now().alert.off }));
     const copy = button('copy', () => askTodo('copy', { id }));   // the tick comes with the answer, once it is on the clipboard
     const remove = button('remove', () => {
       const held = line.contains(document.activeElement), one = now(), next = todos[todos.indexOf(one) + 1];
@@ -1046,8 +1109,8 @@ ${glyphCss}
       setTimeout(() => { if (todoGone === gone) noTodoGone(); }, 8000);
     });
     remove.textContent = '×';
-    line.append(words, copy, remove);
-    return { line, words, copy, remove };
+    line.append(words, bell, copy, remove, more);
+    return { line, words, bell, copy, remove, more };
   }
   function noTodoGone() { todoGone = null; drawTodos(); }
   /** The words of one, to type over in its line: Enter, or a click elsewhere, keeps what is typed; Escape doesn't. */
@@ -1057,7 +1120,7 @@ ${glyphCss}
     const end = (keep, held) => {
       if (done) return; done = true;
       const text = box.value.trim(); box.replaceWith(words);
-      if (keep && text && text !== x.text) { askTodo('edit', { id: x.id, text }); todos = todos.map((y) => (y.id === x.id ? { ...y, text } : y)); }
+      if (keep && text && text !== x.text) { askTodo('edit', { id: x.id, text, zone: todoZone() }); todos = todos.map((y) => (y.id === x.id ? { id: y.id, text, copied: y.copied } : y)); }
       if (held) words.focus();
       drawTodos();
     };
@@ -1093,19 +1156,22 @@ ${glyphCss}
   const saidOf = (what, name) => { const all = explorer.repos && explorer.repos[what]; return all && Object.prototype.hasOwnProperty.call(all, name) ? all[name] : ''; };
   // why one of the rest is grey, by its file, and which one a chat has itself of the company's skills, by its name
   const greyOf = (file) => saidOf('grey', file), replacedBy = (name) => saidOf('replaced', name);
-  // a tab's label: its name, and how many its list has; the headings among the rules are none, nor a repo's grey rows
-  const etabLabel = (k) => ETABS.find((t) => t[0] === k)[1] + ' ' + nodesOf(k).reduce((sum, n) => sum + n.rows[inNode(k)].filter((x) => !x.grey).length, restOf(k).length);
+  // what a tab's list is of; and how many it has, which its tooltip alone says (Sean, 2026-12-31): the headings among the
+  // rules are none, nor a repo's grey rows
+  const thingsOf = (k) => (k === 'mcp' ? 'MCP servers' : k);
+  const howMany = (k) => nodesOf(k).reduce((sum, n) => sum + n.rows[inNode(k)].filter((x) => !x.grey).length, restOf(k).length);
+  const etabHint = (k) => { const n = howMany(k); return n + ' ' + (n === 1 ? thingsOf(k).slice(0, -1) : thingsOf(k)); };
   function drawPast(focus) {
     const had = pastFind && document.activeElement === pastFind ? [pastFind.selectionStart, pastFind.selectionEnd] : null;
     const box = $('past'); box.hidden = false; box.textContent = '';
     const hd = el('div', 'hd etabs');
-    for (const [k] of ETABS) {
-      const b = el('button', 'etab' + (k === etabOn ? ' on' : ''), etabLabel(k));
+    for (const [k, name] of ETABS) {
+      const b = el('button', 'etab' + (k === etabOn ? ' on' : ''), name); b.title = etabHint(k);
       b.addEventListener('click', () => { if (k === etabOn) return; etabOn = k; vscode.postMessage({ type: 'explorerTab', tab: k }); drawPast(true); });
       hd.append(b);
     }
     const again = el('button', 'refresh', '↻'); again.title = 'Read the lists again'; again.addEventListener('click', () => vscode.postMessage({ type: 'pastRefresh' })); hd.append(again);
-    const find = document.createElement('input'); find.placeholder = 'Search ' + ETABS.find((t) => t[0] === etabOn)[1].toLowerCase().replace('mcp', 'MCP servers') + '…'; find.value = pastFilter;
+    const find = document.createElement('input'); find.placeholder = 'Search ' + thingsOf(etabOn) + '…'; find.value = pastFilter;
     const rows = el('div', 'rows');
     const show = () => {
       const q = find.value.trim().toLowerCase(); pastFilter = find.value; let parent = null;
@@ -1163,26 +1229,21 @@ ${glyphCss}
     r.title = tipOf(p, p.title, p.file, p.size);
   }
   /**
-   * Those told anew ('waits', note 232; 'windows'), in the rows as they stand: drawn again, the list would lose a
-   * copy's name being typed (askForkName).
-   */
-  function saySessions() {
-    const rows = new Map([...$('past').querySelectorAll('.row[data-key]')].map((r) => [r.dataset.key, r]));
-    for (const p of explorer.sessions) if (rows.has(p.key)) saySession(rows.get(p.key), p);
-  }
-  /**
    * A child of box for each x of a list, in its order, from the one at "from" on: the one that is there by its key,
    * else a new one (make), and say(n, x) has it show x. Those of none go first, so what stays is the same node, and
-   * moves only where the order has changed: a click on its way, the keyboard and the scroll keep their place.
+   * moves only where the order has changed: a click on its way, the keyboard and the scroll keep their place. The one
+   * with the keyboard would lose it by a move: the others move past it. Gives those put in place.
    */
   function keepNodes(box, from, list, key, make, say) {
     const had = new Map([...box.children].filter((n) => n.dataset.k).map((n) => [n.dataset.k, n])), keys = list.map((x) => String(key(x)));
+    const placed = [], put = (n, before) => { box.insertBefore(n, before); placed.push(n); };
     for (const [k, n] of had) if (!keys.includes(k)) n.remove();
     list.forEach((x, i) => {
-      const n = had.get(keys[i]) || make(x), at = box.children[from + i] || null;
+      const n = had.get(keys[i]) || make(x), at = () => box.children[from + i] || null;
       n.dataset.k = keys[i]; say(n, x);
-      if (n !== at) box.insertBefore(n, at);
+      if (n.contains(document.activeElement)) { const next = n.nextSibling; while (at() !== n) put(at(), next); } else if (n !== at()) put(n, at());
     });
+    return placed;
   }
   // One of the user's other windows (note 225) in a list of sessions, g: its name and how many chats it has, then a row
   // for each, or a line on why they aren't there. sayChat: what a row r has of its chat x, on hover and for the search
@@ -1194,16 +1255,14 @@ ${glyphCss}
   }
   function sayChat(r, g, x) { r.title = [x.title, x.word].filter(Boolean).join('\\n'); r.dataset.t = [x.title, g.said, x.word].join(' ').toLowerCase(); }
   const openOther = (g, x) => vscode.postMessage({ type: 'openOther', pid: g.pid, chat: x.sid });
-  /** Those windows in the sidebar, above this folder's sessions. */
-  function windowRows(rows) {
-    keepNodes(rows, 0, explorer.windows, (g) => g.pid, newWindow, (w, g) => {
-      const newRow = (x) => { const r = el('div', 'row'); r.append(el('span'), el('span', 't'), el('span')); r.addEventListener('click', () => openOther(g, x)); return r; };
-      sayWindow(w, g); w.firstChild.title = g.head;   // one line here, however long
-      keepNodes(w, 1, g.rows, (x) => x.sid, newRow, (r, x) => {
-        if (r.dataset.kind !== x.kind) { r.dataset.kind = x.kind; r.firstChild.replaceWith(badge(x.kind)); }
-        const [, t, is] = r.children; t.textContent = x.title || '(untitled)'; is.textContent = x.word; is.className = x.state === 'waits' ? 'w waits' : 'w';
-        sayChat(r, g, x);
-      });
+  /** Such a one in the sidebar, w. */
+  function sayGroup(w, g) {
+    const newRow = (x) => { const r = el('div', 'row'); r.append(el('span'), el('span', 't'), el('span')); r.addEventListener('click', () => openOther(g, x)); return r; };
+    sayWindow(w, g); w.firstChild.title = g.head;   // one line here, however long
+    keepNodes(w, 1, g.rows, (x) => x.sid, newRow, (r, x) => {
+      if (r.dataset.kind !== x.kind) { r.dataset.kind = x.kind; r.firstChild.replaceWith(badge(x.kind)); }
+      const [, t, is] = r.children; t.textContent = x.title || '(untitled)'; is.textContent = x.word; is.className = x.state === 'waits' ? 'w waits' : 'w';
+      sayChat(r, g, x);
     });
   }
   /** One in the "+" list, or above every session there: its rows as the others, for the keys too. */
@@ -1223,38 +1282,48 @@ ${glyphCss}
     for (const r of rows) r.hidden = !!q && !r.dataset.t.includes(q);
     w.hidden = !!q && rows.every((r) => r.hidden);
   }
+  /** A past session's row, for saySession to fill: a click opens it. */
+  function newSession({ key, kind }) {
+    const r = el('div', 'row'), says = (type, x) => vscode.postMessage({ type, key, ...x });
+    const button = (cls, sign, title, does) => { const b = el('button', cls, sign); b.title = title; b.addEventListener('click', (e) => { e.stopPropagation(); does(b); }); return b; };
+    r.append(badge(kind), el('span', 't'), el('span', 'w'), button('rename', '✎', 'Rename this session', () => says('renamePast')));
+    if (kind === 'claude') {   // Codex's SDK cannot fork a thread
+      r.append(button('fork', '⑂', 'Fork: open a copy of this session in a new tab; this one is left as it is', (b) => askForkName(b, r.querySelector('.t').textContent + ' (fork)', (title) => says('forkPast', { title }))));
+    }
+    r.addEventListener('click', () => says('openPast'));
+    return r;
+  }
+  /** The Sessions list in its box, in the rows that stand there: the user's other windows, then this folder's sessions, or
+   *  why there are none. Gives the rows put in place. */
+  function sessionRows(rows) {
+    const { windows, sessions, failed } = explorer, none = rows.querySelector('.none'); if (none) none.remove();
+    const placed = keepNodes(rows, 0, [...windows, ...sessions], (x) => x.pid || x.key, (x) => (x.pid ? newWindow(x) : newSession(x)), (n, x) => (x.pid ? sayGroup(n, x) : saySession(n, x)));
+    if (!sessions.length) rows.append(el('div', 'none', failed.length ? 'The sessions of ' + failed.map((k) => (k === 'claude' ? 'Claude Code' : 'Codex')).join(' and ') + ' could not be read.' : 'No past sessions in this folder.'));
+    return placed;
+  }
   /**
-   * They are told anew ('windows'): the groups, and in which of them a session of this folder is open, with the name of
-   * its tab there, which the row keeps once that has closed. The row on top of what he has scrolled to stays where it
-   * is, whatever comes or goes above it.
+   * The list once something in it has changed, drawn in what stands: drawn anew, it would lose a copy's name being typed
+   * (askForkName). Of the rows in sight where he has scrolled to, the first that keeps its place among the others stays
+   * where it is, whatever comes or goes above it.
    */
-  function windowsChanged(m) {
-    explorer.windows = m.windows || [];
-    for (const p of explorer.sessions) { const { elsewhere, title = p.title } = m.there[p.key] || {}; Object.assign(p, { elsewhere, title }); }
+  function sessionsAgain() {
     const rows = etabOn === 'sessions' && $('past').querySelector('.rows'); if (!rows) return;   // drawn as the list is
     const placeOf = (n) => n.getBoundingClientRect(), { top } = placeOf(rows);
     const seen = rows.scrollTop ? [...rows.querySelectorAll('.row')].map((r) => [r, placeOf(r)]).filter(([, at]) => at.bottom > top) : [];
-    windowRows(rows); saySessions(); pastShow();
-    const stays = seen.find(([r]) => r.isConnected && !r.hidden); if (stays) rows.scrollTop += placeOf(stays[0]).top - stays[1].top;
+    const placed = sessionRows(rows); pastShow();
+    const stays = seen.find(([r]) => r.isConnected && !r.hidden && !placed.includes(r)); if (stays) rows.scrollTop += placeOf(stays[0]).top - stays[1].top;
   }
-  function sessionRows(rows) {
-    const list = explorer.sessions, failed = explorer.failed;
-    windowRows(rows);
-    for (const p of list) {
-      const r = el('div', 'row'); r.dataset.key = p.key;
-      r.append(badge(p.kind), el('span', 't'), el('span', 'w')); saySession(r, p);
-      const rn = el('button', 'rename', '✎'); rn.title = 'Rename this session';
-      rn.addEventListener('click', (e) => { e.stopPropagation(); vscode.postMessage({ type: 'renamePast', key: p.key }); });
-      r.append(rn);
-      if (p.kind === 'claude') {   // Codex's SDK cannot fork a thread
-        const f = el('button', 'fork', '⑂'); f.title = 'Fork: open a copy of this session in a new tab; this one is left as it is';
-        f.addEventListener('click', (e) => { e.stopPropagation(); askForkName(f, (p.title || '(untitled)') + ' (fork)', (title) => vscode.postMessage({ type: 'forkPast', key: p.key, title })); });
-        r.append(f);
-      }
-      r.addEventListener('click', () => vscode.postMessage({ type: 'openPast', key: p.key }));
-      rows.append(r);
-    }
-    if (!list.length) rows.append(el('div', 'none', failed.length ? 'The sessions of ' + failed.map((k) => (k === 'claude' ? 'Claude Code' : 'Codex')).join(' and ') + ' could not be read.' : 'No past sessions in this folder.'));
+  /** The sessions are told anew ('sessions'): one has come or gone, one has another name, or a tab on one has opened or closed. */
+  function sessionsChanged({ sessions, failed, waits, windows = [] }) {
+    Object.assign(explorer, { sessions, failed, waits, windows });
+    numberTabs(); sessionsAgain();
+  }
+  /** The other windows are ('windows'): the groups, and in which of them a session of this folder is open, with the name
+   *  of its tab there, which the row keeps once that has closed. */
+  function windowsChanged(m) {
+    explorer.windows = m.windows || [];
+    for (const p of explorer.sessions) { const { elsewhere, title = p.title } = m.there[p.key] || {}; Object.assign(p, { elsewhere, title }); }
+    sessionsAgain();
   }
   // an on/off switch at a row's right edge (not a left checkbox), so every switch lines up in one column: Agentic Works' one
   // switch, a knob and no word (note 101, One switch for every tab); its tooltip says what a click does. flip is called with
@@ -1330,7 +1399,7 @@ ${glyphCss}
     }
     if (!explorer.rules.length) rows.append(el('div', 'none', 'No rules here.'));
   }
-  // told again (a switch, a setting, a rule's file, the tab in front): each tab's number is written, and while the
+  // told again (a switch, a setting, a rule's file, the tab in front): each tab's tooltip is written, and while the
   // rules show, they alone are drawn again, unless they are the ones drawn last. So the list that shows stays where it
   // was scrolled, the search as it is and the keyboard on its line's switch, and no press on a switch is lost to a
   // message that changes nothing. With every list (the view comes back, ↻) that goes for the rules alone: another tab's
@@ -1339,7 +1408,7 @@ ${glyphCss}
     numberTabs();
     if (etabOn === 'rules' && JSON.stringify(explorer.rules) !== rulesDrawn) rowsAgain(ruleRows);
   }
-  function numberTabs() { $('past').querySelectorAll('.etab').forEach((b, i) => { b.textContent = etabLabel(ETABS[i][0]); }); }
+  function numberTabs() { $('past').querySelectorAll('.etab').forEach((b, i) => { b.title = etabHint(ETABS[i][0]); }); }
   // the rows of the list that shows, drawn anew by draw: the keyboard stays on the switch of the line it was on, found
   // by what says which line that is (a rule's id, a node, or a skill's file; its name, where it has no file)
   function rowsAgain(draw) {
@@ -1395,7 +1464,7 @@ ${glyphCss}
       rows.append(r);
       skillFiles(rows, r, x, x.group);
     }
-    if (!below.length && !nodes.length && !catalog) rows.append(el('div', 'none', 'No ' + ETABS.find((t) => t[0] === k)[1].toLowerCase().replace('mcp', 'MCP servers') + ' here.'));
+    if (!below.length && !nodes.length && !catalog) rows.append(el('div', 'none', 'No ' + thingsOf(k) + ' here.'));
   }
   // a skill of more than its SKILL.md is a node: the twisty of its row r shows its files under it, each to open
   function skillFiles(rows, r, x, isIn) {
@@ -1585,7 +1654,7 @@ ${glyphCss}
     const dock = el('div', 'dock'); dock.hidden = true;  // prompts waiting on the user: see dockIt
     root.append(pinned, log, jump, dock, work, subs, bgs, mx, ix, pu); $panes.append(root);
     const sent = [];                                // what the user has sent in this tab, oldest first, for the arrow keys
-    const p = { sid: tab.id, sent, hist: null, root, log, jump, dock, pinned, pinnedTo: null, pinRaf: 0, due: false, go: false, at: 0, fresh: [], work, ring, wi, wiBroken: '', what, topic, took, endTopic, topicLine, holdTopic: false, editing: null, subs, subsOpen: false, bgs, bgsOpen: false, tasks, taskRows: new Map(), mx, mxOpen: false, mxData: null, mxSort: { key: 'cost', dir: -1 }, ix, ixOpen: false, ixData: null, ixTimer: null, pu, puOpen: false, doing: '', cards: new Map(), settles: new Map(), live: null, liveText: '', tools: {}, queued: {}, edits: new Map(), tail: [], tldr: null, draft: '', shots: [], handed: false, sentAnyway: new Set(), kind: tab.kind, answer: '', stick: true };
+    const p = { sid: tab.id, sent, hist: null, root, log, jump, dock, pinned, pinnedTo: null, pinRaf: 0, due: false, go: false, at: 0, fresh: [], work, ring, wi, wiBroken: '', what, topic, took, endTopic, topicLine, holdTopic: false, editing: null, offer: null, subs, subsOpen: false, bgs, bgsOpen: false, tasks, taskRows: new Map(), mx, mxOpen: false, mxData: null, mxSort: { key: 'cost', dir: -1 }, ix, ixOpen: false, ixData: null, ixTimer: null, pu, puOpen: false, doing: '', cards: new Map(), settles: new Map(), live: null, liveText: '', tools: {}, queued: {}, edits: new Map(), tail: [], tldr: null, draft: '', shots: [], handed: false, sentAnyway: new Set(), kind: tab.kind, answer: '', stick: true };
     // The transcript keeps to its end until the user scrolls away from it, and returns to keeping to it when they scroll
     // back. It is held there when the pane changes size too: a page is given its transcript before it has its final shape.
     // A scroll is told of a frame later, the page's own too, when more can be below than there was. So one that isn't at its
@@ -1628,6 +1697,7 @@ ${glyphCss}
     if (ed) { if (busy !== (ed.box.parentNode === p.topic)) moveBox(p, busy); p.topic.hidden = !busy; }
     else { p.topic.textContent = topic; p.topic.title = topicTip(topic); p.topic.hidden = !topic; }
     placeTopic(p, !busy && t && typeof t.topic === 'string' ? t.topic : '');   // between turns, at the transcript's end
+    placeOffer(p, t && t.offer);
     if (ed) keepBox(ed, keep);
     // where the line names what runs in the background, the words open their list, each task with a Stop of its own; their
     // tooltip is the line's, each task by name, and says so
@@ -1713,6 +1783,36 @@ ${glyphCss}
     }
     if (into === line) { line.append(span); if (end) p.log.insertBefore(line, end); else p.log.append(line); } else { line.remove(); into.prepend(span); }
     pin(p);   // the transcript keeps to its end, as for anything new in it
+  }
+  /**
+   * The to-do that an answer leaves the user (note 290), { text } or, once it is on the list, { text, due }: under the
+   * line of the last turn and a part of it, so that line is still last for the topic (placeTopic). It goes along to the
+   * line of a later turn, one that began by itself. Drawn anew only when it is another: a button that is replaced while
+   * it is pressed hears no click.
+   */
+  function placeOffer(p, offer) {
+    let line = offer ? p.log.lastElementChild : null;
+    while (line && !line.classList.contains('result')) line = line.previousElementSibling;
+    const was = p.offer, is = line ? JSON.stringify(offer) : '';
+    if (was ? was.is === is && was.box.parentNode === line : !line) return;
+    const held = !!was && was.box.contains(document.activeElement);
+    if (was && was.is !== is) { was.box.remove(); p.offer = null; }
+    if (line) { if (!p.offer) p.offer = { is, box: offerBox(p.sid, offer) }; line.append(p.offer.box); }
+    if (held) $input.focus();   // the button it was on has gone, or has moved, which takes it off the keyboard too
+    pin(p);
+  }
+  function offerBox(sid, { text, due }) {
+    const box = el('div', 'offer' + (due ? ' added' : '')), bell = el('span', 'ic'), reads = due ? 'Added to your to-dos. Alerts on ' + todoWhen(due) : text; bell.innerHTML = SVG.bell;
+    box.append(bell, el('span', 't', reads));
+    box.title = due ? text : 'What the answer leaves you to do later';   // without one, the turn's cost would show on hover
+    if (due) { readOut(reads); return box; }
+    for (const [does, reads, title] of [['add', 'Add to-do', 'Put it on the to-do list at the top of the side bar, with its alert'], ['drop', '×', 'Close']]) {
+      const b = el('button', does === 'add' ? 'add' : 'close', reads); b.type = 'button'; b.title = title;
+      if (does === 'drop') b.setAttribute('aria-label', title);
+      b.addEventListener('click', () => vscode.postMessage({ type: 'offer', sid, do: does, text, zone: todoZone() }));
+      box.append(b);
+    }
+    return box;
   }
   /**
    * The topic changed where it is (Sean, 2026-12-07: "atm, when clicking the current topic, it uses the vscodes' top entry
@@ -4809,7 +4909,8 @@ ${glyphCss}
     else if (m.type === 'todo') todoCame(m);
     else if (m.type === 'rules') { explorer.rules = m.rules || []; rulesChanged(); }
     else if (m.type === 'repos') reposChanged(m.repos);
-    else if (m.type === 'waits') { explorer.waits = m.waits || {}; saySessions(); }
+    else if (m.type === 'sessions') sessionsChanged(m);
+    else if (m.type === 'waits') { explorer.waits = m.waits || {}; sessionsAgain(); }
     else if (m.type === 'windows') windowsChanged(m);
     else if (m.type === 'trim') trimChanged(m.trim);
     else if (m.type === 'keep') keepChanged(m.keep);
@@ -4858,7 +4959,7 @@ ${glyphCss}
     }
   });
   $send.innerHTML = SVG.up;
-  vscode.postMessage(Object.assign({ type: 'ready' }, SHARED ? { key: SHARED.key } : {}));   // another page may have its place by the time that is heard
+  vscode.postMessage(Object.assign({ type: 'ready', zone: todoZone() }, SHARED ? { key: SHARED.key } : {}));   // another page may have its place by the time that is heard
 })();
 </script></body></html>`;
 }

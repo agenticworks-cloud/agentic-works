@@ -64,9 +64,9 @@ The same chat shows two things a rule for chats has to handle:
 ## Non-goals
 
 - **Judging what a message asks.** An agent that reads messages and keeps only real asks is later, as in note 320's
-  *Later: agent-based rules*. It would also tell an unrelated post from an answer. (Since 1.1.50 a small model moves the
-  rows it is sure ask nothing of him to *Not for you*: [note 610](610-needs-you.rules.md). It doesn't tell an unrelated
-  post from an answer.)
+  *Later: agent-based rules*. It would also tell an unrelated post from an answer. (Since 1.1.50 a small model takes out
+  the rows it is sure ask nothing of him, until 2026-12-31 to a folded list, *Not for you*:
+  [note 610](610-needs-you.rules.md). It doesn't tell an unrelated post from an answer.)
 - **Unread channel posts beyond @mentions.** The Teams part does not track read state for channels.
 - **Chats beyond the 50 most recently active.** The chat list's limit stays. (Since 1.1.43 each press of *More chats…*
   reads 50 more, until a reload or a sign-out, and Needs you judges every chat read:
@@ -180,8 +180,8 @@ Also *(my calls)*:
   menu's words name the other choice, so the line shows the one in force)*.
 - **Each rule may be switched off** ([note 613](613-needs-you.rule-switches.md)): `teams.needsYou.oneToOne`,
   `.groupMentions` and `.channelMentions`, user settings, on by default.
-  - A rule that is off takes its rows out of Needs you, and with them the badge's count, *Not for you*, the TL;DR
-    runs, Clear all and the TL;DR that Ask and the copies hold.
+  - A rule that is off takes its rows out of Needs you, and with them the badge's count, the TL;DR runs and the TL;DR
+    that Ask and the copies hold.
   - The checks and the records go on as before, and what he reads and is done with is still written so. So what still
     waits is there when the rule is on again.
   - The heading says "1 rule off" or "2 rules off", the empty line and `needs-you.teams` name them, and with no rule
@@ -195,9 +195,9 @@ Also *(my calls)*:
 
 ### The badge
 
-- **It counts Needs you's rows** *(Sean)*, one per chat or channel. There's no badge when none count. Since 1.1.50 the
-  rows in *Not for you* don't count ([note 610](610-needs-you.rules.md)), and since 1.1.48 a due meeting's reminder
-  adds to it ([note 313](313-teams.calendar.md#reminders-designed-2026-12-18)).
+- **It counts Needs you's rows** *(Sean)*, one per chat or channel. There's no badge when none count. Since 1.1.50 a
+  row that the model is sure asks nothing of him isn't one ([note 610](610-needs-you.rules.md)), and since 1.1.48 a due
+  meeting's reminder adds to it ([note 313](313-teams.calendar.md#reminders-designed-2026-12-18)).
 - **Its tooltip names them**, newest first, at most three *(my call, as in Email)*: "2 chats need you: Ben Carter;
   Ops, Ana, Ben". Past three, it ends "; and 2 more".
 - **It shows from the window's start.** A hidden, empty tree view in the Teams container carries it, as Email's
@@ -232,20 +232,17 @@ Also *(my calls)*:
   once. A window whose folder names another account shows no rows and "Nothing needs you." The filter narrows it as
   it narrows Chats *(my call)*.
 - **Empty, the heading is a plain line** *(Sean, 2026-12-27: "need you folders on sidebars, they currently are still
-  clickable when empty. can we make it not clickable when empty?")*: no arrow, and a click, Enter and Space do
-  nothing. "Nothing needs you." or "Checking…" is under it, also when he had folded it, and his fold is back with the
-  next row *(my calls)*. Rows that only the filter hides count. A row in Not for you doesn't, since 2026-12-28 *(Sean:
-  "didn't we say that Needs you folder clicking will be disabled if there's nothing?"; it did until then, my call)*:
-  its line shows under the plain one, also when he had folded Needs you, and opens and closes with its own arrow. The
-  same goes for Email ([note 320](320-email.design.md)), Jira and Confluence ([note 621](621-needs-you.jira.md)) and
-  Repos ([note 512](512-repos.review-requests.md)). Built on the branch `needs-empty`, merged locally into main in
-  `e78a3daf` and included in 1.1.60, 2026-12-27. With no arrow the heading starts where the headings with none do
-  *(Sean, 2026-12-28: "[it] should be aligned to the CHATS level, right?")*: Chats here, the quick links in Email,
-  Workspaces in Repos; until then the arrow's place stayed empty before it. Built on the branch `needs-align`, from
-  local main at `452fbe33b`, merged locally into main in `06272bcf` and included in 1.1.62. Jira's and Confluence's,
-  which had been left as the headings around it have arrows, starts at the side bar's 8 px too *(Sean, 2026-12-28:
-  "jira has the same issue")*: branch `needs-align-jira`, from local main at `dc167ea4`, merged locally into main in
-  `d4bbccbd` and included in 1.1.62.
+  clickable when empty. can we make it not clickable when empty?")*: no arrow, and a click, Enter and Space do nothing.
+  "Nothing needs you." or "Checking…" is under it, also when he had folded it, and his fold is back with the next row
+  *(my calls)*. Rows that only the filter box hides count. The same goes for Email ([note 320](320-email.design.md)),
+  Jira and Confluence ([note 621](621-needs-you.jira.md)) and Repos ([note 512](512-repos.review-requests.md)). Built on
+  the branch `needs-empty`, merged locally into main in `e78a3daf` and included in 1.1.60, 2026-12-27. With no arrow the
+  heading starts where the headings with none do *(Sean, 2026-12-28: "[it] should be aligned to the CHATS level,
+  right?")*: Chats here, the quick links in Email, Workspaces in Repos; until then the arrow's place stayed empty before
+  it. Built on the branch `needs-align`, from local main at `452fbe33b`, merged locally into main in `06272bcf` and
+  included in 1.1.62. Jira's and Confluence's, which had been left as the headings around it have arrows, starts at the
+  side bar's 8 px too *(Sean, 2026-12-28: "jira has the same issue")*: branch `needs-align-jira`, from local main at
+  `dc167ea4`, merged locally into main in `d4bbccbd` and included in 1.1.62.
 - **The heading folds and opens with Enter and Space** as well as a click. Enter on Clear clears without opening the
   row, and a folded section's rows are skipped by the arrow keys *(my call)*.
 - **A row looks like a chat row** *(my call)*: the photo for a one-to-one (since 1.1.42 two photos for a group chat and
@@ -593,9 +590,9 @@ and its switch `agents.needsYouTldr.enabled` too (on at first):
 - **`~/.cache/agentic-works/needs-you.teams`** lists the rows in Needs you now, newest first: each one's name and ids,
   the message that keeps it there, and its TL;DR or "(no TL;DR yet)"; "Nothing needs you." when none do. It is written
   while this account's rows show and the copies (`teams.agentFiles`) and the switch are on, and goes at Sign Out, when
-  either is turned off, and when Teams is switched off. A conversation's copy has its TL;DR in its header too. Since
-  1.1.50 the list ends with the rows in *Not for you*, in a part of their own ([note 610](610-needs-you.rules.md),
-  *What a list's reader sees*).
+  either is turned off, and when Teams is switched off. A conversation's copy has its TL;DR in its header too. (From
+  1.1.50 until 2026-12-31 the list ended with the rows in *Not for you*: [note 610](610-needs-you.rules.md), *What a
+  list's reader sees*.)
 
 ## A reply that quotes him (2026-12-20)
 
@@ -659,10 +656,10 @@ messages it was for.
 - **The line goes quiet at once,** and within a second in his other windows and editors. A chat's line goes by Teams'
   read time or by how far he cleared, whichever is later. A newer message makes it bold again.
 - **Clear covers what he saw:** the message the row was drawn for, and the plain messages after it that the chat's own
-  line had by then, up to the last one it showed. The page sends the time of the row's message with the click, as
-  Clear all does. A message that came since and wasn't drawn yet stays, in a row of its own and on the line.
+  line had by then, up to the last one it showed. The page sends the time of the row's message with the click. A
+  message that came since and wasn't drawn yet stays, in a row of its own and on the line.
 - **The chat is marked read in Teams too** *(Sean, told that whoever sent it may then see "Seen", as when he opens the
-  chat here)*, so his phone goes quiet. *Not for you*'s Clear all does the same for each chat it clears.
+  chat here)*, so his phone goes quiet.
   - **Only over what he cleared.** Teams marks a whole chat, up to that moment. So the window he clicked in asks for a
     poll at once (with one out already, that one does), and at its end reads the chat's newest 50 messages once more,
     right before the mark. It marks the chat when those go back to the row he cleared and nobody else has written since.
@@ -695,31 +692,33 @@ messages it was for.
 **When he reads it** *(my calls, but where marked)*:
 
 - **Read means as far as the row's message,** by Teams' own read time: in its tab here, on his phone, or anywhere else.
-- **The row goes once the verdict on that message is no, or unsure** *(Sean)*, from Needs you and from *Not for you*
-  alike. The record keeps it (`done`), so it goes in every window and editor.
+- **The row goes once the verdict on that message is no, or unsure** *(Sean)*. The record keeps it (`done`), so it goes
+  in every window and editor.
 - **It stays while anything waits for him,** in that message or in an earlier one he has neither answered nor cleared
   since. That is a message the verdict says asks him something, one a question keeps up whatever the verdict
-  ([note 610](610-needs-you.rules.md), *Which rows go to the fold*), an earlier @mention with a question mark in it,
-  and one he said Needs me for. A run judges only the newest message, and its verdict takes the place of the one
-  before, so the record keeps the time of the latest that asked (`asked`). The row is where its latest verdict puts it:
-  it can wait in *Not for you*. *(Since [note 612](612-needs-you.in-your-own-words.md), the record also keeps the
-  messages that newer ones replaced, ten at most, whether he has a rule or not: when a rule of his own words lets the
-  newest go, the row is again what it was for before.)*
+  ([note 610](610-needs-you.rules.md), *Which rows leave Needs you*), and an earlier @mention with a question mark in
+  it. A run judges only the newest message, and its verdict takes the place of the one before, so the record keeps the
+  time of the latest that asked (`asked`). *(Since [note 612](612-needs-you.in-your-own-words.md) it also keeps the
+  messages that newer ones replaced, ten at most. When the newest is let go, by a rule of his own words or, since
+  2026-12-31, as the model is sure it asks nothing, the row is again what it was for before, read or not. Until then an
+  ask under an FYI could wait in *Not for you*
+  ([note 610](610-needs-you.rules.md#no-folded-list-any-more-2026-12-31)).)*
 - **An answer he gives on his phone** ends an ask in a one-to-one also when they have written again before the next
   poll: while an ask waits there, a new last message has the chat read once. The list alone has only that last
   message.
 - **It stays until it is judged** *(Sean)*. One he read before its verdict came goes when that comes.
-- **Only while rows are judged.** With *Not for you*, the TL;DRs or the Agents part off, reading takes out only a group
-  chat's new messages, as before. A row that left by being read stays out when one of those is switched off later.
+- **Only while rows are judged.** With *What asks nothing leaves Needs you*, the TL;DRs or the Agents part off, reading
+  takes out only a group chat's new messages, as before. A row that left by being read stays out when one of those is
+  switched off later.
 - **A newer message that counts brings the row back,** and is judged afresh.
 - **Its TL;DR stays in Ask and in the chat's copy,** since he has just opened the chat. A cleared row's goes, as before.
 - **A channel has no read time in Teams.** Its mention counts as read when the channel's tab is the one he is in
   (since 2026-12-24; before, on screen) and shows it: a post, or one of the last two replies, which a post's card shows
   unasked. For a reply farther up its thread the row waits for his answer or Clear.
 - **The counts** have `teams.<rule>.read.up` and `teams.<rule>.read.fold` for a row that left this way
-  ([note 610](610-needs-you.rules.md#built)). Which of the two goes by its verdict, not by where this window had drawn
-  it, so two windows that heard the verdict at different times count it alike. A group chat's new messages, which always
-  left once read, aren't counted.
+  ([note 610](610-needs-you.rules.md#built)). Which of the two goes by its verdict, not by whether this window had it
+  in Needs you, so two windows that heard the verdict at different times count it alike. A group chat's new messages,
+  which always left once read, aren't counted.
 
 **A line with no row** is as it was: with mentions only on, a group chat's new messages are bold in Chats alone, until
 he reads them.
@@ -749,13 +748,14 @@ A one-to-one cleared, then a newer message in it read:
    |<-- mark read for Sean ------|-- write: read ------------>|-- watch: changed ---------->| line quiet
    |                             | line quiet                 |                             |
    | [the verdict is no or unsure: done is written, and the row goes in both]               |
-   | [yes, a question, or Needs me: the row stays until he answers or clears it]            |
+   | [yes, or a question: the row stays until he answers or clears it]                      |
    | [not judged yet: the row stays until its verdict comes]  |                             |
 ```
 
 **Where it is:** the rules are in `needsYou.js`: `clearedAt` (what a Clear covers), `clearedAll` (whether that is all
 there is), `answeredTo` and `clearedTo` (what his own message answers and his Clear covers), `missedUnder` (an
-@mention a Clear covered unseen), `readTo`, `mentionOver` and `lateBy` (the line), `askAt` and `doneAt` (reading).
+@mention a Clear covered unseen), `readTo`, `mentionOver` and `lateBy` (the line), `askAt` and `doneAt` (reading),
+`waiting` (what keeps a row, read or not) and `isOut` (note 610).
 `needsCheck.js` writes `done` (`settle`) and hands each line its record (`record`). `mentions.js` keeps the flags.
 `extension.js` gives each chat's line its read time (`readOf`) and marks the cleared chats read (`markReadSoon`,
 `markCleared`), in the poll that `poller.js`'s `soon` asks for. `conversation.js` says what a channel's tab shows
@@ -771,7 +771,7 @@ host's takes about a minute.
 - **A message that lands between the last look and its mark,** a fraction of a second, is marked read in Teams with the
   rest. Its line isn't bold, and its row, if it has one, goes as a read one's does.
 - **When the newest message is deleted after it was judged,** the older one its row falls back to has no verdict any
-  more. That row waits for his answer or Clear, though he has read it.
+  more. That row waits for his answer or Clear, though he has read it. One that had been let go by then stays out.
 - **A chat he clears here and marks unread in Teams before the next poll** stays quiet here.
 - **In a one-to-one, a plain message after a question he cleared but didn't answer** keeps its row once read: the
   verdict's question mark is looked for in all since his last answer, as before.
@@ -782,9 +782,11 @@ host's takes about a minute.
 - **More than 50 messages above an @mention he hasn't seen:** a Clear that covers the last of them quiets that mention
   here. The chat stays unread in Teams.
 - **An older @mention under the row's** goes with the row he clears: the row shows only the newest.
-- **An ask that waits keeps its row though nothing waits any more** when its sender deletes it, or when he has
-  answered it in its own thread of a channel and a later mention there asks nothing. The other way round, an ask in a
-  channel found late under a later mention goes as he reads that one, when he had written in another thread since.
+- **An ask that waits keeps its row though nothing waits any more** when a later mention that wasn't let go has the row,
+  one the model is unsure of, say, and the ask's sender deletes it, or he answers it in its own thread of a channel:
+  until he clears that row. Once the later one is let go, the ask has the row itself, and both end it, in a chat its
+  deletion at the next message. The other way round, an ask in a channel found late under a later mention goes as he
+  reads that one, when he had written in another thread since.
 - **A channel's @ can stay after he has answered every mention there in Teams,** until he opens the channel here, as
   before: only the answer to the mention Needs you has is looked for.
 - **Two polls side by side** (Refresh beside the poller's own) can show a line bold without its number and @ for a
@@ -810,9 +812,9 @@ That day 14 one-to-one messages had come in, 7 had gone to *Not for you*, and 6 
 
 **The rules** *(Sean)*:
 
-1. **A one-to-one stays in Needs you, with the badge, until he has read it.** Only a plain thanks or ok still goes to
-   *Not for you* ([note 610](610-needs-you.rules.md), *Which rows go to the fold*). *(Since, also what a rule of his own
-   words says doesn't matter: [note 612](612-needs-you.in-your-own-words.md).)*
+1. **A one-to-one stays in Needs you, with the badge, until he has read it.** Only a plain thanks or ok still goes at
+   once ([note 610](610-needs-you.rules.md), *Which rows leave Needs you*). *(Since, also what a rule of his own words
+   says doesn't matter: [note 612](612-needs-you.in-your-own-words.md).)*
 2. **A chat on screen isn't read until he goes to it,** by a click in it or on its tab; group chats too. Until then it
    is bold, its row stays, and whoever wrote doesn't see "Seen".
 3. **The model also sees his own last message.** Something he asked for that has come can then count as waiting on
@@ -831,8 +833,8 @@ Reading still ends the alert of a message that asks nothing (*One alert*, above)
 - **A channel's tab follows the same rule:** its mention is read when he goes to the tab, not when it is on screen.
 - **A thanks isn't plain** while another message of theirs since his last is unread, or with a link, a picture or a file
   in it. It is worked out when the verdict comes and kept with it (`more`). An earlier message already judged a plain
-  thanks doesn't count, so "great" then "thanks!" folds.
-- **The counts:** a one-to-one's no that doesn't fold counts as `up`, and as `read.up` once read.
+  thanks doesn't count, so "great" then "thanks!" goes.
+- **The counts:** a one-to-one's no that doesn't go at once counts as `up`, and as `read.up` once read.
 - **His last message** goes to the run apart from theirs (`last`), its secrets hidden, its first 1,000 characters. It
   isn't counted in "2 messages read", nor in the 8,000 characters. In a channel it is his last in that thread. An
   older Agents part ignores it.
@@ -846,7 +848,7 @@ Reading still ends the alert of a message that asks nothing (*One alert*, above)
    |-- messages ---------------->|-- Ben's, and Sean's last --->|
    |                             |<-- TL;DR, and a verdict -----|
    |                             | no, an FYI: the row stays up |
-   |                             | [no, a thanks, and nothing else unread: to Not for you]
+   |                             | [no, a thanks, and nothing else unread or waiting: it goes]
    |                             | [no answer: the row stays up, not judged]
    |   (Sean clicks in the chat) |                              |
    |<-- mark read for Sean ------| line quiet                   |
@@ -854,8 +856,8 @@ Reading still ends the alert of a message that asks nothing (*One alert*, above)
    |                             | [yes: it stays until he answers or clears it]
 ```
 
-**Where it is:** `needsYou.js`: `mayFold` and `rowPlace` (the fold), `marksOf` (what a verdict is kept with; before note
-612, `moreThanThanks`), `lastOfHis`. `conversation.js`: `maybeMarkRead` and `tellOpened`. In the Agents part,
+**Where it is:** `needsYou.js`: `mayFold` and `rowPlace` (what goes), `marksOf` (what a verdict is kept with; before
+note 612, `moreThanThanks`), `lastOfHis`. `conversation.js`: `maybeMarkRead` and `tellOpened`. In the Agents part,
 `itemLines.js`'s `prompt`.
 
 **Known limits:**
@@ -993,6 +995,6 @@ had said to wait.
 
 - **Agent-based rules**, as in note 320: an agent reads what the rules let through, keeps what really asks him
   something, and tells an answer from an unrelated post, and a name typed in the text from chatter. *(In part since
-  1.1.50: a small model moves the rows it is sure ask nothing of him to *Not for you*
+  1.1.50: a small model takes out the rows it is sure ask nothing of him
   ([note 610](610-needs-you.rules.md)). Any post of his is still an answer, and with mentions only on, a name typed in
   the text still doesn't count.)*

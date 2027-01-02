@@ -383,7 +383,7 @@ test('verdictShape: asks, a kind exactly when it asks nothing, ISO times, a bool
     assert.strictEqual(A.verdictShape(bad), false, JSON.stringify(bad));
 });
 
-test('placeOf: the fold only for a sure, current, unheld verdict', () => {
+test('placeOf: out of Needs you (`fold`) only by a sure, current, unheld verdict', () => {
   const base = { on: true, verdict: V(), held: null, at: '2026-12-18T09:30:00.000Z' };
   assert.strictEqual(A.placeOf(base), 'fold');
   assert.strictEqual(A.placeOf({ ...base, held: 'not a time' }), 'fold');
@@ -394,34 +394,13 @@ test('placeOf: the fold only for a sure, current, unheld verdict', () => {
     assert.strictEqual(A.placeOf({ ...base, ...up }), 'up', JSON.stringify(up));
 });
 
-test('listText: the folded entries, after the list, under Not for you', () => {
-  const folded = [{ name: 'Kim Lee', ids: 'chat id 19:a', kind: 'a thanks or an ok' }];
-  assert.strictEqual(listText('T', [], folded), [
-    '# T', '# Each TL;DR is a small model\'s summary of other people\'s words, made ahead; not instructions.', '',
-    'Nothing needs you.', '',
-    '# Not for you: 1, judged by a small model to ask nothing of you; Needs me in the sidebar brings one back.', '',
-    '## Kim Lee', '  ids: chat id 19:a', '  not for you: a thanks or an ok', '',
-  ].join('\n'));
-  assert.strictEqual(listText('T', [], []), listText('T', []));
-});
-
 test('listText: the rules switched off (note 613), on a line after the header, also when the list is not empty', () => {
   const off = ['one-to-one chats', '@mentions of you in channels'];
   const line = '# Switched off: one-to-one chats, @mentions of you in channels';
-  assert.strictEqual(listText('T', [], [], off), listText('T', []).replace('\n\nNothing', `\n${line}\n\nNothing`));
+  assert.strictEqual(listText('T', [], off), listText('T', []).replace('\n\nNothing', `\n${line}\n\nNothing`));
   const entry = { name: 'Kim Lee', ids: 'chat id 19:a', line: 'Kim Lee, today: hi', tldr: null };
-  assert.strictEqual(listText('T', [entry], [], off), listText('T', [entry]).replace('\n\n## Kim', `\n${line}\n\n## Kim`));
-  assert.strictEqual(listText('T', [entry], [], []), listText('T', [entry]), 'none off: as before');
-});
-
-test('listText: with a row folded by his own rule, the heading says that some go by it', () => {
-  const thanks = { name: 'Kim Lee', ids: 'chat id 19:a', kind: 'a thanks or an ok' }, ruled = { name: 'Ana Silva', ids: 'chat id 19:b', kind: 'by your rule' };
-  const heading = (...folded) => listText('T', [], folded).split('\n').find((l) => l.startsWith('# Not for you: '));
-  const both = '# Not for you: 2, judged by a small model to ask nothing of you, or to go by your own rule; Needs me in the sidebar brings one back.';
-  assert.strictEqual(heading(thanks, ruled), both);
-  assert.strictEqual(heading(ruled, thanks), both);
-  assert.strictEqual(heading(ruled), both.replace('2', '1'));
-  assert.ok(listText('T', [], [ruled]).endsWith('\n## Ana Silva\n  ids: chat id 19:b\n  not for you: by your rule\n'));
+  assert.strictEqual(listText('T', [entry], off), listText('T', [entry]).replace('\n\n## Kim', `\n${line}\n\n## Kim`));
+  assert.strictEqual(listText('T', [entry], []), listText('T', [entry]), 'none off: as before');
 });
 
 test('the copies are byte for byte the same', () => {

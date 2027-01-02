@@ -72,7 +72,7 @@ test("a Needs-you record is a row: the sender, the subject and the start, its ti
   const row = recordRow(rowsOf([rec('1', 'conv-1', { receivedDateTime: local(5, 14, 1), preview: 'First line\nSecond   line' })])[0], at('15:00'));
   assert.deepStrictEqual(row, { id: 'conv-1', name: 'Ben Carter', time: '14:01', subject: 'RE: Nightly job failed',
     preview: 'First line Second line', face: { key: 'ben.carter@example.com', name: 'Ben Carter' }, clearable: true, draft: false, tip: '',
-    fold: false, kind: null, emailId: '1', rule: null, unconfirmed: false });
+    emailId: '1', rule: null, unconfirmed: false });
   const later = new Date(2026, 11, 7, 9, 0).getTime();
   assert.strictEqual(recordRow(rowsOf([rec('1', 'conv-1', { receivedDateTime: local(5, 14, 1) })])[0], later).time, 'Dec 5, 14:01');
 });
@@ -137,30 +137,21 @@ test('a stored tldr of another shape is no TL;DR and never throws', () => {
   }
 });
 
-// ---- the fold and the counts (note 610)
-const { foldOf, countsOf } = require('../src/list');
+// ---- what the model lets go, and the counts (note 610)
+const { countsOf } = require('../src/list');
 const { dayOf } = require('../src/counts');
 const VER = (over) => Object.assign({ asks: false, kind: 'newsletter', for: local(5, 9, 0), at: local(5, 9, 1) }, over);
+/** The rows as Needs you takes them, the filter on unless said: [email, whether it is out]. */
+const shown = (records, o = { on: true }) => rowsOf(records, o).map((r) => [r.id, r.fold]);
 
-test('foldOf: a verdict no on the record\'s time folds; held, off, asks null or another time keep it up', () => {
-  assert.strictEqual(foldOf(rec('1', 'c', { verdict: VER() }), true), true);
-  assert.strictEqual(foldOf(rec('1', 'c', { verdict: VER(), held: local(5, 9, 0) }), true), false);
-  assert.strictEqual(foldOf(rec('1', 'c', { verdict: VER() }), false), false);
-  assert.strictEqual(foldOf(rec('1', 'c', { verdict: VER({ asks: null, kind: null }) }), true), false);
-  assert.strictEqual(foldOf(rec('1', 'c', { verdict: VER({ for: local(5, 8, 0) }) }), true), false);
-  assert.strictEqual(foldOf(rec('1', 'c'), true), false);
-});
-
-test('recordRow of a fold row says the kind and its email', () => {
-  const row = recordRow(rec('1', 'conv-1', { verdict: VER() }), at('15:00'), { fold: true });
-  assert.strictEqual(row.preview, 'a newsletter');
-  assert.strictEqual(row.fold, true);
-  assert.strictEqual(row.kind, 'newsletter');
-  assert.strictEqual(row.emailId, '1');
-  const up = recordRow(rec('1', 'conv-1'), at('15:00'));
-  assert.strictEqual(up.fold, false);
-  assert.strictEqual(up.preview, 'Can you look at this on Monday?');
-  assert.strictEqual(up.emailId, '1');
+test("rowsOf: a thread whose email its verdict says asks nothing is out of Needs you; held, the filter off, unsure or a verdict on another time keep it", () => {
+  const out = (over, o) => shown([rec('1', 'c', over)], o);
+  assert.deepStrictEqual(out({ verdict: VER() }), [['1', true]]);
+  assert.deepStrictEqual(out({ verdict: VER(), held: local(5, 9, 0) }), [['1', false]]);
+  for (const off of [{ on: false }, {}, undefined]) assert.deepStrictEqual(rowsOf([rec('1', 'c', { verdict: VER() })], off).map((r) => r.fold), [false]);
+  assert.deepStrictEqual(out({ verdict: VER({ asks: null, kind: null }) }), [['1', false]]);
+  assert.deepStrictEqual(out({ verdict: VER({ for: local(5, 8, 0) }) }), [['1', false]]);
+  assert.deepStrictEqual(out({}), [['1', false]]);
 });
 
 test('countsOf: in; with on, down or up; leaving by state and place', () => {
@@ -168,7 +159,7 @@ test('countsOf: in; with on, down or up; leaving by state and place', () => {
   const b = rec('b', 'c-b', { verdict: VER({ asks: true, kind: null }) });
   const c = rec('c', 'c-c');
   const d = rec('d', 'c-d', { verdict: VER({ for: local(5, 8, 0) }) });
-  const drawn = [a, b, c, d].map((r) => Object.assign({}, r, { fold: foldOf(r, true) }));
+  const drawn = [a, b, c, d].flatMap((r) => rowsOf([r], { on: true }));
   const byId = new Map(drawn.map((r) => [r.id, r]));
   const today = dayOf(Date.parse(VER().at));   // the day the verdicts were made
   assert.deepStrictEqual(countsOf(null, drawn, byId, { today }), ['a', 'b', 'c', 'd'].map((k) => ['email.toYou.in', k]));
@@ -187,13 +178,13 @@ test('countsOf: up and down once for each verdict, on the day it was made; in on
   const made = dayOf(Date.parse(VER().at)), after = dayOf(Date.parse(VER().at) + 86400000);
   const a = rec('a', 'c-a', { verdict: VER() });
   const b = rec('b', 'c-b', { verdict: VER({ asks: true, kind: null }) });
-  const drawn = [a, b].map((r) => Object.assign({}, r, { fold: foldOf(r, true) }));
+  const drawn = rowsOf([a, b], { on: true });
   const names = (today, list = drawn) => countsOf(null, list, new Map(list.map((r) => [r.id, r])), { on: true, today }).map((c) => c[0]);
   assert.deepStrictEqual(names(made), ['email.toYou.in', 'email.toYou.down.newsletter', 'email.toYou.in', 'email.toYou.up']);
   assert.deepStrictEqual(names(after), ['email.toYou.in', 'email.toYou.in'], 'drawn the day after: in again, not its verdict');
-  // Needs me given for its email: the thread is up, and its verdict was counted down on the day it was made
-  const held = rec('h', 'c-h', { verdict: VER(), held: VER().for });
-  const up = [Object.assign({}, held, { fold: foldOf(held, true) })];
+  // held for its email (Needs me of an older build): the thread is up, and its verdict was counted down on the day it
+  // was made
+  const up = rowsOf([rec('h', 'c-h', { verdict: VER(), held: VER().for })], { on: true });
   assert.strictEqual(up[0].fold, false);
   assert.deepStrictEqual(names(after, up), ['email.toYou.in'], 'held, the day after: no down');
 });
@@ -203,7 +194,7 @@ test('countsOf: a Codex verdict counts down and up under email.toYou.codex; no b
   const names = (by) => {
     const a = rec('a', 'c-a', { verdict: VER(by ? { by } : null) });
     const b = rec('b', 'c-b', { verdict: VER(Object.assign({ asks: true, kind: null }, by ? { by } : null)) });
-    const drawn = [a, b].map((r) => Object.assign({}, r, { fold: foldOf(r, true) }));
+    const drawn = rowsOf([a, b], { on: true });
     return countsOf(null, drawn, new Map(drawn.map((r) => [r.id, r])), { on: true, today }).map((c) => c[0]);
   };
   assert.deepStrictEqual(names('codex'), ['email.toYou.in', 'email.toYou.codex.down.newsletter', 'email.toYou.in', 'email.toYou.codex.up']);
@@ -228,9 +219,9 @@ test("recordRow of a rule's record says its rule, only while the rule is there, 
   assert.deepStrictEqual([plain.rule, plain.unconfirmed], [null, false]);
 });
 
-test("foldOf: a rule's record is never in the fold", () => {
-  assert.strictEqual(foldOf(rec('1', 'c', { rule: RULE, verdict: VER() }), true), false);
-  assert.strictEqual(foldOf(rec('1', 'c', { rule: RULE, verdict: VER(), held: local(5, 8, 0) }), true), false);
+test("rowsOf: a rule's record is never let go", () => {
+  assert.deepStrictEqual(shown([rec('1', 'c', { rule: RULE, verdict: VER() })]), [['1', false]]);
+  assert.deepStrictEqual(shown([rec('1', 'c', { rule: RULE, verdict: VER(), held: local(5, 8, 0) })]), [['1', false]]);
 });
 
 test("countsOf: a rule's record counts in, rule.in and rule.unconfirmed, and no verdict", () => {
@@ -245,38 +236,87 @@ test("countsOf: a rule's record counts in, rule.in and rule.unconfirmed, and no 
   assert.deepStrictEqual(names({ verdict: VER({ asks: true, kind: null }) }), [['email.toYou.in', '1'], ['email.toYou.rule.in', '1']]);
 });
 
-// ---- a rule of his own words (note 612): its no is on a thread's newest email alone, whatever that one asks
-const OWN = VER({ kind: 'yourRule' });
-test('foldOf: by his own rule a thread folds while no other email of it waits, as the folder has them now', () => {
-  const folds = (others, over = { verdict: OWN }) => { const r = rec('2', 'c', over); return foldOf(r, true, [r].concat(others)); };
-  assert.strictEqual(folds([]), true, 'alone');
-  assert.strictEqual(folds([rec('1', 'c', { verdict: VER() })]), true, 'the other asks nothing');
-  assert.strictEqual(folds([rec('1', 'c', { verdict: OWN })]), true, 'nor one by his own rule');
-  for (const [why, over] of [['it asks him something', { verdict: VER({ asks: true, kind: null }) }], ['unsure', { verdict: VER({ asks: null, kind: null }) }],
-    ['not judged', {}], ['a verdict of another shape', { verdict: VER({ kind: 'gossip' }) }], ['Needs me', { verdict: VER(), held: local(5, 9, 0) }],
-    ['a rule he made with a click', { verdict: VER(), rule: RULE }]]) {
-    assert.strictEqual(folds([rec('1', 'c', over)]), false, why);
-    assert.strictEqual(folds([rec('1', 'c', { verdict: VER() }), rec('0', 'c', over)]), false, `${why}, the oldest of three`);
-    for (const state of ['answered', 'cleared', 'gone']) assert.strictEqual(folds([rec('1', 'c', Object.assign({ state }, over))]), true, `${why}, ${state}`);
-    assert.strictEqual(folds([rec('1', 'other', over)]), true, `${why}, in another thread`);
-    assert.strictEqual(folds([rec('1', 'c', over)], { verdict: VER() }), true, `${why}, under a no of another kind: the thread folds, as before`);
+// ---- a thread of more than one email: a verdict is on its own email alone, so one that lets the newest go says nothing
+// of the ones before it. An email that is let go is as if it hadn't come (note 610, 2026-12-31)
+const T7 = local(5, 7, 0), T8 = local(5, 8, 0), T9 = local(5, 9, 0);
+/** An email of the thread c at `time`, its verdict on itself. */
+const mail = (id, time, verdict = null, over = {}) => rec(id, 'c', Object.assign({ receivedDateTime: time }, verdict ? { verdict: VER(Object.assign({ for: time }, verdict)) } : null, over));
+const ASKS = { asks: true, kind: null }, LET_GO = [{}, { kind: 'yourRule' }, { kind: 'thanks' }];
+
+test("rowsOf: a thread's row is its newest email that isn't let go, as the folder has them now, and it is out only once each of them is", () => {
+  for (const no of LET_GO) {
+    const newest = mail('3', T9, no);
+    assert.deepStrictEqual(shown([newest]), [['3', true]], 'alone');
+    assert.deepStrictEqual(shown([mail('1', T7, { kind: 'yourRule' }), newest, mail('2', T8, {})]), [['3', true]], 'each of them let go: the newest');
+    for (const [why, earlier] of [['it asks him something', mail('1', T8, ASKS)], ['unsure', mail('1', T8, { asks: null, kind: null })], ['not judged', mail('1', T8)],
+      ['a verdict of another shape', mail('1', T8, { kind: 'gossip' })], ['a verdict on another email', mail('1', T8, { for: T7 })],
+      ['held', mail('1', T8, {}, { held: T8 })], ['a rule he made with a click', mail('1', T8, {}, { rule: RULE })]]) {
+      assert.deepStrictEqual([shown([earlier, newest]), shown([newest, earlier])], [[['1', false]], [['1', false]]], why);
+      assert.deepStrictEqual(shown([newest, earlier, mail('2', local(5, 8, 30), {})]), [['1', false]], `${why}, the oldest of three`);
+      assert.deepStrictEqual(shown([mail('0', T7, ASKS), newest, earlier]), [['1', false]], `${why}, and one before it: the newer of the two`);
+      assert.deepStrictEqual(rowsOf([earlier, newest], { on: false }).map((r) => r.id), ['3'], `${why}, the filter off: the newest`);
+      for (const state of ['answered', 'cleared', 'gone']) assert.deepStrictEqual(shown([newest, Object.assign({}, earlier, { state })]), [['3', true]], `${why}, ${state}`);
+      assert.deepStrictEqual(shown([newest, Object.assign({}, earlier, { conversationId: 'other' })]), [['3', true], ['1', false]], `${why}, in another thread`);
+    }
   }
-  assert.strictEqual(folds([], { rule: RULE, verdict: OWN }), false, 'let in by a rule he made with a click: never');
+  // one that isn't let go is the row, whatever came before it
+  assert.deepStrictEqual(shown([mail('1', T8, ASKS), mail('2', T9)]), [['2', false]]);
+  assert.deepStrictEqual(shown([mail('1', T8, {}), mail('2', T9, ASKS)]), [['2', false]]);
 });
 
-test('countsOf: a no by his own rule counts down once it folds its thread, and as nothing while another email of it waits', () => {
+test('rowsOf: the rows are in order of the emails they are for, and with "email to you" off only a rule\'s emails are looked at', () => {
+  const ask = mail('1', T7, ASKS), fyi = mail('3', T9, {}), other = rec('2', 'other', { receivedDateTime: T8 });
+  assert.deepStrictEqual(shown([ask, fyi, other]), [['2', false], ['1', false]], 'the ask under a later FYI, by its own time');
+  const ruled = mail('0', local(5, 6, 0), {}, { rule: RULE });
+  assert.deepStrictEqual(shown([ask, fyi, other, ruled], { toYou: false, on: true }), [['0', false]]);
+});
+
+test('countsOf: a no counts down once its email has the thread out, and as nothing while an earlier one has the row', () => {
   const today = dayOf(Date.parse(VER().at));
-  const counted = (over, other) => {
-    const drawn = [rec('2', 'c', over), rec('3', 'another', { verdict: VER() })], all = drawn.concat(rec('1', 'c', other));
-    const out = countsOf(null, drawn, new Map(all.map((r) => [r.id, r])), { on: true, today });
-    assert.deepStrictEqual(out.filter((c) => c[1] === '3').map((c) => c[0]), ['email.toYou.in', 'email.toYou.down.newsletter'], 'the next row counts all the same');
-    return out.filter((c) => c[1] === '2').map((c) => c[0]);
-  };
-  assert.deepStrictEqual(counted({ verdict: OWN }, {}), ['email.toYou.in']);
-  assert.deepStrictEqual(counted({ verdict: OWN }, { state: 'answered' }), ['email.toYou.in', 'email.toYou.down.yourRule']);
-  // Needs me given for its email, or a no of another kind: as before
-  assert.deepStrictEqual(counted({ verdict: OWN, held: OWN.for }, { state: 'answered' }), ['email.toYou.in', 'email.toYou.down.yourRule']);
-  assert.deepStrictEqual(counted({ verdict: VER() }, {}), ['email.toYou.in', 'email.toYou.down.newsletter']);
+  const counted = (...records) => countsOf(null, rowsOf(records, { on: true }), new Map(records.map((r) => [r.id, r])), { on: true, today });
+  const no = (over) => mail('2', T9, Object.assign({ kind: 'yourRule' }, over));
+  assert.deepStrictEqual(counted(mail('1', T8), no()), [['email.toYou.in', '1']]);
+  assert.deepStrictEqual(counted(mail('1', T8, ASKS), no()), [['email.toYou.in', '1'], ['email.toYou.up', '1']]);
+  assert.deepStrictEqual(counted(mail('1', T8, ASKS, { state: 'answered' }), no()), [['email.toYou.in', '2'], ['email.toYou.down.yourRule', '2']]);
+  // one drawn and then let go, its thread's row an earlier one now: it hasn't left, so nothing is said of it
+  const before = rowsOf([mail('1', T8, ASKS), mail('2', T9)], { on: true }), now = [mail('1', T8, ASKS), no()];
+  assert.deepStrictEqual(countsOf(before, rowsOf(now, { on: true }), new Map(now.map((r) => [r.id, r])), { on: false, today }), [['email.toYou.in', '1']]);
+  // held for its email: up, and its verdict counts as it was made
+  assert.deepStrictEqual(counted(Object.assign(no(), { held: T9 })), [['email.toYou.in', '2'], ['email.toYou.down.yourRule', '2']]);
+});
+
+// ---- which rows a TL;DR's run is wanted for (note 630)
+const { laterOf, wantsRun } = require('../src/list');
+
+test("laterOf: the newest email of a row's thread that the model let go after the row's own, and none that a rule of his own words let go", () => {
+  const ask = mail('1', T8, ASKS), fyi = mail('2', local(5, 8, 30), {}), thanks = mail('3', T9, { kind: 'thanks' });
+  const later = (records, on = true) => (laterOf(ask, [ask, ...records], on) || {}).id;
+  assert.deepStrictEqual([later([]), later([fyi]), later([fyi, thanks]), later([thanks, fyi])], [undefined, '2', '3', '3']);
+  const byHis = mail('3', T9, { kind: 'yourRule' });
+  assert.deepStrictEqual([later([byHis]), later([fyi, byHis])], [undefined, '2']);
+  for (const [why, over] of [['answered', { state: 'answered' }], ['in another thread', { conversationId: 'other' }], ['not judged', { verdict: undefined }],
+    ['one that asks', { verdict: VER({ for: fyi.receivedDateTime, ...ASKS }) }], ['a rule he made with a click', { rule: RULE }]]) {
+    assert.strictEqual(later([Object.assign({}, fyi, over)]), undefined, why);
+  }
+  assert.strictEqual(later([mail('0', T7, {})]), undefined, "before the row's own");
+  assert.strictEqual(later([fyi], false), undefined, 'the filter off: none is let go');
+});
+
+test("wantsRun: a row's email with no TL;DR; with the filter on, one not judged, and one judged by a run that hadn't read the later one let go", () => {
+  const read = (to) => Object.assign({}, TL, { to }), yes = VER(Object.assign({ for: T8 }, ASKS)), later = mail('2', T9, {});
+  const wants = (over, its = null, on = true) => wantsRun(mail('1', T8, null, over), its, on);
+  // none, or one of another shape: always
+  for (const tldr of [undefined, null, { lines: 'x' }]) {
+    for (const over of [{}, { verdict: yes }, { rule: RULE }]) assert.deepStrictEqual([wants({ ...over, tldr }), wants({ ...over, tldr }, null, false)], [true, true]);
+  }
+  // with one: until it is judged, by a verdict on that email, of this build's shape
+  const tldr = read(T8);
+  assert.deepStrictEqual([{}, { verdict: VER({ for: T7 }) }, { verdict: VER({ for: T8, kind: 'gossip' }) }, { verdict: yes }, { verdict: VER({ for: T8 }) }]
+    .map((over) => wants({ tldr, ...over })), [true, true, true, false, false]);
+  assert.deepStrictEqual([wants({ tldr }, null, false), wants({ tldr, rule: RULE })], [false, false], 'the filter off; a rule he made with a click, which no verdict moves');
+  // judged, with a later one let go: until a run has read that far
+  assert.deepStrictEqual([wants({ tldr, verdict: yes }, later), wants({ tldr: read(T9), verdict: yes }, later), wants({ tldr: read(local(5, 9, 30)), verdict: yes }, later)], [true, false, false]);
+  assert.strictEqual(wants({ tldr, verdict: yes, rule: RULE }, later), false);
 });
 
 test("messageRow: Needs me, with the address and the subject a rule would keep, only on a row that can have one", () => {

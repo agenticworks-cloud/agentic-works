@@ -21,7 +21,13 @@ body { padding: 0; margin: 0; font-family: var(--vscode-font-family); font-size:
 .row .avatar.pair img { position: absolute; width: 20px; height: 20px; border-radius: 50%; }
 .row .avatar.pair img:first-child { top: 0; left: 0; }
 .row .avatar.pair img + img { right: 0; bottom: 0; box-shadow: 0 0 0 1.5px var(--vscode-sideBar-background, var(--vscode-editor-background)); }
+/* the photo with a status on it (statusDot.css, note 331) */
+.row .with-status { flex: none; align-self: flex-start; height: 28px; margin-top: 2px; }
+.row .with-status .avatar { display: block; margin-top: 0; }
+.row.chat .with-status { align-self: center; margin-top: 0; }
 .row .body { flex: 1; min-width: 0; }
+.status-offer { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 2px 12px 6px 20px; font-size: 12px; color: var(--vscode-descriptionForeground); }
+.status-offer div { flex: 1 1 100%; }
 .row .line { display: flex; align-items: baseline; gap: 4px; }
 .row .name { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--vscode-foreground); }
 .row .preview { font-size: 11px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--vscode-descriptionForeground); }
@@ -36,13 +42,8 @@ body { padding: 0; margin: 0; font-family: var(--vscode-font-family); font-size:
 .row .count::after { content: ''; position: absolute; inset: -4px -12px -4px -6px; }
 .row .count:hover { outline: 1px solid var(--vscode-foreground); outline-offset: 1px; }
 .row .at { color: var(--vscode-errorForeground); font-weight: 700; }
-.section.needs-head, .section.fold-head { cursor: pointer; }
+.section.needs-head { cursor: pointer; }
 .section.needs-head.plain { cursor: default; }   /* with nothing under it to fold */
-.section.fold-head { display: flex; align-items: baseline; }
-.section .clear-all { flex: none; margin-left: auto; font-size: 11px; font-weight: 400; letter-spacing: normal; text-transform: none; }
-/* Needs me beside Clear, on a Not for you row: shown on hover like Clear */
-.row .needs-me { flex: none; visibility: hidden; padding: 0 6px; font-size: 11px; color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
-.row:hover .needs-me, .row.selected .needs-me, .row .needs-me:focus-visible { visibility: visible; }
 .section .twisty { display: inline-block; flex: none; width: 12px; }
 .section .twisty:empty { display: none; }   /* no arrow: the name starts where Chats does */
 .section .needs-line, .section .needs-off { margin-left: 6px; font-weight: 400; letter-spacing: normal; text-transform: none; color: var(--vscode-descriptionForeground); }

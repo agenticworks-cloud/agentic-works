@@ -74,6 +74,19 @@ function stripOf({ state, said, blank, version, mine, number, late, there }) {
 }
 
 /**
+ * How VS Code draws another window's tabs here, those of its chats and the one with its switches: the title in the
+ * colour of a link, and a word on hover. It asks this for every tab and file that it shows, by its address. That of a
+ * page has the type of its panel, and nothing of the window it is of: a chat's page says that itself (#runs in
+ * webview.js).
+ */
+const tabLook = ({ ThemeColor }) => ({
+  provideFileDecoration({ scheme, path }) {
+    const its = scheme === 'webview-panel' && [SHARED_TYPE, SWITCHES_TYPE].some((type) => path.includes(`webview-${type}-`));
+    return its ? { color: new ThemeColor('textLink.foreground'), tooltip: 'Remote session' } : undefined;
+  },
+});
+
+/**
  * The shared tabs of `view`, this window's PerchView. `version` is this window's Agentic Works, `state` the
  * workspace's own, `office(pid)` the end of the connection to that window, also one of another number, or null, and
  * `lists()` what the offices have said of their chats, each { end, rows } once it has. `meeting()` says whether this
@@ -738,4 +751,4 @@ function createSharedTabs(view, { vscode, version, state, office, lists, meeting
   return { open, restore, bringBack, tabClosed, get: (sid) => tabs.get(sid), all, front, last, ownUsed, add, insert, run, showHere, openToo, boxSaid, openSwitches, uiOf, officeSaid, officeList, officeQuiet, officeGone, look };
 }
 
-module.exports = { SHARED_TYPE, GONE_MS, stripOf, createSharedTabs };
+module.exports = { SHARED_TYPE, GONE_MS, stripOf, tabLook, createSharedTabs };

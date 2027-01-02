@@ -123,6 +123,7 @@ class Threads {
    * @param o.signIn()      the current sign-in's { mail, addresses() } (addresses: a promise of his own), or null
    * @param o.store()       the store of records, or null before the first sign-in
    * @param o.toYouOn()     whether "email to you from a person" is on (note 613), for the rows; optional, on
+   * @param o.foldOn()      whether the filter is on (note 610), for the rows; optional, off
    * @param o.account()     the account whose mailbox the folder keeps (account.json), or null: each page keeps it
    * @param o.saved         the open tabs, kept (savedTabs.js); optional
    * @param o.onCleared()   a thread was cleared in a tab: the list shows it
@@ -143,6 +144,7 @@ class Threads {
   constructor(o) {
     Object.assign(this, o);
     if (!this.toYouOn) this.toYouOn = () => true;
+    if (!this.foldOn) this.foldOn = () => false;
     if (!this.treeWorker) this.treeWorker = { htmlTreeOf, stopHtmlTrees };   // Email's own
     if (!this.siteNow) this.siteNow = this.now;
     this.tabs = new Map();   // conversationId -> tab
@@ -389,8 +391,9 @@ class Threads {
     if (m.type === 'clear') {
       const store = this.store();
       if (!store) return;
-      // as far as the thread's row at the click; when its rule was switched off just before it, and the row went with
-      // it, as far as the row there would be with the rule on (note 613)
+      // as far as the thread's row at the click, an email the filter let go being as good as any (note 610: he has them
+      // all before him); when its rule was switched off just before it, and the row went with it, as far as the row
+      // there would be with the rule on (note 613)
       const emails = store.emails();
       const row = this._rowOf(emails, tab.id, this.toYouOn()) || this._rowOf(emails, tab.id, true);
       if (row) store.clear(tab.id, { through: row.receivedDateTime });
@@ -938,10 +941,11 @@ class Threads {
   /** Whether the thread has a row in Needs you: Clear is offered only then. */
   _counting(id) {
     const store = this.store();
-    return !!store && !!this._rowOf(store.emails(), id, this.toYouOn());
+    const row = store ? this._rowOf(store.emails(), id, this.toYouOn(), this.foldOn()) : null;
+    return !!row && !row.fold;
   }
 
-  _rowOf(emails, id, toYou) { return rowsOf(emails, { toYou }).find((r) => r.conversationId === id); }
+  _rowOf(emails, id, toYou, on = false) { return rowsOf(emails, { toYou, on }).find((r) => r.conversationId === id); }
 
   /** Each tab shows whether its thread still counts. */
   _showCounting() {

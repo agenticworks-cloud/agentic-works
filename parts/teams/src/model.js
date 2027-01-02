@@ -21,6 +21,12 @@ function chatName(chat, meId) {
   return o.length > 3 ? `${names.join(', ')}, +${o.length - 3}` : names.join(', ');
 }
 
+/** The other person of a chat of two, for the status on his photo (note 331): { id, mail, tenantId }, or null. */
+function personOf(chat, meId) {
+  const id = faceOf(chat, meId), m = id && others(chat, meId).find((x) => x.userId === id);
+  return m ? { id, mail: m.email || null, tenantId: m.tenantId || null } : null;
+}
+
 /** A tab name of at most `max` characters: cut at a word and ended with an ellipsis; a short text is unchanged. */
 function shortName(text, max = 24) {
   const s = String(text == null ? '' : text).trim();
@@ -139,4 +145,4 @@ function unwritten(messages) {
     || /call/i.test(String((m.eventDetail && m.eventDetail['@odata.type']) || '')));
 }
 
-module.exports = { chatName, chatTabName, shortName, readTime, isUnread, unreadCount, previewLine, mentionsUser, chatRow, faceOf, facesOf, isMeeting, first, lastIsEvent, unwritten, PREVIEW_CHARS };
+module.exports = { chatName, chatTabName, shortName, readTime, isUnread, unreadCount, previewLine, mentionsUser, chatRow, faceOf, personOf, facesOf, isMeeting, first, lastIsEvent, unwritten, PREVIEW_CHARS };

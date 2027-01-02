@@ -71,7 +71,7 @@ like*).
 ## Non-goals
 
 - **Deciding what needs him.** The rules of notes 320 and 620 still decide. A model that keeps only the real asks came
-  later, in 1.1.50: [note 610](610-needs-you.rules.md)'s *Not for you*.
+  later, in 1.1.50 ([note 610](610-needs-you.rules.md), *A model after the rules*).
 - **Conversations outside Needs you, and Jira's and Confluence's Needs you** ([note 621](621-needs-you.jira.md))
   *(Sean, to my proposal)*.
 - **Gmail,** which Email doesn't read yet ([note 321](321-email.gmail.md), not approved).
@@ -79,7 +79,9 @@ like*).
   only Codex runs them on Codex ([note 631](631-needs-you.on-codex.md)) *(Sean, to my proposal)*.
 - **The whole history,** or everything since the chat last looked: the newest part only, as in note 224.
 - **Replying,** or doing anything else in the conversation.
-- **An Ask on a Needs you row.** The rows keep only Clear; Ask stays on the conversation's tab and on its messages.
+- **An Ask on a Needs you row,** in this work. The rows kept only Clear. Since 2027-01-01 they have one
+  ([note 224](224-tab.open-chat.md#from-a-row-of-a-side-bar)): its chat shows the lines made ahead, as the one opened
+  from the conversation's tab does, and the row stays.
 
 ## Anti-goals
 
@@ -154,7 +156,10 @@ The chat Ask opens:
 - **When a conversation lands in Needs you, and again when a newer message comes in while it is there.** In Teams,
   any newer message in a chat or channel whose row shows, including a group chat kept there by an @mention, so the
   lines say what happened since *(my call)*; in Email, a thread's newest email in Needs you changing. A run is for a
-  conversation and its newest message: the same newest message never runs twice.
+  conversation and its newest message: the same newest message never runs twice. Since 2026-12-31, while the filter's
+  switch is on, there is also one for a message that has the row again because a later one was let go: when no run had
+  judged it, or its run hadn't read that later one
+  ([note 610](610-needs-you.rules.md#no-folded-list-any-more-2026-12-31)).
 - **At most one run every two minutes for a conversation,** the newest message winning: a busy chat gets fresh lines
   without a run at every poll *(my call)*. Since 1.1.50 a run for talk, a newer message that isn't what puts the row
   there, waits 15 minutes, and a day has at most 100 runs ([note 610](610-needs-you.rules.md), *The day's runs*).
@@ -180,7 +185,8 @@ The chat Ask opens:
   last message goes with them, marked as his, to understand them by
   ([note 620](620-needs-you.teams.md#one-to-ones-and-what-counts-as-read-2026-12-24)).
 - **An email thread:** the emails since his last reply, each one's own part (Microsoft's `uniqueBody`, which leaves out
-  the quoted history, as the thread's tab and its copy have it), up to the same 8,000 characters.
+  the quoted history, as the thread's tab and its copy have it), up to the same 8,000 characters. Since 2026-12-31,
+  when those would leave out the email a verdict is asked for, only the emails up to that one.
 - **Secrets hidden first,** as in the records: `[secret hidden: <rule>]`, with no handle, since the run can use
   nothing *(my call)*.
 - **Marked as theirs:** the conversation's name, and each message with its sender and time, in a block that says it is
@@ -400,8 +406,8 @@ has it is `68926d7f`.
   indented, its ids (`ids: …`), its newest message (`newest: …`), and its TL;DR or "(no TL;DR yet)"; "Nothing needs
   you." when nothing does. So no name, sender or subject, which other people set, can pass for an entry or its ids.
   Written while the rows show, the copies are on and the switch is on; deleted at Sign Out, when the copies go off,
-  and when the switch goes off. Since 1.1.50 the rows in *Not for you* come after these, in a part of their own
-  ([note 610](610-needs-you.rules.md), *What a list's reader sees*).
+  and when the switch goes off. From 1.1.50 until 2026-12-31 the rows in *Not for you* came after these, in a part of
+  their own ([note 610](610-needs-you.rules.md), *What a list's reader sees*).
 
 **The chat**
 
@@ -707,10 +713,10 @@ says so.
   which keep the newest. The design says "the newest kept", so the build follows it; the proposed fix changes what a
   run reads, in all three parts: pin the row's mention into what is handed over, read it by its id when it isn't
   among the 50 (`api.chatMessage` and `channelMessage` exist), and have `within` keep it whole before filling with the
-  newest.
+  newest. (In Email the thread is read only as far as that email, since 2026-12-31.)
 - **Email tells the model only his address** (for Sean): `me` is his first address (`addresses[0]`), as the design's
   "his first address in Email" says, so "his name in the text" can't match "Hi Sean" against an address. The
-  proposed fix: pass his display name too, where the sign-in knows it. Done in 1.1.50 while *Not for you*'s switch
+  proposed fix: pass his display name too, where the sign-in knows it. Done in 1.1.50 while the filter's switch
   (`agents.needsYouFilter.enabled`) is on ([note 610](610-needs-you.rules.md)); with it off, still only his address.
 - **A topic still passes his own text as an argument,** which any user of the machine can read in the process list
   while it runs; the TL;DR's prompt goes on stdin. A follow-up.

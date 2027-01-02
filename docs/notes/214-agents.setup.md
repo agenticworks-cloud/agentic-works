@@ -8,7 +8,7 @@ item is the [README](../../parts/agents/README.md); this note is the order
 to do things in.
 
 Perch's commands are now `Agents: …`, its settings `agents.…`, and its
-icon in the activity bar **Agentic Development**. The picture in 3b is from
+icon in the activity bar **AI Agents**. The picture in 3b is from
 before profiles ([note 230](230-profiles.how-a-tab-connects.md)); its table
 says where it differs.
 
@@ -57,7 +57,7 @@ Then **Developer: Reload Window**. The first start opens **Get started**,
 which goes through the sign-ins. Press **Ctrl+Alt+P** (Cmd+Alt+P on a
 Mac): `Agents: Open` shows the tab last used or, with none open, the
 sessions list, which starts a new tab of either kind at the top. The
-Agentic Development icon in the activity bar has this folder's past
+AI Agents icon in the activity bar has this folder's past
 sessions and a **+**.
 
 A missing vendor program shows as a message in the tab, not a failure:
@@ -73,7 +73,7 @@ terminal panel below.
 
 1. **Tabs as editor tabs.** `agents.newTabs` is `editor` by default: each
    session is a native editor tab with its profile's icon, like a file.
-   (`sidebar` puts them under the Agentic Development icon instead; both
+   (`sidebar` puts them under the AI Agents icon instead; both
    can be used at once, and `Agents: Move Tab to the Editor Area` / `…to
    the Sidebar` move a tab without touching its session.)
 2. **Make the right-hand group.** Open a file, then start a Perch tab

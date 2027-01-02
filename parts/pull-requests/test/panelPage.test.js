@@ -4,14 +4,14 @@ const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const path = require('path');
 const { JSDOM } = require('jsdom');
 
-const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'panel.js'), 'utf8');
-const CSS = fs.readFileSync(path.join(__dirname, '..', 'media', 'panel.css'), 'utf8');
+const media = (file) => fs.readFileSync(path.join(__dirname, '..', 'media', file), 'utf8');
+const ROW_CHAT = media('rowChat.js'), SCRIPT = media('panel.js'), CSS = media('panel.css');
 
 function page() {
   const dom = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window, posted = [];
   w.acquireVsCodeApi = () => ({ postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))), getState: () => undefined, setState: () => {} });
-  w.eval(SCRIPT);
+  w.eval(ROW_CHAT); w.eval(SCRIPT);
   const send = (data) => w.dispatchEvent(new w.MessageEvent('message', { data }));
   const key = (k) => w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: k, bubbles: true }));
   return { w, d: w.document, posted, send, key };
@@ -57,6 +57,36 @@ test('clicks post action, extra and open', () => {
   assert.strictEqual(p.d.querySelector('.extra').textContent, '2 findings');
   assert.strictEqual(p.d.querySelector('.open').textContent, '↗');
   assert.deepStrictEqual(p.posted.slice(1), [{ type: 'action', url: U(1) }, { type: 'extra', url: U(1) }, { type: 'open', url: U(1) }]);
+});
+
+// The button itself, and the line under its row: test/rowChat.test.js of the root.
+test("each row has the button of its PR's Claude chat, after its title: a click asks for the chat, and neither selects the row nor opens its page (note 224)", () => {
+  const p = page();
+  p.send(render({ rows: [row(), row({ url: U(2), hidden: false })] }));
+  const buttons = [...p.d.querySelectorAll('.rowchat')];
+  assert.deepStrictEqual(buttons.map((b) => [b.title, b.previousElementSibling.className]), Array(2).fill(["Open this PR's Claude chat", 'title']));
+  buttons[1].click();
+  assert.deepStrictEqual(p.posted.slice(1), [{ type: 'claudeChat', row: U(2), url: U(2) }]);
+  assert.strictEqual(p.d.querySelector('.row.selected'), null);
+});
+
+// In a panel as narrow as a side bar a row wraps, and would as the button came
+test('the button has its place in the row while the Agents part is there, as the eye has, and shows under the pointer, with the keyboard on it and on the row selected', () => {
+  const p = page(), sheet = p.d.createElement('style');
+  // a class for the pointer and one for the keyboard: jsdom goes by where the last click was
+  sheet.textContent = (CSS + media('rowChat.css')).replace(/:(hover|focus-visible)\b/g, '.$1'); p.d.head.append(sheet);
+  const is = () => { const { display, opacity } = p.w.getComputedStyle(p.d.querySelector('.rowchat')); return display === 'none' ? 'not there' : opacity; };
+  p.send(render({ rows: [row()] }));
+  assert.strictEqual(is(), 'not there');
+  p.send({ type: 'claudeChatIcon', on: true, icon: null });
+  assert.strictEqual(is(), '0');
+  const button = p.d.querySelector('.rowchat');
+  for (const [on, how] of [[button.closest('.row'), 'hover'], [button, 'focus-visible']]) {
+    on.classList.add(how); assert.strictEqual(is(), '1', how);
+    on.classList.remove(how); assert.strictEqual(is(), '0');
+  }
+  p.d.querySelector('.title').click();
+  assert.strictEqual(is(), '1', 'the row selected');
 });
 
 test('a row without an action has no action link', () => {

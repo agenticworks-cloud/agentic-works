@@ -922,6 +922,8 @@ in the Agents part *(my call)*. The sidebar's buttons do not go this way (The ro
   a PR's number and a commit's hash are *(builder's call; extends note 521's "After a reload")*.
 - A copy's own Permissions tab left from before this change does not come back: it closes as VS Code brings it back,
   and the copy's shield opens the repo's tab *(builder's call)*. A workspace's tab comes back as now.
+- After VS Code's **Restart Extensions** both tabs come back by themselves, since 2027-01-01: note 520, [After the
+  extensions restart](520-repo-tab.panel.md#restarted).
 
 ### Which part does what
 

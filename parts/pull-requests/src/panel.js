@@ -6,11 +6,13 @@ const crypto = require('crypto');
 const { originLines } = require('./origin');
 const { prChatSpec } = require('./handoff');
 const { described } = require('./reviewers');
+const { follow } = require('./chatIcon');
 
 const VIEW = 'kestrel.prs';
+const LOOKING_MS = 500;   // after so long a row says its chat is being looked for, as the PR's page does (note 520)
 
 class PanelProvider {
-  constructor({ vscode, extensionUri, tracker, handoff, merger, reviewers, origins = null, hide = (t) => t }) {
+  constructor({ vscode, extensionUri, tracker, handoff, merger, reviewers, origins = null, hide = (t) => t, services }) {
     this.vscode = vscode;
     this.extensionUri = extensionUri;
     this.tracker = tracker;
@@ -23,8 +25,13 @@ class PanelProvider {
     this.pageThere = false;   // it has said it is ready; VS Code throws the page away while the view is hidden
     this.askNext = null;   // the PR to open the asking line for, once the page is there
     this.connections = false;   // the root has the Connections page, so the note may link to it
+    // the icon of the rows' button that opens a PR's Claude chat, and whether the Agents part, which opens it, is there
+    // (chatIcon.js, note 224)
+    this.chatIcon = follow(services, () => this.postChatIcon(), () => this.postChatIcon());
     tracker.onChange(() => this.render());
   }
+
+  dispose() { this.chatIcon.dispose(); }
 
   resolveWebviewView(view) {
     const { vscode } = this;
@@ -33,12 +40,11 @@ class PanelProvider {
     const media = vscode.Uri.joinPath(this.extensionUri, 'media');
     view.webview.options = { enableScripts: true, localResourceRoots: [media] };
     const nonce = crypto.randomBytes(16).toString('base64');
-    const css = view.webview.asWebviewUri(vscode.Uri.joinPath(media, 'panel.css'));
-    const js = view.webview.asWebviewUri(vscode.Uri.joinPath(media, 'panel.js'));
+    const [css, rowCss, rowJs, js] = ['panel.css', 'rowChat.css', 'rowChat.js', 'panel.js'].map((f) => view.webview.asWebviewUri(vscode.Uri.joinPath(media, f)));
     const csp = view.webview.cspSource;
     view.webview.html = `<!doctype html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; script-src 'nonce-${nonce}';">
-<link rel="stylesheet" href="${css}"></head><body><script nonce="${nonce}" src="${js}"></script></body></html>`;
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; script-src 'nonce-${nonce}'; img-src data:;">
+<link rel="stylesheet" href="${css}"><link rel="stylesheet" href="${rowCss}"></head><body><script nonce="${nonce}" src="${rowJs}"></script><script nonce="${nonce}" src="${js}"></script></body></html>`;
     view.webview.onDidReceiveMessage((m) => this.onMessage(m));
     view.onDidChangeVisibility(() => {
       if (!view.visible) { this.pageThere = false; this.askNext = null; }
@@ -50,7 +56,12 @@ class PanelProvider {
 
   onMessage(m) {
     if (!m || typeof m.type !== 'string') return;
-    if (m.type === 'ready') { this.pageThere = true; this.render(); this.openAsking(); return; }
+    if (m.type === 'ready') {
+      this.pageThere = true; this.render();
+      if (this.chatIcon.there()) this.postChatIcon();
+      this.openAsking();
+      return;
+    }
     if (m.type === 'connections') {
       Promise.resolve(this.vscode.commands.executeCommand('agenticWorks.connections', { row: 'github' })).catch(() => { /* the page is not there */ });
       return;
@@ -66,6 +77,8 @@ class PanelProvider {
       this.open(row.pr.url);
     } else if (m.type === 'pull') {
       this.showPull(row.pr);
+    } else if (m.type === 'claudeChat') {
+      this.chatOfRow(row.pr);
     } else if (m.type === 'seen') {
       this.tracker.markSeen(row.pr.url);
     } else this.asking(row.pr.url, m);
@@ -81,6 +94,9 @@ class PanelProvider {
   }
 
   post(m) { if (this.view) this.view.webview.postMessage(m); }
+
+  /** Whether the rows have the button of their PRs' Claude chats, and its icon. */
+  postChatIcon() { this.post({ type: 'claudeChatIcon', on: this.chatIcon.there(), icon: this.chatIcon.icon() }); }
 
   /** Opens the line to ask on under a PR's row, for a click made elsewhere: the panel comes to the front first. */
   async showAsking(url) {
@@ -155,21 +171,38 @@ class PanelProvider {
   }
 
   /**
-   * The PR's chat through the Agents part (its own record of the origin goes along), else the PR on GitHub. A chat in
-   * another window, being opened there, or in front already is said in a message: the click would otherwise seem to do
-   * nothing.
+   * Opens the PR's chat through the Agents part (its own record of the origin goes along). Resolves to what the screen
+   * doesn't show, in the words of the footers in the other parts: the chat is in another window, is being opened there, or
+   * is in front already; '' for nothing to say, null where no chat opened.
    */
-  async openChat(pr) {
+  async itemChat(pr) {
     const origin = pr.origin || (this.origins && this.origins.get(pr.url)) || null;
     const r = this.handoff.openItemChat
       ? await this.handoff.openItemChat(prChatSpec({ repo: pr.repo, number: pr.number, title: pr.title, url: pr.url, origin, hide: this.hide }))
       : { result: 'none' };
-    if (!r || r.result === 'none') { this.open(pr.url); return; }
-    // as the footers in the other parts word it
+    if (!r || r.result === 'none') return null;
     const where = typeof r.window === 'string' && r.window ? `the ${r.window} window` : 'another window';
-    const note = r.result === 'elsewhere' ? `Its chat is open in ${where}.` : r.result === 'pending' ? `Its chat is being opened in ${where}.`
-      : typeof r.inFront === 'string' ? `Its chat is "${r.inFront}", already in front.` : null;
-    if (note) Promise.resolve(this.vscode.window.showInformationMessage(note)).catch(() => { /* a message not shown is no failure */ });
+    return r.result === 'elsewhere' ? `Its chat is open in ${where}.` : r.result === 'pending' ? `Its chat is being opened in ${where}.`
+      : typeof r.inFront === 'string' ? `Its chat is "${r.inFront}", already in front.` : '';
+  }
+
+  /** The PR's chat, else the PR on GitHub. What there is to say is a message: else the click would seem to do nothing. */
+  async openChat(pr) {
+    const note = await this.itemChat(pr);
+    if (note === null) this.open(pr.url);
+    else if (note) Promise.resolve(this.vscode.window.showInformationMessage(note)).catch(() => { /* a message not shown is no failure */ });
+  }
+
+  /**
+   * The button on a row that opens its PR's chat (note 224): what there is to say goes under the row, and so does that the
+   * chat is being looked for, as the first search for the one that made the PR reads every chat of a month.
+   */
+  async chatOfRow(pr) {
+    const say = (text) => this.post({ type: 'claudeChatNote', row: pr.url, text });
+    const looking = setTimeout(() => say('Looking for its chat…'), LOOKING_MS);
+    const note = await this.itemChat(pr);
+    clearTimeout(looking);
+    say(note === null ? "Couldn't open its chat; see the Agents output." : note);
   }
 
   render() {

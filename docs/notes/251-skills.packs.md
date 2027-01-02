@@ -200,8 +200,9 @@ As it was before the build:
 - **Only Trivialpowers stays on in Claude Code's and Codex's own settings** *(Sean, 2026-12-06: "yes")*. Installing a
   plugin turns it on there, so the installer turns Superpowers and pstack off again. `claude` or `codex` in a terminal
   then has Trivialpowers alone; Trivialpowers and Superpowers on together would both start `using-superpowers`.
-  *(Built: the installer's `skillpacks` step, after Claude Code's; note 810. Claude Code: marketplace added if missing,
-  plugin installed if missing, `plugin disable` for the two, `plugin enable` for Trivialpowers if it is listed off.
+  *(Built: the installer's `skillpacks` step, after Claude Code's and git's, as packs are fetched with git; note 810.
+  Claude Code: marketplace added if missing, plugin installed if missing, `plugin disable` for the two, `plugin enable`
+  for Trivialpowers if it is listed off.
   Codex, from the PATH or the ChatGPT extension's own: Trivialpowers' and pstack's plugins, what is installed read from
   each one's marketplace alone, never from Codex's whole list, which can download for a minute and more before it
   answers ([What was tried](#tried), 12); Superpowers is skipped with a line until it has a Codex id. A failure is a

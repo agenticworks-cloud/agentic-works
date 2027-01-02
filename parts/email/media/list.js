@@ -1,6 +1,6 @@
-// The Email sidebar page: the search box while it is open, the Needs you section (Not for you at its foot), quick
-// links, an All-folders picker, the Focused/Other toggle, then a flat list of three-line rows. Everything is built with
-// createElement/textContent; message data never reaches innerHTML.
+// The Email sidebar page: the search box while it is open, the Needs you section, quick links, an All-folders picker,
+// the Focused/Other toggle, then a flat list of three-line rows. Everything is built with createElement/textContent;
+// message data never reaches innerHTML.
 (function () {
   'use strict';
   const vscode = acquireVsCodeApi();
@@ -24,23 +24,8 @@
   needsHead.append(needsTw, needsName, needsLine, needsOff);
   const needsNote = el('div', 'note needs-note'); needsNote.hidden = true;
   const needsList = el('div', 'list needs-list'); needsList.setAttribute('role', 'list'); needsList.setAttribute('aria-label', 'Needs you');
-  // Not for you (note 610): the threads a model is sure ask nothing of him, after Needs you's list, while there are
-  // any. Its line, with their count, opens and closes them: closed at first, and as he leaves it for the page's life.
-  // Its name says the model put them there, so it reads as the model's call to check.
-  const FOLD_NAME = 'Not for you — model\'s guess';
-  // Open, the line has Clear all, which clears the rows shown; each row has Needs me beside its Clear
-  const notForSec = el('div', 'fold'); notForSec.hidden = true;
-  const notForHead = el('div', 'fold-head'); notForHead.setAttribute('role', 'button'); notForHead.tabIndex = 0;
-  const notForTw = el('span', 'tw'), notForCount = el('span', 'ql-line');
-  const clearAll = btn('Clear all', 'clear-all', (e) => {
-    e.stopPropagation();   // the line's own click opens and closes it
-    if (notForRows.length) post({ type: 'clearAll', rows: notForRows.map((r) => ({ id: r.id, emailId: r.emailId })) });
-  });
-  notForHead.append(notForTw, el('span', 'ql-name', FOLD_NAME), notForCount, clearAll);
-  const notForList = el('div', 'list fold-list'); notForList.setAttribute('role', 'list'); notForList.setAttribute('aria-label', FOLD_NAME);
-  notForSec.append(notForHead, notForList);
-  needsSec.append(needsHead, needsNote, needsList, notForSec);
-  let needsOpen = true, needsAny = false;   // as he left it; whether an email needs him: Not for you's don't count (Sean, 2026-12-28)
+  needsSec.append(needsHead, needsNote, needsList);
+  let needsOpen = true, needsAny = false;   // as he left it; whether an email needs him
   const drawFold = () => {
     needsHead.classList.toggle('plain', !needsAny); needsHead.tabIndex = needsAny ? 0 : -1;
     if (needsAny) { needsHead.setAttribute('role', 'button'); needsHead.setAttribute('aria-expanded', String(needsOpen)); }
@@ -52,19 +37,6 @@
   needsHead.addEventListener('click', fold);
   needsHead.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fold(); } });
   drawFold();
-  let notForOpen = false;
-  let notForRows = [];   // the fold's rows as the last state has them
-  const drawNotFor = () => {
-    notForSec.hidden = !notForRows.length;
-    notForTw.textContent = notForOpen ? '▾' : '▸'; notForHead.setAttribute('aria-expanded', String(notForOpen));
-    notForCount.textContent = String(notForRows.length);
-    clearAll.hidden = !notForOpen; notForList.hidden = !notForOpen;
-    notForList.replaceChildren(...(notForOpen ? notForRows.map((r) => renderRow(r)) : []));
-  };
-  const toggleNotFor = () => { notForOpen = !notForOpen; drawNotFor(); };
-  notForHead.addEventListener('click', toggleNotFor);
-  // Enter on Clear all is the button's own
-  notForHead.addEventListener('keydown', (e) => { if (e.target === notForHead && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggleNotFor(); } });
   const quick = el('div', 'quicklinks');
   const foldersWrap = el('div', 'folders-wrap');
   const foldersLabel = el('label', 'folders-label', 'All folders');
@@ -123,11 +95,10 @@
     const was = drawn && drawn.el.contains(f) ? { key: drawn.key, opener: drawn.opener, label: f.textContent } : null;
     drawn = null; openers.clear();
     const n = last.needs || {};
-    needsList.replaceChildren(...(n.rows || []).map((r) => renderRow(r)));
-    notForRows = Array.isArray(n.folded) ? n.folded : [];
+    needsList.replaceChildren(...(n.rows || []).map((r) => renderRow(r, 'needs')));
     needsAny = needsList.childElementCount > 0;
-    drawFold(); drawNotFor();
-    list.replaceChildren(...(last.rows || []).map((r) => renderRow(r, last.ruleLine)));
+    drawFold();
+    list.replaceChildren(...(last.rows || []).map((r) => renderRow(r, 'list', last.ruleLine)));
     if (!was) return;
     if (drawn && drawn.key === was.key) { const b = named(drawn.el, was.label); if (b) b.focus(); }
     else if (openers.has(was.opener)) focusOn(openers.get(was.opener));
@@ -255,7 +226,12 @@
     if (s.more) foot.append(btn('More…', 'more', () => post({ type: 'more' })));
   }
 
-  function renderRow(r, ext) {
+  /** The button of a row's thread's Claude chat (rowChat.js, note 224): it opens no tab, and clears nothing. */
+  const rowChat = window.rowChat({ d, post });
+  const chatButton = (r, where) => rowChat.button("Open this email thread's Claude chat", `${where}:${r.emailId}`, { id: r.id, emailId: r.emailId, subject: r.subject, name: r.name });
+
+  /** `where`: the list the row is in, 'needs' or 'list', as a thread can be in both. */
+  function renderRow(r, where, ext) {
     const row = el('div', 'row' + (r.draft ? ' draft' : '')); row.setAttribute('role', 'listitem'); row.tabIndex = 0;
     if (r.tip) row.title = r.tip;
     const av = el('img', 'avatar'); av.alt = ''; if (r.faceSrc) av.src = r.faceSrc;
@@ -277,12 +253,7 @@
     top.append(el('span', 'time', r.time));
     const sub = el('div', 'line subject-line');
     sub.append(el('span', 'subject', r.subject));
-    // a row of Not for you (note 610): Needs me, beside its Clear, brings it back up for the email it was shown for
-    if (r.fold) {
-      const m = btn('Needs me', 'needs-me', (e) => { e.stopPropagation(); post({ type: 'needsMe', id: r.id, emailId: r.emailId }); });
-      m.title = 'Needs me: back to Needs you';
-      sub.append(m);
-    }
+    if (!r.draft) sub.append(chatButton(r, where));   // a draft opens in Outlook: it has no tab, whose button this is
     // an Inbox row that can have a rule (note 611): Needs me opens Add rule's line
     if (r.needsMe) {
       const m = btn('Needs me', 'needs-me', (e) => { e.stopPropagation(); openRuleLine({ add: r.emailId }); });
@@ -319,7 +290,7 @@
   document.addEventListener('pointercancel', release, true);
   window.addEventListener('blur', release);
   window.addEventListener('message', (e) => {
-    if (!e.data || e.data.type !== 'state') return;
+    if (!e.data || rowChat.heard(e.data) || e.data.type !== 'state') return;
     if (holding) held = e.data; else { held = null; render(e.data); }
   });
   post({ type: 'ready' });

@@ -1,9 +1,10 @@
 'use strict';
 // The page of Agentic Works: Connections (note 110), in Get started's look: one column of rows, one for each connection,
-// and beside them (under them in a narrow window) the details of the row last selected. A row has its mark, its name and,
-// on the right, its line with the time it is as of, dimmed. A row not connected is open, a connected one closed, and a click
-// on a name opens or closes it; what was toggled by hand stands across states. An open row shows its reason and notes
-// as text, and its controls: GitHub, Claude, Teams and Jira build the sign-in controls of src/signInControls.js, the tools
+// and beside them the details of the row last selected; in a narrow window nothing is beside them, and each open row has
+// its own details in it, last. A row has its mark, its name and, on the right, its line with the time it is as of,
+// dimmed. A row not connected is open, a connected one closed, and a click on a name opens or closes it; what was toggled
+// by hand stands across states. An open row shows its reason and notes as text, and its controls: GitHub, Claude, Teams
+// and Jira build the sign-in controls of src/signInControls.js, the tools
 // row its list (src/toolsRows.js), Codex its Log In and Device Code, and GitHub its accounts, a line each with its Sign In;
 // of several of gh's, the one it uses is marked default, and those added to it have Make Default and Remove. ＋ Add a GitHub
 // account… is under GitHub's row, in sight with the row closed too, and the sign-in it starts runs in its place (note 110).
@@ -63,7 +64,9 @@ const PAGE_CSS = `  .top { display: flex; flex-wrap: wrap; gap: 4px 14px; align-
   .accounts { margin-top: 8px; }
   .account { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; margin-top: 6px; }
   .details h3 { margin: 12px 0 2px; }
-  .details .detailsText p { margin: 2px 0; }
+  .details h3 + p { margin: 2px 0; }
+  .step .details h3:first-child { margin-top: 6px; }
+  .step .details p:last-child { margin-bottom: 8px; }
   /* the switch: the same in every part, which test/switch.test.js checks (note 101, One switch for every tab) */
   button.sw[role="switch"] { position: relative; display: inline-block; flex: none; align-self: center; box-sizing: border-box; width: 28px; height: 14px; margin: 0; padding: 0;
     vertical-align: middle; border-radius: 2px; border: 1px solid var(--vscode-checkbox-border, var(--vscode-contrastBorder, rgba(128, 128, 128, 0.6)));
@@ -90,13 +93,17 @@ function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT
   const CONTROLS = ['github', 'teams', 'jira'];   // the rows built from SignInControls; Claude's is built once (claudeControl)
   // the details, by their key in a row's: a Change… row says what Change… does (change), the others what Sign In does;
   // and one whose sign-in is in VS Code's storage says so (kept, note 140)
-  const LABELS = [['now', 'Now'], ['why', 'Why'], ['stopped', 'What it stopped'], ['does', 'What Sign In does'], ['change', 'What Change… does'], ['kept', 'Its sign-in']];
+  const WHY = 'Why';
+  const LABELS = [['now', 'Now'], ['why', WHY], ['stopped', 'What it stopped'], ['does', 'What Sign In does'], ['change', 'What Change… does'], ['kept', 'Its sign-in']];
 
   let state = null, rows = [], selected = null, checking = false, pickSeq;
   let claude = null;           // Connect Claude's control, once a row has had it: { control, lasting, ctl }
   const views = new Map();     // row id → { root, body, ... }, kept across states
   const toggled = new Map();   // row id → open, for a row the user opened or closed
   const text = (v) => (typeof v === 'string' ? v : '');
+  // a row's details, [label, words] each, those with no words left out; and as they are drawn
+  const detailsOf = (r) => LABELS.map(([key, label]) => [label, text((r.details || {})[key])]).filter(([, words]) => words);
+  const drawn = (list) => list.flatMap(([label, words]) => [el('h3', '', label), el('p', '', words)]);
   const isOpen = (r) => (toggled.has(r.id) ? toggled.get(r.id) : !!r.open || r.id === state.pick);
   const isProfile = (id) => id.startsWith(PROFILE);
   const ADDRESS = /^[^@\s]+@[^@\s]+$/;   // a name that is an address: its row's line wraps before it breaks
@@ -122,8 +129,9 @@ function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT
 
   // ---- the rows
   function make(id) {
-    const v = { id, root: el('section', 'step'), asked: false, shape: '', notesKey: '', accountsKey: '' };
+    const v = { id, root: el('section', 'step'), asked: false, shape: '', notesKey: '', accountsKey: '', detailsKey: '[]' };
     v.root.dataset.id = id;
+    v.root.setAttribute('role', 'group');   // by its name (update): a screen reader says it as the keyboard comes in
     const head = el('h2', 'head');
     v.mark = el('span', 'mark');
     v.name = el('span', 'name');
@@ -144,6 +152,8 @@ function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT
       v.control = row(button('Log In', '', () => post({ type: 'codexLogin', device: false })),
         button('Device Code', 'secondary', () => post({ type: 'codexLogin', device: true })));
     }
+    v.details = el('div', 'details');   // its own, for a narrow window, last in it
+    v.root.append(v.details);
     const toggle = () => { toggled.set(id, !isOpen(views.get(id).row)); selected = id; post({ type: 'select', row: id }); paintOpen(); paintDetails(); };
     v.name.addEventListener('click', toggle);
     v.name.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
@@ -279,7 +289,7 @@ function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT
     if (withClaude) {
       const c = claudeControl();
       v.control.replaceChildren(c.control, ...own);
-      v.root.append(c.lasting);
+      v.details.before(c.lasting);
       v.ctl = c.ctl;
       v.asked = false;   // asks for its state when this row next opens
     } else {
@@ -294,6 +304,7 @@ function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT
     const running = r.state !== 'notRunning';
     if (r.id === 'claude' || isProfile(r.id)) rowControl(v, r, withClaude);
     v.name.textContent = text(r.name) || r.id;
+    v.root.setAttribute('aria-label', v.name.textContent);
     v.root.classList.toggle('address', ADDRESS.test(v.name.textContent));
     v.mark.textContent = text(r.mark);
     v.mark.className = 'mark ' + text(r.state);
@@ -334,6 +345,10 @@ function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT
       v.shape = shape;
       v.body.replaceChildren(...[v.reason, v.notes, withControl && v.control, accounts.length > 0 && v.accounts].filter(Boolean));
     }
+    // its own details, without a Why that is the reason: that stands in the row, right above
+    const own = detailsOf(r).filter(([label, words]) => label !== WHY || words !== v.reason.textContent);
+    const key = JSON.stringify(own);
+    if (key !== v.detailsKey) { v.detailsKey = key; v.details.replaceChildren(...drawn(own)); }
   }
 
   function paintOpen() {
@@ -341,6 +356,7 @@ function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT
       const open = isOpen(v.row);
       v.root.classList.toggle('open', open);
       v.body.hidden = !open;
+      v.details.hidden = !open || !v.details.firstChild;
       v.name.setAttribute('aria-expanded', String(open));
       if (open && v.row.state !== 'notRunning' && !v.asked) { v.asked = true; if (v.ctl && v.ctl.onFirstOpen) v.ctl.onFirstOpen(); }
     }
@@ -350,10 +366,11 @@ function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT
   // that runs. Without one the row's own Sign In to GitHub is it, but what a sign-in for another says is shown all the same
   const github = () => (state.controls || {}).github || {};
   const adds = (r) => !!github().adding || (r.state !== 'notRunning' && (views.get(r.id).accounts.childElementCount > 0 || !!text(github().addNote)));
-  // into view, with the least scrolling (jsdom has no scrolling)
-  const reveal = (node) => { if (node.scrollIntoView) node.scrollIntoView({ block: 'nearest' }); };
+  // into view, with the least scrolling, but one higher than the window by its top, where its name and buttons are (jsdom
+  // has no scrolling)
+  const reveal = (node) => { if (node.scrollIntoView) node.scrollIntoView({ block: node.offsetHeight > window.innerHeight ? 'start' : 'nearest' }); };
 
-  // ---- the details of the row last selected; else the one picked; else the first open; else the first
+  // ---- the column's details: of the row last selected; else the one picked; else the first open; else the first
   const details = document.getElementById('details');
   const detailsTitle = details.querySelector('.detailsTitle');
   const detailsText = details.querySelector('.detailsText');
@@ -363,14 +380,13 @@ function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT
     const cur = at(selected) || at(state.pick) || rows.find((r) => isOpen(r)) || rows[0];
     details.hidden = !cur;
     if (!cur) return;
-    const d = cur.details && typeof cur.details === 'object' ? cur.details : {};
     const name = text(cur.name) || cur.id;
-    const shown = LABELS.filter(([key]) => text(d[key]));
-    const key = JSON.stringify([name, shown.map(([k, label]) => [label, d[k]])]);
+    const shown = detailsOf(cur);
+    const key = JSON.stringify([name, shown]);
     if (key === detailsKey) return;
     detailsKey = key;
     detailsTitle.textContent = name;
-    detailsText.replaceChildren(...shown.flatMap(([k, label]) => [el('h3', '', label), el('p', '', d[k])]));
+    detailsText.replaceChildren(...drawn(shown));
     details.scrollTop = 0;
   }
 

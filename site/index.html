@@ -4,14 +4,15 @@
 <link rel="icon" href="/favicon.ico">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>body{font:16px/1.5 system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem}
-.cmd{position:relative}pre{background:#f4f4f4;padding:1rem 5.5rem 1rem 1rem;margin:0;overflow-x:auto}
-.cmd button{position:absolute;top:50%;right:.6rem;transform:translateY(-50%);font:14px system-ui,sans-serif;padding:.3rem .7rem;border:1px solid #ccc;border-radius:4px;background:#fff;cursor:pointer}
+.cmd{display:flex;flex-wrap:wrap;align-items:center;background:#f4f4f4}
+pre{flex:1 1 auto;box-sizing:border-box;max-width:100%;padding:1rem;margin:0;white-space:pre-wrap;overflow-wrap:break-word;font-size:min(16px,3.75vw)}
+.cmd button{margin:.6rem .6rem .6rem auto;min-width:4.5rem;font:14px system-ui,sans-serif;padding:.3rem .7rem;border:1px solid #ccc;border-radius:4px;background:#fff;cursor:pointer}
 .cmd button:hover{background:#eee}</style></head>
 <body>
 <h1>Agentic Works</h1>
 <p>Enterprise always-on agents, from pre-built parts: Claude Code and Codex tabs, Teams, Email, Jira &amp; Confluence, pull requests and GitHub repos in one VS Code extension, for a company to assemble with one file. Install it on a Mac or Linux desktop, in a terminal:</p>
 <div class="cmd"><pre id="cmd">curl -fsSL https://agenticworks.cloud/install | bash</pre><button type="button" id="copy" hidden>Copy</button></div>
-<p><a href="https://www.virustotal.com/gui/file/c3f0d2fcc4f38aadaf50bc0bae05a558e09f4b7f63bea96da95f50e0a44bd599">See this release's malware scan on VirusTotal</a></p>
+<p><a href="https://www.virustotal.com/gui/file/c3f0d2fcc4f38aadaf50bc0bae05a558e09f4b7f63bea96da95f50e0a44bd599">See this release's malware scan on VirusTotal, and what its AI says about the code</a></p>
 <p><a href="https://github.com/agenticworks-cloud/agentic-works">github.com/agenticworks-cloud/agentic-works</a></p>
 <p><a href="/blog/">Blog</a></p>
 <script>

@@ -192,8 +192,9 @@ function createRepoView({ client, tokenFor, tracker, panel, handoff, origins = n
   /**
    * The PR's one chat, through the Agents part, which also finds the chat that made it. The row's own record of that
    * chat goes along. A PR another person or a bot opened is said to be theirs: no chat of his made it, so Perch looks for
-   * none (its search reads every chat of the last 30 days). Perch's answer ({ result, window?, inFront? }), or { result:
-   * 'none' }. Never the browser.
+   * none (its search reads every chat of the last 30 days). Who asks may know more of a PR that neither the panel nor a
+   * page here has read, as the Repos side bar's rows do (note 512): its `title`, and `mine` false for another's. Perch's
+   * answer ({ result, window?, inFront? }), or { result: 'none' }. Never the browser.
    */
   async function openPullChat(spec) {
     try {
@@ -201,10 +202,10 @@ function createRepoView({ client, tokenFor, tracker, panel, handoff, origins = n
       const row = rowOf(spec.repo, spec.number), was = seen.get(keyOf(spec.repo, spec.number));
       const url = row ? row.pr.url : was ? was.url : `https://github.com/${spec.repo}/pull/${spec.number}`;
       const origin = row ? row.pr.origin || (origins && origins.get(url)) || null : null;
-      const title = row ? row.pr.title : was ? was.title : '';
+      const title = row ? row.pr.title : was ? was.title : typeof spec.title === 'string' ? spec.title : '';
       const r = await handoff.openItemChat(prChatSpec({
         repo: spec.repo, number: spec.number, title: title || '', url, origin, hide, dir: typeof spec.dir === 'string' ? spec.dir : undefined,
-        mine: !!row || !was || isHis(was),   // the panel's rows are his, by whatever name; one not read here may be
+        mine: !!row || (was ? isHis(was) : spec.mine !== false),   // the panel's rows are his, by whatever name; one not read here may be
       }));
       return r && typeof r.result === 'string' ? r : { result: 'none' };
     } catch (_) { return { result: 'none' }; }

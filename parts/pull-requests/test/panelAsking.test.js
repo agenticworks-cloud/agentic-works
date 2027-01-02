@@ -5,8 +5,8 @@ const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const path = require('path');
 const { JSDOM } = require('jsdom');
 
-const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'panel.js'), 'utf8');
-const CSS = fs.readFileSync(path.join(__dirname, '..', 'media', 'panel.css'), 'utf8');
+const media = (file) => fs.readFileSync(path.join(__dirname, '..', 'media', file), 'utf8');
+const ROW_CHAT = media('rowChat.js'), SCRIPT = media('panel.js'), CSS = media('panel.css');
 const U = (n) => `https://github.com/acme/widgets/pull/${n}`;
 const MINA = { key: 'user:mina-dev', label: 'Mina Park', title: 'mina-dev' }, LEE = { key: 'user:lee', label: 'lee', title: 'lee' };
 const KIM = { key: 'user:kim', label: 'Kim Doe', title: 'kim' }, OPS = { key: 'team:ops', label: 'Ops (team)', title: 'The team ops: everyone in it may be told' };
@@ -37,7 +37,7 @@ function page({ touch = false } = {}) {
   w.Element.prototype.scrollIntoView = function (o) { scrolled.push(`${this.className}, ${o && o.block}`); };
   w.HTMLElement.prototype.focus = function (o) { if (this.tagName !== 'INPUT' && !(o && o.preventScroll)) scrolled.push(this.className); focus.call(this, o); };
   w.acquireVsCodeApi = () => ({ postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))) });
-  w.eval(SCRIPT);
+  w.eval(ROW_CHAT); w.eval(SCRIPT);
   posted.length = 0;
   const send = (data) => w.dispatchEvent(new w.MessageEvent('message', { data }));
   const $ = (sel, n) => (n === undefined ? d : rowEl(n)).querySelector(sel);
@@ -78,8 +78,8 @@ const row = (n, o) => ({
 });
 const needs = { text: 'needs human review', dot: 'dim', actionKind: 'ask' };
 const waits = (...asked) => ({ ...needs, text: `waiting for ${asked[0].label}`, asked, waits: true });
-/** A row's words, after its title. */
-const words = (el) => [...el.querySelectorAll('.line > *')].slice(4).map((e) => e.textContent || (e.classList.contains('askfor') ? '[+]' : '')).join(' ');
+/** A row's words, after its title and the button of its chat. */
+const words = (el) => [...el.querySelectorAll('.line > *')].slice(5).map((e) => e.textContent || (e.classList.contains('askfor') ? '[+]' : '')).join(' ');
 
 test('each row has the icon where he may ask, next to ↗, and none where he may not', () => {
   const p = page();
@@ -588,6 +588,39 @@ test('nor does what a round has moved, or changed in its place', () => {
   p.send({ type: 'askFound', url, n, list: [{ ...LEE, key: 'user:lee-2', title: 'lee-2' }], more: 0, error: null });
   p.click(p.d.querySelectorAll('.ask button')[1]);
   assert.deepStrictEqual(p.said(), []);
+});
+
+// The line that says where a PR's Claude chat is, after a click on the button of its row (note 224)
+const chatLine = (n) => ({ type: 'claudeChatNote', row: U(n), text: 'Its chat is open in the acme window.' });
+
+test("nor does what the line on a PR's chat has moved as it comes", () => {
+  const p = page();
+  p.rows(row(1), row(2)); p.pass(400); p.send(chatLine(1));
+  p.pass(399); p.click(p.$('.action', 2));
+  assert.deepStrictEqual(p.said(), []);
+});
+
+test('the click that takes that line away counts, and what moves up then takes none for a moment; a round moves nothing', () => {
+  const p = page(), update = [{ type: 'action', url: U(2) }];
+  p.rows(row(1), row(2)); p.pass(400); p.send(chatLine(1)); p.pass(400);
+  p.rows(row(1), row(2));
+  p.click(p.$('.action', 2));
+  assert.deepStrictEqual(p.said(), update);
+  p.pass(0);
+  assert.strictEqual(p.$('.rowchat-note'), null);
+  p.click(p.$('.action', 2));
+  assert.deepStrictEqual(p.said(), []);
+  p.pass(400); p.click(p.$('.action', 2));
+  assert.deepStrictEqual(p.said(), update);
+});
+
+test('that line stands right under its row, over the open one to ask on', () => {
+  const p = page();
+  p.rows(row(1), row(2)); p.open(1, [MINA]); p.send(chatLine(1));
+  const lines = () => [...p.d.querySelector('.root').children].map((e) => e.className.split(' ')[0]);
+  assert.deepStrictEqual(lines(), ['row', 'rowchat-note', 'ask', 'row']);
+  p.rows(row(1), row(2));
+  assert.deepStrictEqual(lines(), ['row', 'rowchat-note', 'ask', 'row']);
 });
 
 test('nor in a list that is scrolled to its end, when a row under it has left', () => {

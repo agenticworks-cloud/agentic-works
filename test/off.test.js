@@ -22,7 +22,7 @@ process.env.HOME = temp('home');   // never the engineer's own: a start writes t
 
 const EXAMPLE = require('./fixtures/exampleCompany');
 const NOTICE = 'agenticWorks.offNotice', OFF = 'agenticWorks.off', VIEW = 'agenticWorks.notice', RECORD = 'agenticWorks.off.last';
-const OPEN = 'workbench.view.extension.perch', TO_EDITOR = 'workbench.action.focusActiveEditorGroup';
+const OPEN = 'workbench.view.extension.perch', TO_EDITOR = 'workbench.action.focusActiveEditorGroup', RELOAD = 'workbench.action.reloadWindow';
 const MARKDOWN = ['agenticWorks.markdownEdit', 'agenticWorks.markdownPreview'];
 
 const fake = { calls: [] };
@@ -33,8 +33,12 @@ function fixture() {
     const dir = path.join(root, 'parts', id);
     fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'part.json'), JSON.stringify({ id, title: id, entry: 'src/extension.js', needs: [] }));
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ activationEvents: ['onStartupFinished', `onWebviewPanel:${id}.tab`] }));
     fs.writeFileSync(path.join(dir, 'src', 'extension.js'), `module.exports = {
-  activate: () => { global.__agenticWorksOffFake.calls.push('activate ${id}'); },
+  activate: (c) => {
+    global.__agenticWorksOffFake.calls.push('activate ${id}');
+    c.subscriptions.push(require('vscode').window.registerWebviewPanelSerializer('${id}.tab', { deserializeWebviewPanel: async (p) => { p.by = '${id}'; } }));
+  },
   deactivate: () => { global.__agenticWorksOffFake.calls.push('deactivate ${id}'); },
 };\n`);
   }
@@ -52,10 +56,28 @@ function clock() {
 }
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
 
+// The window's folders: `ui.folders`. VS Code tells of a change a moment later, and trusts the window again once `ui.bad`
+// is not among them; `ui.refuses`: it refuses the change
+function foldersOf(ui, folders) {
+  const changed = new stub.Emitter();
+  Object.assign(ui, { folders, bad: folders.at(-1), asked: [], refuses: false });
+  Object.defineProperty(ui.vscode.workspace, 'workspaceFolders', { get: () => ui.folders.map((p, index) => ({ uri: ui.vscode.Uri.file(p), index })) });
+  Object.assign(ui.vscode.workspace, { workspaceFile: ui.vscode.Uri.file('/w/acme.code-workspace'), onDidChangeWorkspaceFolders: changed.event,
+    updateWorkspaceFolders: (start, del) => {
+      ui.asked.push([start, del]);
+      if (ui.refuses) return false;
+      const removed = ui.folders.slice(start, start + del).map((p) => ({ uri: ui.vscode.Uri.file(p) }));
+      ui.folders = ui.folders.toSpliced(start, del);
+      setImmediate(() => { changed.fire({ added: [], removed }); if (!ui.folders.includes(ui.bad) && !ui.vscode.workspace.isTrusted) setImmediate(ui.grantTrust); });
+      return true;
+    } });
+}
+
 // A window on a folder VS Code doesn't trust, unless `trusted`. `ran`: the commands of VS Code's own that were run;
 // `editor`: an editor tab has the focus; `state`: the folder's memento, kept between two windows on it; `first`: Agentic
-// Works never started here before, so a trusted window opens its pages
-async function open({ trusted = false, editor = false, first = false, state = memento(), company, config = {}, options = {}, before } = {}) {
+// Works never started here before, so a trusted window opens its pages; `folders`: the window's, on a workspace file, and
+// `joining`: those of them that are written down as joining it (note 151)
+async function open({ trusted = false, editor = false, first = false, state = memento(), company, config = {}, options = {}, before, folders, joining } = {}) {
   const ui = stub.install();
   ui.config = config;
   for (const f of ['extension.js', 'parts.js', 'off.js', 'getStarted.js']) delete require.cache[path.join(src, f)];
@@ -64,7 +86,10 @@ async function open({ trusted = false, editor = false, first = false, state = me
   const globalState = memento(first ? {} : { 'agenticWorks.firstStart.done': true });
   const base = { subscriptions: [], extensionPath: root, extensionUri: ui.vscode.Uri.file(root), asAbsolutePath: (rel) => path.join(root, rel),
     globalState, workspaceState: state, secrets: { get: async () => undefined, store: async () => {} },
-    globalStorageUri: ui.vscode.Uri.file(path.join(root, 'global')), extensionMode: 1, extension: { id: 'agenticworks.agentic-works' } };
+    globalStorageUri: ui.vscode.Uri.file(path.join(root, 'global')), storageUri: ui.vscode.Uri.file(path.join(root, 'window')), extensionMode: 1, extension: { id: 'agenticworks.agentic-works' } };
+  const written = path.join(root, 'window', 'joining.json');
+  if (joining) { fs.mkdirSync(path.dirname(written)); fs.writeFileSync(written, JSON.stringify(joining)); }
+  if (folders) foldersOf(ui, folders);
   process.env.AGENTIC_WORKS_COMPANY_FILE = path.join(root, 'company.json');
   if (company !== undefined) fs.writeFileSync(process.env.AGENTIC_WORKS_COMPANY_FILE, typeof company === 'string' ? company : JSON.stringify(company));
   process.env.AGENTIC_WORKS_GET_STARTED_FINISHED = path.join(root, 'finished');   // finished: no page opens by itself
@@ -81,7 +106,7 @@ async function open({ trusted = false, editor = false, first = false, state = me
   const answer = extension.activate(base, { ghLogins: async () => [], timers: time, ...options });
   await settle();
   const close = async () => { await extension.deactivate(); for (const d of base.subscriptions.splice(0)) d.dispose(); };
-  return { ui, extension, base, state, ran, time, answer, close, tree: ui.trees[VIEW], own: () => Object.keys(ui.commands).filter((id) => id.startsWith('agenticWorks.')).sort() };
+  return { ui, extension, base, state, ran, time, answer, close, tree: ui.trees[VIEW], joining: () => (fs.existsSync(written) ? JSON.parse(fs.readFileSync(written, 'utf8')) : []), own: () => Object.keys(ui.commands).filter((id) => id.startsWith('agenticWorks.')).sort() };
 }
 
 test('nothing starts: no part, no command but Edit and Preview, nothing asked of the network, nothing written', async () => {
@@ -185,12 +210,18 @@ test('trusted while the notice is still on its way: everything shows all the sam
 });
 
 test('trusted, with no other extension to turn on: it starts after 3 s', async () => {
-  const s = await open();
+  const heard = new Set();
+  const s = await open({ before: ({ vscode: { extensions } }) => {
+    const on = extensions.onDidChange;
+    extensions.onDidChange = (fn) => { const d = on(fn); heard.add(fn); return { dispose: () => { heard.delete(fn); d.dispose(); } }; };
+  } });
   s.ui.grantTrust(); await settle();
+  const its = [...heard];
   assert.deepStrictEqual(s.time.waits.map((w) => w.ms), [3000]);
   assert.deepStrictEqual(fake.calls, []);
   s.time.run(3000); await settle();
   assert.deepStrictEqual(fake.calls, ['activate agents', 'activate teams']);
+  assert.deepStrictEqual([its.length, its.some((fn) => heard.has(fn))], [1, false], 'and it listens for one no longer');
   s.ui.changeExtensions(); await settle();
   assert.deepStrictEqual(fake.calls, ['activate agents', 'activate teams'], 'once');
   await s.close();
@@ -226,6 +257,113 @@ test('trusted, and the window closes before the start: nothing starts', async ()
   await s.close();
   s.ui.grantTrust(); s.ui.changeExtensions(); await settle();
   assert.deepStrictEqual(fake.calls, []);
+});
+
+// VS Code adds a folder after a No too, and trusts the window no longer (note 151)
+test('a folder that was joining goes out again, and the window is loaded again: no notice, and nothing starts before it', async () => {
+  const s = await open({ folders: ['/w', '/r/a', '/r/b'], joining: ['/r/b'], before: (ui) => { ui.commands[RELOAD] = () => { ui.reloads = (ui.reloads || 0) + 1; }; } });
+  assert.deepStrictEqual([s.ui.folders, s.ui.asked, s.ui.reloads, s.joining()], [['/w', '/r/a'], [[2, 1]], 1, []]);
+  assert.deepStrictEqual([s.ui.sent, s.ran.slice(), fake.calls], [[], [], []], 'the tabs of ours that stand there get their pages from the start after it');
+  s.ui.changeExtensions(); s.time.run(2000); s.time.run(3000); await settle();
+  assert.deepStrictEqual([s.ui.sent, s.ui.reloads, fake.calls], [[], 1, []], 'not waited for, and once');
+  assert.ok(s.ui.out.some((l) => /goes out of it again/.test(l)), s.ui.out.join('\n'));
+  await s.close();
+});
+
+test('the notice comes at once when it cannot be taken out, or that is not enough, and after 2 s while VS Code says nothing', async () => {
+  const notice = [[NOTICE, true], [OFF, true]];
+  let s = await open({ folders: ['/w', '/r/a'], joining: ['/r/a'], before: (ui) => { ui.refuses = true; } });
+  assert.deepStrictEqual([s.ui.folders, s.ui.sent, s.ran.slice()], [['/w', '/r/a'], notice, [OPEN]]);
+  await s.close();
+  s = await open({ folders: ['/w', '/r/a'], joining: ['/r/a'], before: (ui) => { ui.vscode.workspace.updateWorkspaceFolders = () => { throw new Error('no change here'); }; } });
+  assert.deepStrictEqual(s.ui.sent, notice);
+  assert.ok(s.ui.out.some((l) => /no change here/.test(l)), s.ui.out.join('\n'));
+  await s.close();
+  s = await open({ folders: ['/r/a', '/w'], joining: ['/r/a'] });
+  assert.deepStrictEqual([s.ui.folders, s.ui.sent], [['/r/a', '/w'], notice], "the window's first folder is never taken out");
+  await s.close();
+  s = await open({ folders: ['/w', '/r/a', '/r/b'], joining: ['/r/a'] });
+  assert.deepStrictEqual([s.ui.folders, s.ui.sent], [['/w', '/r/b'], []]);
+  s.time.run(2000); await settle();
+  assert.deepStrictEqual(s.ui.sent, notice);
+  // and once, when the answer comes after it; trusted by hand then, the window is loaded again all the same
+  await new Promise((r) => setTimeout(r, 1100));
+  assert.deepStrictEqual(s.ui.sent, notice);
+  let reloads = 0;
+  s.ui.commands[RELOAD] = () => { reloads++; };
+  s.ui.grantTrust(); await settle();
+  assert.deepStrictEqual([reloads, fake.calls], [1, []]);
+  await s.close();
+});
+
+test('a window that cannot be loaded again, or is still there 5 s later, starts as it is', async () => {
+  let refuse;
+  const later = async (s) => { assert.deepStrictEqual(fake.calls, []); s.time.run(5000); await settle(); };
+  for (const [reload, then] of [
+    [() => { throw new Error('no reload here'); }, async (s) => { assert.ok(s.ui.out.some((l) => /no reload here/.test(l)), s.ui.out.join('\n')); }],
+    [() => {}, later],
+    [() => new Promise((r, no) => { refuse = no; }), async (s) => { await later(s); refuse(new Error('too late')); }],
+  ]) {
+    const s = await open({ folders: ['/w', '/r/a'], joining: ['/r/a'], before: (ui) => { ui.commands[RELOAD] = reload; } });
+    await then(s); await settle();
+    assert.deepStrictEqual(fake.calls, ['activate agents', 'activate teams']);
+    s.time.run(5000); s.time.run(3000); s.ui.changeExtensions(); await settle();
+    assert.deepStrictEqual(fake.calls, ['activate agents', 'activate teams'], 'once');
+    await s.close();
+  }
+});
+
+// VS Code drops a tab as it loads the window again while nothing says that it gives tabs of that type their pages back
+test("the parts' tabs are kept over the load: as it begins each of their types has a serializer, which leaves a tab alone", async () => {
+  let types = null;
+  let s = await open({ folders: ['/w', '/r/a'], joining: ['/r/a'], before: (ui) => { ui.commands[RELOAD] = () => { types = Object.keys(ui.serializers).sort(); }; } });
+  assert.deepStrictEqual(types, ['agents.tab', 'teams.tab']);
+  for (const type of types) assert.strictEqual(typeof s.ui.serializers[type].deserializeWebviewPanel, 'function');
+  const waits = s.ui.restorePanel('agents.tab');
+  await settle();
+  assert.deepStrictEqual([!!waits.disposed, waits.by], [false, undefined]);
+  // not loaded after all: the parts start here, each with a serializer of its own
+  s.time.run(5000); await settle();
+  assert.deepStrictEqual([fake.calls, s.ui.errors], [['activate agents', 'activate teams'], []]);
+  const back = s.ui.restorePanel('teams.tab');
+  await settle();
+  assert.strictEqual(back.by, 'teams');
+  await s.close();
+  assert.deepStrictEqual(Object.keys(s.ui.serializers), []);
+  // where VS Code refuses, the window is loaded again all the same
+  let reloads = 0;
+  s = await open({ folders: ['/w', '/r/a'], joining: ['/r/a'], before: (ui) => { ui.vscode.window.registerWebviewPanelSerializer = () => { throw new Error('not here'); }; ui.commands[RELOAD] = () => { reloads++; }; } });
+  assert.strictEqual(reloads, 1);
+  assert.ok(s.ui.out.some((l) => /not here/.test(l)), s.ui.out.join('\n'));
+  await s.close();
+  // and in a window where no folder was joining there is none, trusted later or not
+  s = await open();
+  assert.deepStrictEqual(Object.keys(s.ui.serializers), []);
+  await s.close();
+});
+
+test('closed before VS Code trusts it again: nothing is loaded, and nothing starts', async () => {
+  let reloads = 0;
+  const s = await open({ folders: ['/w', '/r/a', '/r/b'], joining: ['/r/a', '/r/b'], before: (ui) => { ui.bad = '/w'; ui.commands[RELOAD] = () => { reloads++; }; } });
+  await s.close();
+  await new Promise((r) => setTimeout(r, 1100));   // longer than it waits for the trust before the next goes out
+  assert.deepStrictEqual([s.ui.asked, s.ui.sent, s.time.waits], [[[2, 1]], [], []]);
+  s.ui.grantTrust(); s.time.run(2000); s.time.run(5000); await settle();
+  assert.deepStrictEqual([reloads, fake.calls, s.ui.sent], [0, [], []]);
+});
+
+test('in a window VS Code trusts nothing is taken out, and what was written down goes: it was asked and heard Yes', async () => {
+  const s = await open({ trusted: true, folders: ['/w', '/r/a'], joining: ['/r/a'] });
+  assert.deepStrictEqual([s.ui.folders, s.ui.asked, s.joining(), fake.calls], [['/w', '/r/a'], [], [], ['activate agents', 'activate teams']]);
+  await s.close();
+  // where that can't be written it starts all the same
+  const { writeFileSync } = fs;
+  const before = () => { fs.writeFileSync = (file, ...a) => { if (path.basename(String(file)) === 'joining.json') throw new Error('no writing here'); return writeFileSync(file, ...a); }; };
+  let t;
+  try { t = await open({ trusted: true, folders: ['/w', '/r/a'], joining: ['/r/a'], before }); } finally { fs.writeFileSync = writeFileSync; }
+  assert.deepStrictEqual(fake.calls, ['activate agents', 'activate teams']);
+  assert.ok(t.ui.out.some((l) => /no writing here/.test(l)), t.ui.out.join('\n'));
+  await t.close();
 });
 
 test('a folder VS Code trusts: no notice, and the two keys cleared, which an extension host that stopped may have left', async () => {

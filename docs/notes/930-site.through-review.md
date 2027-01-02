@@ -188,6 +188,10 @@ Both were asked, and approved as they stood *(Sean, "approve")*:
   target stand as they are *(my call)*.
 - **An empty site repo stops the site target**, "The site repo is empty: nothing goes out", as a site head matching no
   commit does; the site repo has its history already *(my call)*.
+- **On the front page the Copy button is beside the install command, or under it where both don't fit** *(2026-12-31;
+  Sean: "do as you recommend")*. Until then it lay over the command's box. On a phone it covered the command's end, and
+  so it did at any width while it said "Select and copy", which it says when the copying failed. On a phone the command
+  now wraps too, in letters small enough for its address to stay on one line.
 
 ## Known limits
 

@@ -15,4 +15,6 @@ in the README, [For a company's installer](../../README.md#for-a-companys-instal
 - [822](822-company.publishing-the-file.md) — making the file from your own setup, and publishing it
 - [823](823-company.servers-in-codex.md) — the company's docs and skills server in Codex tabs
 
-The gateway's budget in a tab's footer, which the file also sets, is [231](231-profiles.gateway-budget.md).
+The gateway's budget in a tab's footer, which the file also sets, is [231](231-profiles.gateway-budget.md). The folder
+that its people open, whose window takes every repository they check out, is
+[151](151-window.one-for-every-repository.md).

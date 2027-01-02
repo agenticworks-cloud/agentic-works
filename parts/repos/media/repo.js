@@ -6,8 +6,10 @@
 (function () {
   'use strict';
 
-  // the shared switches drawing (media/switches.js): required under Node, the window's in the webview
+  // the shared switches drawing (media/switches.js) and the box it asks in, the Repos view's (media/deletebox.js):
+  // required under Node, the window's in the webview
   const switches = typeof module !== 'undefined' && module.exports ? require('./switches.js') : window.gannetSwitches;
+  const DB = typeof module !== 'undefined' && module.exports ? require('./deletebox.js') : window.GannetDeleteBox;
   const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   const same = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
@@ -61,9 +63,11 @@
    * The repo, where it is checked out, with the ↓ that pulls after its branch when GitHub has newer commits (note 510,
    * "The arrow that pulls"), and at the right its buttons: the chosen copy's pin and Check Out Another Copy, which its
    * row in the sidebar had until they hid its branch (Sean, 2026-12-22), when the host says whether that copy is in
-   * Recent; then the refresh button and the repo on GitHub (not on a PR). Under them, why the ↓ could not pull.
+   * Recent; then the refresh button, Add to Window for a copy the window hasn't (note 510), and the repo on GitHub (not
+   * on a PR). Under them, what Add to Window asks first, while it does of the chosen copy (`asking`), and why the ↓ could
+   * not pull.
    */
-  function headerHtml(header, onPr) {
+  function headerHtml(header, onPr, asking = null) {
     const h = header || {};
     const copies = Array.isArray(h.copies) ? h.copies : [];
     const place = String(h.place == null ? '' : h.place);
@@ -83,9 +87,13 @@
     return `<header class="head"><div class="name"><span class="repo">${esc(h.repo)}</span>${where}</div><div class="acts">`
       + (typeof h.pinned === 'boolean' ? pin + icon('data-act="checkout"', 'Check Out Another Copy', CLOUD) : '')
       + icon('data-act="refresh"', 'Read again', '⟳')
+      + (h.add ? button(`data-act="addToWindow" data-path="${esc(h.copy)}"`, 'Add to Window') : '')
       + (onPr ? '' : button('data-act="github" data-what="repo"', 'Open on GitHub ↗')) + '</div>'
+      + (asksOf(h, asking) ? `<div class="asks">${DB.deleteBoxHtml({ token: 0, state: 'asks', ...h.add, yes: 'Add to Window' }, { indent: null })}</div>` : '')
       + (h.behind && h.behind.why ? pullBox(h.behind.why, h.copy) : '') + '</header>';
   }
+  /** Whether Add to Window has something to ask first of this copy: the chosen one, which the window hasn't. */
+  const asksOf = (header, copy) => typeof copy === 'string' && copy === header.copy && !!header.add && header.add.lines.length > 0;
 
   /**
    * Under the header: what the tab shows, then on a line of its own the branch it is shown for (Sean, 2026-12-15: "show
@@ -302,7 +310,7 @@
   const WHICH = ['action', 'extra'];
   const WHAT = ['repo', 'pull', 'pulls', 'commits', 'commit'];
   const PLAIN = ['refresh', 'list', 'commits', 'chat', 'commitChat', 'permissions', 'search', 'central', 'checkout'];
-  const COPYS = ['copy', 'addRecent', 'removeRecent', 'pullBranch', 'closePull'];   // of one copy, by its path
+  const COPYS = ['copy', 'addRecent', 'removeRecent', 'addToWindow', 'pullBranch', 'closePull'];   // of one copy, by its path
   const SHA = /^[0-9a-f]{7,40}$/;   // a commit's hash, as src/repoCommits.js's isSha
   const whole = (v) => (typeof v === 'string' && /^\d{1,10}$/.test(v) && Number(v) <= 2147483647 ? Number(v) : NaN);
 
@@ -380,34 +388,16 @@
       + `<div class="searchrow"><span>Left out by .codebaseignore: ${left}</span> ${button('data-act="ignore"', ig.exists === true ? 'Open' : 'Create')}</div></div>`;
   }
 
-  function viewHtml(view, now) {
+  function viewHtml(view, now, asking = null) {
     const b = view.body || {};
     const onPr = b.kind === 'pull' || b.kind === 'commit' || (b.kind === 'error' && (Number.isInteger(b.number) || typeof b.sha === 'string'));
     const main = b.kind === 'list' ? listHtml(b, now) : b.kind === 'pull' ? pullHtml(b, now) : b.kind === 'commits' ? commitsHtml(b, now)
       : b.kind === 'commit' ? commitHtml(b, now) : b.kind === 'error' ? errorHtml(b.error, b.number, b.sha) : b.kind === 'missing' ? missingHtml(b)
       : b.kind === 'permissions' ? permissionsHtml(b) : b.kind === 'search' ? searchHtml(b) : '<div class="empty">reading…</div>';
-    return headerHtml(view.header, onPr) + (view.links ? linksHtml(view.links) : '') + `<main>${main}</main>`;
+    return headerHtml(view.header, onPr, asking) + (view.links ? linksHtml(view.links) : '') + `<main>${main}</main>`;
   }
 
-  /** All a tab back after a reload needs, from what the tab wants: the repo, and on a PR the PR's number. */
-  function stateOf(view) {
-    const v = view || {};
-    const repo = v.header && v.header.repo;
-    const w = v.want || {};
-    if (w.kind === 'commits') return { repo, view: 'commits' };
-    if (w.kind === 'permissions') {
-      const copy = v.header && v.header.copy;
-      return typeof copy === 'string' ? { repo, view: 'permissions', copy } : { repo, view: 'permissions' };
-    }
-    if (w.kind === 'search') {
-      const copy = v.header && v.header.copy;
-      return typeof copy === 'string' ? { repo, view: 'search', copy } : { repo, view: 'search' };
-    }
-    if (w.kind === 'commit' && typeof w.sha === 'string' && SHA.test(w.sha)) return { repo, sha: w.sha };
-    return w.kind === 'pull' && Number.isInteger(w.number) ? { repo, number: w.number } : { repo };
-  }
-
-  const api = { footerHtml, esc, ago, headerHtml, linksHtml, listHtml, commitsHtml, missingHtml, pullHtml, commitHtml, reviewLine, errorHtml, clickMessage, switchMessage, viewHtml, stateOf };
+  const api = { footerHtml, esc, ago, headerHtml, linksHtml, listHtml, commitsHtml, missingHtml, pullHtml, commitHtml, reviewLine, errorHtml, clickMessage, switchMessage, viewHtml };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
 
   // ---- in the webview ----
@@ -417,10 +407,10 @@
   document.body.append(root);
   const post = (m) => { if (m) vscode.postMessage(m); };
 
-  // Each draw keeps what stateOf says, for after a reload; the view drawn last is drawn again when the branch chooser
-  // is left on Another branch….
+  // The view drawn last is drawn again when the branch chooser is left on Another branch….
   let last = null;
   let drawn = null;   // its HTML
+  let asking = null;   // the copy Add to Window asks about, by its path, while its box is open
 
   // The Jira part's link rules, from the host (note 411): its projects' ticket keys in what GitHub's people wrote open the
   // ticket there, and a plain click on a link to its site's tickets (and pages, while it shows them) opens it there too,
@@ -451,23 +441,43 @@
   /**
    * What the host sends as the tab moves on, or reads again what it shows. A view with nothing changed is left as it
    * stands, unless `anew`, so that an open chooser, a selection and the focus stay; else what he unfolded in a PR's page
-   * stays unfolded, and nothing of another page's, which comes after reading….
+   * stays unfolded, and nothing of another page's, which comes after reading…. What Add to Window asks goes once the tab
+   * shows another page, or has nothing to ask of that copy any more.
    */
   function draw(view, anew = false) {
     if (!view || !view.header || !view.body) return;
+    if (!asksOf(view.header, asking) || JSON.stringify(view.want) !== JSON.stringify(last.want)) asking = null;
     last = view;
-    vscode.setState(stateOf(view));
-    const html = viewHtml(view, Date.now());
+    const html = viewHtml(view, Date.now(), asking);
     if (html === drawn && !anew) { sayChat(''); return; }
     drawn = html;
-    const had = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.row : null;
+    const had = focusIn(document.activeElement);
     const unfolded = folds().filter((f) => f.el.open).map((f) => f.name);
     root.innerHTML = html;
     for (const { el, name } of folds()) if (unfolded.includes(name)) el.open = true;
     linkKeys();
     drawIcon();
-    const again = had && root.querySelector(`[data-row="${CSS.escape(had)}"]`);   // a redraw keeps the focus where it was
-    if (again) again.focus();
+    focusOn(had);   // a redraw keeps the focus where it was
+  }
+  const ASKS = '.asks .delbox';
+  /** What has the focus, to find it again: a switch, a button of the box Add to Window asks in, or that box. */
+  function focusIn(el) {
+    if (!el || !el.dataset) return null;
+    if (el.dataset.row) return `[data-row="${CSS.escape(el.dataset.row)}"]`;
+    return el.closest && el.closest('.delbox') ? (el.dataset.del ? `.asks [data-del="${el.dataset.del}"]` : ASKS) : null;
+  }
+  const focusOn = (sel) => { const el = sel && root.querySelector(sel); if (el) el.focus(); };
+
+  // Add to Window asks in its box, which takes the focus; the box's button tells the host, and Cancel and Escape don't.
+  // The box goes, the focus is on the button that opened it, and what was under it comes up under the mouse
+  const answered = DB.oneClick(document);
+  function ask(copy) { asking = copy; draw(last); focusOn(ASKS); }
+  function answer(yes) {
+    const copy = asking;
+    asking = null;
+    draw(last);
+    focusOn('[data-act="addToWindow"]');
+    if (yes) post({ type: 'addToWindow', path: copy });
   }
 
   /**
@@ -476,7 +486,8 @@
    */
   function sayChat(text) { const note = root.querySelector('.chatnote'); if (note) note.textContent = text; }
 
-  window.addEventListener('message', (e) => { const m = e.data; if (m && m.type === 'draw') draw(m.view); else if (m && m.type === 'chatNote' && typeof m.text === 'string') sayChat(m.text);
+  // what the host says with a view that the tab needs to come back on it (saved) is kept for after a reload
+  window.addEventListener('message', (e) => { const m = e.data; if (m && m.type === 'draw') { vscode.setState(m.saved); draw(m.view); } else if (m && m.type === 'chatNote' && typeof m.text === 'string') sayChat(m.text);
     else if (m && m.type === 'linkRules' && m.rules && Array.isArray(m.rules.projects)) { linkRules = m.rules; linkKeys(); }
     else if (m && m.type === 'chatIcon') { newChatIcon = m.icon; drawIcon(); }
   });
@@ -485,9 +496,11 @@
   // webview, on the window, whether or not the page prevents the default, and in a trusted workspace without asking.
   // The host opening it too, with openExternal, opened it twice and asked first (2026-12-05).
   root.addEventListener('click', (e) => {
-    const t = e.target && e.target.closest && e.target.closest('[data-act], [data-row], [data-back], a[href]');
+    const t = e.target && e.target.closest && e.target.closest('[data-act], [data-row], [data-back], [data-del], a[href]');
     if (!t || !root.contains(t)) return;
     if (t.tagName === 'SELECT') return;   // the chooser speaks on change
+    if (t.dataset.del) { answered(); answer(t.dataset.del === 'go'); return; }
+    if (t.dataset.act === 'addToWindow' && asksOf(last.header, t.dataset.path)) { ask(t.dataset.path); return; }
     post(switchMessage(last && last.body, t.dataset) || clickMessage(t.dataset));
   });
   root.addEventListener('change', (e) => {
@@ -499,8 +512,9 @@
       if (s.value === '') draw(last, true);   // Another branch…: the chooser shows the tab's branch until the host draws
     }
   });
-  // a line is a button to the keyboard too
+  // a line is a button to the keyboard too; Escape is Cancel while Add to Window asks
   root.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && asking !== null) { e.preventDefault(); answer(false); return; }
     if (e.key !== 'Enter' && e.key !== ' ') return;
     const t = e.target;
     if (!t || !t.matches || !t.matches('[role="button"][data-act]')) return;

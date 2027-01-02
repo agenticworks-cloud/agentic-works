@@ -7,6 +7,8 @@ const ext = require('../src/extension');
 const { GitHubError } = require('../src/github');
 const { THROTTLE_NOTE, FAST_MS } = require('../src/poller');
 const { AFTER_MERGE_MS } = ext;
+const { Services } = require('../../../src/services');
+const { SPLASH, CUBE, offering } = require('../../../test/chatIconOffer');
 
 const RATE = { remaining: 4000, resetAt: '2099-01-01T00:00:00Z', cost: 1 };
 const pr = (n, repo) => ({
@@ -42,12 +44,12 @@ const context = () => {
   return contexts.at(-1);
 };
 
-async function boot() {
+async function boot(more) {
   // as VS Code does when it stops a part: what an earlier test started hears nothing of this one's settings
   for (const c of contexts.splice(0)) for (const s of c.subscriptions) s.dispose();
   ui.out.length = 0; ui.commands = {}; ui.config = {};
   const w = world();
-  const ctx = context();
+  const ctx = Object.assign(context(), more);
   const api = ext.activate(ctx, { run: w.run, client: w.client, timers: w.timers, now: () => w.now });
   await settle(); await settle();
   return { w, ctx, api };
@@ -354,6 +356,24 @@ test('a click on a row asks for the chat that made the PR, as this machine has i
     ui.extraCommands = []; for (const c of ['perch.openItemChat', 'perch.findPrSession']) delete ui.extraHandlers[c];
     ext.deactivate();
   }
+});
+
+test("the panel is told the icon of its rows' button as its page is ready, each new one, and that the Agents part has gone (note 224)", async () => {
+  const registry = new Services({ log: assert.fail }), agents = offering(SPLASH);
+  const { ctx } = await boot({ services: registry.forPart('pull-requests') }), view = ui.resolveView();
+  const ready = () => view.webview._receive({ type: 'ready' });
+  const told = () => view.webview.posted.filter((m) => m.type === 'claudeChatIcon').map(({ on, icon }) => [on, icon]);
+  ready();
+  assert.deepStrictEqual(told(), [], 'no Agents part: no row has a button');
+  registry.offer('agents', 'newChatIcon', agents.value);
+  agents.change(CUBE);
+  ready();   // the page loaded again
+  registry.withdraw('agents');
+  assert.deepStrictEqual(told(), [[true, SPLASH], [true, CUBE], [true, CUBE], [false, null]]);
+  registry.offer('agents', 'newChatIcon', agents.value);
+  for (const s of ctx.subscriptions) s.dispose();
+  assert.strictEqual(agents.listening.size, 0, 'followed no more once the part has stopped');
+  ext.deactivate();
 });
 
 test('kestrel.pullAct on a tracked PR that can merge asks the merge dialog first', async () => {

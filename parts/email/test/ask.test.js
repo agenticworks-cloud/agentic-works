@@ -1,7 +1,7 @@
 'use strict';
 // Ask's wording for Email: the thread's spec, a message's line, and the notes under the footer.
 const test = require('node:test'); const assert = require('node:assert');
-const { shortName, threadSpec, messageLine, canOpen, open, ask } = require('../src/ask');
+const { shortName, threadSpec, rowSpec, messageLine, canOpen, open, ask } = require('../src/ask');
 
 const person = (name, address) => ({ emailAddress: { name, address } });
 const BEN = person('Ben Carter', 'ben.carter@example.com');
@@ -29,6 +29,14 @@ test('the tooltip leaves him out, names each person once, newest message first, 
     m('2', { from: ANA, toRecipients: [BEN], ccRecipients: [KIM, person('', 'OPS@example.com')] }),
   ] };
   assert.strictEqual(threadSpec(thread, { mine: new Set(['ben.carter@example.com']) }).tooltip, 'S\nAna Silva, Kim Lee, OPS@example.com');
+});
+
+test("a row's Ask: the thread as its row shows it, with no read of it: the tab's key and name, and the row's own email", () => {
+  const kim = { id: 'AAQkADAbCd', emailId: 'AAMkADxW', subject: 'RE: FW: Nightly job failed', name: 'Kim Lee' };
+  const { key, name } = threadSpec(t), tldr = { lines: ['Kim asks for the log.'] };
+  const of = { key, name, tooltip: 'Nightly job failed\nKim Lee',
+    about: 'This chat is about the email thread Nightly job failed (conversation id AAQkADAbCd, message id AAMkADxW).' };
+  assert.deepStrictEqual([rowSpec(kim), rowSpec(kim, { tldr })], [of, { ...of, tldr }]);
 });
 
 test('a long subject is cut at a word to 24 characters', () => {

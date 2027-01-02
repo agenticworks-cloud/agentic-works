@@ -85,14 +85,15 @@ traffic leaves from there; Agentic Works Audio runs on yours.
 
 With no click, once you've signed in where a part needs it: Teams, Email, Jira and Confluence keep up to date; Pull
 Requests does whenever gh is signed in to GitHub; the usage meter reads your Claude plan's usage; Claude Code names
-tabs' topics and writes Needs you's lines; and Get started, which opens by itself on a first start, checks your
-company's tools and gh's sign-in. The tables say when each happens.
+tabs' topics, writes Needs you's lines, and looks for the time in your to-dos and for what an answer leaves you to do
+later; and Get started, which opens by itself on a first start, checks your company's tools and gh's sign-in. The tables
+and the list under them say when each happens.
 
 ### What its own code connects to
 
 | Host | What goes there | When | To stop it |
 | --- | --- | --- | --- |
-| `graph.microsoft.com` | Teams and Email, with your Microsoft sign-in: your chats, channels, mentions, calendar, mail and people's photos are read, and what you write is sent. The Calendar tab's New meeting reads your company's rooms and when they and the people you add are free, and sends the meeting. Its Time off, where your company has one, adds an "Out of office" entry to your own calendar when you leave that box ticked, and deletes it when you cancel. | Once you've signed in: Teams every 5 seconds to 30 minutes, the conversation in front most often; Email every 2 minutes. | Switch Teams or Email off, or sign out. |
+| `graph.microsoft.com` | Teams and Email, with your Microsoft sign-in: your chats, channels, mentions, calendar, mail and people's photos are read, and what you write is sent. For the dot on a photo, the status of the people in your chats of two is read, or, where your sign-in doesn't allow that, when their calendars say they are busy or out. The Calendar tab's New meeting reads your company's rooms and when they and the people you add are free, and sends the meeting. Its Time off, where your company has one, adds an "Out of office" entry to your own calendar when you leave that box ticked, and deletes it when you cancel. | Once you've signed in: Teams every 5 seconds to 30 minutes, the conversation in front most often; Email every 2 minutes. | Switch Teams or Email off, or sign out. For people's status alone, turn `teams.status.show` off. |
 | `login.microsoftonline.com` | Microsoft's sign-in, for Agentic Works' Teams app, and its token's refresh. | When you sign in, and when the token runs out. | The same. |
 | SharePoint and OneDrive, at the addresses Microsoft gives | Requests for attachments' previews, without your token. | When a conversation shows an attachment. | Switch Teams off. |
 | Your Jira site and its Confluence | With your email and API token: searches, tickets, comments, pages, the pictures in them and mentions are read, and your comments, edits and transitions sent. | Once you've signed in: every 30 seconds to 15 minutes. | Switch Jira & Confluence off, or sign out. |
@@ -121,10 +122,21 @@ These make their own connections, and their own documentation says what they sen
   - to write Needs you's lines and sort its rows: the Teams chats and emails other people sent you, and in Teams your
     own last message before them, with their secrets hidden, and the rules in words it goes by, yours and your
     company's, a limited number of runs a day (`agents.needsYouTldr.enabled`, `agents.needsYouFilter.enabled`);
+  - to find the time that a to-do in the side bar names, once it is added or changed: its words, their secrets hidden,
+    and the date and time, at most 200 runs a day (`agents.todoAlerts.enabled`);
+  - to find what an answer leaves you to do later, as a turn ends with one that has words of a time to come: the
+    answer's last 3,000 characters without its blocks of code, the last ten such to-dos that you took or turned down in
+    that tab, their secrets hidden, and the date and time, at most 100 runs a day (`agents.todoOffers.enabled`);
+  - to tell whether a skill that a repo has for Cursor works in Claude Code too, once for each version of it: up to
+    40,000 characters of its Markdown files, with their secrets hidden, at most 100 runs a day (a repo's switch in the
+    Skills tab, or its Read in Permissions, stops it);
   - to read its list of models: the main one when the Agents view or a tab first loads in a window, and one more for
     each profile on an API key, on Bedrock or on a sign-in in a folder of its own that an open tab is on, or whose
     models you look at; that one again when what the profile runs with changes (its key, its region, the models named
     for it, say), or when it couldn't be had.
+
+  Codex does this for its own tabs, on the tab's account: their topics, and what their answers leave you to do. On a
+  computer with no Claude it writes Needs you's lines and reads your to-dos as well.
 
   On a tab signed in to a Claude plan, Claude Code also sends Anthropic its own side traffic (feature flags, telemetry,
   error reports, update checks), as it does by default, even if your `~/.claude/settings.json` switches it off, as a

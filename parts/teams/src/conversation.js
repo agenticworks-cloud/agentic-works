@@ -275,7 +275,7 @@ class Conversations {
     const csp = webview.cspSource;
     return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; img-src ${csp} https: data:; script-src 'nonce-${nonce}';">
-<link rel="stylesheet" href="${its('conversation.css')}"></head><body ${this.items.attributes(title)}><script nonce="${nonce}">${LINKS_SOURCE}</script><script nonce="${nonce}">${ICON_SOURCE}</script><script nonce="${nonce}" src="${its('emoji-data.js')}"></script><script nonce="${nonce}" src="${its('keptPage.js')}"></script><script nonce="${nonce}" src="${its('pastedImage.js')}"></script><script nonce="${nonce}" src="${its('conversation.js')}"></script></body></html>`;
+<link rel="stylesheet" href="${its('conversation.css')}"><link rel="stylesheet" href="${its('statusDot.css')}"></head><body ${this.items.attributes(title)}><script nonce="${nonce}">${LINKS_SOURCE}</script><script nonce="${nonce}">${ICON_SOURCE}</script><script nonce="${nonce}" src="${its('emoji-data.js')}"></script><script nonce="${nonce}" src="${its('keptPage.js')}"></script><script nonce="${nonce}" src="${its('pastedImage.js')}"></script><script nonce="${nonce}" src="${its('conversation.js')}"></script></body></html>`;
   }
 
   async receive(tab, m) {
@@ -420,13 +420,23 @@ class Conversations {
   /** The conversation's TL;DR (note 630) for Ask, asked at the click: none when it has none or the TL;DRs are off. */
   tldrFor(tab) { return this.tldrOf ? this.tldrOf(tab.key) : null; }
 
+  /** What opens the conversation's chat (openChat.js). `tab`: its tab, or what there is of one without it, { ref, key }. */
+  async chatSpec(tab) {
+    const me = await this.me();
+    return openChat.conversationSpec(tab.ref, this.conv(tab), tab.ref.kind === 'chat' ? this.getChat(tab.ref.id) : undefined, me.id, { hide: this.hide, tldr: this.tldrFor(tab) });
+  }
+
   /** Opens the conversation's chat, and says under the footer where it is when it is not here. */
   async openChat(tab) {
-    const me = await this.me();
-    const spec = openChat.conversationSpec(tab.ref, this.conv(tab), tab.ref.kind === 'chat' ? this.getChat(tab.ref.id) : undefined, me.id, { hide: this.hide, tldr: this.tldrFor(tab) });
-    const note = await openChat.open(vscode, spec);
+    const note = await openChat.open(vscode, await this.chatSpec(tab));
     if (note && this.tabs.has(tab.key)) tab.panel.webview.postMessage({ type: 'chatNote', text: note });
   }
+
+  /**
+   * The same from a row of the side bar, with no tab opened (note 224, "From a row of a side bar"): the line to show under
+   * the row, or null. `name`: the row's, for a conversation that isn't in the lists.
+   */
+  async openChatOf(ref, name) { return openChat.open(vscode, await this.chatSpec({ ref: Object.assign({}, ref, { name }), key: keyOf(ref) })); }
 
   /**
    * A message's Ask: the conversation's chat, opened as the footer's Ask opens it, with a line naming the message in its
@@ -442,8 +452,7 @@ class Conversations {
     if (!at || at.target.deletedDateTime) return;
     const me = await this.me();
     const fill = openChat.messageLine(tab.ref.kind, at.target, { meId: me.id, post: at.target === at.post ? undefined : at.post });
-    const spec = Object.assign(openChat.conversationSpec(tab.ref, this.conv(tab), tab.ref.kind === 'chat' ? this.getChat(tab.ref.id) : undefined, me.id, { hide: this.hide, tldr: this.tldrFor(tab) }), { fill });
-    const r = await openChat.ask(vscode, spec);
+    const r = await openChat.ask(vscode, Object.assign(await this.chatSpec(tab), { fill }));
     if (r.filled) return;
     await vscode.env.clipboard.writeText(fill);
     if (this.tabs.has(tab.key)) tab.panel.webview.postMessage({ type: 'notice', id: m.id, text: [r.note, 'The line about this message is on the clipboard.'].filter(Boolean).join(' ') });
@@ -505,7 +514,7 @@ class Conversations {
     const conv = this.conv(tab);
     const chat = await this.checkChat(tab);
     tab.header = this.headerOf(tab, conv, me.id);
-    tab.panel.webview.postMessage({ type: 'init', ref: tab.ref, title: this.titleFor(tab.ref), members: conv.members || [], kind: conv.kind, me: { id: me.id }, canSend: this.canSend(tab), chat, people: this.people(tab, me.id), emoji: this.emojiPrefs() });
+    tab.panel.webview.postMessage({ type: 'init', ref: tab.ref, title: this.titleFor(tab.ref), members: conv.members || [], kind: conv.kind, me: { id: me.id }, canSend: this.canSend(tab), chat, people: this.people(tab, me.id), emoji: this.emojiPrefs(), status: this.statusFor(tab) });
     tab.panel.webview.postMessage({ type: 'messages', reset: true, more: !!next, messages: tab.messages.map((x) => this.view(tab, x, me.id)) });
     if (!this.tabs.has(tab.key)) return;   // closed meanwhile (signing out): nothing is written
     const file = this.mirror.write(conv, tab.messages);
@@ -557,8 +566,15 @@ class Conversations {
 
   /** What the tab's header shows; compared on each poll, so someone added to the chat or a renamed chat shows up. */
   headerOf(tab, conv, meId) {
-    return JSON.stringify({ title: this.titleFor(tab.ref), members: conv.members || [], people: this.people(tab, meId) });
+    return JSON.stringify({ title: this.titleFor(tab.ref), members: conv.members || [], people: this.people(tab, meId), status: this.statusFor(tab) });
   }
+  /** The other person's status, in a chat of two (note 331): { kind, text }, or null. */
+  statusFor(tab) { const id = this.personOf(tab); return id ? this.statusOf(id) : null; }
+  personOf(tab) { return tab.ref.kind === 'chat' && this.personIn ? this.personIn(tab.ref.id) : null; }
+  /** Somebody's status changed: the open tabs' headers follow at once, not at their next poll. */
+  statusChanged() { const meId = this.meId(); for (const tab of this.tabs.values()) if (tab.loaded) this.refreshHeader(tab, meId); }
+  /** Whether a chat is open here that shows a person's status. */
+  showsPerson() { return [...this.tabs.values()].some((tab) => tab.panel.visible && !!this.personOf(tab)); }
   refreshHeader(tab, meId) {
     const conv = this.conv(tab);
     const h = this.headerOf(tab, conv, meId);

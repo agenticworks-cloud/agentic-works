@@ -13,6 +13,10 @@ scans each release's file ([The scan of each release](#the-scan-of-each-release)
 with a script that sends each release by itself: "yes" *(Sean)*. Merged locally into main in `ba15d160` and included
 in 1.1.63.
 
+Changed 2026-12-31 (Sean: "yes"), on the branch `scan-link`, merged locally into main in `f86f3a04` and included
+in 1.1.64: the site's link names what VirusTotal's AI says too, and here is
+[why its text isn't on the site](#the-ais-text).
+
 Everything else here is *(my call)*, for him to check. What outside services do is what their own pages said on
 2026-12-30 ([Sources](#sources)).
 
@@ -84,7 +88,7 @@ Knostic's looks for "deliberate backdoor behaviors" too, and says BENIGN, SUSPIC
 **Why first.** It is free, needs no new listing, and is about the very file that people install. The installer has that
 file's SHA-256 stamped in it, so anybody can see that the page is about the same one.
 
-**The first try.** On 2026-12-30 Sean tried 1.1.62's .vsix. Its page shows 53 scanners, none of which flags it, and Code
+**The first try.** On 2026-12-30 Sean tried 1.1.62's .vsix. Its page shows what 53 scanners say of it, and Code
 Insight's reading, though Code Insight reads scripts of up to 1 MB each and this is 12 MB in 6,135 files. Whether
 Knostic's reader took it isn't known yet.
 
@@ -175,6 +179,24 @@ Decided for the build, all *(my call)*:
   Publish copies them to the public release. The site's front page has one link, for the release that its installer
   installs: `release-site`'s branch changes the two together, and `test/sitePages.test.js` fails when they differ.
 
+### The AI's text
+
+Of VirusTotal's page for 1.1.63, Sean asked what Code Insight says there, read it, and then: "can we put that to my
+website? embed it?", "actually the whole thing from package" *(Sean, 2026-12-31)*. It isn't on the site, for two
+reasons:
+
+- **VirusTotal's terms don't allow a copy,** as I read them. [The ones in force][vt-terms] are Google's, have a section
+  for VirusTotal, and count its free users in. Nobody may "publicly perform or display, or otherwise share" its content
+  or its results, but where the terms say so. [The ones before][vt-old-terms] said the same.
+- **A live piece of the page doesn't work.** It refuses to be shown inside another site (`frame-ancestors`), and
+  [its widget][vt-widget] is, by those terms, for paying customers.
+
+So the link names it: "See this release's malware scan on VirusTotal, and what its AI says about the code" *(my
+suggestion; Sean: "yes")*. VirusTotal [says itself how to link to a report][vt-link]. Who follows the link, signed in or
+not, finds Code Insight's text at the top of the page (looked at on 2026-12-31). There it is always the release's own,
+and it counts for more than a copy on our page would. With VirusTotal's permission the text could be on the site as
+well. Nobody has asked for it.
+
 ### The key
 
 The script needs the key of a VirusTotal account, which is Sean's to make, and free: [sign up][vt-join], then
@@ -209,18 +231,19 @@ listing comes only if the page on VirusTotal turns out not to be enough.
 
 ## What waits on Sean
 
-- [The key](#the-key), before the next release. Without it, that release goes out with `SCAN=skip`.
-- What the AI readers say of 1.1.62, read to its end: the site links to that page.
 - Whether he wants a listing on Open VSX at all.
+
+[The key](#the-key) is there since 1.1.63, and what Code Insight says of that release he has read (2026-12-31).
 
 ## Known limits
 
-- **VirusTotal has answered the script only with a refusal,** as there was no key yet. Asked about 1.1.62 with a made-up
-  one on 2026-12-30, it said "Wrong API key", and so did the script: the address and the key's header are right. What it
-  says of a file has come from a stand-in alone (`test/virustotal.test.js`), made after VirusTotal's pages. Those
-  describe the AI readers' part, show no example, and name no field for a verdict. So the script takes that part in each
-  shape it may have, and the rule for a reader's verdict is a guess: one that stands only in a reader's text would stop
-  nothing. What the script prints is to be compared with the page at the first release.
+- **What the script makes of a flag was tried on a stand-in alone** (`test/virustotal.test.js`). It was written before
+  there was a key, after VirusTotal's pages, which describe the AI readers' part, show no example, and name no field for
+  a verdict. Since 1.1.63 it has real answers. What it printed of that release was compared with the page on 2026-12-31:
+  the same number of scanners, and both AI readers that the page shows, each with its verdict in a field called
+  `verdict`, as the script's rule had guessed.
+- **The link can promise more than the page has yet.** An AI's reading may come after the scanners' answers.
+  `release-site` says so when it asks and there is none, and goes on.
 - **Some of a page is there alone:** the rules that match a file (YARA, Sigma) and the community's votes. They are
   matches and opinions, no verdicts on it, so the script doesn't read them.
 - **A scan is of its day.** What a scanner says of a file may change later, and nothing asks again once the site has the
@@ -239,13 +262,14 @@ listing comes only if the page on VirusTotal turns out not to be enough.
 
 ## Sources
 
-Read on 2026-12-30.
+Read on 2026-12-30; VirusTotal's terms, its widget and its links, on 2026-12-31.
 
 - npm: [scanning at publish time, and dual-use packages][npm-scan]; GitHub: [every npm version is scanned][npm-all]
 - VirusTotal: [Code Insight and .vsix][vt-insight], [its size limit][vt-size], [Knostic's reader][vt-knostic],
   [what becomes of a file][vt-how], [false alarms][vt-false], [the free API's terms][vt-api]; its API:
   [sending a file][vt-send], [an analysis][vt-analysis], [a file's report][vt-file], [errors][vt-errors]; its
-  [command line][vt-cli], for the key's file
+  [command line][vt-cli], for the key's file; [its terms][vt-terms] (section 3), [those before][vt-old-terms],
+  [its widget][vt-widget], [links to a report][vt-link]
 - Nx: [what happened to Nx Console][nx]
 - Microsoft: [the Marketplace's checks][marketplace]; Eclipse: [Open VSX's checks][openvsx]
 - Socket: [the Marketplace][socket-marketplace], [Open VSX][socket-openvsx]
@@ -265,6 +289,10 @@ Read on 2026-12-30.
 [vt-cli]: https://github.com/VirusTotal/vt-cli
 [vt-join]: https://www.virustotal.com/gui/join-us
 [vt-key]: https://www.virustotal.com/gui/my-apikey
+[vt-terms]: https://cloud.google.com/terms/secops/service-terms
+[vt-old-terms]: https://docs.virustotal.com/docs/historic-terms-of-service
+[vt-widget]: https://docs.virustotal.com/reference/widget-overview
+[vt-link]: https://docs.virustotal.com/docs/most-recent-report
 [nx]: https://nx.dev/blog/nx-console-v18-95-0-postmortem
 [marketplace]: https://code.visualstudio.com/docs/configure/extensions/extension-runtime-security
 [openvsx]: https://blogs.eclipse.org/post/christopher-guindon/strengthening-supply-chain-security-open-vsx

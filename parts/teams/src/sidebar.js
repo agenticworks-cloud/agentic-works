@@ -2,29 +2,35 @@
 // The chirp sidebar: a webview view, because the built-in tree can't bold or animate a row (design 310, "The chirp sidebar").
 const vscode = require('vscode');
 const crypto = require('crypto');
+const { follow } = require('./chatIcon');
 
 // the page's buttons, and the commands they run
-const ACTIONS = { signIn: 'chirp.viewSignIn', cancelSignIn: 'chirp.cancelSignIn', copyCode: 'chirp.copyCode', enableChannels: 'chirp.enableChannels', copyAdminLink: 'chirp.copyAdminLink' };
+const ACTIONS = { signIn: 'chirp.viewSignIn', cancelSignIn: 'chirp.cancelSignIn', copyCode: 'chirp.copyCode', enableChannels: 'chirp.enableChannels', copyAdminLink: 'chirp.copyAdminLink',
+  allowStatus: 'chirp.allowStatus', hideStatusOffer: 'chirp.hideStatusOffer' };
 // the Today section's clicks (note 313): Allow calendar, a meeting row, its Join, Calendar ↗
 const CALENDAR = new Set(['allowCalendar', 'openMeeting', 'joinMeeting', 'openCalendar', 'bell', 'openTimeOff', 'seeTimeOff']);
+const isId = (id) => !!id && typeof id === 'string';
+const isConversation = (ref) => !!ref && isId(ref.id) && (ref.kind === 'chat' || (ref.kind === 'channel' && isId(ref.teamId)));
 
 class Sidebar {
-  constructor(extensionUri, { meName = () => '', faces = null, photosDir = null, faceRepaintMs } = {}) {
+  constructor(extensionUri, { meName = () => '', faces = null, photosDir = null, faceRepaintMs, services } = {}) {
     this.extensionUri = extensionUri;
     this.faces = faces; this.photosDir = photosDir; this.faceV = 0; this.faceTimer = null; this.faceRepaintMs = faceRepaintMs;
     this.meName = meName;
     this.view = null;
     this.state = { chats: [], teams: [], status: null, connections: false };
     this.openers = [];
+    this.chatOpeners = [];
     this.clearers = [];
     this.markReadHandlers = [];
     this.morers = [];
-    this.needsMeHandlers = [];
-    this.clearAllHandlers = [];
     this.calendarHandlers = [];
     this.showers = [];
     this.companyAppHandlers = [];
     this.ready = false; this.formPending = false;
+    // the icon of the rows' button that opens a conversation's Claude chat, and whether the Agents part, which opens it,
+    // is there (chatIcon.js, note 224)
+    this.chatIcon = follow(services, () => this.postChatIcon(), () => this.postChatIcon());
   }
 
   resolveWebviewView(view) {
@@ -36,16 +42,19 @@ class Sidebar {
     const css = view.webview.asWebviewUri(vscode.Uri.joinPath(media, 'sidebar.css'));
     const bell = view.webview.asWebviewUri(vscode.Uri.joinPath(media, 'bell.js'));
     const js = view.webview.asWebviewUri(vscode.Uri.joinPath(media, 'sidebar.js'));
+    const dot = view.webview.asWebviewUri(vscode.Uri.joinPath(media, 'statusDot.css'));
+    const [rowCss, rowJs] = ['rowChat.css', 'rowChat.js'].map((f) => view.webview.asWebviewUri(vscode.Uri.joinPath(media, f)));
     const csp = view.webview.cspSource;
     view.webview.html = `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; img-src ${csp} https: data:; script-src 'nonce-${nonce}';">
-<link rel="stylesheet" href="${css}"></head><body><script nonce="${nonce}" src="${bell}"></script><script nonce="${nonce}" src="${js}"></script></body></html>`;
+<link rel="stylesheet" href="${css}"><link rel="stylesheet" href="${dot}"><link rel="stylesheet" href="${rowCss}"></head><body><script nonce="${nonce}" src="${bell}"></script><script nonce="${nonce}" src="${rowJs}"></script><script nonce="${nonce}" src="${js}"></script></body></html>`;
     // the view coming into sight (its page loaded, or shown again): Today reads (note 313)
     if (view.onDidChangeVisibility) view.onDidChangeVisibility(() => { if (view.visible) for (const fn of this.showers) fn(); });
     view.webview.onDidReceiveMessage((m) => {
       if (m && m.type === 'ready') {
         this.ready = true;
         this.post();
+        if (this.chatIcon.there()) this.postChatIcon();
         if (this.frontRef) this.view.webview.postMessage({ type: 'front', ref: this.frontRef });
         if (this.formPending) { this.formPending = false; this.view.webview.postMessage({ type: 'openAppForm' }); }
         for (const fn of this.showers) fn();
@@ -55,16 +64,12 @@ class Sidebar {
       // the signed-out page's link to the root's Connections page, at the Teams row
       else if (m && m.type === 'connections') vscode.commands.executeCommand('agenticWorks.connections', { row: 'teams' });
       else if (m && m.type === 'open' && m.ref) for (const fn of this.openers) fn(m.ref);
+      // the button on a conversation's row that opens its Claude chat: `row` is the row's name in the page
+      else if (m && m.type === 'claudeChat' && typeof m.row === 'string' && isConversation(m.ref)) for (const fn of this.chatOpeners) this.sayUnder(m.row, fn(m.ref, String(m.name || '')));
       // Clear on a Needs you row: its record's key, and the time of the message it was drawn for
       else if (m && m.type === 'clear' && typeof m.key === 'string' && typeof m.at === 'string') for (const fn of this.clearers) fn({ key: m.key, at: m.at });
       // the number on a chat's line: the chat's id, and the time of the newest message the number counts
       else if (m && m.type === 'markRead' && typeof m.id === 'string' && typeof m.at === 'string') for (const fn of this.markReadHandlers) fn({ id: m.id, at: m.at });
-      // Needs me on a Not for you row, and Clear all on the part's head (note 610): the keys and times the check needs
-      else if (m && m.type === 'needsMe' && typeof m.key === 'string' && typeof m.at === 'string') for (const fn of this.needsMeHandlers) fn({ key: m.key, at: m.at });
-      else if (m && m.type === 'clearAll' && Array.isArray(m.rows)) {
-        const rows = m.rows.filter((r) => r && typeof r.key === 'string' && typeof r.at === 'string').slice(0, 200).map((r) => ({ key: r.key, at: r.at }));
-        if (rows.length) for (const fn of this.clearAllHandlers) fn(rows);
-      }
       // More chats… at the foot of Chats
       else if (m && m.type === 'moreChats') for (const fn of this.morers) fn();
       else if (m && CALENDAR.has(m.type)) for (const fn of this.calendarHandlers) fn({ type: m.type, id: m.id == null ? null : String(m.id), ...(m.type === 'bell' ? { does: m.does } : {}) });
@@ -87,8 +92,13 @@ class Sidebar {
     this.faceTimer = setTimeout(() => { this.faceTimer = null; this.faceV++; this.post(); }, this.faceRepaintMs === undefined ? 100 : this.faceRepaintMs);
   }
 
-  /** What stops the pending photo re-post. */
-  dispose() { if (this.faceTimer) { clearTimeout(this.faceTimer); this.faceTimer = null; } }
+  /** What stops the pending photo re-post, and the chat button's icon being followed. */
+  dispose() { this.chatIcon.dispose(); if (this.faceTimer) { clearTimeout(this.faceTimer); this.faceTimer = null; } }
+
+  /** Whether the rows have the button of their Claude chats, and its icon. */
+  postChatIcon() { if (this.ready) this.view.webview.postMessage({ type: 'claudeChatIcon', on: this.chatIcon.there(), icon: this.chatIcon.icon() }); }
+  /** What a click on that button has to say, once `text` has it, under its row; null for nothing. */
+  async sayUnder(row, text) { const t = await text; if (t) this.view.webview.postMessage({ type: 'claudeChatNote', row, text: t }); }
 
   post() {
     if (!this.view) return;
@@ -108,23 +118,18 @@ class Sidebar {
       return r;
     };
     const out = Object.assign({ type: 'state', reduceMotion, meName: this.meName() }, this.state, { chats: this.state.chats.map(withFace) });
-    if (out.needs) {
-      out.needs = Object.assign({}, out.needs, { rows: out.needs.rows.map(withFace) });
-      if (out.needs.folded) out.needs.folded = out.needs.folded.map(withFace);
-    }
+    if (out.needs) out.needs = Object.assign({}, out.needs, { rows: out.needs.rows.map(withFace) });
     // no badge on this view: the Teams icon's is the hidden chirp.badge view's, as VS Code adds up a container's badges
     webview.postMessage(out);
   }
 
   onOpen(fn) { this.openers.push(fn); }
+  /** The button of a conversation's Claude chat on its row: fn(ref, name) → the line to show under it, or null (a promise). */
+  onOpenChat(fn) { this.chatOpeners.push(fn); }
   /** Clear on a Needs you row: fn({ key, at }), both strings. */
   onClear(fn) { this.clearers.push(fn); }
   /** The number on a chat's line: fn({ id, at }), both strings. */
   onMarkRead(fn) { this.markReadHandlers.push(fn); }
-  /** Needs me on a Not for you row: fn({ key, at }), both strings. */
-  onNeedsMe(fn) { this.needsMeHandlers.push(fn); }
-  /** Clear all on the Not for you head: fn(rows), at most 200 of { key, at }. */
-  onClearAll(fn) { this.clearAllHandlers.push(fn); }
   onUseCompanyApp(fn) { this.companyAppHandlers.push(fn); }
   /** More chats…: fn(), for one more page of the chat list. */
   onMore(fn) { this.morers.push(fn); }
@@ -133,6 +138,9 @@ class Sidebar {
   onCalendar(fn) { this.calendarHandlers.push(fn); }
   /** The view came into sight: its page said ready, or it was shown again. */
   onShown(fn) { this.showers.push(fn); }
+
+  /** Whether the view is in sight. */
+  visible() { return !!this.view && this.view.visible !== false; }
 
   /** Opens the company-app form, prefilled, and focuses it; a page not loaded yet gets it once it is. */
   openAppForm() {

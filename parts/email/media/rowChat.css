@@ -1,0 +1,25 @@
+/* The button on a side bar's row that opens the row's item in its Claude chat (note 224, "From a row of a side bar"), and
+   the line under the row that says where the chat is: rowChat.js draws them. Loaded after the page's own styles; the same
+   two files, byte for byte, are in media/ of each part whose side bar has the button. */
+/* It stands after the row's title, which gives it its place, so what is at the row's end stays where it is as it comes;
+   and it is less high than the row's words, so the row stays as high as it is. */
+button.rowchat { display: none; flex: none; align-self: center; align-items: center; margin: -4px 0; padding: 2px 3px; border: 0; border-radius: 3px; color: inherit; background: none; cursor: pointer; }
+button.rowchat:hover { background: var(--vscode-toolbar-hoverBackground); }
+button.rowchat:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+/* while the Agents part is there: on the row the pointer is on, the selected one, and one with the focus in it */
+.rowchat-on .row:hover .rowchat, .rowchat-on .row.selected .rowchat, .rowchat-on .row:focus-within .rowchat { display: inline-flex; }
+/* a finger can't hover (note 101, Buttons a finger can reach): it is on every row there, and has more room */
+@media (hover: none) { .rowchat-on .row .rowchat { display: inline-flex; margin: -6px 0; padding: 4px 6px; } }
+/* the icon a new chat would open with now, its picture for the theme; with none to show, a plain bubble in the row's own
+   colour (the words the pages have then are too long for a row) */
+.rowchat > span { display: none; width: 16px; height: 16px; }
+.rowchat > .light, .rowchat > .dark { background: center / contain no-repeat; }
+.rowchat > .light { background-image: var(--rowchat-light); }
+.rowchat > .dark { background-image: var(--rowchat-dark); }
+.rowchat > .plain { background: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2.5 3.5h11v7.5h-5.5l-3 2.5v-2.5h-2.5z' fill='none' stroke='%23000' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; }
+body:not(.rowchat-icon) .rowchat > .plain { display: block; }
+.rowchat-icon.vscode-light .rowchat > .light, .rowchat-icon.vscode-high-contrast-light .rowchat > .light { display: block; }
+.rowchat-icon.vscode-dark .rowchat > .dark, .rowchat-icon.vscode-high-contrast:not(.vscode-high-contrast-light) .rowchat > .dark { display: block; }
+/* the line under the row, at the end its button is at; and its words for a screen reader, out of sight */
+.rowchat-note { padding: 0 12px 4px; font-size: 11px; text-align: right; color: var(--vscode-descriptionForeground); }
+.rowchat-told { position: fixed; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

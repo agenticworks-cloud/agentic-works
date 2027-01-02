@@ -63,7 +63,7 @@ assert.deepStrictEqual(c.mcpServers[2].connect.command, ['/h/.local/bin/t-login'
 
 // a minimal file, and defaults
 const min = read({ name: 'Min' });
-assert.deepStrictEqual(min.company, { name: 'Min', title: '', steps: { email: '', gateway: '', tools: '', talk: '', signIn: '' }, email: null, gateway: null, mcpServers: [], jira: { site: '', email: '' }, skills: [], hooks: [], notes: {}, icons: {}, teams: null, topic: null, needsYou: null, skillPack: null, signIn: null,
+assert.deepStrictEqual(min.company, { name: 'Min', title: '', folder: '', steps: { email: '', gateway: '', tools: '', talk: '', signIn: '' }, email: null, gateway: null, mcpServers: [], jira: { site: '', email: '' }, skills: [], hooks: [], notes: {}, icons: {}, teams: null, topic: null, needsYou: null, skillPack: null, signIn: null,
   version: 0, published: null, parts: {}, keepSignIns: null, statusBar: null, newTabs: {}, stepsOff: null, activityBar: null, trimTranscripts: {} });
 assert.deepStrictEqual(min.notes, []);
 // topic: the company's rule for a tab's topic, and how many words a topic may have (parts/agents/src/topic.js), either
@@ -427,6 +427,20 @@ for (const [jira, want, note] of [
   for (const v of [true, false]) assert.deepStrictEqual(keeps(v), [true, v, []]);
   for (const v of [undefined, null]) assert.deepStrictEqual(keeps(v), [true, null, []]);
   assert.deepStrictEqual(keeps('yes'), [true, null, ['keepSignIns: must be true or false; it is ignored']]);
+}
+// folder: the folder the company's people open VS Code on (note 151); a bad value is dropped with a note
+{
+  const opens = (folder) => { const r = read({ name: 'Acme', folder }); return [r.ok, r.company.folder, r.notes]; };
+  assert.deepStrictEqual(opens('~/acme'), [true, '/h/acme', []]);
+  assert.deepStrictEqual(opens('/srv/acme'), [true, '/srv/acme', []]);
+  assert.deepStrictEqual(opens('~'), [true, '/h', []]);
+  // as VS Code writes a folder: no slash at the end, one between, and no dots on the way
+  for (const v of ['~/acme/', '~/acme//', '~//acme', '/h/x/../acme', '~/./acme']) assert.deepStrictEqual(opens(v), [true, '/h/acme', []], v);
+  for (const v of [undefined, null]) assert.deepStrictEqual(opens(v), [true, '', []]);
+  // a path that doesn't say where it starts, the whole disk, and what is no path
+  for (const v of ['acme', './acme', '~other/acme', '', '/', '//', '/..', 7, true, ['~/acme'], { path: '~/acme' }]) {
+    assert.deepStrictEqual(opens(v), [true, '', ['folder: must be an absolute path, or one from ~/, and not the whole disk; it is ignored']], JSON.stringify(v));
+  }
 }
 // skills: id and source; ~ expands, a relative source is from the company file's folder; a bad one makes the file invalid
 {

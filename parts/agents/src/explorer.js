@@ -17,6 +17,8 @@ const { readSettings } = require('./terminalClaude');
 const Topic = require('./topic');
 const NeedsRule = require('./needsRule');
 const RuleLines = require('./ruleLines');
+const TodoTime = require('./todoTime');
+const TodoOffer = require('./todoOffer');
 const { SKILL_TOP, readTop, versionIn } = require('./repoCopies');
 const { copyOf } = require('./searchViews');
 const { oneLine } = require('./repoServers');
@@ -459,6 +461,8 @@ function listRules({ get, tab, companyFile, home = os.homedir() }) {
 function ruleTarget(id, { companyFile, home = os.homedir() }) {
   if (id === 'topic') return Topic.DEFAULT_RULE;
   if (id === 'tldr' || id === 'notForYou') return NeedsRule.DEFAULT_RULE;
+  if (id === 'todo.alerts') return TodoTime.RULE;
+  if (id === 'todo.offers') return TodoOffer.RULE;
   const { file, tab } = RuleLines.writeFor(id, true) || {};
   if (file) return file === 'own' ? NeedsRule.ruleFile(home) : Topic.ruleFile(tab, home);
   const key = id === 'topic.company' ? 'topic' : id === 'words.company' ? 'needsYou' : '';

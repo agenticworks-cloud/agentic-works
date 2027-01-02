@@ -22,3 +22,4 @@ signs in with Teams' sign-in. What waits on the user in either is in [600](600-n
 ## Both
 
 - [330](330-people.photos.md) — people's photos, or their initials, beside their names
+- [331](331-people.status.md) — people's status in Teams: the dot on the photo, and where it comes from
