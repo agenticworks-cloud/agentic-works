@@ -36,8 +36,8 @@
 set -u
 
 # Agentic Works' version and its .vsix's SHA-256: written in by `make release`. A copy without them refuses the Agentic Works step.
-AGENTIC_WORKS_VERSION="1.1.63"
-AGENTIC_WORKS_SHA256="c3f0d2fcc4f38aadaf50bc0bae05a558e09f4b7f63bea96da95f50e0a44bd599"
+AGENTIC_WORKS_VERSION="1.1.64"
+AGENTIC_WORKS_SHA256="b1f68059778dd3cb894e660b03107808c93c231a9fc639a4a7fcf64c3d5f4507"
 AGENTIC_WORKS_ID="agenticworks.agentic-works"
 AGENTIC_WORKS_VSIX_URL=${AGENTIC_WORKS_INSTALL_VSIX_URL:-"https://github.com/agenticworks-cloud/agentic-works/releases/download/v$AGENTIC_WORKS_VERSION/agentic-works-$AGENTIC_WORKS_VERSION.vsix"}
 LATEST_INSTALLER="https://github.com/agenticworks-cloud/agentic-works/releases/latest/download/agentic-works-install.sh"
@@ -49,7 +49,7 @@ GH_KEY="https://cli.github.com/packages/githubcli-archive-keyring.gpg"
 GH_RPM_REPO="https://cli.github.com/packages/rpm/gh-cli.repo"
 APT_DIR=${AGENTIC_WORKS_INSTALL_APT_DIR:-/etc/apt}
 
-STEP_NAMES="vscode path launcher profile standalone extension companions claude skillpacks git github homebrew settings icons open"  # what --skip accepts, in run order
+STEP_NAMES="vscode path launcher profile standalone extension companions claude git skillpacks github homebrew settings icons open"  # what --skip accepts, in run order (but launcher runs after extension)
 SUPPORTED="macOS (arm64, x86_64); Ubuntu 22.04+ and Debian-based Linux; RHEL/Rocky 8 and 9; Fedora"
 MAC_CODE="/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"
 DOWNLOAD_URL="https://code.visualstudio.com/download"
@@ -698,6 +698,20 @@ kept_folder() {  # $1 = a slug: true when it names a folder Agentic Works keeps 
   return 1
 }
 
+window_on() {  # prints what the window on --folder opens: that folder's own workspace file when it has one, such as
+  # ~/works/.agents/works.code-workspace, which keeps what is in a company's window (note 151). Trust off holds for all
+  # that is in the window, and with --trust-folder the setup vouches for the folder alone: so then only a file that names
+  # nothing else. Else the folder itself
+  local file=${FOLDER%/}
+  file=$file/.agents/${file##*/}.code-workspace
+  if [ -f "$file" ] && { [ "$TRUST_FOLDER" != 1 ] ||
+    [ "$(grep -v '^[[:space:]]*//' "$file" 2>> "$LOG" | tr -d '[:space:]')" = '{"folders":[{"path":".."}]}' ]; }; then
+    printf '%s\n' "$file"
+  else
+    printf '%s\n' "$FOLDER"
+  fi
+}
+
 # ---- --profile: a VS Code profile of its own -------------------------------------------------------------------
 
 profile_name_ok() {  # $1 = a profile name: letters, digits, spaces, dots, dashes and underscores; 1-40, not starting with a space
@@ -771,7 +785,7 @@ ensure_profile() {  # --profile's VS Code profile, before any extension goes in:
   # outlives a VS Code that crashed, and says nothing of which `code` reaches the one alive (the `code` of an update on
   # disk starts a second). So they are given only when vscode-running, asked last, finds a VS Code answering where this
   # `code`, of this version, will look for one: VS Code's own test for handing the call over
-  [ -z "$FOLDER" ] || what=("$FOLDER")
+  [ -z "$FOLDER" ] || what=("$(window_on)")
   if code_version && run_helper vscode-running --code-version "$CODE_VERSION"; then
     window=(--skip-welcome)
     [ -z "$FOLDER" ] || [ "$TRUST_FOLDER" != 1 ] || window+=(--disable-workspace-trust)
@@ -1713,7 +1727,7 @@ ensure_git() {
         apple_installs_clt git
         case $? in
           0) ;;
-          2) step_end failed "finish the Command Line Tools install Apple opened, then run git --version"
+          2) step_end failed "finish the Command Line Tools install Apple opened, then run the installer again"
              return 0 ;;
           *) rc=1 ;;
         esac
@@ -3174,7 +3188,7 @@ apply_ai_icon() {  # the company's own mark on the AI activity bar (note 101): i
 open_own() {  # Linux, a first install (or root): Agentic Works' own VS Code, through the launcher, on --folder (note 811)
   local -a args=()
   [ -n "$FOLDER" ] && [ "$TRUST_FOLDER" = 1 ] && args+=(--disable-workspace-trust)
-  [ -z "$FOLDER" ] || args+=("$FOLDER")
+  [ -z "$FOLDER" ] || args+=("$(window_on)")
   if [ "$DRY_RUN" = 1 ]; then
     printf "Would open Agentic Works' VS Code: \$ %s\n" "$(shell_words "$HOME/.local/bin/$SLUG" ${args[@]+"${args[@]}"})"
   elif [ "$AS_ROOT" = 1 ]; then
@@ -3296,9 +3310,10 @@ Options:
   --profile <name>
                  macOS: install into the VS Code profile of that name, made when there is none (your settings, keybindings
                  and snippets copied in); your own profile is left as it is
-  --folder <dir> with --profile: when VS Code is open, the window opened to make the profile opens on this folder
+  --folder <dir> with --profile: when VS Code is open, the window opened to make the profile opens on this folder, or
+                 on its workspace file (<dir>/.agents/<its name>.code-workspace) when it has one
   --trust-folder with --folder: that window opens the folder trusted, not in Restricted Mode (where Agentic Works is
-                 off); for a setup that made the folder itself
+                 off); for a setup that made the folder itself. A workspace file that names other folders isn't opened
   --window-mark <file>
                  made when this run opened a VS Code window
   --teams-app <clientId>:<tenant>
@@ -3448,8 +3463,8 @@ main() {  # the steps, in order
   ensure_launcher
   ensure_companions
   ensure_claude
+  ensure_git  # before the skill packs: claude and codex fetch them with it
   ensure_skill_packs
-  ensure_git
   ensure_github
   ensure_homebrew_path
   apply_settings
